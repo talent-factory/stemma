@@ -551,7 +551,7 @@ fn remote_merge_error(
 ) -> CliError {
     let message = error.to_string();
     match error {
-        RemoteMergeError::Gate(inner) => super::review::gate_failure(inner, number),
+        RemoteMergeError::Gate(inner) => super::review::gate_failure(*inner, number),
         RemoteMergeError::Fetch(inner) => fetch_error(*inner, remote, transport)
             .reworded(|text| format!("the fetch before the merge failed: {text}"))
             .into(),
