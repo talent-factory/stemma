@@ -188,12 +188,15 @@ pub(super) fn pull_error(error: PullError) -> ReviewError {
 /// [`gate_error`] for the merge with a hub, whose local verdict fails as the local gate does.
 /// In a repair, where the hub holds the change already, the move of the local `main` with its
 /// entry `gate-merge` can fail after that entry: an entry is written and the rest did not finish,
-/// so the code is 3, and the next `pr merge` records the merge.
-pub(super) fn gate_failure(error: GateError) -> CliError {
+/// so the code is 3. `pr-merge` is not written, so the next `pr merge` of pull request `number`
+/// records the merge, whatever the message of the move says about repeating it.
+pub(super) fn gate_failure(error: GateError, number: u64) -> CliError {
     match &error {
-        GateError::Update(inner) if inner.entry().is_some() => {
-            ReviewError::incomplete(error.to_string()).into()
-        }
+        GateError::Update(inner) if inner.entry().is_some() => ReviewError::incomplete(format!(
+            "{error}; pull request {number} is not recorded as merged yet: `stemma pr merge \
+             {number}` records it, and moves nothing again if `main` holds the change"
+        ))
+        .into(),
         _ => gate_error(error).into(),
     }
 }

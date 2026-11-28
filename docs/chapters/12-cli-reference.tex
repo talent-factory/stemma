@@ -3329,8 +3329,7 @@ Einen Pull Request eines Hubs beurteilt \type{pr merge} nach der Policy der Spit
 \item {\bf \type{--key} SCHLÜSSELDATEI bei \type{merge}:} Für einen Pull Request eines Hubs
 Pflicht: Der Schlüssel signiert die Aktualisierung, die \type{main} auf dem Hub bewegt, den Anker
 des Logs und die Anmeldung eines Remote, der eine verlangt.
-\type{--remote} wählt dort das Remote, wenn mehrere
-das Repository der Öffnung haben.
+\type{--remote} wählt dort das Remote, wenn mehrere das Repository der Öffnung haben.
 \item {\bf \type{--actor} AKTEUR:} Siehe oben.
 \stopitemize
 
@@ -3520,40 +3519,52 @@ nach einem gescheiterten Wechsel schliesst \type{switch main} im Worktree ihn ab
 Kann \type{pr list} die Genehmigungen eines Pull Requests nicht zählen (der Branch fehlt zum
 Beispiel), nennt die Zeile den Grund statt der Zahl, und die übrigen Zeilen bleiben.
 
-{\bf Merge über einen Hub.} Nennt die Öffnung das Repository eines Hubs, landet
-\type{pr merge} den Pull Request zuerst auf \type{main} dieses Hubs (ADR-019, ADR-025),
-nie mit dem lokalen Gate allein, denn sonst hätte das lokale \type{main} einen Commit, den der
-Hub nicht hat. Vorbedingungen: ein Remote mit diesem Repository und einem festgehaltenen
-Schlüssel, \type{--key}, kein \type{--level}, und ein lokales \type{main}, das die Spitze des
-Hubs oder ein Vorfahre von ihr ist, oder kein lokales \type{main}.
-Der Befehl holt wie \type{fetch}, beurteilt die Änderung
-auf der Spitze \type{T} von \type{main} auf dem Hub nach der Policy von \type{T} und den
-Erklärungen des Klons, baut \type{M} mit dem einen Elternteil \type{T}, ohne etwas zu bewegen,
-und sendet die Aktualisierung mit der Öffnung als Beleg. Der Hub beurteilt sie erneut, mit den
-Erklärungen, die er hält; Öffnung und Belege müssen ihm also übermittelt sein. Erst nach der
-Quittung bewegt ein Eintrag \type{push} das lokale \type{main} und
-\type{remotes/REMOTE/heads/main} auf \type{M}, dann folgt \type{pr-merge} und der Anker des
-Logs. Antwortet der Hub \type{Stale}, weil ein anderer Schreiber \type{main} bewegte, holt der
-Befehl erneut und versucht es, neu signiert, in höchstens acht Versuchen.
-Hält der Hub die Änderung schon,
-etwa nach einer verlorenen Antwort, zeichnet der Befehl den Merge ohne Aktualisierung auf.
+{\bf Merge über einen Hub.}
+Nennt die Öffnung das Repository eines Hubs, landet \type{pr merge} den Pull Request zuerst auf
+\type{main} dieses Hubs (ADR-019, ADR-025), nie mit dem lokalen Gate allein,
+denn sonst hätte das lokale \type{main} einen Commit, den der Hub nicht hat.
+Vorbedingungen: ein Remote mit diesem Repository und einem festgehaltenen Schlüssel,
+\type{--key}, kein \type{--level},
+und ein lokales \type{main}, das die Spitze des Hubs oder ein Vorfahre von ihr ist, oder keins.
+Der Befehl holt wie \type{fetch},
+beurteilt die Änderung auf der Spitze \type{T} von \type{main} auf dem Hub
+nach der Policy von \type{T} und den Erklärungen des Klons,
+baut \type{M} mit dem einen Elternteil \type{T}, ohne etwas zu bewegen,
+und sendet die Aktualisierung mit der Öffnung als Beleg.
+Der Hub beurteilt sie erneut, mit den Erklärungen, die er hält;
+Öffnung und Belege müssen ihm also übermittelt sein.
+Erst nach der Quittung bewegt ein Eintrag \type{push} das lokale \type{main} und
+\type{remotes/REMOTE/heads/main} auf \type{M},
+dann folgen \type{pr-merge} und der Anker des Logs.
+Antwortet der Hub \type{Stale}, weil ein anderer Schreiber \type{main} bewegte,
+holt der Befehl erneut und versucht es, neu signiert, in höchstens acht Versuchen.
+Hält der Hub die Änderung schon, etwa nach einer verlorenen Antwort,
+zeichnet der Befehl den Merge ohne Aktualisierung auf.
 Danach zieht er den Worktree mit \type{main} nach wie beim lokalen Merge.
+
 Die erste Zeile lautet \type{Merged pull request N into main on `REMOTE` as record entry K}
-oder, bei der Aufzeichnung ohne Aktualisierung, \type{Recorded the merge of pull request N};
-eine weitere Zeile nennt den Versuch, in dem der Merge landete, wenn es nicht der erste war,
-und eine, dass ein anderer
-Schreiber des Klons das lokale \type{main} inzwischen bewegte und es seinen Wert behält. Fehlt
-nur der Anker, meldet der Befehl eine Warnung auf der Fehlerausgabe; der Merge gilt.
-{\bf Fehler.} Exit-Code 1, ohne dass etwas gesendet oder geschrieben ist: kein passendes Remote,
-fehlendes \type{--key} und \type{--level}. Ebenfalls Exit-Code 1, ohne dass eine Aktualisierung
-gesendet ist, wobei der \type{fetch} des Versuchs im Log steht: ein lokales \type{main} mit
-Commits, die der Hub nicht hat, und jede Ablehnung des lokalen Urteils wie oben.
-Exit-Code 1 auch für eine Ablehnung des
-Hubs (403) mit ihrem vollen Grund; dann bewegte sich nichts, und \type{M} bleibt unbenannt im
-Speicher. Exit-Code 6 für einen besetzten Hub und für ein \type{main} auf dem Hub, das sich in
-jedem Versuch bewegte. Exit-Code 3, wenn der Hub den Merge vielleicht oder sicher hält und
-\type{pr-merge} fehlt; hat ein Eintrag das lokale \type{main} schon bewegt, nennt die Meldung
-ihn, und \type{switch main} bringt einen Worktree mit \type{main} nach.
+oder, bei der Aufzeichnung ohne Aktualisierung, \type{Recorded the merge of pull request N}.
+Eine weitere Zeile nennt den Versuch, in dem der Merge landete, wenn es nicht der erste war,
+und eine, dass ein anderer Schreiber des Klons das lokale \type{main} inzwischen bewegte
+und es seinen Wert behält.
+Fehlt nur der Anker, meldet der Befehl eine Warnung auf der Fehlerausgabe; der Merge gilt.
+
+{\bf Fehler beim Merge über einen Hub.}
+Exit-Code 1, ohne dass etwas gesendet oder geschrieben ist:
+kein passendes Remote, ein fehlendes \type{--key} oder ein angegebenes \type{--level}.
+Exit-Code 1 auch, ohne dass eine Aktualisierung gesendet ist,
+für ein lokales \type{main} mit Commits, die der Hub nicht hat,
+und für jede Ablehnung des lokalen Urteils wie oben;
+ein \type{fetch} des Versuchs, der etwas bewegte, steht dann im Log.
+Exit-Code 1 auch für eine Ablehnung des Hubs (403) mit ihrem vollen Grund;
+dann bewegte sich nichts, und \type{M} bleibt unbenannt im Speicher.
+Exit-Code 6 für einen besetzten Hub
+und für ein \type{main} auf dem Hub, das sich in jedem Versuch bewegte.
+Exit-Code 3, wenn der Hub den Merge vielleicht oder sicher hält und \type{pr-merge} fehlt.
+Die Meldung nennt dann den Eintrag, den der Befehl schon schrieb, oder sagt, dass sich
+\type{main} bewegte;
+nur wenn das lokale \type{main} dem Hub sicher folgte, bringt \type{switch main} einen Worktree
+mit \type{main} nach.
 {\bf Wiederholung.} Nach jedem Fehler ist ein erneuter Aufruf sicher:
 Er holt zuerst und findet eine Änderung, die der Hub schon hält.
 
@@ -4268,72 +4279,94 @@ stemma push [-C VERZEICHNIS] [--actor AKTEUR] --key SCHLÜSSELDATEI
 \startitemize
 \item {\bf REMOTE:} Der Name des Remote; anders als bei \type{fetch} ohne Standard.
 \item {\bf REFERENZ:} Eine Referenz dieses Klons, die mit ihrem Wert hier auf den Hub geht:
-\type{heads/NAME} für einen Branch, \type{tags/NAME} für einen Tag, oder ein NAME, den nur ein
-Branch oder nur ein Tag des Klons hat.
-\item {\bf \type{--delete} REFERENZ:} Eine Referenz, die der Push auf dem Hub löscht, in
-derselben Form; ein blosser NAME muss genau eine Remote-Referenz des Remote treffen. Die Option
-darf mehrfach stehen, auch neben Referenzen, die sich bewegen.
+\type{heads/NAME} für einen Branch, \type{tags/NAME} für einen Tag,
+oder ein NAME, den nur ein Branch oder nur ein Tag des Klons hat.
+\item {\bf \type{--delete} REFERENZ:} Eine Referenz, die der Push auf dem Hub löscht,
+in derselben Form; ein blosser NAME darf nicht zugleich Branch und Tag des Remote sein.
+Hat das Remote keine Remote-Referenz dieses Namens, ist die Löschung nach dem letzten Stand,
+den der Klon sah, schon geschehen, und der Push sendet für sie nichts.
+Die Option darf mehrfach stehen, auch neben Referenzen, die sich bewegen.
 \item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel des Akteurs für \type{ssh-keygen -Y sign},
-wie bei \type{pr open}; Pflicht. Er signiert die Aktualisierung, den Anker des Logs und die
-Anmeldung eines Remote, der eine verlangt.
+wie bei \type{pr open}; Pflicht.
+Er signiert die Aktualisierung, den Anker des Logs und die Anmeldung eines Remote,
+der eine verlangt.
 \item {\bf \type{--json}:} Schreibt das Ergebnis als ein JSON-Objekt.
 \stopitemize
 
-{\bf Vorbedingungen.} Mindestens eine Referenz, ein Remote mit festgehaltenem Schlüssel des
-Hubs und ein Akteur, dessen Schlüssel das Register von \type{main} auf dem Hub als aktiv führt.
+{\bf Vorbedingungen.}
+Mindestens eine Referenz, ein Remote mit festgehaltenem Schlüssel des Hubs
+und ein Akteur, dessen Schlüssel das Register von \type{main} auf dem Hub als aktiv führt.
 Das erste \type{push} von \type{main} legt \type{main} auf dem Hub an;
-danach bewegt sich \type{main} dort
-nur noch über \type{pr merge} von \type{T} auf \type{M}.
-Einen Branch ohne Vorlauf bewegt nur sein Schreibeigner auf dem Hub, ein Tag bewegt sich nie
-von einem Commit auf einen anderen.
+danach bewegt sich \type{main} dort nur noch über \type{pr merge} von \type{T} auf \type{M}.
+Einen Branch ohne Vorlauf bewegt nur sein Schreibeigner auf dem Hub,
+und ein Tag bewegt sich nie von einem Commit auf einen anderen.
 
-{\bf Verhalten.} Der Kern fragt den Autorisierer nach \type{push} mit dem Ziel
-\type{remote REMOTE}. Je Referenz nimmt er den alten Stand aus der gleichnamigen
-Remote-Referenz, dem letzten Stand, den ein \type{fetch} oder \type{push} sah; eine Referenz, deren
-Remote-Referenz den neuen Wert schon hat, lässt er weg. Dann lädt er hoch, was die neuen Commits
-erreichen und die Remote-Referenzen nicht, in Stücken an Commit-Grenzen; ein Stück, dessen
-Verbindung bricht, sendet er erneut. Er signiert die Aktualisierung, sendet sie und prüft die
-Quittung gegen den festgehaltenen Schlüssel. Erst dann schreibt er unter der Sperre einen
-Eintrag \type{push} und bewegt die Remote-Referenzen; der Anker der neuen Spitze des Logs folgt.
-Scheitert der Anker, meldet der Befehl eine Warnung auf der Fehlerausgabe, und der Push gilt;
-scheiterte er im Klon selbst, etwa an seinem Log, nennt die Warnung \type{op verify}.
+{\bf Verhalten.}
+Der Kern fragt den Autorisierer nach \type{push} mit dem Ziel \type{remote REMOTE}.
+Je Referenz nimmt er den alten Stand aus der gleichnamigen Remote-Referenz,
+dem letzten Stand, den ein \type{fetch} oder \type{push} sah;
+eine Referenz, deren Remote-Referenz den neuen Wert schon hat, lässt er weg.
+Dann lädt er hoch, was die neuen Commits erreichen und die Remote-Referenzen nicht,
+in Stücken an Commit-Grenzen; ein Stück, dessen Verbindung bricht, sendet er erneut.
+Er signiert die Aktualisierung, sendet sie und prüft die Quittung gegen den festgehaltenen
+Schlüssel.
+Erst dann schreibt er unter der Sperre einen Eintrag \type{push} und bewegt die
+Remote-Referenzen; der Anker der neuen Spitze des Logs folgt.
+Scheitert der Anker, meldet der Befehl eine Warnung auf der Fehlerausgabe, und der Push gilt.
+Die Warnung sagt, was zu tun ist:
+Hält die Bestätigung des Hubs nicht, etwa weil sie widerspricht, traut man dem Hub nicht, bis
+\type{op verify} und ein \type{fetch} übereinstimmen;
+scheiterte der Anker im Klon selbst, etwa an seinem Log, prüft \type{op verify} das Log;
+sonst sendet der nächste Push den Anker seiner eigenen Spitze.
 Der Befehl liest die Referenzen des Hubs vorher nicht, um einen veralteten Stand früh zu melden:
 Der Hub antwortet einer veralteten Aktualisierung mit dem Stand jeder betroffenen Referenz,
-derselben Auskunft eine Anfrage später, und ein Lesen davor hielte keinen anderen Schreiber auf.
+derselben Auskunft eine Anfrage später,
+und ein Lesen davor hielte keinen anderen Schreiber auf.
 
-{\bf Textform.} \type{Nothing to push to `REMOTE`: ...}, wenn sich nichts bewegt, sonst eine
-Zeile mit der Nummer der Quittung in der Aufzeichnung des Hubs, der Zahl der Referenzen und der
-hochgeladenen Commits, danach je Referenz eine Zeile mit altem und neuem Commit, \type{new at}
-für eine neue, \type{deleted} für eine gelöschte und \type{(no fast-forward)} für einen Branch,
-der ohne Vorlauf bewegt wurde. Hatte ein \type{fetch} die Remote-Referenzen inzwischen auf
-einen späteren Stand gebracht, schreibt der Befehl keinen Eintrag und sagt es in einer letzten
-Zeile. {\bf JSON-Form.} \type{schema}, \type{remote}, \type{pushed},
-\type{record_entry} und \type{entry} (oder \type{null}), \type{commits}, \type{objects},
-\type{references}, eine Liste mit \type{name}, \type{old} und \type{new}, und \type{anchor} mit
-\type{held} und \type{error} (oder \type{null}, wenn nichts gesendet wurde).
+{\bf Textform.}
+\type{Nothing to push to `REMOTE`: ...}, wenn sich nichts bewegt.
+Sonst eine Zeile mit der Nummer der Quittung in der Aufzeichnung des Hubs,
+der Zahl der Referenzen und der hochgeladenen Commits,
+danach je Referenz eine Zeile mit altem und neuem Commit:
+\type{new at} für eine neue, \type{deleted} für eine gelöschte
+und \type{(no fast-forward)} für einen Branch, der ohne Vorlauf bewegt wurde.
+Hatte ein \type{fetch} die Remote-Referenzen inzwischen auf einen späteren Stand gebracht,
+schreibt der Befehl keinen Eintrag und sagt es in einer letzten Zeile.
+{\bf JSON-Form.}
+\type{schema}, \type{remote}, \type{pushed}, \type{record_entry} und \type{entry}
+(oder \type{null}), \type{commits}, \type{objects},
+\type{references}, eine Liste mit \type{name}, \type{old} und \type{new},
+und \type{anchor} mit \type{held} und \type{error} (oder \type{null}, wenn nichts gesendet wurde).
 
-{\bf Fehler.} Exit-Code 1, ohne dass etwas gesendet ist: keine Referenz, eine Referenz, die
-der Klon nicht hat, ein Name, der Branch und Tag ist, eine Löschung ohne Remote-Referenz, ein
-unbekanntes Remote, ein Remote ohne festgehaltenen Schlüssel (die Meldung nennt
-\type{remote pin}) und zu viele Referenzen für einen Eintrag; die Anmeldung eines Remote, der
-eine verlangt, kann dann schon gelaufen sein. Exit-Code 1 auch für einen Upload, dessen Stück
-an der Verbindung dreimal scheiterte; der Hub hält die Objekte davor unbenannt, und nichts hat
-sich bewegt. Exit-Code 1 auch, wenn der Hub
-ablehnt (403): Die Meldung nennt den vollen Grund je Referenz, etwa die Regel für
-\type{main} oder den Schreibeigner, und weder Hub noch Klon bewegten sich. Exit-Code 1 für eine
-veraltete Aktualisierung (409): Die Meldung nennt je Referenz den Stand auf dem Hub und
-\type{stemma fetch REMOTE}; danach entscheidet der Akteur, was er noch pusht. Exit-Code 6 für
-einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429), und eine gehaltene Sperre.
+{\bf Fehler.}
+Exit-Code 1, ohne dass eine Aktualisierung gesendet ist:
+keine Referenz, eine Referenz, die der Klon nicht hat, ein Name, der Branch und Tag ist,
+ein unbekanntes Remote, ein Remote ohne festgehaltenen Schlüssel (die Meldung nennt
+\type{remote pin}) und zu viele Referenzen für einen Eintrag;
+die Anmeldung eines Remote, der eine verlangt, kann dann schon gelaufen sein.
+Exit-Code 1 auch für einen Upload, dessen Stück dreimal an der Verbindung scheiterte;
+der Hub hält die Objekte davor unbenannt, und nichts hat sich bewegt.
+Exit-Code 1 auch, wenn der Hub ablehnt (403):
+Die Meldung nennt den vollen Grund je Referenz, etwa die Regel für \type{main} oder den
+Schreibeigner, und weder Hub noch Klon bewegten sich.
+Exit-Code 1 für eine veraltete Aktualisierung (409):
+Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
+danach entscheidet der Akteur, was er noch pusht.
+Exit-Code 6 für einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429),
+und eine gehaltene Sperre.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
-aufgezeichnet hat: Die Antwort blieb aus, die Quittung liess sich nicht lesen oder prüfen, oder
-der Eintrag scheiterte nach ihr, oder die Ausgabe liess sich nach dem Eintrag nicht schreiben;
-\type{fetch} klärt den Stand. Exit-Code 5 für einen Schaden im
-Repository.
+aufgezeichnet hat:
+Die Antwort blieb aus, die Quittung liess sich nicht lesen oder prüfen,
+der Eintrag scheiterte nach ihr, oder die Ausgabe liess sich danach nicht schreiben;
+\type{fetch} klärt den Stand.
+Exit-Code 5 für einen Schaden im Repository.
 
-{\bf Wiederholen.} \type{push} lässt sich nach Erfolg und nach jedem Fehler wiederholen. Nach
-Erfolg sendet ein zweiter Aufruf nichts. Nach Exit-Code 3 kommt zuerst \type{fetch}: Hat der Hub
-den Push, bringt er die Remote-Referenzen nach, und der wiederholte Push sendet nichts mehr; ein
-Push gegen den alten Stand wäre veraltet.
+{\bf Wiederholen.}
+\type{push} lässt sich nach Erfolg und nach jedem Fehler wiederholen.
+Nach Erfolg sendet ein zweiter Aufruf nichts, auch für eine Löschung.
+Nach Exit-Code 3 kommt zuerst \type{fetch}:
+Hat der Hub den Push, bringt er die Remote-Referenzen nach,
+und der wiederholte Push sendet nichts mehr; ein Push gegen den alten Stand wäre veraltet.
 
 \starttyping
 $ stemma push --actor "human mia" --key ~/.ssh/mia origin feat tags/v0.5.0

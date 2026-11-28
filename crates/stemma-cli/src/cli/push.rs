@@ -41,7 +41,8 @@ use stemma_core::protocol::QualifiedName;
 use stemma_core::refs::{BranchName, RefKind};
 use stemma_core::remote::{RemoteName, RemoteRefName};
 use stemma_core::repository::{
-    AnchorFailure, PushError, PushTarget, Pushed, RemoteMerge, RemoteMergeError, Repository,
+    AnchorFailure, LogAnchorError, PushError, PushTarget, Pushed, RemoteMerge, RemoteMergeError,
+    Repository,
 };
 use stemma_core::signature::SshKeygen;
 use stemma_core::AllowAll;
@@ -175,12 +176,14 @@ fn pushed_target(repository: &Repository, text: &str) -> Result<PushTarget, Netw
     Ok(PushTarget::new(qualified, Some(commit)))
 }
 
-/// The deletion of a reference that a remote reference of `remote` names.
+/// The deletion of a reference that a remote reference of `remote` names, or `None` if no remote
+/// reference of `remote` has the name: by the last state that this clone saw, the hub has no
+/// such reference, so the deletion is done already and a repeated push sends nothing for it.
 fn deleted_target(
     repository: &Repository,
     remote: &RemoteName,
     text: &str,
-) -> Result<PushTarget, NetworkError> {
+) -> Result<Option<PushTarget>, NetworkError> {
     let (kind, name) = split(text)?;
     let remote_ref = |kind: RefKind| {
         let reference = RemoteRefName {
@@ -194,24 +197,18 @@ fn deleted_target(
             .map(|value| value.is_some())
             .map_err(refs_error)
     };
-    let none = || {
-        format!(
-            "the remote `{remote}` has no remote reference `{}`, so there is nothing to delete; \
-             `stemma fetch {remote}` brings what the hub holds; nothing was sent",
-            mask_controls(text)
-        )
-    };
     let kind = match kind {
         Some(kind) if remote_ref(kind)? => kind,
-        Some(_) => return Err(NetworkError::refused(none())),
-        None => one_kind(
-            text,
-            remote_ref(RefKind::Branch)?,
-            remote_ref(RefKind::Tag)?,
-            none,
-        )?,
+        Some(_) => return Ok(None),
+        None => {
+            let (branch, tag) = (remote_ref(RefKind::Branch)?, remote_ref(RefKind::Tag)?);
+            if !branch && !tag {
+                return Ok(None);
+            }
+            one_kind(text, branch, tag, String::new)?
+        }
     };
-    Ok(PushTarget::new(QualifiedName::new(kind, name), None))
+    Ok(Some(PushTarget::new(QualifiedName::new(kind, name), None)))
 }
 
 /// Whether the last answer said that the hub is busy or limits the requests: the hub did not
@@ -313,20 +310,42 @@ fn moves_json(receipt: &RecordEntry) -> String {
 }
 
 /// The warning of an anchor that is missing after a push or a merge that happened (ADR-026).
-/// A failure on the side of the hub passes with the next push, which sends the anchor of its own
-/// tip; one in the clone (the log, its ID, a confirmation that cannot be kept) comes back with
-/// every push until it is mended, so the warning names `op verify` for it.
 pub(super) fn warn_anchor(anchor: &Result<HeldAnchor, AnchorFailure>, what: &str) {
     let Err(failure) = anchor else { return };
-    let next = match failure {
-        AnchorFailure::Log(_) | AnchorFailure::NotKept(_) => {
+    eprintln!(
+        "stemma: warning: {what} happened, but the anchor of the log is missing: {failure}; {}",
+        anchor_hint(failure)
+    );
+}
+
+/// What to do about a missing anchor. A confirmation that does not hold (a contradiction, a key
+/// that is not the pinned one, an older entry) is a fault of what the hub answered, the signal
+/// that anchors exist for. A failure of the log, its ID, or a kept confirmation of the clone
+/// comes back with every push until it is mended. Any other failure passes with the next push,
+/// which sends the anchor of its own tip.
+fn anchor_hint(failure: &AnchorFailure) -> &'static str {
+    let (AnchorFailure::Log(error) | AnchorFailure::NotKept(error)) = failure else {
+        return "the next push sends the anchor of its own tip";
+    };
+    match **error {
+        LogAnchorError::Confirmation(_)
+        | LogAnchorError::NotConfirmed
+        | LogAnchorError::Older { .. } => {
+            "the confirmation of the hub does not hold: do not trust the hub until `stemma op \
+             verify` and a fetch agree"
+        }
+        LogAnchorError::Refs(_)
+        | LogAnchorError::OpLog(_)
+        | LogAnchorError::Io { .. }
+        | LogAnchorError::Format(_)
+        | LogAnchorError::LogIdDamaged { .. }
+        | LogAnchorError::LogIdMissing { .. }
+        | LogAnchorError::ConfirmationDamaged { .. }
+        | LogAnchorError::Diverged(_) => {
             "the clone failed, not the hub: `stemma op verify` checks the log"
         }
         _ => "the next push sends the anchor of its own tip",
-    };
-    eprintln!(
-        "stemma: warning: {what} happened, but the anchor of the log is missing: {failure}; {next}"
-    );
+    }
 }
 
 fn anchor_json(anchor: Option<&Result<HeldAnchor, AnchorFailure>>) -> String {
@@ -402,7 +421,7 @@ pub(super) fn push(args: PushArgs, out: &mut dyn Write) -> Result<(), CliError> 
         targets.push(pushed_target(&repository, text)?);
     }
     for text in &args.delete {
-        targets.push(deleted_target(&repository, &args.remote, text)?);
+        targets.extend(deleted_target(&repository, &args.remote, text)?);
     }
     let hub = hub_address(&config)?;
     let mut transport = connect(&config, Some(&args.key))?;
@@ -429,11 +448,30 @@ pub(super) fn push(args: PushArgs, out: &mut dyn Write) -> Result<(), CliError> 
         (_, true) => pushed_json(&args.remote, pushed.as_ref()),
         (Some(pushed), false) => pushed_text(&args.remote, pushed),
         (None, false) => format!(
-            "Nothing to push to `{}`: its remote references have these values already.\n",
+            "Nothing to push to `{}`: its remote references have these values already, and \
+             those to delete are gone.\n",
             args.remote
         ),
     };
-    write_out(out, &text, entry)
+    match &pushed {
+        // The hub holds the push, but a fetch had moved the remote references, so no entry names
+        // it here: a result that cannot be written is the only report of it.
+        Some(pushed) if entry.is_none() => {
+            match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+                Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+                    Err(NetworkError::incomplete(format!(
+                        "the hub holds the push as record entry {}, but the result could not be \
+                     written: {error}; `stemma fetch {}` shows the remote references",
+                        pushed.receipt.number(),
+                        args.remote
+                    ))
+                    .into())
+                }
+                _ => Ok(()),
+            }
+        }
+        _ => write_out(out, &text, entry),
+    }
 }
 
 // `pr merge` of a pull request of a hub.
@@ -464,7 +502,7 @@ pub(super) fn merge_remote(
             who,
             &AllowAll,
         )
-        .map_err(|error| remote_merge_error(error, remote, &transport))?;
+        .map_err(|error| remote_merge_error(error, number, remote, &transport))?;
     if let Some(anchor) = &merged.anchor {
         warn_anchor(anchor, "the merge");
     }
@@ -507,12 +545,13 @@ fn remote_merge_text(number: u64, remote: &RemoteName, merged: &RemoteMerge) -> 
 
 fn remote_merge_error(
     error: RemoteMergeError,
+    number: u64,
     remote: &RemoteName,
     transport: &HttpTransport,
 ) -> CliError {
     let message = error.to_string();
     match error {
-        RemoteMergeError::Gate(inner) => super::review::gate_failure(inner),
+        RemoteMergeError::Gate(inner) => super::review::gate_failure(inner, number),
         RemoteMergeError::Fetch(inner) => fetch_error(*inner, remote, transport)
             .reworded(|text| format!("the fetch before the merge failed: {text}"))
             .into(),
@@ -541,16 +580,29 @@ fn remote_merge_error(
     }
 }
 
-/// `message` with the entry that the failed merge wrote, if it wrote one.
+/// `message` with the entry that the failed merge wrote, if it wrote one. The entry names the
+/// move; whether the move happened, the message of the cause says. Only a local `main` that is
+/// known to have followed (`PullNotRecorded` with `main_followed`) leaves a worktree behind.
 fn with_entry(message: String, error: &RemoteMergeError) -> String {
-    match error.entry() {
-        Some(entry) => format!(
-            "{message}; entry {} of the log moved the references, and a worktree that has `main` \
-             checked out follows with `stemma switch main` there",
-            entry.number()
-        ),
-        None => message,
-    }
+    let Some(entry) = error.entry() else {
+        return message;
+    };
+    let followed = matches!(
+        error,
+        RemoteMergeError::PullNotRecorded {
+            main_followed: true,
+            ..
+        }
+    );
+    let worktree = if followed {
+        ", and a worktree that has `main` checked out follows with `stemma switch main` there"
+    } else {
+        ""
+    };
+    format!(
+        "{message}; entry {} of the log names the move{worktree}",
+        entry.number()
+    )
 }
 
 #[cfg(test)]
@@ -625,9 +677,23 @@ mod tests {
     }
 
     #[test]
+    fn the_hint_of_a_missing_anchor_tells_the_hub_from_the_clone() {
+        let hub = anchor_hint(&AnchorFailure::NotKept(Box::new(
+            LogAnchorError::NotConfirmed,
+        )));
+        assert!(hub.contains("do not trust the hub"), "{hub}");
+        let clone = anchor_hint(&AnchorFailure::Log(Box::new(LogAnchorError::Unchained)));
+        assert!(clone.contains("next push"), "{clone}");
+        let carrier = anchor_hint(&AnchorFailure::Transport(TransportError::NoAnswer {
+            detail: "gone".to_owned(),
+        }));
+        assert!(carrier.contains("next push"), "{carrier}");
+    }
+
+    #[test]
     fn each_failure_of_a_merge_with_a_hub_has_its_exit_code() {
         let merged = |error: RemoteMergeError| {
-            code_and_text(&remote_merge_error(error, &origin(), &transport()))
+            code_and_text(&remote_merge_error(error, 9, &origin(), &transport()))
         };
         let (code, _) = merged(RemoteMergeError::Contended {
             number: 9,

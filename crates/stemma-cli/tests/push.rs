@@ -524,14 +524,10 @@ fn a_push_creates_a_branch_and_a_tag_under_one_signature_and_deletes_them() {
     let deleted = world.push(copy, &["--delete", "feat"]);
     assert_eq!(deleted.code, 0, "{}", deleted.stderr);
     assert_eq!(world.hub.branch("feat"), None);
-    // A reference that the remote does not have is refused before anything is sent.
-    let none = world.push(copy, &["--delete", "feat"]);
-    assert_eq!(none.code, 1, "{}", none.stderr);
-    assert!(
-        none.stderr.contains("has no remote reference `feat`"),
-        "{}",
-        none.stderr
-    );
+    // A repeated deletion sends nothing: the remote reference is gone already.
+    let again = world.push(copy, &["--delete", "feat"]);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert!(again.stdout.contains("Nothing to push"), "{}", again.stdout);
     assert_eq!(world.hub.entries(), 4);
 }
 
@@ -616,7 +612,10 @@ fn a_busy_hub_is_code_6_and_a_later_push_succeeds() {
     let busy = world.push(copy, &["v1"]);
     assert_eq!(busy.code, 6, "{}", busy.stderr);
     assert!(
-        busy.stderr.contains("a later call can succeed"),
+        busy.stderr.contains("a later call can succeed")
+            && busy
+                .stderr
+                .contains("`stemma fetch origin` says whether the hub holds the push"),
         "{}",
         busy.stderr
     );
@@ -951,4 +950,22 @@ fn pr_merge_of_a_pull_request_of_this_clone_only_takes_neither_key_nor_remote() 
     }
     assert_eq!(branch_commit(copy, "main"), main);
     assert!(ok(copy, &["pr", "list"]).stdout.contains("open"));
+}
+
+#[test]
+fn a_damaged_tag_does_not_stop_the_push_of_the_branch_of_the_same_name() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    std::fs::create_dir_all(copy.join(".stemma/refs/tags")).unwrap();
+    std::fs::write(copy.join(".stemma/refs/tags/feat"), "not a tag\n").unwrap();
+    // The kind is named, so only the branch is read.
+    let pushed = world.push(copy, &["heads/feat"]);
+    assert_eq!(pushed.code, 0, "{}", pushed.stderr);
+    assert_eq!(world.hub.branch("feat"), Some(branch_commit(copy, "main")));
+    // A bare name reads both kinds, and the damaged tag stops it before anything is sent.
+    let entries = world.hub.entries();
+    let bare = world.push(copy, &["feat"]);
+    assert_ne!(bare.code, 0, "{}", bare.stdout);
+    assert_eq!(world.hub.entries(), entries);
 }
