@@ -1944,3 +1944,6 @@ fn a_push_whose_entry_the_log_cannot_hold_sends_nothing() {
         .unwrap();
     assert_eq!(f.push_entries().len(), 2);
 }
+
+// The purge of `main` on a hub (STEMMA-310).
+mod purge;

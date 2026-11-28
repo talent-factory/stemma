@@ -632,6 +632,14 @@ impl Repository {
     ///   the policies of the context. A deletion of `main` is refused as
     ///   [`RefusalReason::Gate`], every verdict as [`RefusalReason::Verdict`]. The first version
     ///   computes the verdict under the lock.
+    /// - **A purge of `main`** (STEMMA-310). The one exception to the gate: the evidence names a
+    ///   purge statement that the hub holds ([`accept_statement`](Self::accept_statement)). The
+    ///   sender is a human owner by the register of `T` and signed the statement, the statement
+    ///   names the old and the new commit of the move and was named by no entry before, the
+    ///   register and the policy of the new tip can be used, that register holds the sender as an
+    ///   owner, and no tag that stays after the update reaches a commit that the purge removes
+    ///   from `main`. Every refusal is [`RefusalReason::Purge`]. From the entry on, a statement
+    ///   that lies before it and names a commit that the purge removed no longer counts.
     ///
     /// The operation demands nothing from the sender that only a clone has: no operation log, no
     /// anchor, and no ID of a log (ADR-025). It reads the whole record under the lock; the
@@ -765,20 +773,30 @@ impl Repository {
                         .map_err(|error| AcceptError::Statements(Box::new(error)))?,
                         None => Vec::new(),
                     };
-                    let state = main::HubState {
-                        tip: sender.register,
-                        record: &record,
-                        held: &held,
-                        register: sender.register_of(),
-                        policies: &further,
-                        now: context.time,
-                    };
-                    let verdict = self.gate_on_hub(moved, &state)?;
-                    if verdict.is_ok() {
-                        proof = Some(allowed);
+                    // The purge of `main` on a hub (STEMMA-310): the evidence names a held
+                    // purge statement, and the move goes past the gate.
+                    if let Some(purge) = purge::purge_of(moved, &held) {
+                        let verdict = self.purge_on_hub(moved, purge, &sender, &record, moves)?;
+                        if verdict.is_ok() {
+                            proof = Some(allowed);
+                        }
+                        verdict.map(|()| None)
+                    } else {
+                        let state = main::HubState {
+                            tip: sender.register,
+                            record: &record,
+                            held: &held,
+                            register: sender.register_of(),
+                            policies: &further,
+                            now: context.time,
+                        };
+                        let verdict = self.gate_on_hub(moved, &state)?;
+                        if verdict.is_ok() {
+                            proof = Some(allowed);
+                        }
+                        // The verdict rests on the policy of `T`.
+                        verdict.map(|()| Some(sender.register))
                     }
-                    // The verdict rests on the policy of `T`.
-                    verdict.map(|()| Some(sender.register))
                 }
                 Ok(allowed) => {
                     proof = Some(allowed);
@@ -1243,6 +1261,9 @@ mod statement;
 
 // The gate on a hub (STEMMA-303).
 mod main;
+
+// The purge of `main` on a hub (STEMMA-310).
+mod purge;
 
 pub use statement::{
     held_in, record_in, statements_of_open_pulls, RangeError, ReadAccess, StatementDestination,

@@ -43,7 +43,8 @@ die Namespace-Policy im Kern, mit dem Maximum über die Policies und den verlang
 das Entfernen unerreichbarer Objekte auf dem Bare-Repository,
 die Befehle \type{remote}, \type{clone} und \type{fetch},
 der Push im Kern mit dem Merge eines Pull Requests über einen Remote,
-und die Befehle, die die Erklärungen eines Pull Requests einreichen und lesen.
+die Befehle, die die Erklärungen eines Pull Requests einreichen und lesen,
+und der Purge von \type{main} auf dem Hub mit seiner Erklärung.
 Dieses Kapitel beschreibt den entschiedenen Entwurf; jeder Abschnitt wächst mit dem Teil, der
 gebaut wird, und die Befehle kommen mit ihrer Umsetzung in \in{Kapitel}[chap:cli].
 Der Hub selbst gehört zum getrennten Projekt stemma-hub (ADR-003).
@@ -327,8 +328,10 @@ Ein abgelehnter Push hinterlässt unbenannte Objekte auf dem Hub, die er nie aus
 Von Zeit zu Zeit entfernt der Hub, was kein Branch und kein Tag erreicht (ADR-007).
 Die Aufzeichnung der Ref-Updates ist keine Wurzel; was ein Rewrite oder das Löschen einer
 Referenz zurücklässt, geht mit.
-Der Hub schont außerdem die neuen Commits und das Register des letzten Eintrags, denn dessen
-Bewegungen sind vielleicht noch nicht ausgeführt.
+Der Hub schont ausserdem die neuen Commits und das Register des letzten Eintrags, solange eine
+seiner Bewegungen noch nicht ausgeführt ist.
+Danach schont er sie nicht mehr, denn das Register eines Purge ist die alte Spitze, deren
+Geschichte er entfernt.
 Zwischen Upload und Ref-Update hält der Hub keinen Zustand.
 Er schont deshalb jedes Objekt, das jünger ist als eine Frist, die er selbst wählt,
 und alles, was ein solches Objekt erreicht, damit kein Commit seine Geschichte verliert.
@@ -1180,9 +1183,8 @@ Diese Form ersetzt die Einträge aus Phase 4 als Quelle des Gates und kostet ein
 Formats, die Version 16.
 
 Gebaut ist davon der Teil, den ein Klon allein braucht.
-Die Erklärungen der Eröffnung, der Freigabe, des Prüfergebnisses, des Schliessens und des
-Owner-Overrides haben ihr Format mit Schreiber und strengem Leser; die Erklärung des Purge kommt
-mit dem Purge auf dem Hub.
+Die Erklärungen der Eröffnung, der Freigabe, des Prüfergebnisses, des Schliessens, des
+Owner-Overrides und des Purge haben ihr Format mit Schreiber und strengem Leser.
 Der Klon legt seine Erklärungen als Dateien unter \type{.stemma/statements/} ab, benannt nach
 ihrem Hash, und das lokale Gate liest Pull Requests, Freigaben und Prüfergebnisse aus ihnen
 (\in{Kapitel}[chap:phase4], \quotation{Erklärungen und Einträge}).
@@ -1431,7 +1433,7 @@ Commits mit der Grenze, oder der Pull Request, der die Reservierung hält, mit i
 \stopxtable
 \stopplacetable
 
-\subsection{Branches, Tags und Purge}
+\subsection[sec:hub-purge]{Branches, Tags und Purge}
 
 Der Schreibinhaber eines ungeschützten Branch ist auf dem Hub der Akteur des letzten Eintrags der
 Aufzeichnung zu diesem Namen.
@@ -1451,6 +1453,55 @@ Purge-Erklärung vor, mit alter Spitze, neuer Spitze und Begründung.
 Der Eintrag ist für alle Leser sichtbar, und Erklärungen über entfernte Commits zählen nicht
 mehr.
 
+Der Purge auf dem Hub ist gebaut.
+Er braucht keine neue Anfrage: Der Owner reicht die Purge-Erklärung ein wie jede andere
+Erklärung, und das Ref-Update nennt ihren Hash in der Zeile des Belegs von \type{main}.
+So hält der Hub die Begründung für alle Leser, bevor sich \type{main} bewegt.
+Eine eingereichte Erklärung, die kein Ref-Update nennt, bewegt nichts, denn sie ist an die alte
+Spitze gebunden.
+
+\startitemize[n]
+\item Beim Einreichen prüft der Hub den Schlüssel, fragt die Berechtigung für \type{purge} und
+verlangt einen menschlichen Owner nach dem Register an der Spitze von \type{main}.
+\type{main} muss an der alten Spitze der Erklärung stehen.
+\item Nennt das Ref-Update eine solche Erklärung als Beleg, wendet der Hub kein Gate an.
+Jede andere Bewegung von \type{main} geht durch das Gate, auch ein Zurücksetzen ohne Erklärung,
+das es ablehnt.
+\item Der Absender ist ein menschlicher Owner nach dem Register von $T$ und hat die Erklärung
+selbst signiert.
+Die Erklärung nennt die alte und die neue Spitze der Bewegung, und kein früherer Eintrag hat
+sie genannt.
+\item Register und Policy der neuen Spitze sind lesbar, denn jedes spätere Ref-Update liest sie,
+und das Register führt den Absender als Owner.
+\item Kein Tag, der nach dem Update bleibt, erreicht einen entfernten Commit.
+Entfernt ist, was die alte Spitze erreicht und die neue nicht.
+Ein Tag auf der alten Geschichte wird vorher oder im selben Update gelöscht, nach der Regel von
+\type{untag}.
+\stopitemize
+
+Jede Ablehnung nennt ihren Grund unter \type{purge}, etwa \type{purge not-owner -} oder
+\type{purge tag v1}.
+Nach dem Eintrag zählt eine Erklärung, die vor ihm liegt und einen entfernten Commit nennt, nicht
+mehr: weder im Gate noch bei den Regeln für neue Erklärungen noch in der Auswahl eines Fetch.
+Eine Erklärung, die der Hub nach dem Purge angenommen hat, wurde an der neuen Geschichte geprüft
+und zählt weiter.
+Die alten Objekte gehen mit dem nächsten Entfernen unerreichbarer Objekte.
+
+\startinfobox
+{\bf Was der Purge auf dem Hub nicht abdeckt.}
+\startitemize
+\item Ein Branch, der einen entfernten Commit erreicht, hält die alten Objekte auf dem Hub;
+nur Tags werden verlangt.
+Wer ein Geheimnis vom Hub entfernen will, löscht solche Branches mit ihren Schreibinhabern.
+\item Ein Befehl, der den Purge signiert und sendet, fehlt noch, und ein Klon erkennt einen
+Purge beim Fetch nicht.
+Seine Erklärungen über entfernte Commits zählen in seinem lokalen Gate weiter.
+ADR-025 schlägt den nächsten Schritt vor.
+\item Hat der Speicher die alten Commits schon entfernt, gilt ein Commit, den er nicht mehr hält
+und den die neue Spitze nicht erreicht, ebenfalls als entfernt.
+\stopitemize
+\stopinfobox
+
 \subsection[sec:accept-ref-update]{Die annehmende Operation}
 
 Ein Ref-Update annehmen heisst prüfen, aufzeichnen und bewegen, und zwischen diesen Schritten
@@ -1460,8 +1511,9 @@ Der Kern bietet dafür einen einzigen Aufruf auf einem Bare-Repository
 zusammensetzt.
 Der Hub übergibt das Ref-Update und einen Kontext: seine öffentliche Adresse, die ID des
 Repositorys, den Ort der Aufzeichnung, seine Zeit und seinen Signierer.
-Gebaut ist der Teil für Branches und Tags und das Gate auf dem Hub für \type{main}
-(\in{Abschnitt}[sec:hub-gate]); der Purge und der Owner-Override folgen.
+Gebaut ist der Teil für Branches und Tags, das Gate auf dem Hub für \type{main}
+(\in{Abschnitt}[sec:hub-gate]) und der Purge (\in{Abschnitt}[sec:hub-purge]); der
+Owner-Override folgt.
 
 \startitemize[n]
 \item Vor der Sperre vergleicht die Operation die Adresse und die ID mit der Payload.
@@ -2109,11 +2161,12 @@ Hub das Repository nicht liefert, und ändert seine Konfiguration nicht.
 \item Ein beschäftigter Hub (503) endet mit Exit-Code 6; die begrenzte Zahl von Wiederholungen,
 die ADR-023 dem Client gibt, ist nicht gebaut, und ein Skript wiederholt selbst.
 Jeder Teil entsteht mit seiner Umsetzung (\in{Kapitel}[chap:cli]).
-\item Purge auf dem Hub: Die Regel der Annahme steht.
+\item Purge auf dem Hub: Die Regel der Annahme ist gebaut (\in{Abschnitt}[sec:hub-purge]).
 Offen ist, wie Klone einem \type{main} folgen, das ein Purge auf dem Hub umgeschrieben hat,
 wie ein Purge Remote-Referenzen behandelt (bis dahin lehnt er ab, wenn eine auf einen Commit
 zeigt, den er umschreiben würde)
-und was aus den Erklärungen eines Klons über entfernte Commits wird (ADR-014).
+was aus den Erklärungen eines Klons über entfernte Commits wird und ob ein Branch, der einen
+entfernten Commit erreicht, mit dem Purge gelöscht werden muss wie ein Tag (ADR-014, ADR-025).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind nicht gemessen
 (ADR-015, ADR-023).

@@ -152,7 +152,7 @@ impl Repository {
             Body::Approval(approval) => approval.pull() == id,
             Body::Closing(closing) => closing.pull() == id,
             Body::Check(check) => heads.contains(&check.commit()),
-            Body::Override(_) => false,
+            Body::Override(_) | Body::Purge(_) => false,
         };
         let mut found: Vec<Statement> = Vec::new();
         for placed in &placed {

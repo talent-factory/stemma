@@ -422,6 +422,7 @@ fn other_kinds() -> Vec<PayloadKind> {
         | PayloadKind::CheckResult
         | PayloadKind::PullClosing
         | PayloadKind::OwnerOverride
+        | PayloadKind::Purge
         | PayloadKind::Challenge
         | PayloadKind::FormerKeys
         | PayloadKind::HeldStatement
@@ -438,6 +439,7 @@ fn other_kinds() -> Vec<PayloadKind> {
         known(PayloadKind::PullApproval),
         known(PayloadKind::CheckResult),
         known(PayloadKind::PullClosing),
+        known(PayloadKind::Purge),
         known(PayloadKind::OwnerOverride),
         known(PayloadKind::FormerKeys),
         known(PayloadKind::HeldStatement),

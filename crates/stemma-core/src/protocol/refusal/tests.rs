@@ -653,3 +653,66 @@ fn the_identity_of_a_demanded_owner_has_one_spelling() {
         .to_string()
         .contains("does not hold human teacher as an owner"));
 }
+
+// The purge of `main` on a hub (STEMMA-310).
+
+/// The checked-in example `error-refused-purge`: a tag still holds the history that the purge
+/// removes.
+pub(crate) fn example_refused_purge() -> ErrorMessage {
+    references(vec![refused(
+        "heads/main",
+        RefusalReason::Purge(PurgeRefusal::Tag(BranchName::try_new("v1.0").unwrap())),
+    )])
+}
+
+#[test]
+fn every_verdict_of_a_purge_is_written_after_purge_and_read_back() {
+    let verdicts = [
+        (PurgeRefusal::NotOwner, "not-owner -"),
+        (PurgeRefusal::Signer, "signer -"),
+        (PurgeRefusal::Tips, "tips -"),
+        (PurgeRefusal::Used, "used -"),
+        (PurgeRefusal::OwnerMissing, "owner-missing -"),
+        (
+            PurgeRefusal::Tag(BranchName::try_new("v1.0").unwrap()),
+            "tag v1.0",
+        ),
+        (
+            PurgeRefusal::Unusable(reason("the new tip holds no register")),
+            "unusable the new tip holds no register",
+        ),
+    ];
+    for (verdict, facts) in verdicts {
+        let message = references(vec![refused(
+            "heads/main",
+            RefusalReason::Purge(verdict.clone()),
+        )]);
+        let text = round_trip(&message);
+        assert_eq!(
+            text,
+            format!("stemma-protocol 1\nerror refused\nref heads/main purge {facts}\n")
+        );
+        assert!(!verdict.to_string().is_empty());
+    }
+    // A verdict of a purge is a reason of `main` only, and its facts have one spelling.
+    let verdict = RefusalReason::Purge(PurgeRefusal::Tips);
+    for other in ["heads/feature", "tags/v1"] {
+        assert_eq!(
+            RefusedReference::try_new(name(other), verdict.clone()),
+            Err(RecordProblem::RefusalReason)
+        );
+    }
+    for line in [
+        "ref heads/feature purge tips -",
+        "ref heads/main purge tips x",
+        "ref heads/main purge tag -",
+        "ref heads/main purge tag a b",
+        "ref heads/main purge unknown -",
+        "ref heads/main purge tips",
+    ] {
+        assert!(
+            parse(&format!("error refused\n{line}\n")).is_err(),
+            "{line}"
+        );
+    }
+}

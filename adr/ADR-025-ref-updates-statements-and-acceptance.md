@@ -12,8 +12,9 @@ reading requests and `accept_statement` (STEMMA-299, see "The statements on a hu
 and the gate on a hub for a move of `main` (STEMMA-303, see "The gate on a hub as built"),
 the commands that submit and read statements (STEMMA-312, see "The commands of the statements as
 built"), and the client side of a push and the merge of a pull request with a remote
-(STEMMA-309, see "The push and the merge with a remote as built"). The purge and the owner
-override on a hub are not built. The names of functions that are not built yet are a direction
+(STEMMA-309, see "The push and the merge with a remote as built"), and the purge of `main` on
+a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on a hub as
+built"). The owner override on a hub is not built. The names of functions that are not built yet are a direction
 for the slices.
 
 ## Context
@@ -258,8 +259,8 @@ own.
 ### The statements as built
 
 Built in STEMMA-290, in `stemma_core::protocol::statement`, for the opening of a pull request, an
-approval, a check result, a closing, and an owner override. The purge statement comes with the
-purge on a hub. A statement is line-oriented text by the rules of ADR-023, and a value that is
+approval, a check result, a closing, and an owner override, and in STEMMA-310 for the purge of
+`main` on a hub (see "The purge on a hub as built"). A statement is line-oriented text by the rules of ADR-023, and a value that is
 not there is written `-`, as in the ref update.
 
 ```text
@@ -283,6 +284,9 @@ pr-closing       pull <hash of the opening>
 owner-override   branch <name>
                  holder <human or agent> <id>
                  commit <commit, or `-`>
+                 reason <one line>
+purge            old <commit>
+                 new <commit>
                  reason <one line>
 ```
 
@@ -344,7 +348,7 @@ owner-override   branch <name>
 
 Example messages are checked in beside the others (`statement-pr-opening`,
 `statement-pr-approval`, `statement-check-result`, `statement-pr-closing`,
-`statement-owner-override`, `statement-unsigned`), with keys from fixed seeds; nobody may trust
+`statement-owner-override`, `statement-purge`, `statement-unsigned`), with keys from fixed seeds; nobody may trust
 them.
 
 ### What the hub checks when a statement is submitted
@@ -466,8 +470,8 @@ without a clone (ADR-015):
 ### The accepting operation as built
 
 Built in STEMMA-296 for branches and tags: `Repository::accept_ref_update` in `stemma-core`, with
-the reasons of a refusal in `stemma_core::protocol::refusal`. The purge and the owner override
-are not built; `accept_statement` is (see "The statements on a hub as built"), and so is the
+the reasons of a refusal in `stemma_core::protocol::refusal`. The owner override is not built;
+the purge is (see "The purge on a hub as built"), `accept_statement` is (see "The statements on a hub as built"), and so is the
 gate on a hub (see "The gate on a hub as built").
 
 **The call.** It takes the ref update and a context: the address under which the hub was called,
@@ -591,7 +595,8 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
 - `refused` with `ref` lines names every refused reference with its reason: `denied <operation>`,
   `leased <human or agent> <id> <end of the lease>`, `gate -`, `reserved -`, `no-register -`,
   `bad-register <text>`, `not-owner -`, `conflict <the name in the way>`, `incomplete <text>`,
-  `policy <text>`, and `namespace-owner <human or agent> <id>` (ADR-027, STEMMA-311). A reference that is not named was not refused itself, and it did not move
+  `policy <text>`, `namespace-owner <human or agent> <id>` (ADR-027, STEMMA-311), and
+  `purge <verdict> <facts>` (STEMMA-310, see "The purge on a hub as built"). A reference that is not named was not refused itself, and it did not move
   either. A refusal with an `incomplete` reference is the 422 of ADR-023: the client uploads
   once more.
 - After a refusal of the names or of the connectivity of the commit of a first push, the other
@@ -687,8 +692,8 @@ error not-readable                                             may not read
 - **The reasons** of `statement-refused` are `repository <id>`, `unsigned -`, `no-main -`,
   `key <commit>`, `kind <kind>`, `denied <operation>`, `not-write-owner -`,
   `head <commit or ->`, `already-open <pull>`, `unknown-reviewer <identity>`, `self-review -`,
-  `no-pull -`, `not-open -`, `self-approval -`, `not-closer -`, `unreachable <commit>` and
-  `policy <text>`.
+  `no-pull -`, `not-open -`, `self-approval -`, `not-closer -`, `unreachable <commit>`,
+  `policy <text>`, and `not-owner -` for a purge (STEMMA-310).
 - **The reading requests.** The statements and the record are read by a range of numbers
   (`held_in`, `record_in`). Whether the requester may read the repository is an input of the
   caller, which knows its sign-in and its namespaces (ADR-024, ADR-027); a requester that may
@@ -880,6 +885,74 @@ surface comes with its slices.
   to the ID of the repository of a hub belongs to the commands of a pull request with a remote
   (see the open items).
 
+### The purge on a hub as built
+
+Built in STEMMA-310: the statement `purge` in `stemma_core::protocol::statement` (`Purge`, type
+tag `purge`), its rules in `accept_statement`, the purge path of `accept_ref_update`, the reason
+`purge <verdict> <facts>` (`PurgeRefusal`), and the rule that statements about removed commits
+no longer count.
+
+- **Presented with the ref update.** The owner submits the purge statement with the request that
+  submits a statement, and the hub holds it with its lines, so every reader of the repository
+  sees it with its reason. The ref update then names its hash in the evidence line of
+  `heads/main`. No request changes and no request is added (requirement 6); a held purge that
+  no update names moves nothing, as it is bound to the old tip. When the statement is
+  submitted, the hub asks for an active key, the authorizer for `purge` on `main`, a human owner
+  by the register at the tip of `main` (`not-owner -`; an agent never is an owner, ADR-003), and
+  `main` at the old tip (`head <commit>`).
+- **The move.** A move of `main` whose evidence names a held purge statement goes past the gate;
+  every other move of `main` after the first push goes through it, so a rewind without a held
+  statement is refused by the gate (`gate parents -`). The authorizer is asked for `push`, as
+  for every branch. Then, in this order:
+
+  ```text
+  not-owner -              the sender is no human owner by the register of T
+  signer -                 the statement is signed by another identity than the update
+  tips -                   the statement names another old or new tip than the move
+  used -                   a record entry named the statement before
+  unusable <text>          the register or the policy of the new tip cannot be used
+  owner-missing -          the register of the new tip does not hold the sender as an owner
+  tag <name>               a tag that stays after the update reaches a removed commit
+  ```
+
+  The removed commits are those that the old tip reaches and the new tip does not. A tag that
+  the same update deletes (by `untag`) does not stay, and one that it sets does. The owners that
+  a namespace demands stand in the register of the new tip as in every `M` (ADR-027). The entry
+  names no `policy` line for the purge, as its verdict rests on no policy, and its
+  `fast-forward` line says `no` where the new tip is no descendant of the old one.
+- **Statements about removed commits.** A held statement that lies before the entry of a purge
+  and names a commit that the new tip does not reach and that the old tip reaches no longer
+  counts: the fold of the gate, the rules of `accept_statement`, and the selection of a fetch
+  (`statements_of_open_pulls`) leave it out. The removal of unreachable objects takes the old
+  history from the store, so a commit that the store no longer holds counts as removed as well;
+  such a statement names nothing that a reference reaches. A statement that the hub accepted
+  after the purge was judged by the new history and keeps counting. A pull request whose
+  opening is left out is unknown, so its branch can be opened again.
+- **The old objects** leave the store with the removal of unreachable objects (STEMMA-292),
+  whose roots are the references alone. The `register` line of the entry of a purge names the
+  old tip, so the removal keeps the commits and the register of the last entry only while one of
+  its references is not at its new commit, as only the completion of a stopped update needs
+  them (ADR-007).
+
+What this slice found, for the open item on clones (see the open items):
+
+- A branch that reaches a removed commit keeps the old objects on the hub, as no rule asks for
+  its deletion; only tags are asked for. A purge that is to remove a secret from the hub has to
+  delete such branches as well, by their write owners.
+- The push of a clone takes `previous` and `old` from its remote references, so a clone signs no
+  purge yet: there is no command, and `push` names no evidence. The entry `push` of a clone
+  records a move of `main` that is no fast-forward like any other.
+- A clone that fetches after a purge receives a `main` that is no descendant of its remote
+  reference, and its local `main` still holds the old history. Its statements about removed
+  commits stay in its set and count in its local gate, which knows no purge.
+
+The proposal for the next step: a command `stemma purge --remote <name>` that signs and submits
+the statement and the update; a fetch that recognizes the entry of a purge (its evidence names a
+held purge statement), moves the remote reference without the check of a fast-forward, refuses
+to move the local `main` past it until a person runs a local purge or a reset, and leaves the
+statements of the clone about removed commits out of the local fold by the same rule as the hub;
+and a rule for branches that reach removed commits, either the demand of the tags or a warning.
+
 ### A refusal names its reason, and only the evidence is shared
 
 Everything that the register, the policy, the write ownership or the gate refuses is a 403 with
@@ -920,7 +993,8 @@ revocation on `main` takes the effect from the statements of a key.
 
 - [ ] How clones follow a `main` that was purged on the hub, how a purge treats remote references
       in a clone, and what becomes of the statements of a clone about removed commits (ADR-014).
-      Until it is decided, a local purge makes stubs of the entries and leaves the set alone:
+      The purge on the hub is built (STEMMA-310); what it found and the proposal for the next
+      step stand in "The purge on a hub as built". Until it is decided, a local purge makes stubs of the entries and leaves the set alone:
       the statement of a stub stays as a file that no entry names and counts for nothing
       (STEMMA-290). It names the IDs of removed commits, as the name of a purged blob does on
       the command line (ADR-011).

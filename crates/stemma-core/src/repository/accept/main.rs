@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
-use super::statement::{placed_in_order, Actors};
+use super::statement::{placed_in_order, voided_by_purges, Actors};
 use super::{AcceptError, Record};
 use crate::conflict::AnyCommit;
 use crate::evidence;
@@ -170,7 +170,11 @@ impl Repository {
             return refuse(GateRefusal::NoPull);
         };
         let actors = Actors::new(state.register, self.objects());
-        let (placed, merges, order) = placed_in_order(state.held, &state.record.entries, &actors);
+        // A statement about a commit that a purge removed no longer counts (STEMMA-310).
+        let void = voided_by_purges(state.held, &state.record.entries, self.objects())
+            .map_err(|error| AcceptError::History(Box::new(error)))?;
+        let (placed, merges, order) =
+            placed_in_order(state.held, &state.record.entries, &actors, &void);
         let evidence = evidence::fold(&placed, &merges);
         let Some(pull) = evidence.pulls.iter().find(|pull| pull.id() == opening) else {
             return refuse(GateRefusal::NoPull);
@@ -227,7 +231,10 @@ impl Repository {
         }
         let refusal = match judged {
             Ok(Verdict::Merge(merge)) if merge.tree == merge_tree => {
-                return self.usable(&merged);
+                return Ok(self
+                    .usable(&merged, "the merge")?
+                    .map(|_| ())
+                    .map_err(|reason| RefusalReason::Verdict(GateRefusal::Unusable(reason))));
             }
             Ok(Verdict::Merge(_)) => return refuse(GateRefusal::NotTheMerge),
             // The head is on `main` already: an `M` that changes nothing is no change, and one that
@@ -298,31 +305,32 @@ impl Repository {
         refuse(verdict)
     }
 
-    /// Whether the register and the policy of the merge `M` can be used. Every later update
-    /// reads the register of the tip of `main`, and every later move of `main` its policy, so a
-    /// merge that the gate allows but that removes or breaks one of them would end the use of
-    /// the repository on the hub: nothing could move `main` to repair it.
-    fn usable(&self, merged: &CommitId) -> Result<Result<(), RefusalReason>, AcceptError> {
-        let refuse = |error: &dyn std::fmt::Display| {
-            Ok(Err(RefusalReason::Verdict(GateRefusal::Unusable(
-                Reason::from_message(error),
-            ))))
-        };
-        match Register::at_commit(self.objects(), merged) {
-            Ok(Some(_)) => {}
-            Ok(None) => return refuse(&"the merge holds no register"),
+    /// Whether the register and the policy of a new tip of `main` can be used: of the merge `M`,
+    /// or of the new tip of a purge, which `what` names in the reason. Every later update reads
+    /// the register of the tip of `main`, and every later move of `main` its policy, so a new
+    /// tip that removes or breaks one of them would end the use of the repository on the hub:
+    /// nothing could move `main` to repair it. Returns the register of the tip.
+    pub(super) fn usable(
+        &self,
+        tip: &CommitId,
+        what: &str,
+    ) -> Result<Result<Register, Reason>, AcceptError> {
+        let refuse = |error: &dyn std::fmt::Display| Ok(Err(Reason::from_message(error)));
+        let register = match Register::at_commit(self.objects(), tip) {
+            Ok(Some(register)) => register,
+            Ok(None) => return refuse(&format!("{what} holds no register")),
             Err(error @ (ModeError::Parse(_) | ModeError::NotRegisterFile)) => {
                 return refuse(&error);
             }
             Err(error) => return Err(AcceptError::Register(Box::new(error))),
-        }
-        match self.policy_at(merged, true) {
-            Ok(_) => Ok(Ok(())),
+        };
+        match self.policy_at(tip, true) {
+            Ok(_) => Ok(Ok(register)),
             Err(
                 error @ (PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)),
             ) => refuse(&error),
             Err(error) => Err(AcceptError::Policy {
-                damaged: self.policy_is_damaged(merged),
+                damaged: self.policy_is_damaged(tip),
                 source: Box::new(error),
             }),
         }

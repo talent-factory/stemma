@@ -2240,6 +2240,9 @@ pub mod examples {
         // The namespace policy (ADR-027, STEMMA-311).
         example!("refs-namespace", RefList),
         example!("error-refused-namespace-owner", Error),
+        // The purge of `main` on a hub (STEMMA-310).
+        example!("statement-purge", Statement),
+        example!("error-refused-purge", Error),
     ];
 }
 

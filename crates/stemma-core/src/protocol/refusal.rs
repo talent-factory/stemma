@@ -41,6 +41,7 @@
 //! bad-register <one line>            conflict <name>
 //! incomplete <one line>              policy <one line>
 //! gate <verdict> <facts>             namespace-owner <human or agent> <id>
+//! purge <verdict> <facts>
 //! ```
 //!
 //! `gate -` refuses a move of `main` that is no move from its tip `T` to a merge `M`, such as
@@ -61,6 +62,16 @@
 //!
 //! `source` is `paths` for the level of the paths of the change and `weakened` where the
 //! escalation for weakened tests set it (ADR-004, rule 10).
+//!
+//! `purge <verdict> <facts>` refuses a purge of `main` (STEMMA-310), a move whose evidence names a
+//! purge statement that the hub holds; its verdicts are those of [`PurgeRefusal`]:
+//!
+//! ```text
+//! not-owner -                        signer -
+//! tips -                             used -
+//! owner-missing -                    tag <name>
+//! unusable <one line>
+//! ```
 //!
 //! Nothing of it leaks: who is answered a refusal may read the repository and could compute all
 //! of it. A refusal is recorded in no shared format; the record of ref updates holds accepted
@@ -141,6 +152,9 @@ pub enum RefusalReason {
     /// repository of the namespace, and the register of the new commit of `main` (of the first
     /// push or of an update) does not hold this one as an owner with each of its active keys.
     NamespaceOwner(Identity),
+    // The purge of `main` on a hub (STEMMA-310).
+    /// The purge of `main` that the evidence names is refused, with the verdict and its facts.
+    Purge(PurgeRefusal),
 }
 
 impl fmt::Display for RefusalReason {
@@ -183,6 +197,7 @@ impl fmt::Display for RefusalReason {
                 "the namespace demands its owners in the register, and the register of the new \
                  commit of `main` does not hold {owner} as an owner with each of its keys"
             ),
+            Self::Purge(verdict) => write!(f, "the purge is refused: {verdict}"),
         }
     }
 }
@@ -203,6 +218,7 @@ impl RefusalReason {
             Self::Policy(reason) => format!("policy {reason}"),
             Self::Verdict(verdict) => format!("gate {}", verdict.encode()),
             Self::NamespaceOwner(owner) => format!("namespace-owner {owner}"),
+            Self::Purge(verdict) => format!("purge {}", verdict.encode()),
         }
     }
 
@@ -243,6 +259,7 @@ impl RefusalReason {
             }
             "gate" if facts == NONE => Ok(Self::Gate),
             "gate" => GateRefusal::parse(line, facts).map(Self::Verdict),
+            "purge" => PurgeRefusal::parse(line, facts).map(Self::Purge),
             "reserved" => none(Self::Reserved),
             "no-register" => none(Self::NoRegister),
             "bad-register" => text(Self::BadRegister),
@@ -284,8 +301,9 @@ impl RefusedReference {
     /// [`RecordProblem::RefusalReason`] if the reason does not fit the reference:
     /// [`Gate`](RefusalReason::Gate), [`Verdict`](RefusalReason::Verdict),
     /// [`NoRegister`](RefusalReason::NoRegister),
-    /// [`BadRegister`](RefusalReason::BadRegister), [`NotOwner`](RefusalReason::NotOwner), and
-    /// [`NamespaceOwner`](RefusalReason::NamespaceOwner) are reasons of `heads/main` only;
+    /// [`BadRegister`](RefusalReason::BadRegister), [`NotOwner`](RefusalReason::NotOwner),
+    /// [`NamespaceOwner`](RefusalReason::NamespaceOwner), and [`Purge`](RefusalReason::Purge)
+    /// are reasons of `heads/main` only;
     /// [`Leased`](RefusalReason::Leased) and [`Policy`](RefusalReason::Policy) are reasons of a branch other than `main`; and
     /// [`Denied`](RefusalReason::Denied) names `push` for a branch and `tag` or `untag` for a
     /// tag. [`Reserved`](RefusalReason::Reserved), [`Conflict`](RefusalReason::Conflict), and
@@ -299,7 +317,8 @@ impl RefusedReference {
             | RefusalReason::NoRegister
             | RefusalReason::BadRegister(_)
             | RefusalReason::NotOwner
-            | RefusalReason::NamespaceOwner(_) => main,
+            | RefusalReason::NamespaceOwner(_)
+            | RefusalReason::Purge(_) => main,
             RefusalReason::Leased { .. } | RefusalReason::Policy(_) => branch && !main,
             RefusalReason::Denied { operation } => (operation.kind() == RefKind::Branch) == branch,
             RefusalReason::Reserved | RefusalReason::Conflict(_) | RefusalReason::Incomplete(_) => {
@@ -778,6 +797,102 @@ impl GateRefusal {
                 }),
                 _ => Err(fields()),
             },
+            _ => Err(fields()),
+        }
+    }
+}
+
+// The purge of `main` on a hub (STEMMA-310).
+
+/// Why the hub refuses a purge of `main` (ADR-014, ADR-025, STEMMA-310): a move of `main` whose
+/// evidence names a purge statement that the hub holds. The hub applies no gate to it; it asks
+/// who sends it, whether the statement fits the move, and what the new history carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PurgeRefusal {
+    /// The sender is not a human owner by the register of the tip of `main`: an agent, or a
+    /// human without the role of an owner.
+    NotOwner,
+    /// The purge statement is signed by another identity than the ref update.
+    Signer,
+    /// The purge statement names another old or new tip than the move of `main`.
+    Tips,
+    /// A record entry named the purge statement already: a purge counts once.
+    Used,
+    /// The register of the new tip does not hold the sender as an owner, so the new history
+    /// would leave the repository without the owner who purged it.
+    OwnerMissing,
+    /// A tag reaches a commit that the purge removes from `main`, and the update does not delete
+    /// it. Carries the name of the first such tag.
+    Tag(BranchName),
+    /// The register or the policy of the new tip cannot be used, which every later update of
+    /// `main` reads. Carries what the reader reported.
+    Unusable(Reason),
+}
+
+impl fmt::Display for PurgeRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotOwner => {
+                f.write_str("the sender is not a human owner by the register of the tip")
+            }
+            Self::Signer => {
+                f.write_str("the purge statement is signed by another identity than the ref update")
+            }
+            Self::Tips => {
+                f.write_str("the purge statement names another old or new tip than the move")
+            }
+            Self::Used => f.write_str("the purge statement was used by an earlier record entry"),
+            Self::OwnerMissing => {
+                f.write_str("the register of the new tip does not hold the sender as an owner")
+            }
+            Self::Tag(tag) => write!(
+                f,
+                "the tag `{tag}` reaches a commit that the purge removes, and the update does not \
+                 delete it"
+            ),
+            Self::Unusable(reason) => write!(
+                f,
+                "the register or the policy of the new tip cannot be used: {reason}"
+            ),
+        }
+    }
+}
+
+impl PurgeRefusal {
+    /// The word of the verdict and its facts, as the `ref` line carries them after `purge`.
+    fn encode(&self) -> String {
+        match self {
+            Self::NotOwner => format!("not-owner {NONE}"),
+            Self::Signer => format!("signer {NONE}"),
+            Self::Tips => format!("tips {NONE}"),
+            Self::Used => format!("used {NONE}"),
+            Self::OwnerMissing => format!("owner-missing {NONE}"),
+            Self::Tag(tag) => format!("tag {tag}"),
+            Self::Unusable(reason) => format!("unusable {reason}"),
+        }
+    }
+
+    /// Reads the word of a verdict and its facts, the text after `purge`.
+    fn parse(line: usize, text: &str) -> Result<Self, ParseError> {
+        let fields = || malformed(line, Malformed::Fields);
+        let (word, facts) = text.split_once(' ').ok_or_else(fields)?;
+        let none = |verdict: Self| {
+            if facts == NONE {
+                Ok(verdict)
+            } else {
+                Err(fields())
+            }
+        };
+        match word {
+            "not-owner" => none(Self::NotOwner),
+            "signer" => none(Self::Signer),
+            "tips" => none(Self::Tips),
+            "used" => none(Self::Used),
+            "owner-missing" => none(Self::OwnerMissing),
+            "tag" => facts.parse().map(Self::Tag).map_err(|_| fields()),
+            "unusable" if is_reason(facts) => Ok(Self::Unusable(Reason(facts.to_owned()))),
+            "unusable" => Err(malformed(line, Malformed::Reason)),
             _ => Err(fields()),
         }
     }

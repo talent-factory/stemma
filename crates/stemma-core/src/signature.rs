@@ -67,6 +67,9 @@ pub enum PayloadKind {
     /// The override of the write ownership of a branch by an owner, a signed statement
     /// (ADR-025, rule 9 of ADR-004).
     OwnerOverride,
+    // The purge of `main` on a hub (STEMMA-310).
+    /// The purge of `main` on a hub by a human owner, a signed statement (ADR-014, ADR-025).
+    Purge,
     /// The challenge of a hub, signed for a sign-in (ADR-024). The payload names the address of
     /// the hub, the nonce and the key
     /// ([`SignedChallenge::payload`](crate::protocol::sign_in::SignedChallenge::payload)). It
@@ -106,6 +109,8 @@ impl PayloadKind {
             Self::CheckResult => "check-result",
             Self::PullClosing => "pr-closing",
             Self::OwnerOverride => "owner-override",
+            // The purge of `main` on a hub (STEMMA-310).
+            Self::Purge => "purge",
             Self::Challenge => "challenge",
             Self::FormerKeys => "former-keys",
             Self::HeldStatement => "held-statement",

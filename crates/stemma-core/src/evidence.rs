@@ -207,6 +207,9 @@ pub fn fold(placed: &[Placed], merges: &[Merge]) -> Evidence {
                 // An override is evidence for a move of a branch on a hub, not for a pull
                 // request.
                 Body::Override(_) => {}
+                // A purge is evidence for a move of `main` on a hub, not for a pull request
+                // (STEMMA-310).
+                Body::Purge(_) => {}
             },
         }
     }

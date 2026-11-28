@@ -297,7 +297,9 @@ _Avoid_: Undo, revert
 
 **Purge**:
 An operation that removes a blob from every commit that holds it and from the operation log.
-(Purge)
+On a hub it is the one move of `main` past the gate: a human owner submits a purge statement
+(the old tip, the new tip, a reason) and sends the ref update that names its hash (ADR-014,
+ADR-025). (Purge)
 _Avoid_: Delete, scrub
 
 **Journal**:
@@ -517,8 +519,9 @@ moves its remote references; it is an anchor of the record. (Quittung)
 A signed proof that stands on its own and binds a repository, not the log of a clone: the opening
 of a pull request, an approval, a check result, a closing, an owner override, a purge of `main`,
 and the statements of a namespace owner. A clone and a hub fold the same statements with one
-function (ADR-025). The first five are built; a clone keeps them in its set of statements, and
-the entry of the log that names the hash of one gives it its number, its time, and its actor.
+function (ADR-025). The first six are built, the purge on a hub only; a clone keeps the others
+in its set of statements, and the entry of the log that names the hash of one gives it its
+number, its time, and its actor.
 In the open mode a statement carries no key and no signature and counts only there.
 (signierte Erklärung)
 _Avoid_: Claim, attestation

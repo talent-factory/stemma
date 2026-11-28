@@ -272,6 +272,8 @@ fn written(example_name: &str) -> Vec<u8> {
         "error-refused-namespace-owner" => {
             refusal::tests::example_refused_namespace_owner().encode()
         }
+        // The purge of `main` on a hub (STEMMA-310).
+        "error-refused-purge" => refusal::tests::example_refused_purge().encode(),
         other => {
             let kind = statement::StatementKind::ALL
                 .into_iter()
