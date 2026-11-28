@@ -2,8 +2,9 @@
 
 **Status:** Accepted for phase 5. Decided by the author on 2026-11-24 (STEMMA-276, with the
 addendum of STEMMA-278) and carried into the ADRs by STEMMA-280. The core side of the namespace
-policy is built (STEMMA-311, see "The namespace policy as built"); the rest is not, and nothing
-of it was measured.
+policy is built (STEMMA-311, see "The namespace policy as built"), and so are the names, the
+statements of a namespace and their fold (STEMMA-298, see "The statements of a namespace as
+built"); the rest is not, and nothing of it was measured.
 
 ## Context
 
@@ -122,8 +123,9 @@ reference (ADR-015: every clone holds the full store).
   with a letter or a digit. The hub refuses everything else with a typed error and normalises
   nothing. Loosening the rule later breaks nothing; tightening it would.
 - Reserved are the names of the endpoints (`challenge`, `token`, `refs`, `fetch`, `objects`,
-  `anchors`, `statements`, `record`), the fixed name of the namespace repository, and one name for
-  later endpoints (working name `api`), for namespaces and repositories alike.
+  `anchors`, `statements`, `record`), the fixed name of the namespace repository, `namespace`,
+  and one name for later endpoints, `api`, for namespaces and repositories alike (both fixed by
+  STEMMA-298).
 - Namespaces share one name space on the hub and repositories one per namespace; account names
   follow the same rule in a name space of their own.
 - The ID of a repository is 128 random bits, written in lower-case hexadecimal, assigned by the
@@ -241,6 +243,72 @@ what a hub keeps of a namespace stays with stemma-hub.
   owner can approve. Such a course needs a second human owner, or the teacher lets an agent
   write the change.
 
+### The statements of a namespace as built
+
+*(STEMMA-298)* The module `protocol::namespace` of the core holds the names, the statements, the
+form in which a hub holds them, and their fold.
+
+- **Names.** `Name` holds the rule of names above; `RESERVED` lists the reserved names, with
+  `NAMESPACE_REPOSITORY` (`namespace`) and `LATER_ENDPOINTS` (`api`). A statement never names a
+  reserved name as a new name of a namespace or a repository. An account name follows the rule
+  and reserves nothing, because accounts have a name space of their own. A namespace ID has the
+  form of a repository ID.
+- **The statements.** Ten kinds, each a type of proof of its own: `namespace-reservation`,
+  `namespace-grant`, `namespace-withdrawal`, `repository-rename`, `namespace-rename`,
+  `repository-deletion`, `repository-restoration`, `repository-freeze` (with a reason by the rule
+  of the reason of an owner override), `freeze-lifting`, and `private-only` (`on` or `off`).
+  Every statement names the address of the hub. The reservation names the name, the account and
+  the time of the client, and is signed by a key of the account before the namespace has an ID.
+  Every other kind names
+  the namespace ID, the repository ID where it is about one, and the line `after <n>`: the number
+  of the last held statement of the namespace that the owner saw. There is no unsigned form.
+- **Why `after`.** A grant, its withdrawal and a second grant of the same right have the same
+  text without it, so an old grant could be replayed after its withdrawal. With `after` a hub
+  accepts a statement only directly after the statement that it names, which refuses a replay
+  and the statement of an owner who did not see the statement of another owner before it. That
+  owner reads the list and signs again. Rejected: a nonce (the hub would keep every nonce
+  forever) and a refusal of a statement whose hash the hub holds (a second grant after a
+  withdrawal would then be impossible).
+- **Why the reservation has a time.** A reservation comes before the list, so it cannot name
+  `after`. Its `time` line makes two reservations of the same name by the same account two texts.
+  A hub is to accept a reservation only within a window around its own time and to refuse one
+  whose hash it holds, so a reservation that lapsed, or whose name was released, cannot be
+  replayed by someone who read it. The window, and the hashes it keeps for that window, are
+  settings and data of the hub and come with the hub side.
+- **The held form.** A hub appends a statement with the lines `namespace` (for the reservation
+  the ID that it assigns), `number` (from 1, the reservation first), `time`, `register` (the tip of
+  `main` of the namespace repository whose register it checked) and `actor` (the human owner it
+  found there), and signs the hash of both as a proof of the type `held-namespace-statement`. The
+  reservation names `-` for the register and the actor: the hub checked its key against the
+  account. The check against the register is `protocol::namespace::owner`: the key of the
+  statement is an active key of an entry with the role owner.
+- **The fold.** `protocol::namespace::fold` folds the held statements of a namespace, in the
+  order of the hub, into its state: its names, the account that reserved it, the grants per
+  account, "private only", and per repository that a statement names its new names, whether it
+  is deleted, and the reason of a freeze. It is a pure function of the list, so a client that
+  reads the list reaches the state of the hub. It refuses:
+  - a list that does not begin with the reservation as number 1, a reservation after it, and a
+    gap in the numbers;
+  - a statement of another hub or namespace, and a stale `after`;
+  - a statement that changes nothing (a right granted twice, a freeze of a frozen repository, a
+    restoration of one that is not deleted);
+  - a rename, a freeze or a lifting of a deleted repository;
+  - a new name that a statement of the list gave before in the same name space: a namespace
+    name is checked against the names of the namespace, a repository name against the names
+    that renames gave its repositories. Until a statement releases a name, such a name stays
+    taken in the list.
+
+  A restored repository keeps a freeze until it is lifted. A hub asks `NamespaceState::admit`
+  before it accepts a statement and `NamespaceState::apply` after it sealed it. `Ok` from
+  `admit` is necessary, not sufficient: whether a named repository exists in the namespace is
+  data of the hub.
+- **Not in the list.** The accounts and their keys, the repositories and their names at
+  creation, the lapse of a reservation, the grace period of a deletion, the release of an old
+  name, the uniqueness of a name among the namespaces of a hub, and the deletion of a namespace
+  are data of the hub. The error that names the new name of a renamed repository, the refusal of
+  a namespace statement as an error message, and the endpoint that reads the list come with the
+  slice that builds the hub side.
+
 ## Consequences
 
 - A course is a namespace: the teacher owns the namespace repository, sets the namespace policy
@@ -263,3 +331,6 @@ what a hub keeps of a namespace stays with stemma-hub.
 - [ ] A list of refused attempts per namespace (trigger: a course asks for it).
 - [ ] The settings of a hub (who may create a namespace, the bounds, the grace periods) and its
       file formats belong to stemma-hub.
+- [ ] The hub side of the statements of a namespace: the window of a reservation and the hashes
+      it keeps, a statement that releases an old name, the deletion of a namespace, and the
+      endpoint and the error message for the list (STEMMA-298 built the core side).

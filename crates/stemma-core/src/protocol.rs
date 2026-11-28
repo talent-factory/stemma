@@ -1589,6 +1589,14 @@ pub enum ParseError {
         /// The rule.
         reason: anchor::AnchorProblem,
     },
+    // The statements of a namespace (ADR-027, STEMMA-298).
+    /// A rule of a statement of a namespace or of a held one is broken ([`namespace`]).
+    Namespace {
+        /// Number of the line.
+        line: usize,
+        /// The rule.
+        reason: namespace::NamespaceProblem,
+    },
 }
 
 impl fmt::Display for ParseError {
@@ -1622,6 +1630,8 @@ impl fmt::Display for ParseError {
             Self::Held { line, reason } => write!(f, "line {line}: {reason}"),
             // The anchors of a log (STEMMA-300).
             Self::Anchor { line, reason } => write!(f, "line {line}: {reason}"),
+            // The statements of a namespace (STEMMA-298).
+            Self::Namespace { line, reason } => write!(f, "line {line}: {reason}"),
         }
     }
 }
@@ -1648,6 +1658,8 @@ impl Error for ParseError {
             Self::Held { .. } => None,
             // The anchors of a log (STEMMA-300).
             Self::Anchor { .. } => None,
+            // The statements of a namespace (STEMMA-298).
+            Self::Namespace { .. } => None,
         }
     }
 }
@@ -2176,6 +2188,13 @@ pub mod examples {
         /// The request that reads the anchors of a log
         /// ([`AnchorsRequest`](super::anchor::AnchorsRequest)).
         AnchorsRequest,
+        // The statements of a namespace (ADR-027, STEMMA-298).
+        /// A statement of a namespace
+        /// ([`NamespaceStatement`](super::namespace::NamespaceStatement)), of any kind.
+        NamespaceStatement,
+        /// A statement of a namespace as a hub holds it
+        /// ([`HeldNamespaceStatement`](super::namespace::HeldNamespaceStatement)).
+        HeldNamespaceStatement,
     }
 
     /// One example message.
@@ -2240,6 +2259,31 @@ pub mod examples {
         // The namespace policy (ADR-027, STEMMA-311).
         example!("refs-namespace", RefList),
         example!("error-refused-namespace-owner", Error),
+        // The statements of a namespace (ADR-027, STEMMA-298).
+        example!(
+            "namespace-statement-namespace-reservation",
+            NamespaceStatement
+        ),
+        example!("namespace-statement-namespace-grant", NamespaceStatement),
+        example!(
+            "namespace-statement-namespace-withdrawal",
+            NamespaceStatement
+        ),
+        example!("namespace-statement-repository-rename", NamespaceStatement),
+        example!("namespace-statement-namespace-rename", NamespaceStatement),
+        example!(
+            "namespace-statement-repository-deletion",
+            NamespaceStatement
+        ),
+        example!(
+            "namespace-statement-repository-restoration",
+            NamespaceStatement
+        ),
+        example!("namespace-statement-repository-freeze", NamespaceStatement),
+        example!("namespace-statement-freeze-lifting", NamespaceStatement),
+        example!("namespace-statement-private-only", NamespaceStatement),
+        example!("held-namespace-reservation", HeldNamespaceStatement),
+        example!("held-namespace-statement", HeldNamespaceStatement),
     ];
 }
 
@@ -2256,6 +2300,9 @@ pub mod held;
 
 // The anchors of a log (ADR-026, STEMMA-300).
 pub mod anchor;
+
+// The statements of a namespace (ADR-027, STEMMA-298).
+pub mod namespace;
 
 #[cfg(test)]
 mod tests;

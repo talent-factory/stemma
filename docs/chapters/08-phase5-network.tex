@@ -40,6 +40,7 @@ der HTTP-Client des Klons, mit den Anfragen der Erklärungen und der Aufzeichnun
 die Kompression seines Rumpfs mit zstd,
 die Anker des Operation Log im Kern, mit Log-ID, Bestätigung und Prüfung gegen den Hub,
 die Namespace-Policy im Kern, mit dem Maximum über die Policies und den verlangten Ownern,
+die Erklärungen eines Namespace mit ihrer Faltung und der Regel der Namen,
 das Entfernen unerreichbarer Objekte auf dem Bare-Repository,
 die Befehle \type{remote}, \type{clone} und \type{fetch},
 der Push im Kern mit dem Merge eines Pull Requests über einen Remote,
@@ -2097,6 +2098,66 @@ Die ID eines Repositorys sind 128 zufällige Bits, die der Hub beim Anlegen verg
 wiederverwendet.
 Ein Ref-Update bindet die ID und nicht den Namen: Nach dem Umbenennen bleiben die Aufzeichnung
 und vorbereitete Ref-Updates gültig, und der alte Name antwortet mit dem neuen.
+Reserviert sind für Namespaces und Repositories die Namen der Endpunkte (\type{challenge},
+\type{token}, \type{refs}, \type{fetch}, \type{objects}, \type{anchors}, \type{statements},
+\type{record}), der feste Name des Namespace-Repositorys, \type{namespace}, und \type{api} für
+spätere Endpunkte.
+Ein Kontoname folgt derselben Regel in einem eigenen Namensraum und reserviert nichts.
+\stopinfobox
+
+\subsection[sec:namespace-statements]{Die Erklärungen eines Namespace}
+
+Was ein Owner des Namespace oberhalb der Repositories tut, ist eine signierte Erklärung, kein
+Commit: Gewähren und Entziehen von \type{create} und \type{read}, Umbenennen eines Repositorys
+und des Namespace, Löschen und Wiederherstellen, Einfrieren mit einem Grund und Aufheben, und
+\quotation{nur privat}.
+Die erste Erklärung jedes Namespace ist die Reservierung, die ein Schlüssel des Kontos
+mit der Zeit des Clients signiert, bevor der Namespace eine ID hat.
+Jede Erklärung ist ein Beweis eines eigenen Typs und bindet die Adresse des Hubs; jede ausser
+der Reservierung bindet dazu die ID des Namespace oder des Repositorys, nie nur einen Namen.
+
+\startitemize[n]
+\item Der Owner liest die Liste der Erklärungen des Namespace und signiert die neue mit der
+Nummer der letzten, die er gesehen hat (Zeile \type{after}).
+\item Der Hub prüft die Signatur, die Adresse und den Namespace, und gegen das Register an der
+Spitze von \type{main} des Namespace-Repositorys, dass der Schlüssel ein aktiver Schlüssel eines
+menschlichen Owners ist.
+\item Er prüft, dass die Erklärung auf den letzten Stand folgt und etwas ändert, hängt sie mit
+seinen Zeilen an (Nummer, Zeit, der Register-Commit und der Owner) und signiert beides.
+\item Der Zustand des Namespace ist die Faltung dieser Liste in der Reihenfolge des Hubs:
+sein Name, die gewährten Rechte je Konto, \quotation{nur privat}, und je Repository seine
+neuen Namen, ob es gelöscht und ob es eingefroren ist.
+\stopitemize
+
+Die Faltung ist eine reine Funktion über die Liste (\type{protocol::namespace::fold}).
+Ihre Invariante: Jede Erklärung nach der Reservierung trägt die Nummer ihrer Vorgängerin in der
+Zeile \type{after}, und die Nummern folgen ohne Lücke aufeinander.
+Bei $k$ Erklärungen läuft sie in $O(k \log k)$, wegen der geordneten Tabellen der Konten, der
+Repositories und der vergebenen Namen.
+Weil der Hub und ein Klon dieselbe Funktion auf dieselbe signierte Liste anwenden, kommen sie
+zum selben Zustand; den Register-Commit jeder Zeile kann ein Klon mit seinem Speicher
+nachprüfen.
+
+\startinfobox
+{\bf Wiederholte und veraltete Erklärungen.}
+Die Zeile \type{after} macht jede Erklärung zu einer Änderung genau eines Standes.
+Eine alte Gewährung, die jemand nach ihrem Entzug noch einmal einreicht, nennt einen alten Stand
+und wird abgelehnt, ebenso die Erklärung eines Owners, der die eines zweiten Owners noch nicht
+gesehen hat; er liest die Liste und signiert neu.
+Eine Erklärung, die nichts ändert, lehnt der Hub ab, etwa eine zweite Gewährung desselben Rechts.
+Ein gelöschtes Repository lässt sich nur wiederherstellen, nicht umbenennen, einfrieren oder
+entsperren.
+Ein Name, den eine Erklärung der Liste schon vergeben hat, bleibt besetzt, je in seinem
+Namensraum: der des Namespace für sich und der seiner Repositories für sich.
+Die Reservierung hat keine Zeile \type{after}, denn sie steht vor der Liste.
+Ihre Zeit macht zwei Reservierungen desselben Namens zu zwei Texten: Der Hub soll sie nur in
+einem Fenster um seine eigene Zeit annehmen und eine ablehnen, deren Hash er schon hält; das
+entsteht mit dem Hub.
+Ein wiederhergestelltes Repository bleibt eingefroren, bis ein Owner die Sperre aufhebt.
+Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, darunter die Konten,
+die Repositories mit ihren Namen beim Anlegen und die Freigabe eines alten Namens.
+Bis eine Erklärung einen Namen freigibt, bleibt er in der Liste besetzt.
+Dass ein genanntes Repository im Namespace existiert, prüft der Hub selbst.
 \stopinfobox
 
 \section[sec:threat-model]{Was ein Hub nicht verhindert}

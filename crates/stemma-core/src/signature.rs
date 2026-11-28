@@ -89,6 +89,33 @@ pub enum PayloadKind {
     /// in the state `confirmed` it is the confirmation. The payload is the text of the hash of
     /// the held anchor ([`HeldAnchor`](crate::protocol::anchor::HeldAnchor)).
     HeldAnchor,
+    // The statements of a namespace (ADR-027, STEMMA-298). The payload of the kinds from
+    // `NamespaceReservation` to `PrivateOnly` is that of
+    // [`NamespaceStatement::payload`](crate::protocol::namespace::NamespaceStatement::payload).
+    /// An account reserves the name of a namespace.
+    NamespaceReservation,
+    /// An owner of a namespace grants a right to an account.
+    NamespaceGrant,
+    /// An owner of a namespace withdraws a right from an account.
+    NamespaceWithdrawal,
+    /// An owner of a namespace renames a repository of it.
+    RepositoryRename,
+    /// An owner of a namespace renames it.
+    NamespaceRename,
+    /// An owner of a namespace deletes a repository of it.
+    RepositoryDeletion,
+    /// An owner of a namespace restores a deleted repository of it.
+    RepositoryRestoration,
+    /// An owner of a namespace freezes a repository of it, with a reason.
+    RepositoryFreeze,
+    /// An owner of a namespace lifts the freeze of a repository of it.
+    FreezeLifting,
+    /// An owner of a namespace sets or clears "private only".
+    PrivateOnly,
+    /// The lines of a hub for a statement of a namespace that it holds, signed by the key of the
+    /// hub. The payload is the text of the hash of the held statement
+    /// ([`HeldNamespaceStatement`](crate::protocol::namespace::HeldNamespaceStatement)).
+    HeldNamespaceStatement,
 }
 
 impl PayloadKind {
@@ -112,6 +139,18 @@ impl PayloadKind {
             // The anchors of a log (STEMMA-300).
             Self::Anchor => "anchor",
             Self::HeldAnchor => "held-anchor",
+            // The statements of a namespace (STEMMA-298).
+            Self::NamespaceReservation => "namespace-reservation",
+            Self::NamespaceGrant => "namespace-grant",
+            Self::NamespaceWithdrawal => "namespace-withdrawal",
+            Self::RepositoryRename => "repository-rename",
+            Self::NamespaceRename => "namespace-rename",
+            Self::RepositoryDeletion => "repository-deletion",
+            Self::RepositoryRestoration => "repository-restoration",
+            Self::RepositoryFreeze => "repository-freeze",
+            Self::FreezeLifting => "freeze-lifting",
+            Self::PrivateOnly => "private-only",
+            Self::HeldNamespaceStatement => "held-namespace-statement",
         }
     }
 }
