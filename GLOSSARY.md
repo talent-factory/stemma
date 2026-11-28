@@ -523,6 +523,8 @@ function (ADR-025). The first six are built, the purge on a hub only; a clone ke
 in its set of statements, and the entry of the log that names the hash of one gives it its
 number, its time, and its actor.
 In the open mode a statement carries no key and no signature and counts only there.
+The statements of a namespace are built as well; they are always signed, bind the hub and the
+namespace instead of a repository, and a hub keeps them in a list per namespace (ADR-027).
 (signierte Erklärung)
 _Avoid_: Claim, attestation
 
@@ -571,7 +573,8 @@ _Avoid_: Organisation, group (as a type)
 
 **Namespace repository**:
 The one Stemma repository of a namespace that holds its register and the namespace policy. The
-human owners of its register are the owners of the namespace (ADR-027). (Namespace-Repository)
+human owners of its register are the owners of the namespace. It has the reserved name
+`namespace` (ADR-027). (Namespace-Repository)
 
 **Namespace policy**:
 A policy file in the namespace repository that holds for every repository of the namespace. It is
@@ -580,7 +583,8 @@ level 3 (ADR-027). (Namespace-Policy)
 
 **Grant**:
 The right `create` or `read` that an owner of a namespace gives to an account with a signed
-statement (ADR-027). (Gewährung)
+statement (ADR-027). The grants of a namespace are the fold of its held statements in the
+order of the hub; its owners hold both rights without one. (Gewährung)
 
 **Freeze**:
 The state in which a hub refuses every ref update and every statement to a repository while

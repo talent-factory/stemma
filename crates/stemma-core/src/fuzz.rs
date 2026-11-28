@@ -274,6 +274,8 @@ pub fn protocol(input: &[u8]) {
     protocol_held(input, &check_refusal);
     // The anchors of a log (STEMMA-300).
     protocol_anchor(input, &check_refusal);
+    // The statements of a namespace (STEMMA-298).
+    protocol_namespace(input, &check_refusal);
     let stream = ObjectStreamReader::new(input, PROTOCOL_MAX_OBJECT_LEN).and_then(|mut reader| {
         let mut writer = ObjectStreamWriter::new(Vec::new()).expect("a vector takes every byte");
         loop {
@@ -308,6 +310,79 @@ pub fn protocol(input: &[u8]) {
                 );
             }
         }
+    }
+}
+
+/// The part of [`protocol`] for the statements of a namespace (ADR-027, STEMMA-298): a statement
+/// and a held statement are read as an anchor is, their form without the check of the
+/// signatures, and with the check the same value or a refusal for a signature alone.
+fn protocol_namespace(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::ParseError)) {
+    use crate::protocol::namespace::{
+        fold, read_held_namespace, HeldNamespaceStatement, NamespaceProblem, NamespaceStatement,
+    };
+    use crate::protocol::ParseError;
+    // The reader of a statement checks one signature, the reader of a held statement two.
+    let statement_signature = |error: &ParseError| {
+        matches!(
+            error,
+            ParseError::Namespace {
+                reason: NamespaceProblem::Key | NamespaceProblem::Signature,
+                ..
+            }
+        )
+    };
+    let signature_only = |error: &ParseError| {
+        statement_signature(error)
+            || matches!(
+                error,
+                ParseError::Namespace {
+                    reason: NamespaceProblem::HubSignature,
+                    ..
+                }
+            )
+    };
+    match NamespaceStatement::parse_unverified(input) {
+        Ok(statement) => {
+            assert_eq!(statement.encode(), input, "a second spelling was accepted");
+            match NamespaceStatement::parse(input) {
+                Ok(verified) => assert_eq!(verified, statement),
+                Err(error) => {
+                    assert!(statement_signature(&error), "refused for its form: {error}");
+                    check_refusal(&error);
+                }
+            }
+        }
+        Err(error) => {
+            check_refusal(&error);
+            assert_eq!(NamespaceStatement::parse(input).as_ref(), Err(&error));
+        }
+    }
+    match HeldNamespaceStatement::parse_unverified(input) {
+        Ok(held) => {
+            assert_eq!(held.encode(), input, "a second spelling was accepted");
+            match HeldNamespaceStatement::parse(input) {
+                Ok(verified) => assert_eq!(verified, held),
+                Err(error) => {
+                    assert!(signature_only(&error), "refused for its form: {error}");
+                    check_refusal(&error);
+                }
+            }
+        }
+        Err(error) => {
+            check_refusal(&error);
+            assert_eq!(HeldNamespaceStatement::parse(input).as_ref(), Err(&error));
+        }
+    }
+    // A list folds or is refused with a message; neither panics.
+    match read_held_namespace(input) {
+        Ok(list) => {
+            if let Some(first) = list.first() {
+                if let Err(error) = fold(first.statement().hub(), &list) {
+                    check_rejection(&error);
+                }
+            }
+        }
+        Err(error) => check_rejection(&error),
     }
 }
 
@@ -883,6 +958,9 @@ pub(crate) mod tests {
                     || crate::protocol::anchor::Anchor::parse(b).is_ok()
                     || crate::protocol::anchor::HeldAnchor::parse(b).is_ok()
                     || crate::protocol::anchor::AnchorsRequest::parse(b).is_ok()
+                    // The statements of a namespace (STEMMA-298).
+                    || crate::protocol::namespace::NamespaceStatement::parse(b).is_ok()
+                    || crate::protocol::namespace::HeldNamespaceStatement::parse(b).is_ok()
                     || Statement::parse(b).is_ok()
                     || Challenge::parse(b).is_ok()
                     || SignedChallenge::parse(b).is_ok()

@@ -427,7 +427,19 @@ fn other_kinds() -> Vec<PayloadKind> {
         | PayloadKind::FormerKeys
         | PayloadKind::HeldStatement
         | PayloadKind::Anchor
-        | PayloadKind::HeldAnchor => kind,
+        | PayloadKind::HeldAnchor
+        // The statements of a namespace (STEMMA-298).
+        | PayloadKind::NamespaceReservation
+        | PayloadKind::NamespaceGrant
+        | PayloadKind::NamespaceWithdrawal
+        | PayloadKind::RepositoryRename
+        | PayloadKind::NamespaceRename
+        | PayloadKind::RepositoryDeletion
+        | PayloadKind::RepositoryRestoration
+        | PayloadKind::RepositoryFreeze
+        | PayloadKind::FreezeLifting
+        | PayloadKind::PrivateOnly
+        | PayloadKind::HeldNamespaceStatement => kind,
     };
     vec![
         known(PayloadKind::LogEntry),
@@ -445,6 +457,18 @@ fn other_kinds() -> Vec<PayloadKind> {
         known(PayloadKind::HeldStatement),
         known(PayloadKind::Anchor),
         known(PayloadKind::HeldAnchor),
+        // The statements of a namespace (STEMMA-298).
+        known(PayloadKind::NamespaceReservation),
+        known(PayloadKind::NamespaceGrant),
+        known(PayloadKind::NamespaceWithdrawal),
+        known(PayloadKind::RepositoryRename),
+        known(PayloadKind::NamespaceRename),
+        known(PayloadKind::RepositoryDeletion),
+        known(PayloadKind::RepositoryRestoration),
+        known(PayloadKind::RepositoryFreeze),
+        known(PayloadKind::FreezeLifting),
+        known(PayloadKind::PrivateOnly),
+        known(PayloadKind::HeldNamespaceStatement),
     ]
 }
 

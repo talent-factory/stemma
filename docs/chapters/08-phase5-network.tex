@@ -36,10 +36,11 @@ die signierten Erklärungen mit ihrer Menge im Klon,
 die annehmende Operation für Branches, Tags und eingereichte Erklärungen,
 das Gate auf dem Hub für die Bewegung von \type{main},
 das Festhalten des Schlüssels des Hubs im Klon,
-der HTTP-Client des Klons,
+der HTTP-Client des Klons, mit den Anfragen der Erklärungen und der Aufzeichnung,
 die Kompression seines Rumpfs mit zstd,
 die Anker des Operation Log im Kern, mit Log-ID, Bestätigung und Prüfung gegen den Hub,
 die Namespace-Policy im Kern, mit dem Maximum über die Policies und den verlangten Ownern,
+die Erklärungen eines Namespace mit ihrer Faltung und der Regel der Namen,
 das Entfernen unerreichbarer Objekte auf dem Bare-Repository,
 die Befehle \type{remote}, \type{clone} und \type{fetch},
 der Push im Kern mit dem Merge eines Pull Requests über einen Remote,
@@ -568,6 +569,19 @@ reference=tab:hub-requests]
 \startxcell \type{POST refs} \stopxcell
 \startxcell Das Ref-Update; die Antwort ist die Quittung. \stopxcell
 \stopxrow
+\startxrow
+\startxcell \type{POST statements} \stopxcell
+\startxcell Eine signierte Erklärung; die Antwort ist die Erklärung, wie der Hub sie hält.
+\stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{POST statements/range} \stopxcell
+\startxcell Ein Bereich von Nummern; die Antwort sind die Erklärungen des Bereichs. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{POST record/range} \stopxcell
+\startxcell Ein Bereich von Nummern; die Antwort sind die Einträge der Aufzeichnung. \stopxcell
+\stopxrow
 \startxrow[bottomframe=on]
 \startxcell \type{POST anchors} \stopxcell
 \startxcell Ein Anker des Operation Log; die Antwort ist die Bestätigung. \stopxcell
@@ -575,8 +589,10 @@ reference=tab:hub-requests]
 \stopxtable
 \stopplacetable
 
-Weitere Anfragen lesen die Aufzeichnung, die signierten Erklärungen und die Anker und reichen
-Erklärungen ein; ADR-023 führt sie auf.
+Die beiden lesenden Anfragen nach einem Bereich sind ein \type{POST}, kein \type{GET}:
+Der Bereich steht als Nachricht im Rumpf, wie der Kern ihn schreibt, sodass der Client auch hier
+die Anfrage nicht selbst liest und der Bereich auf der Leitung nur eine Form hat.
+Eine weitere Anfrage liest die Anker eines Log; ADR-023 führt sie auf.
 Der Statuscode nennt nur die grobe Klasse eines Fehlers, der genaue Grund steht als Nachricht im
 Rumpf der Antwort.
 Der Klon folgt keiner Weiterleitung, damit ein Token nie an einen anderen Host geht.
@@ -1140,9 +1156,14 @@ Schlüssels zurück; sie gilt, wenn die Referenzliste diesen Schlüssel für ihr
 
 \startinfobox
 {\bf Was noch fehlt.}
-Über HTTP trägt der Client die drei Anfragen für Erklärungen noch nicht; das bringt
-STEMMA-326. Bis dahin endet die Einreichung nach einem Eintrag über HTTP mit Exit-Code 3, und
-die Erklärung zählt im Klon; \type{pr submit}, das nichts schreibt, endet mit Exit-Code 1.
+Der Client trägt die drei Anfragen für Erklärungen über HTTP (STEMMA-326), der Hub beantwortet
+sie erst mit STEMMA-315.
+Bis dahin zählt die Erklärung nach einem Eintrag im Klon, und die Einreichung endet mit dem Code
+des Fehlers, den der Hub an ihrer Stelle gibt: 1 für eine Ablehnung oder eine Antwort ausserhalb
+des Protokolls, 6 für einen besetzten Hub, und 3, wenn der Hub nicht erreichbar ist oder seine
+Antwort abbricht.
+\type{pr submit}, das nichts schreibt, endet bei einem nicht erreichbaren Hub mit Exit-Code 1,
+bei einem besetzten mit 6.
 Die Schritte 2 und 4 im zweiten Klon setzen zudem STEMMA-325 voraus. Dass \type{fetch} die
 Erklärungen anderer Klone in die Menge bringt, kommt mit STEMMA-325, und der Merge über den Hub
 mit \type{push} und \type{pr merge} mit STEMMA-309 und STEMMA-317. Die Befehle dieses Abschnitts
@@ -2042,6 +2063,66 @@ Die ID eines Repositorys sind 128 zufällige Bits, die der Hub beim Anlegen verg
 wiederverwendet.
 Ein Ref-Update bindet die ID und nicht den Namen: Nach dem Umbenennen bleiben die Aufzeichnung
 und vorbereitete Ref-Updates gültig, und der alte Name antwortet mit dem neuen.
+Reserviert sind für Namespaces und Repositories die Namen der Endpunkte (\type{challenge},
+\type{token}, \type{refs}, \type{fetch}, \type{objects}, \type{anchors}, \type{statements},
+\type{record}), der feste Name des Namespace-Repositorys, \type{namespace}, und \type{api} für
+spätere Endpunkte.
+Ein Kontoname folgt derselben Regel in einem eigenen Namensraum und reserviert nichts.
+\stopinfobox
+
+\subsection[sec:namespace-statements]{Die Erklärungen eines Namespace}
+
+Was ein Owner des Namespace oberhalb der Repositories tut, ist eine signierte Erklärung, kein
+Commit: Gewähren und Entziehen von \type{create} und \type{read}, Umbenennen eines Repositorys
+und des Namespace, Löschen und Wiederherstellen, Einfrieren mit einem Grund und Aufheben, und
+\quotation{nur privat}.
+Die erste Erklärung jedes Namespace ist die Reservierung, die ein Schlüssel des Kontos
+mit der Zeit des Clients signiert, bevor der Namespace eine ID hat.
+Jede Erklärung ist ein Beweis eines eigenen Typs und bindet die Adresse des Hubs; jede ausser
+der Reservierung bindet dazu die ID des Namespace oder des Repositorys, nie nur einen Namen.
+
+\startitemize[n]
+\item Der Owner liest die Liste der Erklärungen des Namespace und signiert die neue mit der
+Nummer der letzten, die er gesehen hat (Zeile \type{after}).
+\item Der Hub prüft die Signatur, die Adresse und den Namespace, und gegen das Register an der
+Spitze von \type{main} des Namespace-Repositorys, dass der Schlüssel ein aktiver Schlüssel eines
+menschlichen Owners ist.
+\item Er prüft, dass die Erklärung auf den letzten Stand folgt und etwas ändert, hängt sie mit
+seinen Zeilen an (Nummer, Zeit, der Register-Commit und der Owner) und signiert beides.
+\item Der Zustand des Namespace ist die Faltung dieser Liste in der Reihenfolge des Hubs:
+sein Name, die gewährten Rechte je Konto, \quotation{nur privat}, und je Repository seine
+neuen Namen, ob es gelöscht und ob es eingefroren ist.
+\stopitemize
+
+Die Faltung ist eine reine Funktion über die Liste (\type{protocol::namespace::fold}).
+Ihre Invariante: Jede Erklärung nach der Reservierung trägt die Nummer ihrer Vorgängerin in der
+Zeile \type{after}, und die Nummern folgen ohne Lücke aufeinander.
+Bei $k$ Erklärungen läuft sie in $O(k \log k)$, wegen der geordneten Tabellen der Konten, der
+Repositories und der vergebenen Namen.
+Weil der Hub und ein Klon dieselbe Funktion auf dieselbe signierte Liste anwenden, kommen sie
+zum selben Zustand; den Register-Commit jeder Zeile kann ein Klon mit seinem Speicher
+nachprüfen.
+
+\startinfobox
+{\bf Wiederholte und veraltete Erklärungen.}
+Die Zeile \type{after} macht jede Erklärung zu einer Änderung genau eines Standes.
+Eine alte Gewährung, die jemand nach ihrem Entzug noch einmal einreicht, nennt einen alten Stand
+und wird abgelehnt, ebenso die Erklärung eines Owners, der die eines zweiten Owners noch nicht
+gesehen hat; er liest die Liste und signiert neu.
+Eine Erklärung, die nichts ändert, lehnt der Hub ab, etwa eine zweite Gewährung desselben Rechts.
+Ein gelöschtes Repository lässt sich nur wiederherstellen, nicht umbenennen, einfrieren oder
+entsperren.
+Ein Name, den eine Erklärung der Liste schon vergeben hat, bleibt besetzt, je in seinem
+Namensraum: der des Namespace für sich und der seiner Repositories für sich.
+Die Reservierung hat keine Zeile \type{after}, denn sie steht vor der Liste.
+Ihre Zeit macht zwei Reservierungen desselben Namens zu zwei Texten: Der Hub soll sie nur in
+einem Fenster um seine eigene Zeit annehmen und eine ablehnen, deren Hash er schon hält; das
+entsteht mit dem Hub.
+Ein wiederhergestelltes Repository bleibt eingefroren, bis ein Owner die Sperre aufhebt.
+Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, darunter die Konten,
+die Repositories mit ihren Namen beim Anlegen und die Freigabe eines alten Namens.
+Bis eine Erklärung einen Namen freigibt, bleibt er in der Liste besetzt.
+Dass ein genanntes Repository im Namespace existiert, prüft der Hub selbst.
 \stopinfobox
 
 \section[sec:threat-model]{Was ein Hub nicht verhindert}
