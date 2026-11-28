@@ -201,8 +201,8 @@ enum Command {
     Clone(network::CloneArgs),
     /// Bring the remote references of a remote to the state of its hub; moves no local branch
     Fetch(network::FetchArgs),
-    /// Create, move, or delete branches and tags on the hub of a remote, under one signature;
-    /// moves the remote references after the receipt of the hub
+    /// Create, move, or delete branches, and create or delete tags, on the hub of a remote,
+    /// under one signature; moves the remote references after the receipt of the hub
     Push(push::PushArgs),
 }
 

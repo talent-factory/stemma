@@ -471,6 +471,13 @@ fn the_first_push_makes_main_on_the_hub_and_writes_the_entry_push() {
         again.stdout
     );
     assert_eq!(world.hub.entries(), 1);
+    let json = world.push(&world.copy, &["main", "--json"]);
+    assert_eq!(
+        json.stdout,
+        "{\"schema\":1,\"remote\":\"origin\",\"pushed\":false,\"record_entry\":null,\
+         \"entry\":null,\"commits\":0,\"objects\":0,\"references\":[],\"anchor\":null}\n"
+    );
+    assert!(json.stderr.is_empty(), "{}", json.stderr);
     // A second clone sees `main` where the push put it.
     let other = world.clone_as("other");
     assert_eq!(branch_commit(&other, "main"), main);
@@ -638,7 +645,23 @@ fn an_anchor_that_fails_is_a_warning_and_the_push_stands() {
         "{}",
         pushed.stdout
     );
+    assert!(
+        pushed.stderr.contains("the next push sends the anchor"),
+        "{}",
+        pushed.stderr
+    );
     assert_eq!(world.hub.entries(), 2);
+    // The JSON form names the missing anchor.
+    let head = branch_commit(copy, "main");
+    ok(copy, &["tag", "--actor", ACTOR, "v2", &head]);
+    let json = world.push(copy, &["v2", "--json"]);
+    assert_eq!(json.code, 0, "{}", json.stderr);
+    assert!(
+        json.stdout
+            .contains("\"anchor\":{\"held\":false,\"error\":\""),
+        "{}",
+        json.stdout
+    );
 }
 
 #[test]
@@ -677,6 +700,11 @@ fn the_arguments_of_push_are_checked_before_anything_is_sent() {
     // No reference at all.
     let none = world.push(copy, &[]);
     assert_eq!(none.code, 1, "{}", none.stderr);
+    assert!(
+        none.stderr.contains("name at least one reference"),
+        "{}",
+        none.stderr
+    );
     // A name that this clone does not have.
     let missing = world.push(copy, &["nothing"]);
     assert_eq!(missing.code, 1, "{}", missing.stderr);
@@ -708,6 +736,31 @@ fn the_arguments_of_push_are_checked_before_anything_is_sent() {
         ],
     );
     assert_eq!(unknown.code, 1, "{}", unknown.stderr);
+    assert!(
+        unknown.stderr.contains("there is no remote `elsewhere`"),
+        "{}",
+        unknown.stderr
+    );
+    // A deletion to a remote with a typo names the remote, not a missing remote reference.
+    let typo = run(
+        copy,
+        &[
+            "push",
+            "--actor",
+            ACTOR,
+            "--key",
+            &world.key,
+            "elsewhere",
+            "--delete",
+            "main",
+        ],
+    );
+    assert_eq!(typo.code, 1, "{}", typo.stderr);
+    assert!(
+        typo.stderr.contains("there is no remote `elsewhere`"),
+        "{}",
+        typo.stderr
+    );
     // Without `--key`, the parser refuses.
     let keyless = run(copy, &["push", "--actor", ACTOR, "origin", "heads/main"]);
     assert_eq!(keyless.code, 2, "{}", keyless.stderr);
@@ -813,4 +866,89 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
         &["pr", "merge", "--actor", ACTOR, "--key", &world.key, number],
     );
     assert_eq!(busy.code, 6, "{}", busy.stderr);
+}
+
+#[test]
+fn pr_merge_of_a_pull_request_of_a_hub_refuses_a_local_main_that_the_hub_lacks() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    ok(copy, &["switch", "--actor", ACTOR, "feat"]);
+    world.commit(copy, "feature\n");
+    ok(
+        copy,
+        &[
+            "pr",
+            "open",
+            "--actor",
+            ACTOR,
+            "--key",
+            &world.key,
+            "feat",
+            "--remote",
+            "origin",
+            "--offline",
+        ],
+    );
+    let listed = ok(copy, &["pr", "list"]).stdout;
+    let number = listed.split_whitespace().next().unwrap().to_owned();
+    // A commit on the local `main` that the hub does not have.
+    ok(copy, &["switch", "--actor", ACTOR, "main"]);
+    world.commit(copy, "direct\n");
+    let local = branch_commit(copy, "main");
+    let hub_main = world.hub.branch("main");
+    let entries = world.hub.entries();
+    let merged = run(
+        copy,
+        &[
+            "pr", "merge", "--actor", ACTOR, "--key", &world.key, &number,
+        ],
+    );
+    assert_eq!(merged.code, 1, "{}", merged.stderr);
+    assert!(
+        merged
+            .stderr
+            .contains("holds commits that `main` on the hub"),
+        "{}",
+        merged.stderr
+    );
+    assert_eq!(branch_commit(copy, "main"), local);
+    assert_eq!(world.hub.branch("main"), hub_main);
+    assert_eq!(world.hub.entries(), entries);
+    assert!(
+        !operations(copy)
+            .iter()
+            .any(|entry| entry.contains("\"operation\":\"pr-merge\"")),
+        "no pr-merge"
+    );
+}
+
+#[test]
+fn pr_merge_of_a_pull_request_of_this_clone_only_takes_neither_key_nor_remote() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    ok(copy, &["switch", "--actor", ACTOR, "feat"]);
+    world.commit(copy, "feature\n");
+    ok(
+        copy,
+        &["pr", "open", "--actor", ACTOR, "--key", &world.key, "feat"],
+    );
+    let listed = ok(copy, &["pr", "list"]).stdout;
+    let number = listed.split_whitespace().next().unwrap().to_owned();
+    let main = branch_commit(copy, "main");
+    for extra in [["--key", world.key.as_str()], ["--remote", "origin"]] {
+        let mut args = vec!["pr", "merge", "--actor", ACTOR, &number];
+        args.extend_from_slice(&extra);
+        let merged = run(copy, &args);
+        assert_eq!(merged.code, 1, "{}", merged.stderr);
+        assert!(
+            merged.stderr.contains("counts in this clone only")
+                && merged.stderr.contains("neither `--remote` nor `--key`"),
+            "{}",
+            merged.stderr
+        );
+    }
+    assert_eq!(branch_commit(copy, "main"), main);
+    assert!(ok(copy, &["pr", "list"]).stdout.contains("open"));
 }

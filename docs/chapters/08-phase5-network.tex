@@ -1207,8 +1207,8 @@ stemma: the ref update does not name the last record entry of heads/feat
 \stoptyping
 
 Der Befehl endet mit Exit-Code 1; im Klon und auf dem Hub hat sich nichts bewegt. Eine
-Ablehnung des Hubs (403), etwa weil Mia die Schreibhoheit für den Branch hält, endet ebenso mit
-Exit-Code 1 und nennt den Grund je Referenz.
+Ablehnung des Hubs (403), etwa weil ein anderer Akteur die Schreibhoheit für den Branch hält,
+endet ebenso mit Exit-Code 1 und nennt den Grund je Referenz.
 
 {\bf Der Merge über den Hub.}
 Nennt die Öffnung eines Pull Requests das Repository eines Hubs, merged \type{pr merge} ihn nie
@@ -1219,8 +1219,7 @@ Spitze \type{T} des Hubs nach dessen Policy, baut \type{M} und sendet das Ref-Up
 
 \starttyping
 $ stemma pr merge 4ab85376 --key ~/.ssh/daniel --actor "human daniel"
-Merged pull request 9 into main on `origin` as record entry 14:
-  91aa04c7e3b1 on top of e6d3b2bcdb12.
+Merged pull request 9 into main on `origin` as record entry 14: 91aa04c7e3b1 on top of e6d3b2bcdb12.
 \stoptyping
 
 Bewegte ein anderer Schreiber \type{main} auf dem Hub dazwischen, antwortet der Hub

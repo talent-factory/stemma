@@ -186,8 +186,16 @@ pub(super) fn pull_error(error: PullError) -> ReviewError {
 }
 
 /// [`gate_error`] for the merge with a hub, whose local verdict fails as the local gate does.
+/// In a repair, where the hub holds the change already, the move of the local `main` with its
+/// entry `gate-merge` can fail after that entry: an entry is written and the rest did not finish,
+/// so the code is 3, and the next `pr merge` records the merge.
 pub(super) fn gate_failure(error: GateError) -> CliError {
-    gate_error(error).into()
+    match &error {
+        GateError::Update(inner) if inner.entry().is_some() => {
+            ReviewError::incomplete(error.to_string()).into()
+        }
+        _ => gate_error(error).into(),
+    }
 }
 
 fn gate_error(error: GateError) -> ReviewError {
@@ -397,7 +405,7 @@ pub(super) struct PrMergeArgs {
     remote: Option<RemoteName>,
 
     /// The key file of the actor, for a pull request of a hub: it signs the ref update that moves
-    /// `main` on the hub, and the sign-in of a remote that asks for one
+    /// `main` on the hub, the anchor of the log, and the sign-in of a remote that asks for one
     #[arg(long, value_name = "KEY_FILE")]
     key: Option<PathBuf>,
 }

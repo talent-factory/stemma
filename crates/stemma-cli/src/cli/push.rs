@@ -1,7 +1,7 @@
 //! The command `push`, and the merge of a pull request of a hub (ADR-008, ADR-023, ADR-025,
 //! ADR-026, STEMMA-317).
 //!
-//! `push REMOTE REFERENCE... [--delete REFERENCE]...` moves one or several references on the hub
+//! `push REMOTE [REFERENCE]... [--delete REFERENCE]...` moves one or several references on the hub
 //! under one signature: it creates a branch or a tag, moves a branch, also without a
 //! fast-forward if the hub counts the actor as its write owner, and deletes a branch or a tag.
 //! The core uploads what the hub lacks, signs the ref update, checks the receipt against the
@@ -11,17 +11,19 @@
 //! The command does not read the references of the hub before the update to report a stale
 //! state early (the open question of ADR-023): the hub answers a stale update with the state of
 //! each stale reference (409), which is the same report one request later, and a read before it
-//! would not keep another writer from moving in between. A push without new objects sends one
-//! request less for it.
+//! would not keep another writer from moving in between. A read first would cost one request in
+//! every push, also in one without new objects, which otherwise sends only the ref update.
 //!
 //! `pr merge` of a pull request whose opening names the repository of a hub lands it on `main`
 //! of that hub through [`Repository::merge_gate_remote`], with its bounded repetition on
 //! `Stale`; a pull request of this clone only keeps the local gate.
 //!
-//! Exit codes (chapter 12): 1 for a refusal before anything was sent, for a refusal of the hub
+//! Exit codes (chapter 12): 1 for a refusal before a ref update was sent (for `pr merge` after
+//! the fetch of its attempt), for an upload that failed on the carrier, for a refusal of the hub
 //! (403, with the typed reason, nothing written) and for a stale update (409, with a hint to
 //! fetch); 3 if the hub may hold the push or holds it and the clone did not record it, which a
-//! fetch settles; 5 for damage; 6 for a lock that is held, a hub that is busy (503) or limits
+//! fetch settles, also when the clone failed on damage after the receipt; 5 for damage before
+//! it; 6 for a lock that is held, a hub that is busy (503) or limits
 //! the requests (429), and a `main` on the hub that moved in every attempt of a merge.
 
 use std::ffi::OsString;
@@ -70,8 +72,8 @@ pub(super) struct PushArgs {
     actor: Option<OsString>,
 
     /// The key file of the actor, for `ssh-keygen -Y sign`: the private key, or the public key
-    /// if `ssh-agent` holds it. It signs the ref update, and the sign-in of a remote that asks
-    /// for one
+    /// if `ssh-agent` holds it. It signs the ref update, the anchor of the log, and the sign-in of
+    /// a remote that asks for one
     #[arg(long, value_name = "KEY_FILE")]
     key: PathBuf,
 
@@ -112,7 +114,8 @@ fn split(text: &str) -> Result<(Option<RefKind>, BranchName), NetworkError> {
     Ok((kind, name))
 }
 
-/// The one kind that `found` holds, or the error for none and for both.
+/// The one kind of which `branch` and `tag` say that it exists, or the error for none and for
+/// both.
 fn one_kind(
     text: &str,
     branch: bool,
@@ -138,18 +141,30 @@ fn refs_error(error: impl std::fmt::Display + Classify) -> NetworkError {
 fn pushed_target(repository: &Repository, text: &str) -> Result<PushTarget, NetworkError> {
     let (kind, name) = split(text)?;
     let refs = repository.refs();
-    let branch = refs.branch(&name).map_err(refs_error)?;
-    let tag = refs.tag(&name).map_err(refs_error)?;
-    let kind = match kind {
-        Some(kind) => kind,
-        None => one_kind(text, branch.is_some(), tag.is_some(), || {
-            format!(
-                "there is no branch and no tag `{}` in this clone; nothing was sent",
-                mask_controls(text)
-            )
-        })?,
+    // Only the kind that is named is read, so that a damaged reference of the other kind does
+    // not stop the push.
+    let read = |kind: RefKind| {
+        if kind == RefKind::Tag {
+            refs.tag(&name)
+        } else {
+            refs.branch(&name)
+        }
+        .map_err(refs_error)
     };
-    let value = if kind == RefKind::Tag { tag } else { branch };
+    let (kind, value) = match kind {
+        Some(kind) => (kind, read(kind)?),
+        None => {
+            let branch = read(RefKind::Branch)?;
+            let tag = read(RefKind::Tag)?;
+            let kind = one_kind(text, branch.is_some(), tag.is_some(), || {
+                format!(
+                    "there is no branch and no tag `{}` in this clone; nothing was sent",
+                    mask_controls(text)
+                )
+            })?;
+            (kind, if kind == RefKind::Tag { tag } else { branch })
+        }
+    };
     let qualified = QualifiedName::new(kind, name);
     let commit = value.ok_or_else(|| {
         NetworkError::refused(format!(
@@ -234,7 +249,10 @@ fn push_failure(
         PushError::Unrecorded { .. } => NetworkError::incomplete(message),
         // A busy hub answers before it reads the update.
         _ if error.outcome_unknown() && busy(transport) => NetworkError::of_kind(
-            format!("{message}; the hub is busy, a later call can succeed"),
+            format!(
+                "{message}; the hub is busy, a later call can succeed, and `stemma fetch \
+                 {remote}` says whether the hub holds the push"
+            ),
             FailureKind::Locked,
         ),
         _ if error.outcome_unknown() => {
@@ -295,13 +313,20 @@ fn moves_json(receipt: &RecordEntry) -> String {
 }
 
 /// The warning of an anchor that is missing after a push or a merge that happened (ADR-026).
+/// A failure on the side of the hub passes with the next push, which sends the anchor of its own
+/// tip; one in the clone (the log, its ID, a confirmation that cannot be kept) comes back with
+/// every push until it is mended, so the warning names `op verify` for it.
 pub(super) fn warn_anchor(anchor: &Result<HeldAnchor, AnchorFailure>, what: &str) {
-    if let Err(failure) = anchor {
-        eprintln!(
-            "stemma: warning: {what} happened, but the anchor of the log is missing: {failure}; \
-             the next push sends the anchor of its own tip"
-        );
-    }
+    let Err(failure) = anchor else { return };
+    let next = match failure {
+        AnchorFailure::Log(_) | AnchorFailure::NotKept(_) => {
+            "the clone failed, not the hub: `stemma op verify` checks the log"
+        }
+        _ => "the next push sends the anchor of its own tip",
+    };
+    eprintln!(
+        "stemma: warning: {what} happened, but the anchor of the log is missing: {failure}; {next}"
+    );
 }
 
 fn anchor_json(anchor: Option<&Result<HeldAnchor, AnchorFailure>>) -> String {
@@ -327,7 +352,9 @@ fn pushed_text(remote: &RemoteName, pushed: &Pushed) -> String {
         text.push_str(&move_line(&pushed.receipt, moved));
     }
     if pushed.entry.is_none() {
-        text.push_str("A fetch brought the remote references to this state already.\n");
+        text.push_str(
+            "A fetch moved the remote references in between; they keep the state it brought.\n",
+        );
     }
     text
 }
@@ -367,6 +394,9 @@ pub(super) fn push(args: PushArgs, out: &mut dyn Write) -> Result<(), CliError> 
         .into());
     }
     let repository = open(&args.repository)?;
+    // The remote first, so that a name with a typo is named as such and not as a missing remote
+    // reference.
+    let config = super::statements::named_remote(&repository, &args.remote)?;
     let mut targets = Vec::new();
     for text in &args.references {
         targets.push(pushed_target(&repository, text)?);
@@ -374,7 +404,6 @@ pub(super) fn push(args: PushArgs, out: &mut dyn Write) -> Result<(), CliError> 
     for text in &args.delete {
         targets.push(deleted_target(&repository, &args.remote, text)?);
     }
-    let config = super::statements::named_remote(&repository, &args.remote)?;
     let hub = hub_address(&config)?;
     let mut transport = connect(&config, Some(&args.key))?;
     let signer = SshKeygen::new(&args.key);
@@ -489,7 +518,10 @@ fn remote_merge_error(
             .into(),
         RemoteMergeError::Push(inner) => push_failure(message, &inner, remote, transport).into(),
         RemoteMergeError::Unknown(_) if busy(transport) => NetworkError::of_kind(
-            format!("{message}; the hub is busy, a later call can succeed"),
+            format!(
+                "{message}; the hub is busy, and a later call can succeed and records the merge \
+                 if the hub holds it"
+            ),
             FailureKind::Locked,
         )
         .into(),
@@ -497,7 +529,121 @@ fn remote_merge_error(
         RemoteMergeError::Contended { .. } => {
             NetworkError::of_kind(format!("{message}; try again"), FailureKind::Locked).into()
         }
-        // The hub took the merge; the next merge of the pull request records it.
+        // The hub may hold the merge: the next merge of the pull request fetches and records it.
+        RemoteMergeError::Unknown(_) => NetworkError::incomplete(message).into(),
+        // The hub holds the merge, and the clone did not record it; the entry `push` may have
+        // moved the local `main` already, without the worktree that has it checked out.
+        RemoteMergeError::Unrecorded { .. } | RemoteMergeError::PullNotRecorded { .. } => {
+            NetworkError::incomplete(with_entry(message, &error)).into()
+        }
+        // A variant that a later core adds: it is said, and taken as incomplete.
         _ => NetworkError::incomplete(message).into(),
+    }
+}
+
+/// `message` with the entry that the failed merge wrote, if it wrote one.
+fn with_entry(message: String, error: &RemoteMergeError) -> String {
+    match error.entry() {
+        Some(entry) => format!(
+            "{message}; entry {} of the log moved the references, and a worktree that has `main` \
+             checked out follows with `stemma switch main` there",
+            entry.number()
+        ),
+        None => message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::ExitCode;
+
+    use stemma_core::protocol::record::{Stale, StaleReference};
+    use stemma_core::remote::{HubKeyError, RemoteAddress};
+    use stemma_core::repository::RemoteSetup;
+    use stemma_core::transport::TransportError;
+    use stemma_remote::Timeouts;
+
+    use super::*;
+
+    /// A transport that has sent nothing, so that no status of an answer counts.
+    fn transport() -> HttpTransport {
+        let address = RemoteAddress::try_new("https://hub.example/ns/project").unwrap();
+        HttpTransport::new(&RemoteSetup::new(address).provisional(), Timeouts::DEFAULT).unwrap()
+    }
+
+    fn origin() -> RemoteName {
+        RemoteName::try_new("origin").unwrap()
+    }
+
+    fn code_and_text(error: &CliError) -> (ExitCode, String) {
+        match error {
+            CliError::Network(inner) => (inner.exit_code(), inner.to_string()),
+            CliError::Review(inner) => (inner.exit_code(), inner.to_string()),
+            other => panic!("unexpected error {other:?}"),
+        }
+    }
+
+    fn pushed(error: PushError) -> (ExitCode, String) {
+        let failure = push_failure(error.to_string(), &error, &origin(), &transport());
+        (failure.exit_code(), failure.to_string())
+    }
+
+    fn no_answer() -> PushError {
+        PushError::Transport(TransportError::NoAnswer {
+            detail: "the connection closed".to_owned(),
+        })
+    }
+
+    #[test]
+    fn each_failure_of_a_push_has_its_exit_code_and_its_next_step() {
+        let name: QualifiedName = "heads/feat".parse().unwrap();
+        let stale = Stale::try_new(vec![StaleReference {
+            name,
+            entry: None,
+            commit: None,
+        }])
+        .unwrap();
+        let (code, text) = pushed(PushError::Stale(stale));
+        assert_eq!(code, ExitCode::from(1));
+        assert!(text.contains("run `stemma fetch origin`"), "{text}");
+
+        let (code, text) = pushed(PushError::HubKey(HubKeyError::NotPinned));
+        assert_eq!(code, ExitCode::from(1));
+        assert!(text.contains("stemma remote pin origin"), "{text}");
+
+        let (code, text) = pushed(PushError::NoSuchRemote(origin()));
+        assert_eq!(code, ExitCode::from(1));
+        assert!(text.contains("add it with `remote add`"), "{text}");
+
+        // The hub may hold the push: code 3, and the fetch that settles it.
+        let (code, text) = pushed(no_answer());
+        assert_eq!(code, ExitCode::from(3));
+        assert!(
+            text.contains("is not known") && text.contains("stemma fetch origin"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn each_failure_of_a_merge_with_a_hub_has_its_exit_code() {
+        let merged = |error: RemoteMergeError| {
+            code_and_text(&remote_merge_error(error, &origin(), &transport()))
+        };
+        let (code, _) = merged(RemoteMergeError::Contended {
+            number: 9,
+            attempts: 8,
+        });
+        assert_eq!(code, ExitCode::from(6));
+
+        let (code, text) = merged(RemoteMergeError::Unknown(Box::new(no_answer())));
+        assert_eq!(code, ExitCode::from(3));
+        assert!(text.contains("records it"), "{text}");
+
+        // A refusal of the hub inside the merge keeps the code of the push.
+        let (code, text) = merged(RemoteMergeError::Push(Box::new(PushError::HubKey(
+            HubKeyError::NotPinned,
+        ))));
+        assert_eq!(code, ExitCode::from(1));
+        assert!(text.contains("stemma remote pin origin"), "{text}");
     }
 }
