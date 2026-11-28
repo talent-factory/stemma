@@ -599,3 +599,151 @@ fn a_purge_that_stopped_after_its_entry_keeps_its_new_tip_until_it_is_completed(
         .unwrap();
     assert_eq!(p.hub().branch("main"), Some(rewritten));
 }
+
+/// The register of these tests, in which Ana is an owner beside Daniel.
+fn register_with_ana_as_owner() -> Register {
+    let mut register =
+        Register::with_owner(Identity::human("daniel").unwrap(), daniel().public()).unwrap();
+    register
+        .add_human(Identity::human("ana").unwrap(), Role::Owner, ana().public())
+        .unwrap();
+    register
+        .add_human(
+            Identity::human("mia").unwrap(),
+            Role::Member,
+            mia().public(),
+        )
+        .unwrap();
+    register
+}
+
+#[test]
+fn an_owner_cannot_send_the_purge_statement_of_another_owner() {
+    let mut p = Purging::new();
+    // A first purge brings a register in which Ana is an owner as well.
+    let rewritten = p.rewritten(&register_with_ana_as_owner().encode());
+    let first = p.statement(rewritten, &daniel());
+    p.submit(&first).unwrap();
+    p.send(vec![p.main_to(rewritten, Some(first.hash()))], &daniel())
+        .unwrap();
+    // Daniel signs the next purge, and Ana sends it.
+    let root = p.root();
+    let purge = Purge::try_new(Some(repository_id()), rewritten, root, REASON).unwrap();
+    let statement = Statement::sign(Body::Purge(purge), &daniel()).unwrap();
+    p.submit(&statement).unwrap();
+
+    let answer = p.send(vec![p.main_to(root, Some(statement.hash()))], &ana());
+
+    assert_eq!(
+        refusal_of_main(answer),
+        RefusalReason::Purge(PurgeRefusal::Signer)
+    );
+    assert_eq!(p.hub().branch("main"), Some(rewritten));
+    // Daniel himself may send it.
+    p.send(vec![p.main_to(root, Some(statement.hash()))], &daniel())
+        .unwrap();
+    assert_eq!(p.hub().branch("main"), Some(root));
+}
+
+#[test]
+fn a_purge_statement_counts_once_even_when_main_returns_to_its_old_tip() {
+    let mut p = Purging::new();
+    let root = p.root();
+    let merged = p.merged;
+    let first = p.statement(root, &daniel());
+    p.submit(&first).unwrap();
+    p.send(vec![p.main_to(root, Some(first.hash()))], &daniel())
+        .unwrap();
+    // A second purge brings `main` back to the merge, which the store still holds.
+    let back = Purge::try_new(Some(repository_id()), root, merged, REASON).unwrap();
+    let back = Statement::sign(Body::Purge(back), &daniel()).unwrap();
+    p.submit(&back).unwrap();
+    p.send(vec![p.main_to(merged, Some(back.hash()))], &daniel())
+        .unwrap();
+    assert_eq!(p.hub().branch("main"), Some(merged));
+
+    // The first statement fits the move again, and a record entry named it already.
+    let answer = p.send(vec![p.main_to(root, Some(first.hash()))], &daniel());
+
+    assert_eq!(
+        refusal_of_main(answer),
+        RefusalReason::Purge(PurgeRefusal::Used)
+    );
+    assert_eq!(p.hub().branch("main"), Some(merged));
+}
+
+#[test]
+fn a_purge_to_a_commit_that_records_an_open_conflict_is_refused_as_unusable() {
+    let mut p = Purging::new();
+    let (conflicted, _) = crate::testutil::conflicted_commit(&p.hub().repository);
+    let statement = p.statement(conflicted, &daniel());
+    p.submit(&statement).unwrap();
+
+    let answer = p.send(
+        vec![p.main_to(conflicted, Some(statement.hash()))],
+        &daniel(),
+    );
+
+    let reason = crate::protocol::Reason::try_new("the new tip records an open conflict").unwrap();
+    assert_eq!(
+        refusal_of_main(answer),
+        RefusalReason::Purge(PurgeRefusal::Unusable(reason))
+    );
+    assert_eq!(p.hub().branch("main"), Some(p.merged));
+}
+
+#[test]
+fn a_reference_whose_commit_is_missing_after_a_purge_is_damage() {
+    let mut p = Purging::new();
+    let root = p.root();
+    let statement = p.statement(root, &daniel());
+    p.submit(&statement).unwrap();
+    p.send(vec![p.main_to(root, Some(statement.hash()))], &daniel())
+        .unwrap();
+    // The commit of `feature` is lost from the store, while the branch still names it.
+    let head = p.m.head;
+    let path = p.hub().repository.objects().object_path(&head.object_id());
+    std::fs::remove_file(path).unwrap();
+    let approval = Approval::new(Some(repository_id()), p.m.opening, head);
+    let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+
+    // A statement and a ref update fail as failures of the hub, not as a purge that took it.
+    let hub = address();
+    let signer = hub_key();
+    let error = {
+        let mut record = p.hub().record.borrow_mut();
+        let mut statements = p.hub().statements.borrow_mut();
+        let context =
+            AcceptContext::new(&hub, repository_id(), &mut *record, p.hub().tick(), &signer);
+        p.hub()
+            .repository
+            .accept_statement(&approval, context, &mut *statements)
+            .unwrap_err()
+    };
+    assert!(
+        matches!(error, crate::repository::StatementError::History(_)),
+        "{error:?}"
+    );
+    assert!(error.answer().is_none());
+    let child = p.rewritten(&register_of().encode());
+    let update = RefUpdatePayload::try_new(
+        address(),
+        repository_id(),
+        vec![p.main_to(child, Some(p.m.opening))],
+        daniel().public(),
+    )
+    .unwrap()
+    .sign(&daniel())
+    .unwrap();
+    // The connectivity check walks the references and finds the missing commit first.
+    let error = p.hub().accept(&update).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            AcceptError::Connectivity(_) | AcceptError::History(_)
+        ),
+        "{error:?}"
+    );
+    assert!(error.answer().is_none());
+    assert_eq!(p.hub().branch("main"), Some(root));
+}
