@@ -425,6 +425,23 @@ pub(super) fn connect_noting(
     Ok(transport)
 }
 
+/// The address of the hub of the remote `config` (ADR-026): what a ref update and an anchor name,
+/// and what a sign-in is made to.
+pub(super) fn hub_address(config: &RemoteConfig) -> Result<HubAddress, NetworkError> {
+    let hub = hub_of(&config.address).ok_or_else(|| {
+        NetworkError::refused(format!(
+            "the address `{}` of the remote names no namespace and repository, so its hub is not \
+             known; nothing was sent",
+            config.address
+        ))
+    })?;
+    HubAddress::try_new(hub.clone()).map_err(|error| {
+        NetworkError::refused(format!(
+            "the address of the hub `{hub}`: {error}; nothing was sent"
+        ))
+    })
+}
+
 /// The public key of a key file: the file itself if it holds a public key, and otherwise the
 /// file with `.pub` appended.
 fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
@@ -507,7 +524,7 @@ pub(super) fn key_hint(error: &HubKeyError, remote: &RemoteName) -> String {
 }
 
 /// `1 remote reference`, `2 remote references`.
-fn count(number: usize, noun: &str) -> String {
+pub(super) fn count(number: usize, noun: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
     format!("{number} {noun}{plural}")
 }
@@ -518,7 +535,11 @@ fn not_flushed(error: &OpLogError) -> bool {
 
 /// Writes the result of a command. A closed pipe is no failure, also after an entry: `op log`
 /// names the entry of every one of these commands.
-fn write_out(out: &mut dyn Write, text: &str, made: Option<u64>) -> Result<(), CliError> {
+pub(super) fn write_out(
+    out: &mut dyn Write,
+    text: &str,
+    made: Option<u64>,
+) -> Result<(), CliError> {
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         Err(error) => Err(match made {
@@ -532,7 +553,7 @@ fn write_out(out: &mut dyn Write, text: &str, made: Option<u64>) -> Result<(), C
     }
 }
 
-fn json_or_null(value: Option<String>) -> String {
+pub(super) fn json_or_null(value: Option<String>) -> String {
     value.map_or_else(|| "null".to_owned(), |text| quote(&text))
 }
 
@@ -763,7 +784,11 @@ fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> 
 
 // `fetch`.
 
-fn fetch_error(error: FetchError, remote: &RemoteName, transport: &HttpTransport) -> NetworkError {
+pub(super) fn fetch_error(
+    error: FetchError,
+    remote: &RemoteName,
+    transport: &HttpTransport,
+) -> NetworkError {
     let kind = error.kind();
     match &error {
         FetchError::JournalLeft { .. } => {

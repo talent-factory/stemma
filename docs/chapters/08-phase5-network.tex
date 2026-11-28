@@ -44,7 +44,8 @@ die Erklärungen eines Namespace mit ihrer Faltung und der Regel der Namen,
 das Entfernen unerreichbarer Objekte auf dem Bare-Repository,
 die Befehle \type{remote}, \type{clone} und \type{fetch},
 der Push im Kern mit dem Merge eines Pull Requests über einen Remote,
-und die Befehle, die die Erklärungen eines Pull Requests einreichen und lesen.
+die Befehle, die die Erklärungen eines Pull Requests einreichen und lesen,
+und der Befehl \type{push} mit dem Merge über den Hub an der Kommandozeile.
 Dieses Kapitel beschreibt den entschiedenen Entwurf; jeder Abschnitt wächst mit dem Teil, der
 gebaut wird, und die Befehle kommen mit ihrer Umsetzung in \in{Kapitel}[chap:cli].
 Der Hub selbst gehört zum getrennten Projekt stemma-hub (ADR-003).
@@ -344,7 +345,8 @@ Eine zu kurze Frist kostet also einen zweiten Upload und nie Daten.
 Ist die Remote-Referenz des Klons veraltet, scheitert das Compare-and-Swap (\type{Stale}), und der
 Klon holt zuerst den neuen Stand.
 
-Gebaut ist der Push im Kern (\type{Repository::push}); der Befehl kommt mit seinem Teil.
+Gebaut ist der Push im Kern (\type{Repository::push}) und der Befehl \type{push}
+(\in{Abschnitt}[sec:push-command]).
 Für jede Referenz nimmt der Klon \type{previous} und den alten Commit aus der Remote-Referenz
 desselben Namens, also aus dem letzten Stand des Hubs, den er gesehen hat.
 Eine Referenz, deren Remote-Referenz den neuen Commit schon nennt, lässt er weg, und ein Push,
@@ -672,8 +674,10 @@ ein Zertifikat, das ein Administrator dem Vertrauensspeicher des Systems hinzuf�
 Die Tests des Clients brauchen keinen Hub: Ein Responder auf einem Loopback-Socket beantwortet jede
 Anfrage mit Bytes, die der Test vorgibt, und spricht mit einer Test-CA auch TLS.
 Die Tests gegen einen echten Hub liegen in stemma-hub (ADR-022).
+Den Upload eines Push sendet der Client an \type{objects}, den Anker an \type{anchors}.
 Noch nicht gebaut ist die Wiederholung einer Anfrage, die der Hub wegen Auslastung ablehnt;
-sie kommt mit dem Upload und den Befehlen.
+bis dahin enden die Befehle, auch \type{push}, mit Exit-Code 6, und ein späterer Aufruf kann
+gelingen.
 \stopinfobox
 
 \section[sec:hub-auth]{Anmeldung am Hub}
@@ -1162,10 +1166,103 @@ Antwort abbricht.
 \type{pr submit}, das nichts schreibt, endet bei einem nicht erreichbaren Hub mit Exit-Code 1,
 bei einem besetzten mit 6.
 Die Schritte 2 und 4 im zweiten Klon setzen zudem STEMMA-325 voraus. Dass \type{fetch} die
-Erklärungen anderer Klone in die Menge bringt, kommt mit STEMMA-325, und der Merge über den Hub
-mit \type{push} und \type{pr merge} mit STEMMA-309 und STEMMA-317. Die Befehle dieses Abschnitts
+Erklärungen anderer Klone in die Menge bringt, kommt mit STEMMA-325; den Merge über den Hub
+beschreibt \in{Abschnitt}[sec:push-command]. Die Befehle dieses Abschnitts
 prüfen die Tests gegen den Transport im Speicher des Kerns. Einen Owner-Override reicht noch
 kein Befehl ein; der Hub nimmt ihn noch nicht an.
+\stopinfobox
+
+\section[sec:push-command]{Push und Merge über den Hub an der Kommandozeile}
+
+Der Befehl \type{push} bringt Branches und Tags auf den Hub, und \type{pr merge} landet einen
+Pull Request des Hubs auf dessen \type{main} (STEMMA-317, ADR-023, ADR-025).
+Beide verbinden den HTTP-Client mit \type{Repository::push} und
+\type{Repository::merge_gate_remote}; Synopsis, Ausgabe und Exit-Codes stehen in
+\in{Kapitel}[chap:cli].
+
+{\bf Was ein Push bewegt.}
+Ein Aufruf nennt eine oder mehrere Referenzen, und alle gehen unter einer Signatur in ein
+Ref-Update: \type{push origin feat tags/v0.5.0} legt den Branch und den Tag an, ein zweiter
+\type{push origin feat} bewegt den Branch, und \type{--delete feat} löscht ihn.
+Ein blosser Name gilt, wenn ihn nur ein Branch oder nur ein Tag hat; sonst braucht er
+\type{heads/} oder \type{tags/}.
+Der Wert kommt aus dem Klon, der alte Stand aus der Remote-Referenz.
+Einen Branch ohne Vorlauf zu bewegen, etwa nach einem \type{rebase}, darf sein Schreibeigner
+auf dem Hub (ADR-025); der Befehl braucht dafür keine eigene Option, und seine Ausgabe nennt
+die Bewegung mit \type{(no fast-forward)}, wie die Aufzeichnung sie festhält.
+\type{main} bewegt sich nach dem ersten Push nur über \type{pr merge}.
+
+{\bf Kein Lesen vorher.}
+Ob \type{push} die Referenzen des Hubs zuerst liest, um einen veralteten Stand früh zu melden,
+war offen (ADR-023). Der Befehl tut es nicht: Der Hub beantwortet eine veraltete
+Aktualisierung mit dem Stand jeder betroffenen Referenz (409), also mit derselben Auskunft, und
+zwischen einem Lesen und dem Ref-Update kann ein anderer Schreiber die Referenz trotzdem
+bewegen. Das Lesen kostete eine Anfrage und schützte vor nichts.
+
+{\bf Ablauf im laufenden Beispiel.}
+Mia hat im Klon aus \in{Abschnitt}[sec:network-commands] den Branch \type{feat} mit drei
+Commits; der Tag \type{v0.5.0} steht auf \type{main}.
+
+\starttyping
+$ stemma push --actor "human mia" --key ~/.ssh/mia origin feat tags/v0.5.0
+Pushed to `origin` as record entry 12: 2 references, 3 commits uploaded.
+  heads/feat  new at 7c41e0a9d2b3
+  tags/v0.5.0  new at e6d3b2bcdb12
+\stoptyping
+
+Der Hub hat die Aktualisierung als Eintrag 12 seiner Aufzeichnung angenommen. Im Klon stehen
+danach die Remote-Referenzen \type{remotes/origin/heads/feat} und
+\type{remotes/origin/tags/v0.5.0} auf den neuen Commits, mit dem Hash der Quittung als ihrem
+Eintrag der Aufzeichnung, und das Log hat einen Eintrag \type{push}. Ein zweiter Aufruf meldet
+\type{Nothing to push to `origin`} und sendet nichts.
+
+Macht Mia in einem zweiten Klon, der den Branch auf dem Hub nie sah, einen eigenen
+\type{feat}, lehnt der Hub den Push von dort als veraltet ab:
+
+\starttyping
+$ stemma push --actor "human mia" --key ~/.ssh/mia origin feat
+stemma: the ref update does not name the last record entry of heads/feat
+  (entry b3:52a6..., commit b3:7c41...); nothing moved, fetch first:
+  run `stemma fetch origin`, look at the remote references, and push
+  again what still holds
+\stoptyping
+
+Der Befehl endet mit Exit-Code 1; im Klon und auf dem Hub hat sich nichts bewegt. Eine
+Ablehnung des Hubs (403), etwa weil ein anderer Akteur die Schreibhoheit für den Branch hält,
+endet ebenso mit Exit-Code 1 und nennt den Grund je Referenz.
+
+{\bf Der Merge über den Hub.}
+Nennt die Öffnung eines Pull Requests das Repository eines Hubs, merged \type{pr merge} ihn nie
+mit dem lokalen Gate allein, denn das lokale \type{main} bekäme einen Commit, den der Hub nicht
+hat. Der Befehl wählt das Remote mit diesem Repository, holt, beurteilt die Änderung auf der
+Spitze \type{T} des Hubs nach dessen Policy, baut \type{M} und sendet das Ref-Update mit der
+Öffnung als Beleg. Erst die Quittung bewegt das lokale \type{main}:
+
+\starttyping
+$ stemma pr merge 4ab85376 --key ~/.ssh/daniel --actor "human daniel"
+Merged pull request 9 into main on `origin` as record entry 14: 91aa04c7e3b1 on top of e6d3b2bcdb12.
+\stoptyping
+
+Bewegte ein anderer Schreiber \type{main} auf dem Hub dazwischen, antwortet der Hub
+\type{Stale}; der Befehl holt dann erneut und versucht es, neu signiert, bis zu achtmal, und eine
+Zeile nennt den Versuch, in dem der Merge landete. Die Stufe kommt aus der Policy von \type{T};
+\type{--level} lehnt der Befehl ab. Weil der Hub die Erklärungen zählt, die er hält, müssen
+Öffnung, Freigaben und Prüfergebnisse ihm übermittelt sein, etwa mit \type{pr submit}.
+
+\startinfobox
+{\bf Was der Befehl meldet.}
+Exit-Code 1 für eine Ablehnung, bevor etwas gesendet ist, für eine Ablehnung des Hubs (403) mit
+ihrem vollen Grund und für eine veraltete Aktualisierung (409) mit dem Hinweis auf
+\type{fetch}. Exit-Code 6 für einen besetzten Hub (503) oder einen, der Anfragen begrenzt (429),
+und für ein \type{main}, das sich in jedem Versuch eines Merges bewegte. Exit-Code 3, wenn der Hub
+den Push vielleicht oder sicher hält und der Klon ihn nicht aufgezeichnet hat; ein \type{fetch}
+klärt es, und nach einem Merge zeichnet ein erneuter \type{pr merge} ihn auf. Scheitert nur der
+Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
+Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
+nicht, bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,
+prüft \type{op verify} das Log; sonst sendet der nächste Push den Anker seiner eigenen Spitze.
+Das Entfernen von \type{main} auf dem Hub mit einer Purge-Erklärung bekommt seine Option,
+wenn sein Teil im Kern gebaut ist (STEMMA-310).
 \stopinfobox
 
 \section[sec:hub-enforcement]{Durchsetzung auf dem Hub}

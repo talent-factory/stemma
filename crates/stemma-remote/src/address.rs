@@ -31,6 +31,11 @@ pub(crate) enum Endpoint {
     StatementRange,
     /// `POST <repo>/record/range`: reading the record of ref updates by a range of numbers.
     RecordRange,
+    // The push (STEMMA-317).
+    /// `POST <repo>/objects`, the upload of a push.
+    Objects,
+    /// `POST <repo>/anchors`, the anchor of a log after a push.
+    Anchors,
 }
 
 impl Endpoint {
@@ -43,6 +48,8 @@ impl Endpoint {
             Self::Statements => "statements",
             Self::StatementRange => "statements/range",
             Self::RecordRange => "record/range",
+            Self::Objects => "objects",
+            Self::Anchors => "anchors",
         }
     }
 }
@@ -205,6 +212,14 @@ mod tests {
         assert_eq!(
             base.url(Endpoint::RecordRange),
             "https://hub.example/ns/repo/record/range"
+        );
+        assert_eq!(
+            base.url(Endpoint::Objects),
+            "https://hub.example/ns/repo/objects"
+        );
+        assert_eq!(
+            base.url(Endpoint::Anchors),
+            "https://hub.example/ns/repo/anchors"
         );
     }
 }
