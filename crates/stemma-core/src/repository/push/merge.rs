@@ -140,7 +140,7 @@ impl Repository {
         authorizer: &dyn Authorizer,
     ) -> Result<RemoteMerge, RemoteMergeError> {
         self.require_oplog("merge through the gate")
-            .map_err(|error| RemoteMergeError::Gate(GateError::Refs(error)))?;
+            .map_err(|error| RemoteMergeError::Gate(Box::new(GateError::Refs(error))))?;
         let register = match mode {
             Mode::Open => None,
             Mode::Enforcing(register) => Some(register),
@@ -150,10 +150,10 @@ impl Repository {
         // is written under the lock that the proof of the push opens (as in the local gate).
         drop(
             self.authorize(actor, authorizer, &pr_merge, &format!("pull {number}"))
-                .map_err(|error| RemoteMergeError::Gate(denied(error)))?,
+                .map_err(|error| RemoteMergeError::Gate(Box::new(denied(error))))?,
         );
         let allowed = authorize_push(remote, actor, authorizer).map_err(|error| match error {
-            PushError::Update(error) => RemoteMergeError::Gate(denied(error)),
+            PushError::Update(error) => RemoteMergeError::Gate(Box::new(denied(error))),
             other => RemoteMergeError::Push(Box::new(other)),
         })?;
         let mut uploaded = Uploaded::default();
@@ -200,7 +200,7 @@ impl Repository {
         allowed: &Allowed,
         uploaded: &mut Uploaded,
     ) -> Result<Option<RemoteMerge>, RemoteMergeError> {
-        let gate = RemoteMergeError::Gate;
+        let gate = |error: GateError| RemoteMergeError::Gate(Box::new(error));
         // Step 1: the state of the hub.
         let _fetched: Fetched = self
             .fetch(remote, transport, actor, authorizer)
@@ -382,7 +382,7 @@ impl Repository {
         actor: &Actor,
         allowed: &Allowed,
     ) -> Result<RemoteMerge, RemoteMergeError> {
-        let gate = RemoteMergeError::Gate;
+        let gate = |error: GateError| RemoteMergeError::Gate(Box::new(error));
         let lock = self
             .refs_store()
             .lock_writer(allowed)
@@ -496,7 +496,7 @@ pub enum RemoteMergeError {
     /// failure under the lock: the move of the local `main` with its entry `gate-merge` failed
     /// ([`GateError::Update`]), or `pr-merge` could not be written after it
     /// ([`GateError::PullNotRecorded`]); the next call records the merge.
-    Gate(GateError),
+    Gate(Box<GateError>),
     /// The fetch of an attempt failed.
     Fetch(Box<FetchError>),
     /// The remote has no pinned key or cannot be read, the upload or the signature failed, or
@@ -560,8 +560,11 @@ impl RemoteMergeError {
         match self {
             Self::Unrecorded { source, .. } => source.entry(),
             Self::PullNotRecorded { pushed, .. } => pushed.as_deref(),
-            Self::Gate(GateError::PullNotRecorded { moved, .. }) => Some(moved),
-            Self::Gate(GateError::Update(error)) => error.entry(),
+            Self::Gate(error) => match &**error {
+                GateError::PullNotRecorded { moved, .. } => Some(moved),
+                GateError::Update(error) => error.entry(),
+                _ => None,
+            },
             _ => None,
         }
     }

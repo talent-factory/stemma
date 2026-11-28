@@ -190,11 +190,31 @@ fn a_commit_that_only_a_tag_reaches_is_kept() {
 fn age(wire: &Wire, ids: &BTreeSet<ObjectId>) {
     let objects = wire.side().repository.objects();
     for id in ids {
-        fs::File::open(objects.object_path(id))
+        open_to_set_time(&objects.object_path(id))
             .unwrap()
             .set_modified(SystemTime::now() - 2 * GRACE)
             .unwrap();
     }
+}
+
+/// Opens a file so that its time of modification can be set. On Unix the owner may set it on a
+/// handle for reading.
+#[cfg(not(windows))]
+fn open_to_set_time(path: &std::path::Path) -> std::io::Result<fs::File> {
+    fs::File::open(path)
+}
+
+/// Opens a file so that its time of modification can be set. `SetFileTime` needs a handle with
+/// the right to write attributes, and an object file is read-only, so a handle for writing is
+/// refused; the right to write attributes alone is granted.
+#[cfg(windows)]
+fn open_to_set_time(path: &std::path::Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // The value from `winnt.h`; the standard library does not export it.
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+    fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .open(path)
 }
 
 #[test]
