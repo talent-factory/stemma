@@ -49,6 +49,7 @@ fn reservation() -> NamespaceStatement {
     let body = NamespaceBody::Reservation {
         name: name("course-2026"),
         account: name("daniel"),
+        time: 1_764_000_000,
     };
     NamespaceStatement::sign(address(), body, &account_key()).unwrap()
 }
@@ -217,6 +218,7 @@ fn a_reserved_name_is_no_new_name() {
         let body = NamespaceBody::Reservation {
             name: name(text),
             account: name("daniel"),
+            time: 1_764_000_000,
         };
         assert!(matches!(
             NamespaceStatement::sign(address(), body, &account_key()),
@@ -244,6 +246,7 @@ fn a_reserved_name_is_no_new_name() {
     let body = NamespaceBody::Reservation {
         name: name("course"),
         account: name("api"),
+        time: 1_764_000_000,
     };
     assert!(NamespaceStatement::sign(address(), body, &account_key()).is_ok());
 }
@@ -301,7 +304,8 @@ fn each_statement_has_this_text_and_reads_back() {
         text,
         format!(
             "stemma-protocol 1\nnamespace-statement namespace-reservation\n\
-             hub https://hub.example\nname course-2026\naccount daniel\nkey {}\n\
+             hub https://hub.example\nname course-2026\naccount daniel\ntime 1764000000\n\
+             key {}\n\
              signature {}\n",
             account_key().public(),
             signature_to_line(statement.signature())
@@ -828,7 +832,7 @@ fn a_statement_that_changes_nothing_is_refused() {
 }
 
 #[test]
-fn an_old_name_stays_taken() {
+fn an_old_name_stays_taken_in_its_own_name_space() {
     let state = fold(
         &address(),
         &list(vec![
@@ -847,21 +851,266 @@ fn an_old_name_stays_taken() {
     )
     .unwrap();
     let after = state.last();
-    for taken in ["exercise-1", "exercise-one", "course-2026", "course-2027"] {
-        for one in [
-            Act::RepositoryRename {
-                repository: repository(5),
-                name: name(taken),
-            },
-            Act::NamespaceRename { name: name(taken) },
-        ] {
-            assert_eq!(
-                state.admit(&act(after, one)),
-                Err(NamespaceRefusal::NameTaken(name(taken))),
-                "{taken}"
-            );
-        }
+    let rename = |text: &str| Act::RepositoryRename {
+        repository: repository(5),
+        name: name(text),
+    };
+    for taken in ["exercise-1", "exercise-one"] {
+        assert_eq!(
+            state.admit(&act(after, rename(taken))),
+            Err(NamespaceRefusal::NameTaken(name(taken)))
+        );
+        // A namespace and its repositories have name spaces of their own (ADR-027).
+        assert_eq!(
+            state.admit(&act(after, Act::NamespaceRename { name: name(taken) })),
+            Ok(())
+        );
     }
+    for taken in ["course-2026", "course-2027"] {
+        assert_eq!(
+            state.admit(&act(after, Act::NamespaceRename { name: name(taken) })),
+            Err(NamespaceRefusal::NameTaken(name(taken)))
+        );
+        assert_eq!(state.admit(&act(after, rename(taken))), Ok(()));
+    }
+}
+
+#[test]
+fn a_reservation_carries_the_time_of_the_client() {
+    let text = String::from_utf8(reservation().encode()).unwrap();
+    // Another time is another text, signed apart.
+    let changed = text.replace("time 1764000000", "time 1764000001");
+    assert_eq!(
+        refused(NamespaceStatement::parse(changed.as_bytes()).unwrap_err()),
+        NamespaceProblem::Signature
+    );
+    let changed = text.replace("time 1764000000", "time 01764000000");
+    assert_eq!(
+        refused(NamespaceStatement::parse(changed.as_bytes()).unwrap_err()),
+        NamespaceProblem::Time
+    );
+    let later = NamespaceBody::Reservation {
+        name: name("course-2026"),
+        account: name("daniel"),
+        time: 1_764_000_060,
+    };
+    let later = NamespaceStatement::sign(address(), later, &account_key()).unwrap();
+    assert_ne!(later.encode(), reservation().encode());
+}
+
+#[test]
+fn seal_refuses_what_the_reader_refuses() {
+    assert!(matches!(
+        HeldNamespaceStatement::seal(example(NamespaceKind::Grant), owner_lines(0), &hub()),
+        Err(NamespaceSealError::Problem(NamespaceProblem::Number))
+    ));
+    let agent = NamespaceLines {
+        signed_by: SignedBy::Owner {
+            register: commit(0x11),
+            actor: "agent bot".parse().unwrap(),
+        },
+        ..owner_lines(2)
+    };
+    assert!(matches!(
+        HeldNamespaceStatement::seal(example(NamespaceKind::Grant), agent, &hub()),
+        Err(NamespaceSealError::Problem(NamespaceProblem::Signer))
+    ));
+}
+
+#[test]
+fn a_signature_of_another_statement_or_key_is_refused() {
+    let grant = example(NamespaceKind::Grant);
+    let other = example(NamespaceKind::Withdrawal);
+    assert!(matches!(
+        NamespaceStatement::try_new(
+            address(),
+            grant.body().clone(),
+            grant.key().clone(),
+            other.signature().clone()
+        ),
+        Err(NamespaceSealError::Seal(SealError::Verify(_)))
+    ));
+    assert!(matches!(
+        NamespaceStatement::try_new(
+            address(),
+            reservation().body().clone(),
+            owner_key().public(),
+            reservation().signature().clone()
+        ),
+        Err(NamespaceSealError::Seal(SealError::Verify(
+            VerifyError::WrongKey
+        )))
+    ));
+}
+
+#[test]
+fn the_held_reader_refuses_mixed_signer_lines_and_reports_the_line() {
+    let register = "register b3:1111111111111111111111111111111111111111111111111111111111111111";
+    let reservation_text = String::from_utf8(example_held_reservation().encode()).unwrap();
+    let changed = reservation_text.replace(
+        "register -\nactor -",
+        &format!("{register}\nactor human daniel"),
+    );
+    assert_eq!(
+        refused(HeldNamespaceStatement::parse(changed.as_bytes()).unwrap_err()),
+        NamespaceProblem::Signer
+    );
+    let text = String::from_utf8(example_held().encode()).unwrap();
+    let changed = text.replace(register, "register -");
+    assert_eq!(
+        refused(HeldNamespaceStatement::parse(changed.as_bytes()).unwrap_err()),
+        NamespaceProblem::Signer
+    );
+    // An actor in another spelling than its canonical one.
+    let changed = text.replace("actor human daniel", "actor human  daniel");
+    assert!(HeldNamespaceStatement::parse(changed.as_bytes()).is_err());
+    // The lines count from the first line of the held statement.
+    let changed = text.replace("number 2", "number 3");
+    assert_eq!(
+        HeldNamespaceStatement::parse(changed.as_bytes()),
+        Err(ParseError::Namespace {
+            line: 15,
+            reason: NamespaceProblem::HubSignature
+        })
+    );
+    let changed = text.replace("time 1764000000", "time x");
+    assert_eq!(
+        HeldNamespaceStatement::parse(changed.as_bytes()),
+        Err(ParseError::Namespace {
+            line: 12,
+            reason: NamespaceProblem::Time
+        })
+    );
+    // Anything after the last line.
+    let statement = String::from_utf8(example(NamespaceKind::Grant).encode()).unwrap();
+    for tail in ["x\n", "\n"] {
+        let longer = format!("{text}{tail}");
+        assert!(HeldNamespaceStatement::parse(longer.as_bytes()).is_err());
+        let longer = format!("{statement}{tail}");
+        assert!(NamespaceStatement::parse(longer.as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn a_repository_id_or_a_reserved_name_is_refused_by_the_reader() {
+    let text = String::from_utf8(example(NamespaceKind::Deletion).encode()).unwrap();
+    let changed = text.replace(
+        "repository 01010101010101010101010101010101",
+        "repository 0101010101010101010101010101010A",
+    );
+    assert!(matches!(
+        NamespaceStatement::parse(changed.as_bytes()),
+        Err(ParseError::InvalidRepositoryId { line: 6, .. })
+    ));
+    let rename = String::from_utf8(example(NamespaceKind::RepositoryRename).encode()).unwrap();
+    let changed = rename.replace("name exercise-1", "name api");
+    assert_eq!(
+        refused(NamespaceStatement::parse(changed.as_bytes()).unwrap_err()),
+        NamespaceProblem::Reserved
+    );
+    let reserve = String::from_utf8(reservation().encode()).unwrap();
+    let changed = reserve.replace("name course-2026", "name namespace");
+    assert_eq!(
+        refused(NamespaceStatement::parse(changed.as_bytes()).unwrap_err()),
+        NamespaceProblem::Reserved
+    );
+}
+
+#[test]
+fn a_refused_statement_leaves_the_state_as_it_was() {
+    let held_list = list(vec![Act::PrivateOnly { on: true }]);
+    let mut state = fold(&address(), &held_list).unwrap();
+    let before = state.clone();
+    let redundant = held(act(2, Act::PrivateOnly { on: true }), 3);
+    assert_eq!(
+        state.apply(&redundant),
+        Err(FoldError::Refused {
+            number: 3,
+            reason: NamespaceRefusal::Redundant
+        })
+    );
+    assert_eq!(state, before);
+    // Lines of the hub that name another namespace than the state.
+    let other_namespace = NamespaceId::from_bytes([7; 16]);
+    let body = NamespaceBody::Act {
+        namespace: other_namespace,
+        after: 2,
+        act: Act::PrivateOnly { on: false },
+    };
+    let statement = NamespaceStatement::sign(address(), body, &owner_key()).unwrap();
+    let lines = NamespaceLines {
+        namespace: other_namespace,
+        ..owner_lines(3)
+    };
+    let other = HeldNamespaceStatement::seal(statement, lines, &hub()).unwrap();
+    assert_eq!(
+        state.apply(&other),
+        Err(FoldError::Refused {
+            number: 3,
+            reason: NamespaceRefusal::OtherNamespace
+        })
+    );
+    assert_eq!(state, before);
+}
+
+#[test]
+fn a_restored_repository_stays_frozen() {
+    let state = fold(
+        &address(),
+        &list(vec![
+            Act::Freeze {
+                repository: repository(1),
+                reason: "exam".to_owned(),
+            },
+            Act::Deletion {
+                repository: repository(1),
+            },
+            Act::Restoration {
+                repository: repository(1),
+            },
+        ]),
+    )
+    .unwrap();
+    let one = &state.repositories()[&repository(1)];
+    assert!(!one.is_deleted());
+    assert_eq!(one.frozen(), Some("exam"));
+}
+
+#[test]
+fn a_list_reports_the_position_of_the_first_broken_statement() {
+    let held_list = list(vec![
+        Act::PrivateOnly { on: true },
+        Act::PrivateOnly { on: false },
+    ]);
+    let mut bytes: Vec<u8> = held_list[..2]
+        .iter()
+        .flat_map(HeldNamespaceStatement::encode)
+        .collect();
+    let third = String::from_utf8(held_list[2].encode())
+        .unwrap()
+        .replace("number 3", "number 4");
+    bytes.extend_from_slice(third.as_bytes());
+    let error = read_held_namespace(&bytes).unwrap_err();
+    assert_eq!(error.position, 3);
+    assert!(matches!(
+        error.error,
+        ParseError::Namespace {
+            line: 14,
+            reason: NamespaceProblem::HubSignature
+        }
+    ));
+    crate::fuzz::check_rejection(&error);
+    let first = held_list[0].encode();
+    assert_eq!(
+        read_held_namespace(&first[..first.len() - 5])
+            .unwrap_err()
+            .position,
+        1
+    );
+    let mut garbage = first.clone();
+    garbage.extend_from_slice(b"garbage\n");
+    assert_eq!(read_held_namespace(&garbage).unwrap_err().position, 2);
+    crate::fuzz::check_rejection(&NamespaceSealError::Problem(NamespaceProblem::Reserved));
 }
 
 #[test]

@@ -1995,7 +1995,7 @@ Commit: Gewähren und Entziehen von \type{create} und \type{read}, Umbenennen ei
 und des Namespace, Löschen und Wiederherstellen, Einfrieren mit einem Grund und Aufheben, und
 \quotation{nur privat}.
 Die erste Erklärung jedes Namespace ist die Reservierung, die ein Schlüssel des Kontos
-signiert, bevor der Namespace eine ID hat.
+mit der Zeit des Clients signiert, bevor der Namespace eine ID hat.
 Jede Erklärung ist ein Beweis eines eigenen Typs und bindet die Adresse des Hubs und die ID des
 Namespace oder des Repositorys, nie nur einen Namen.
 
@@ -2029,7 +2029,12 @@ und wird abgelehnt, ebenso die Erklärung eines Owners, der die eines zweiten Ow
 gesehen hat; er liest die Liste und signiert neu.
 Eine Erklärung, die nichts ändert, lehnt der Hub ab, etwa eine zweite Gewährung desselben Rechts.
 Ein gelöschtes Repository lässt sich nur wiederherstellen, nicht umbenennen oder einfrieren.
-Ein Name, den eine Erklärung der Liste schon vergeben hat, bleibt besetzt.
+Ein Name, den eine Erklärung der Liste schon vergeben hat, bleibt besetzt, je in seinem
+Namensraum: der des Namespace für sich und der seiner Repositories für sich.
+Die Reservierung hat keine Zeile \type{after}, denn sie steht vor der Liste.
+Ihre Zeit macht zwei Reservierungen desselben Namens zu zwei Texten: Der Hub nimmt sie nur in
+einem Fenster um seine eigene Zeit an und lehnt eine ab, deren Hash er schon hält.
+Ein wiederhergestelltes Repository bleibt eingefroren, bis ein Owner die Sperre aufhebt.
 Was der Hub selbst führt, steht nicht in der Liste: die Konten und ihre Schlüssel, die Namen
 beim Anlegen, der Verfall einer Reservierung, die Frist einer Löschung und die Freigabe eines
 alten Namens.

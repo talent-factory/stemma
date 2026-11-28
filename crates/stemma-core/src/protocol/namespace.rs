@@ -30,6 +30,7 @@
 //! ```text
 //! namespace-reservation   name <name of the namespace>
 //!                         account <name of the account>
+//!                         time <seconds since the Unix epoch>
 //! ```
 //!
 //! Every other kind is signed by an owner of the namespace and begins with the namespace and
@@ -59,6 +60,12 @@
 //! directly after that statement ([`NamespaceRefusal::Stale`]). An old grant replayed after its
 //! withdrawal is therefore refused, and so is a statement that an owner signed without seeing
 //! the statement of another owner before it.
+//!
+//! A reservation comes before the list of its namespace, so it has no `after` line. Its `time`
+//! line, the time of the client when it signed, takes that place: a hub accepts a reservation
+//! only within a window around its own time and refuses one whose hash it already holds, so a
+//! reservation that lapsed or whose name was released cannot be replayed. The window and the
+//! hashes it keeps are data of the hub.
 //!
 //! # A held statement of a namespace
 //!
@@ -93,7 +100,11 @@
 //! Not part of this module, because it is data of the hub: the accounts and their keys, the
 //! repositories and their names at creation, the lapse of a reservation, the grace period of a
 //! deletion, the release of an old name, and the uniqueness of a name among the namespaces of a
-//! hub. The fold refuses a name that a statement of the same list already used.
+//! hub. The fold refuses a name that a statement of the same list already gave in the same name
+//! space: a namespace and its repositories have name spaces of their own (ADR-027).
+//!
+//! A deletion does not lift a freeze: a frozen repository that is restored is still frozen
+//! until an owner lifts the freeze.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -107,7 +118,9 @@ use super::{
 };
 use crate::object::{parse_seconds, CommitId, ObjectId};
 use crate::oplog::MAX_REASON_LEN;
-use crate::register::{signature_from_line, signature_to_line, Identity, KeyState, Register, Role};
+use crate::register::{
+    signature_from_line, signature_to_line, Identity, IdentityKind, KeyState, Register, Role,
+};
 use crate::signature::{
     self, PayloadKind, PublicKey, Signature, Signer, VerifyError, FORMAT_VERSION,
 };
@@ -422,6 +435,8 @@ pub enum NamespaceProblem {
     Signer,
     /// The namespace of the lines of the hub is not the one of the statement.
     OtherNamespace,
+    /// The number of the lines of the hub is 0: the list counts from 1.
+    Number,
     /// The signature of the hub does not verify for the key that it names.
     HubSignature,
 }
@@ -460,6 +475,7 @@ impl fmt::Display for NamespaceProblem {
                 f.write_str("the namespace of the hub lines is not the one of the statement")
             }
             Self::HubSignature => f.write_str("the signature of the hub does not verify"),
+            Self::Number => f.write_str("the number of a held statement counts from 1"),
         }
     }
 }
@@ -612,6 +628,10 @@ pub enum NamespaceBody {
         name: Name,
         /// The account that reserves it, whose key signs.
         account: Name,
+        /// The time of the client when it signed, in seconds since the Unix epoch (UTC). It
+        /// makes two reservations of the same name by the same account two texts, so that a hub
+        /// can refuse a replayed one (see the module).
+        time: i64,
     },
     /// An owner of the namespace acts.
     Act {
@@ -652,7 +672,11 @@ impl NamespaceBody {
 
     fn lines(&self) -> String {
         match self {
-            Self::Reservation { name, account } => format!("name {name}\naccount {account}\n"),
+            Self::Reservation {
+                name,
+                account,
+                time,
+            } => format!("name {name}\naccount {account}\ntime {time}\n"),
             Self::Act {
                 namespace,
                 after,
@@ -894,7 +918,13 @@ fn read_statement(lines: &mut Lines<'_>) -> Result<(NamespaceStatement, usize), 
         let name = parse_new_name(line, value)?;
         let (line, value) = lines.require("account")?;
         let account = parse_name(line, value)?;
-        NamespaceBody::Reservation { name, account }
+        let (line, value) = lines.require("time")?;
+        let time = parse_seconds(value).map_err(|_| problem(line, NamespaceProblem::Time))?;
+        NamespaceBody::Reservation {
+            name,
+            account,
+            time,
+        }
     } else {
         let (line, value) = lines.require("namespace")?;
         let namespace = parse_namespace(line, value)?;
@@ -1023,11 +1053,15 @@ pub struct NamespaceLines {
 }
 
 impl NamespaceLines {
-    /// Whether the lines fit the statement: an account signs the reservation, an owner of the
-    /// same namespace every other statement.
+    /// Whether the lines fit the statement: an account signs the reservation, a human owner of
+    /// the same namespace every other statement. The number is checked apart, by the writer
+    /// and by the reader.
     fn check(&self, statement: &NamespaceStatement) -> Result<(), NamespaceProblem> {
         match (&statement.body, &self.signed_by) {
             (NamespaceBody::Reservation { .. }, SignedBy::Account) => Ok(()),
+            (_, SignedBy::Owner { actor, .. }) if actor.kind() != IdentityKind::Human => {
+                Err(NamespaceProblem::Signer)
+            }
             (NamespaceBody::Act { namespace, .. }, SignedBy::Owner { .. }) => {
                 if *namespace == self.namespace {
                     Ok(())
@@ -1058,14 +1092,18 @@ impl HeldNamespaceStatement {
     ///
     /// # Errors
     ///
-    /// [`NamespaceSealError::Problem`] if the lines do not fit the statement
-    /// ([`NamespaceProblem::Signer`], [`NamespaceProblem::OtherNamespace`]), and
+    /// [`NamespaceSealError::Problem`] if the number is 0 ([`NamespaceProblem::Number`]) or the
+    /// lines do not fit the statement ([`NamespaceProblem::Signer`],
+    /// [`NamespaceProblem::OtherNamespace`]), and
     /// [`NamespaceSealError::Seal`] if the signer fails or signs for another key.
     pub fn seal(
         statement: NamespaceStatement,
         lines: NamespaceLines,
         signer: &dyn Signer,
     ) -> Result<Self, NamespaceSealError> {
+        if lines.number == 0 {
+            return Err(NamespaceSealError::Problem(NamespaceProblem::Number));
+        }
         lines
             .check(&statement)
             .map_err(NamespaceSealError::Problem)?;
@@ -1247,10 +1285,7 @@ fn read_held_form(bytes: &[u8]) -> Result<(HeldNamespaceStatement, usize, usize)
             value
                 .parse::<Identity>()
                 .ok()
-                .filter(|actor| {
-                    actor.to_string() == value
-                        && actor.kind() == crate::register::IdentityKind::Human
-                })
+                .filter(|actor| actor.to_string() == value && actor.kind() == IdentityKind::Human)
                 .ok_or(problem(line, NamespaceProblem::Signer))?,
         )
     };
@@ -1388,7 +1423,8 @@ pub enum NamespaceRefusal {
     Redundant,
     /// The repository is deleted: it is only restored.
     Deleted,
-    /// The new name is the name of the namespace or of a repository, or was one of them.
+    /// The new name of the namespace was a name of the namespace, or the new name of a
+    /// repository was a name of a repository of the namespace: an old name stays taken.
     NameTaken(Name),
     /// No owner of the register of the namespace repository holds the key as an active key.
     NotOwner,
@@ -1462,6 +1498,10 @@ pub struct NamespaceState {
     grants: BTreeMap<Name, BTreeSet<Right>>,
     private_only: bool,
     repositories: BTreeMap<RepositoryId, RepositoryState>,
+    /// Every name that the list gave the namespace, for the check of a new one.
+    namespace_names: BTreeSet<Name>,
+    /// Every name that a rename gave a repository, for the check of a new one.
+    repository_names: BTreeSet<Name>,
 }
 
 impl NamespaceState {
@@ -1475,7 +1515,7 @@ impl NamespaceState {
             number: held.number(),
             reason,
         };
-        let NamespaceBody::Reservation { name, account } = held.statement.body() else {
+        let NamespaceBody::Reservation { name, account, .. } = held.statement.body() else {
             return Err(refused(NamespaceRefusal::Reservation));
         };
         if held.number() != 1 {
@@ -1496,6 +1536,8 @@ impl NamespaceState {
             grants: BTreeMap::new(),
             private_only: false,
             repositories: BTreeMap::new(),
+            namespace_names: BTreeSet::from([name.clone()]),
+            repository_names: BTreeSet::new(),
         })
     }
 
@@ -1527,19 +1569,17 @@ impl NamespaceState {
                 last: self.last,
             });
         }
-        let repository = act
-            .repository()
-            .map(|id| self.repositories.get(&id).cloned().unwrap_or_default());
-        let deleted = repository.as_ref().is_some_and(RepositoryState::is_deleted);
+        let repository = act.repository().and_then(|id| self.repositories.get(&id));
+        let deleted = repository.is_some_and(RepositoryState::is_deleted);
         let unchanged = match act {
             Act::Grant { account, right } => self.has(account, *right),
             Act::Withdrawal { account, right } => !self.has(account, *right),
-            Act::NamespaceRename { name } => return self.free(name),
+            Act::NamespaceRename { name } => return free(&self.namespace_names, name),
             Act::RepositoryRename { name, .. } => {
                 if deleted {
                     return Err(NamespaceRefusal::Deleted);
                 }
-                return self.free(name);
+                return free(&self.repository_names, name);
             }
             Act::Deletion { .. } => deleted,
             Act::Restoration { .. } => !deleted,
@@ -1547,7 +1587,7 @@ impl NamespaceState {
                 return Err(NamespaceRefusal::Deleted)
             }
             Act::Freeze { .. } => repository.is_some_and(|state| state.frozen.is_some()),
-            Act::Lifting { .. } => repository.is_some_and(|state| state.frozen.is_none()),
+            Act::Lifting { .. } => repository.is_none_or(|state| state.frozen.is_none()),
             Act::PrivateOnly { on } => *on == self.private_only,
         };
         if unchanged {
@@ -1595,9 +1635,13 @@ impl NamespaceState {
                     }
                 }
             }
-            Act::NamespaceRename { name } => self.names.push(name.clone()),
+            Act::NamespaceRename { name } => {
+                self.names.push(name.clone());
+                self.namespace_names.insert(name.clone());
+            }
             Act::RepositoryRename { repository, name } => {
                 self.repository(*repository).names.push(name.clone());
+                self.repository_names.insert(name.clone());
             }
             Act::Deletion { repository } => self.repository(*repository).deleted = true,
             Act::Restoration { repository } => self.repository(*repository).deleted = false,
@@ -1619,22 +1663,6 @@ impl NamespaceState {
         self.grants
             .get(account)
             .is_some_and(|rights| rights.contains(&right))
-    }
-
-    /// Whether `name` is free in the list: no name of the namespace and no name that a rename
-    /// gave a repository. The rule of names and the reserved names were checked when the
-    /// statement was made.
-    fn free(&self, name: &Name) -> Result<(), NamespaceRefusal> {
-        let taken = self.names.contains(name)
-            || self
-                .repositories
-                .values()
-                .any(|state| state.names.contains(name));
-        if taken {
-            Err(NamespaceRefusal::NameTaken(name.clone()))
-        } else {
-            Ok(())
-        }
     }
 
     /// The hub.
@@ -1688,6 +1716,17 @@ impl NamespaceState {
     /// The repositories that a statement named, with their state.
     pub fn repositories(&self) -> &BTreeMap<RepositoryId, RepositoryState> {
         &self.repositories
+    }
+}
+
+/// Whether `name` is free among `taken`, the names that the list gave in one name space: the
+/// namespace, or the repositories of the namespace (ADR-027). The rule of names and the reserved
+/// names were checked when the statement was made.
+fn free(taken: &BTreeSet<Name>, name: &Name) -> Result<(), NamespaceRefusal> {
+    if taken.contains(name) {
+        Err(NamespaceRefusal::NameTaken(name.clone()))
+    } else {
+        Ok(())
     }
 }
 
