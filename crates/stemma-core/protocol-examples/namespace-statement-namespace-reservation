@@ -1,0 +1,7 @@
+stemma-protocol 1
+namespace-statement namespace-reservation
+hub https://hub.example
+name course-2026
+account daniel
+key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMBQxWN6RPqGKf/zzMziMAyzYqY9mdlfxUFFJm9DMkRa
+signature U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgwFDFY3pE+oYp//PMzOIwDLNipj2Z2V/FQUUmb0MyRFoAAAAMc3RlbW1hLXByb29mAAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5AAAAQJRkUtpnbz1mkmd4wa97elkYDQCZjW8ZmzA3WgwsOZR/GdRCaVVLaBQWNniXiLQ0X2Fl6WpRWoGreUWg/bA1Nws=
