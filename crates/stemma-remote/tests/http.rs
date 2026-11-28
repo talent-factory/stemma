@@ -86,6 +86,49 @@ fn fetch_and_ref_update_stream_their_body_in_a_post() {
 }
 
 #[test]
+fn upload_and_anchor_are_posts_to_objects_and_anchors() {
+    // STEMMA-317: the upload is answered with 204 and no body once its objects are durable, the
+    // anchor with its confirmation, and a refusal and a busy hub keep their class.
+    let objects = example("objects");
+    let anchor = b"an anchor of a log\n";
+    let held = b"the anchor as the hub holds it\n";
+    let error = example("error-malformed");
+    let responder = Responder::start(vec![
+        Action::Respond(response(204, &[], b"")),
+        Action::Respond(message(held)),
+        Action::Respond(response(403, &[("Content-Type", ERROR_MEDIA_TYPE)], error)),
+        Action::Respond(response(503, &[("Retry-After", "7")], b"")),
+    ]);
+    let mut transport = transport(&responder);
+    let (is_message, body) = read_all(transport.upload(&mut &objects[..]).unwrap());
+    assert!(is_message);
+    assert!(body.is_empty());
+    assert_eq!(transport.last_status(), Some(&Status::Success(204)));
+    let (is_message, body) = read_all(transport.anchor(&mut &anchor[..]).unwrap());
+    assert!(is_message);
+    assert_eq!(body, held);
+    let (is_message, body) = read_all(transport.anchor(&mut &anchor[..]).unwrap());
+    assert!(!is_message);
+    assert_eq!(body, error);
+    assert_eq!(transport.last_status(), Some(&Status::Forbidden));
+    no_answer(transport.upload(&mut &objects[..]));
+    assert!(matches!(transport.last_status(), Some(Status::Busy(_))));
+
+    let requests = responder.requests();
+    for (request, (endpoint, body)) in requests.iter().zip([
+        ("objects", objects),
+        ("anchors", &anchor[..]),
+        ("anchors", &anchor[..]),
+        ("objects", objects),
+    ]) {
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path, format!("{REPOSITORY_PATH}/{endpoint}"));
+        assert_eq!(request.header("content-type"), Some(MESSAGE_MEDIA_TYPE));
+        assert_eq!(request.body, body);
+    }
+}
+
+#[test]
 fn a_large_body_streams_in_both_directions() {
     // Eight MiB each way: more than any buffer of the client or of the responder.
     let large: Vec<u8> = (0..8 * 1024 * 1024).map(|i| (i % 251) as u8).collect();

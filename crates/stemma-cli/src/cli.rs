@@ -84,6 +84,7 @@ use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 
 mod network;
+mod push;
 mod review;
 // The statements of a pull request on a hub (STEMMA-312).
 mod statements;
@@ -200,6 +201,9 @@ enum Command {
     Clone(network::CloneArgs),
     /// Bring the remote references of a remote to the state of its hub; moves no local branch
     Fetch(network::FetchArgs),
+    /// Create, move, or delete branches and tags on the hub of a remote, under one signature;
+    /// moves the remote references after the receipt of the hub
+    Push(push::PushArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -1916,6 +1920,7 @@ fn run(cli: Cli, out: &mut dyn Write) -> Result<ExitCode, CliError> {
         Command::Remote { command } => network::remote(command, out).map(|()| ExitCode::SUCCESS),
         Command::Clone(args) => network::clone(args, out).map(|()| ExitCode::SUCCESS),
         Command::Fetch(args) => network::fetch(args, out).map(|()| ExitCode::SUCCESS),
+        Command::Push(args) => push::push(args, out).map(|()| ExitCode::SUCCESS),
         Command::Worktree {
             command: WorktreeCommand::Add(args),
         } => worktree_add(args, out).map(|()| ExitCode::SUCCESS),

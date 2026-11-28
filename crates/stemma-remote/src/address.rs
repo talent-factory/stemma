@@ -24,6 +24,11 @@ pub(crate) enum Endpoint {
     Challenge,
     /// `POST <repo>/token`.
     Token,
+    // The push (STEMMA-317).
+    /// `POST <repo>/objects`, the upload of a push.
+    Objects,
+    /// `POST <repo>/anchors`, the anchor of a log after a push.
+    Anchors,
 }
 
 impl Endpoint {
@@ -33,6 +38,8 @@ impl Endpoint {
             Self::Fetch => "fetch",
             Self::Challenge => "challenge",
             Self::Token => "token",
+            Self::Objects => "objects",
+            Self::Anchors => "anchors",
         }
     }
 }
@@ -183,6 +190,14 @@ mod tests {
         assert_eq!(
             base.url(Endpoint::Token),
             "https://hub.example/ns/repo/token"
+        );
+        assert_eq!(
+            base.url(Endpoint::Objects),
+            "https://hub.example/ns/repo/objects"
+        );
+        assert_eq!(
+            base.url(Endpoint::Anchors),
+            "https://hub.example/ns/repo/anchors"
         );
     }
 }

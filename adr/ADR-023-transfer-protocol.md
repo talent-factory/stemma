@@ -114,6 +114,10 @@ refusal of the ref update with an `incomplete` reference (422) uploads once more
 without `have` lines, so that what the hub lost below a remote reference arrives as well, and
 sends the same update again, once.
 
+*Built in STEMMA-317* over HTTP: `HttpTransport` sends the upload to `POST <repo>/objects`, which
+answers 204 once the objects are durable, and the anchor to `POST <repo>/anchors`. The command
+`push` names one or several references under one signature and reads no references before it.
+
 Rejected: a question to the hub before sending (it can be added as an optional request later), a
 negotiation of common commits, one request with objects and ref update (a quarantine area in the
 sealed store, and a first push of a large history as one request that must pass whole), and an
@@ -609,8 +613,11 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       (STEMMA-309), and a push reports any error message that answers it; the kind of the
       message comes with the slice that answers an upload over HTTP on a hub, and until then
       `StreamError::answer` has none for it.
-- [ ] Whether `push` reads the references first to report a stale state early. It belongs to the
+- [x] Whether `push` reads the references first to report a stale state early. It belongs to the
       command surface.
+      Decided in STEMMA-317: it does not. The hub answers a stale update with the state of each
+      stale reference (409), the same report one request later, and a read before the update
+      would not keep another writer from moving in between.
 - [ ] The list of references carries the former keys without the signature of the current key
       over them (ADR-026). The signature, its payload and its type tag belong to the slice that
       pins the key, which adds the line to protocol 1.
