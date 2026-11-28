@@ -580,8 +580,8 @@ level 3 (ADR-027). (Namespace-Policy)
 
 **Grant**:
 The right `create` or `read` that an owner of a namespace gives to an account with a signed
-statement (ADR-027). The rights of a namespace are the fold of its held statements in the
-order of the hub. (Gewährung)
+statement (ADR-027). The grants of a namespace are the fold of its held statements in the
+order of the hub; its owners hold both rights without one. (Gewährung)
 
 **Freeze**:
 The state in which a hub refuses every ref update and every statement to a repository while

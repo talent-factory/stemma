@@ -318,19 +318,28 @@ pub fn protocol(input: &[u8]) {
 /// signatures, and with the check the same value or a refusal for a signature alone.
 fn protocol_namespace(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::ParseError)) {
     use crate::protocol::namespace::{
-        HeldNamespaceStatement, NamespaceProblem, NamespaceStatement,
+        fold, read_held_namespace, HeldNamespaceStatement, NamespaceProblem, NamespaceStatement,
     };
     use crate::protocol::ParseError;
-    let signature_only = |error: &ParseError| {
+    // The reader of a statement checks one signature, the reader of a held statement two.
+    let statement_signature = |error: &ParseError| {
         matches!(
             error,
             ParseError::Namespace {
-                reason: NamespaceProblem::HubSignature
-                    | NamespaceProblem::Key
-                    | NamespaceProblem::Signature,
+                reason: NamespaceProblem::Key | NamespaceProblem::Signature,
                 ..
             }
         )
+    };
+    let signature_only = |error: &ParseError| {
+        statement_signature(error)
+            || matches!(
+                error,
+                ParseError::Namespace {
+                    reason: NamespaceProblem::HubSignature,
+                    ..
+                }
+            )
     };
     match NamespaceStatement::parse_unverified(input) {
         Ok(statement) => {
@@ -338,7 +347,7 @@ fn protocol_namespace(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::Par
             match NamespaceStatement::parse(input) {
                 Ok(verified) => assert_eq!(verified, statement),
                 Err(error) => {
-                    assert!(signature_only(&error), "refused for its form: {error}");
+                    assert!(statement_signature(&error), "refused for its form: {error}");
                     check_refusal(&error);
                 }
             }
@@ -363,6 +372,17 @@ fn protocol_namespace(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::Par
             check_refusal(&error);
             assert_eq!(HeldNamespaceStatement::parse(input).as_ref(), Err(&error));
         }
+    }
+    // A list folds or is refused with a message; neither panics.
+    match read_held_namespace(input) {
+        Ok(list) => {
+            if let Some(first) = list.first() {
+                if let Err(error) = fold(first.statement().hub(), &list) {
+                    check_rejection(&error);
+                }
+            }
+        }
+        Err(error) => check_rejection(&error),
     }
 }
 

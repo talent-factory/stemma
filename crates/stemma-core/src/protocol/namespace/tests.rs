@@ -963,7 +963,25 @@ fn the_held_reader_refuses_mixed_signer_lines_and_reports_the_line() {
     );
     // An actor in another spelling than its canonical one.
     let changed = text.replace("actor human daniel", "actor human  daniel");
-    assert!(HeldNamespaceStatement::parse(changed.as_bytes()).is_err());
+    assert_eq!(
+        HeldNamespaceStatement::parse(changed.as_bytes()),
+        Err(ParseError::Namespace {
+            line: 14,
+            reason: NamespaceProblem::Actor
+        })
+    );
+    // The namespace of the hub lines is refused at its own line.
+    let changed = text.replace(
+        "\nnamespace a1b2c3d4e5f60718293a4b5c6d7e8f90\nnumber",
+        "\nnamespace 07070707070707070707070707070707\nnumber",
+    );
+    assert_eq!(
+        HeldNamespaceStatement::parse(changed.as_bytes()),
+        Err(ParseError::Namespace {
+            line: 10,
+            reason: NamespaceProblem::OtherNamespace
+        })
+    );
     // The lines count from the first line of the held statement.
     let changed = text.replace("number 2", "number 3");
     assert_eq!(
@@ -1120,7 +1138,7 @@ fn the_signer_is_an_owner_of_the_register_with_an_active_key() {
     assert_eq!(owner(&statement, &register), Ok(teacher()));
     assert_eq!(
         owner(&reservation(), &register),
-        Err(NamespaceRefusal::Reservation)
+        Err(NamespaceRefusal::Account)
     );
     // A member holds the key: no owner.
     let member = Register::with_owner(teacher(), hub().public())
@@ -1156,6 +1174,7 @@ fn every_refusal_and_problem_has_a_message() {
         NamespaceRefusal::Deleted,
         NamespaceRefusal::NameTaken(name("a")),
         NamespaceRefusal::NotOwner,
+        NamespaceRefusal::Account,
     ];
     for refusal in refusals {
         crate::fuzz::check_rejection(&refusal);

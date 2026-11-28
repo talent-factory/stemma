@@ -62,10 +62,10 @@
 //! the statement of another owner before it.
 //!
 //! A reservation comes before the list of its namespace, so it has no `after` line. Its `time`
-//! line, the time of the client when it signed, takes that place: a hub accepts a reservation
-//! only within a window around its own time and refuses one whose hash it already holds, so a
-//! reservation that lapsed or whose name was released cannot be replayed. The window and the
-//! hashes it keeps are data of the hub.
+//! line, the time of the client when it signed, takes that place: a hub is to accept a
+//! reservation only within a window around its own time and to refuse one whose hash it
+//! already holds, so a reservation that lapsed or whose name was released cannot be replayed.
+//! The window and the hashes it keeps are data of the hub and are built with it.
 //!
 //! # A held statement of a namespace
 //!
@@ -84,7 +84,7 @@
 //! ```
 //!
 //! The reservation is number 1 and names `-` for the register and the actor: it is checked
-//! against the account of the hub, not against a register. Every other statement names the tip
+//! against the accounts of the hub, not against a register. Every other statement names the tip
 //! of `main` of the namespace repository whose register the hub checked it against
 //! ([`owner`]) and the owner it found there, so a client can repeat the check with its store.
 //!
@@ -97,11 +97,12 @@
 //! reads the list recomputes it. A hub asks [`NamespaceState::admit`] before it accepts a new
 //! statement and [`NamespaceState::apply`] after it has sealed it.
 //!
-//! Not part of this module, because it is data of the hub: the accounts and their keys, the
-//! repositories and their names at creation, the lapse of a reservation, the grace period of a
-//! deletion, the release of an old name, and the uniqueness of a name among the namespaces of a
-//! hub. The fold refuses a name that a statement of the same list already gave in the same name
-//! space: a namespace and its repositories have name spaces of their own (ADR-027).
+//! Not part of this module, because it is data of the hub: what ADR-027 lists under "Not in
+//! the list", among them the accounts, the repositories and their names at creation, and the
+//! release of an old name. The fold refuses a name that a statement of the same list already
+//! gave in the same name space: a namespace and its repositories have name spaces of their own
+//! (ADR-027). Until a statement that releases a name exists, such a name stays taken in the
+//! list.
 //!
 //! A deletion does not lift a freeze: a frozen repository that is restored is still frozen
 //! until an owner lifts the freeze.
@@ -412,7 +413,8 @@ pub enum NamespaceProblem {
     Reserved,
     /// The ID of a namespace is not in canonical form.
     NamespaceId,
-    /// The `after` line names 0: the reservation is number 1, so an owner has seen it.
+    /// The `after` line names 0: the reservation is number 1, so an owner has seen it. Only
+    /// the constructors refuse by it; a reader refuses 0 as a malformed number.
     After,
     /// The right is not `create` or `read`.
     Right,
@@ -430,12 +432,16 @@ pub enum NamespaceProblem {
     Signature,
     /// A time is not seconds since the Unix epoch in canonical form.
     Time,
-    /// The lines of the hub do not fit the kind: a reservation names a register or an actor, or
-    /// another kind names none, or the actor is not a human in canonical form.
+    /// The lines of the hub do not fit the kind: a reservation names a register or an actor,
+    /// another kind names none, the lines name only one of the register and the actor, or the
+    /// actor is no human.
     Signer,
+    /// The actor of the lines of the hub is not `human <id>` or `agent <id>` in canonical form.
+    Actor,
     /// The namespace of the lines of the hub is not the one of the statement.
     OtherNamespace,
-    /// The number of the lines of the hub is 0: the list counts from 1.
+    /// The number of the lines of the hub is 0: the list counts from 1. Only
+    /// [`HeldNamespaceStatement::seal`] refuses by it; a reader refuses 0 as a malformed number.
     Number,
     /// The signature of the hub does not verify for the key that it names.
     HubSignature,
@@ -476,6 +482,9 @@ impl fmt::Display for NamespaceProblem {
             }
             Self::HubSignature => f.write_str("the signature of the hub does not verify"),
             Self::Number => f.write_str("the number of a held statement counts from 1"),
+            Self::Actor => {
+                f.write_str("the actor is not `human <id>` or `agent <id>` in canonical form")
+            }
         }
     }
 }
@@ -1265,8 +1274,8 @@ fn read_held_form(bytes: &[u8]) -> Result<(HeldNamespaceStatement, usize, usize)
         rest: text,
         line: statement_line + 1,
     };
-    let (line, value) = lines.require("namespace")?;
-    let namespace = parse_namespace(line, value)?;
+    let (namespace_line, value) = lines.require("namespace")?;
+    let namespace = parse_namespace(namespace_line, value)?;
     let (line, value) = lines.require("number")?;
     let number: u64 = parse_positive(value).ok_or(malformed(line, Malformed::Number))?;
     let (line, value) = lines.require("time")?;
@@ -1285,8 +1294,8 @@ fn read_held_form(bytes: &[u8]) -> Result<(HeldNamespaceStatement, usize, usize)
             value
                 .parse::<Identity>()
                 .ok()
-                .filter(|actor| actor.to_string() == value && actor.kind() == IdentityKind::Human)
-                .ok_or(problem(line, NamespaceProblem::Signer))?,
+                .filter(|actor| actor.to_string() == value)
+                .ok_or(problem(line, NamespaceProblem::Actor))?,
         )
     };
     let signed_by = match (register, actor) {
@@ -1300,9 +1309,13 @@ fn read_held_form(bytes: &[u8]) -> Result<(HeldNamespaceStatement, usize, usize)
         time,
         signed_by,
     };
-    lines_of_hub
-        .check(&statement)
-        .map_err(|reason| problem(register_line, reason))?;
+    lines_of_hub.check(&statement).map_err(|reason| {
+        let at = match reason {
+            NamespaceProblem::OtherNamespace => namespace_line,
+            _ => register_line,
+        };
+        problem(at, reason)
+    })?;
     let (hub_line, value) = lines.require("hub-signature")?;
     let signature =
         signature_from_line(value).ok_or(problem(hub_line, NamespaceProblem::SignatureForm))?;
@@ -1375,14 +1388,14 @@ pub fn read_held_namespace(
 ///
 /// # Errors
 ///
-/// [`NamespaceRefusal::Reservation`] for a reservation, which an account signs, and
+/// [`NamespaceRefusal::Account`] for a reservation, which an account signs, and
 /// [`NamespaceRefusal::NotOwner`] if no owner of the register holds the key as an active key.
 pub fn owner(
     statement: &NamespaceStatement,
     register: &Register,
 ) -> Result<Identity, NamespaceRefusal> {
     if statement.kind() == NamespaceKind::Reservation {
-        return Err(NamespaceRefusal::Reservation);
+        return Err(NamespaceRefusal::Account);
     }
     // The signature was checked when the value was made; the register says whose key it is.
     register
@@ -1407,9 +1420,11 @@ pub enum NamespaceRefusal {
     OtherHub,
     /// The statement names another namespace.
     OtherNamespace,
-    /// A reservation stands only first in the list of its namespace, and the check against a
-    /// register is not one of a reservation.
+    /// A reservation stands only first in the list of its namespace.
     Reservation,
+    /// A reservation is signed by a key of an account, which the hub checks against its
+    /// accounts, not against a register.
+    Account,
     /// The statement does not follow the last held statement of the namespace: its `after`
     /// line names another number.
     Stale {
@@ -1419,12 +1434,14 @@ pub enum NamespaceRefusal {
         last: u64,
     },
     /// The statement changes nothing: the account holds the right already or does not hold it,
-    /// the repository is deleted or frozen already or is not, or the setting holds already.
+    /// the repository is deleted or frozen already or is not, or the setting has that value
+    /// already.
     Redundant,
     /// The repository is deleted: it is only restored.
     Deleted,
     /// The new name of the namespace was a name of the namespace, or the new name of a
-    /// repository was a name of a repository of the namespace: an old name stays taken.
+    /// repository was a name that a rename of the list gave a repository of the namespace: such
+    /// a name stays taken in the list. The names at creation are data of the hub.
     NameTaken(Name),
     /// No owner of the register of the namespace repository holds the key as an active key.
     NotOwner,
@@ -1438,6 +1455,10 @@ impl fmt::Display for NamespaceRefusal {
             Self::Reservation => {
                 f.write_str("a reservation is the first statement of its namespace, and only that")
             }
+            Self::Account => f.write_str(
+                "a reservation is signed by an account and is checked against the accounts of \
+                 the hub, not against a register",
+            ),
             Self::Stale { after, last } => write!(
                 f,
                 "the statement follows statement {after}, and the last statement of the \
@@ -1543,7 +1564,9 @@ impl NamespaceState {
 
     /// Whether the statement may follow the state: it is meant for this hub and this namespace,
     /// follows the last held statement, and changes something that may change. The signer is
-    /// asked apart ([`owner`]).
+    /// asked apart ([`owner`]), and so is whether a repository that the statement names belongs
+    /// to the namespace and exists: the repositories are data of the hub, so `Ok` is necessary
+    /// for a hub to accept the statement, not sufficient.
     ///
     /// # Errors
     ///

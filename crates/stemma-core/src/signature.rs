@@ -89,8 +89,8 @@ pub enum PayloadKind {
     /// in the state `confirmed` it is the confirmation. The payload is the text of the hash of
     /// the held anchor ([`HeldAnchor`](crate::protocol::anchor::HeldAnchor)).
     HeldAnchor,
-    // The statements of a namespace (ADR-027, STEMMA-298). The payload of this kind and of the
-    // nine that follow is that of
+    // The statements of a namespace (ADR-027, STEMMA-298). The payload of the kinds from
+    // `NamespaceReservation` to `PrivateOnly` is that of
     // [`NamespaceStatement::payload`](crate::protocol::namespace::NamespaceStatement::payload).
     /// An account reserves the name of a namespace.
     NamespaceReservation,

@@ -1996,8 +1996,8 @@ und des Namespace, Löschen und Wiederherstellen, Einfrieren mit einem Grund und
 \quotation{nur privat}.
 Die erste Erklärung jedes Namespace ist die Reservierung, die ein Schlüssel des Kontos
 mit der Zeit des Clients signiert, bevor der Namespace eine ID hat.
-Jede Erklärung ist ein Beweis eines eigenen Typs und bindet die Adresse des Hubs und die ID des
-Namespace oder des Repositorys, nie nur einen Namen.
+Jede Erklärung ist ein Beweis eines eigenen Typs und bindet die Adresse des Hubs; jede ausser
+der Reservierung bindet dazu die ID des Namespace oder des Repositorys, nie nur einen Namen.
 
 \startitemize[n]
 \item Der Owner liest die Liste der Erklärungen des Namespace und signiert die neue mit der
@@ -2015,8 +2015,8 @@ neuen Namen, ob es gelöscht und ob es eingefroren ist.
 Die Faltung ist eine reine Funktion über die Liste (\type{protocol::namespace::fold}).
 Ihre Invariante: Jede Erklärung nach der Reservierung trägt die Nummer ihrer Vorgängerin in der
 Zeile \type{after}, und die Nummern folgen ohne Lücke aufeinander.
-Bei $k$ Erklärungen läuft sie in $O(k \log k)$, wegen der geordneten Tabellen der Konten und der
-Repositories.
+Bei $k$ Erklärungen läuft sie in $O(k \log k)$, wegen der geordneten Tabellen der Konten, der
+Repositories und der vergebenen Namen.
 Weil der Hub und ein Klon dieselbe Funktion auf dieselbe signierte Liste anwenden, kommen sie
 zum selben Zustand; den Register-Commit jeder Zeile kann ein Klon mit seinem Speicher
 nachprüfen.
@@ -2028,16 +2028,19 @@ Eine alte Gewährung, die jemand nach ihrem Entzug noch einmal einreicht, nennt 
 und wird abgelehnt, ebenso die Erklärung eines Owners, der die eines zweiten Owners noch nicht
 gesehen hat; er liest die Liste und signiert neu.
 Eine Erklärung, die nichts ändert, lehnt der Hub ab, etwa eine zweite Gewährung desselben Rechts.
-Ein gelöschtes Repository lässt sich nur wiederherstellen, nicht umbenennen oder einfrieren.
+Ein gelöschtes Repository lässt sich nur wiederherstellen, nicht umbenennen, einfrieren oder
+entsperren.
 Ein Name, den eine Erklärung der Liste schon vergeben hat, bleibt besetzt, je in seinem
 Namensraum: der des Namespace für sich und der seiner Repositories für sich.
 Die Reservierung hat keine Zeile \type{after}, denn sie steht vor der Liste.
-Ihre Zeit macht zwei Reservierungen desselben Namens zu zwei Texten: Der Hub nimmt sie nur in
-einem Fenster um seine eigene Zeit an und lehnt eine ab, deren Hash er schon hält.
+Ihre Zeit macht zwei Reservierungen desselben Namens zu zwei Texten: Der Hub soll sie nur in
+einem Fenster um seine eigene Zeit annehmen und eine ablehnen, deren Hash er schon hält; das
+entsteht mit dem Hub.
 Ein wiederhergestelltes Repository bleibt eingefroren, bis ein Owner die Sperre aufhebt.
-Was der Hub selbst führt, steht nicht in der Liste: die Konten und ihre Schlüssel, die Namen
-beim Anlegen, der Verfall einer Reservierung, die Frist einer Löschung und die Freigabe eines
-alten Namens.
+Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, darunter die Konten,
+die Repositories mit ihren Namen beim Anlegen und die Freigabe eines alten Namens.
+Bis eine Erklärung einen Namen freigibt, bleibt er in der Liste besetzt.
+Dass ein genanntes Repository im Namespace existiert, prüft der Hub selbst.
 \stopinfobox
 
 \section[sec:threat-model]{Was ein Hub nicht verhindert}
