@@ -156,8 +156,8 @@ fn answer(stream: TcpStream, served: &Path, key: &str, mode: Mode) -> std::io::R
         reader.read_exact(&mut body)?;
     }
     // The fixture answers no request of the statements (STEMMA-326 maps them to HTTP): it
-    // closes the connection, as a hub that cannot be reached, so that a submission does not
-    // finish.
+    // closes the connection without an answer, a failure of the carrier, so that a submission
+    // does not finish.
     if matches!(mode, Mode::Serve)
         && ["/statements", "/statements/range", "/record/range"]
             .iter()
@@ -857,8 +857,8 @@ fn a_configuration_that_cannot_be_written_after_its_entry_is_code_3_and_a_repeat
 }
 
 // The statements of a pull request on a hub (STEMMA-312). The fixture answers no request for
-// statements: it closes the connection, as a hub that cannot be reached, so a submission here
-// does not finish, and the tests of the submission itself run against the transport in memory
+// statements: it closes the connection without an answer, so a submission here does not
+// finish, and the tests of the submission itself run against the transport in memory
 // in the core.
 
 /// A clone of the hub with the branch `feat` one commit ahead of `main`.

@@ -472,7 +472,8 @@ the slices that build them; the names of the endpoints are reserved (ADR-027).
 The two reading requests by a range are a `POST` with the range as its body, as
 `Range::encode` writes it, the same message that the in-memory transport carries (STEMMA-326).
 So the client reads no message for them, as for every request but the token answer, and the
-range has one form on the wire, which the hub is to read with `Range::parse`. The paths lie below `statements` and `record`, so that `POST <repo>/statements`
+range has one form on the wire, which the hub is to read with `Range::parse`.
+The paths lie below `statements` and `record`, so that `POST <repo>/statements`
 stays the submission and the names of ADR-027 stay free for later requests of the same
 resource.
 

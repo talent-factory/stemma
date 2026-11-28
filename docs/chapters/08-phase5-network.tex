@@ -1156,8 +1156,10 @@ Der Client trägt die drei Anfragen für Erklärungen über HTTP (STEMMA-326), d
 sie erst mit STEMMA-315.
 Bis dahin zählt die Erklärung nach einem Eintrag im Klon, und die Einreichung endet mit dem Code
 des Fehlers, den der Hub an ihrer Stelle gibt: 1 für eine Ablehnung oder eine Antwort ausserhalb
-des Protokolls, 6 für einen besetzten Hub, und 3, wenn der Hub nicht erreichbar ist.
-\type{pr submit}, das nichts schreibt, endet auch dann mit Exit-Code 1.
+des Protokolls, 6 für einen besetzten Hub, und 3, wenn der Hub nicht erreichbar ist oder seine
+Antwort abbricht.
+\type{pr submit}, das nichts schreibt, endet bei einem nicht erreichbaren Hub mit Exit-Code 1,
+bei einem besetzten mit 6.
 Die Schritte 2 und 4 im zweiten Klon setzen zudem STEMMA-325 voraus. Dass \type{fetch} die
 Erklärungen anderer Klone in die Menge bringt, kommt mit STEMMA-325, und der Merge über den Hub
 mit \type{push} und \type{pr merge} mit STEMMA-309 und STEMMA-317. Die Befehle dieses Abschnitts
