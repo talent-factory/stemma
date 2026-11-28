@@ -3,8 +3,9 @@
 //! A statement says one thing about a repository: a pull request is opened
 //! ([`Opening`]), its head is approved ([`Approval`]), a check ran with a result ([`Checked`]),
 //! a pull request is closed ([`Closing`]), an owner overrides the write ownership of a branch
-//! ([`OwnerOverride`]), or a human owner rewinds `main` on a hub ([`Purge`], STEMMA-310). It binds the repository, the pull request, and the commits, and no
-//! number, chain, or time of a clone, so a clone and a hub read the same text.
+//! ([`OwnerOverride`]), or a human owner rewinds `main` on a hub ([`Purge`], STEMMA-310). It
+//! binds the repository, the pull request, and the commits, and no number, chain, or time of a
+//! clone, so a clone and a hub read the same text.
 //!
 //! A statement is a message of the protocol. Its lines from `repository` to `key` are the
 //! payload that its key signs ([`Statement::payload`]), as a proof whose type tag is the one of
@@ -185,8 +186,8 @@ pub enum StatementProblem {
     BaseIsCommit,
     /// The result of a check is not `pass` or `fail`.
     Result,
-    /// The reason of an override or a purge is empty, longer than [`MAX_REASON_LEN`] bytes, has a control
-    /// character or a line or paragraph separator, or begins or ends with a space.
+    /// The reason of an override or a purge is empty, longer than [`MAX_REASON_LEN`] bytes, has a
+    /// control character or a line or paragraph separator, or begins or ends with a space.
     Reason,
     // The purge of `main` on a hub (STEMMA-310).
     /// The old and the new tip of a purge are the same commit: such a purge moves nothing.

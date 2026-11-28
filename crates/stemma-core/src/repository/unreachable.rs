@@ -53,10 +53,11 @@ impl Repository {
     /// so a history that a reference left by a rewrite or a deletion goes (ADR-025). The one
     /// exception is the last entry of the record: an update whose entry was written and whose
     /// references did not move yet is completed by the next accepting call (ADR-025), so while
-    /// one of its references is not at its new commit, its new commits and its register count as
-    /// roots. Once its moves are made they do not: the register of the entry of a purge is the old
-    /// tip of `main`, whose history the purge removes (STEMMA-310). `record` is the record of this repository, the
-    /// one that the hub passes to [`accept_ref_update`](Self::accept_ref_update).
+    /// one of its references is not at its new commit, or a name in the way leaves its state
+    /// unknown, its new commits and its register count as roots. Once its moves are made they do
+    /// not: the register of the entry of a purge is the old tip of `main`, whose history the purge
+    /// removes (STEMMA-310). `record` is the record of this repository, the one that the hub
+    /// passes to [`accept_ref_update`](Self::accept_ref_update).
     ///
     /// The walk reads every commit and every tree that the roots reach, with the strict readers
     /// (ADR-005), and no blob: a blob that a tree names is kept by its ID. An object that the walk

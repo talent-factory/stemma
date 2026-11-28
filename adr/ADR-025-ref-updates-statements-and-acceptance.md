@@ -898,7 +898,8 @@ no longer count.
   `heads/main`. No request changes and no request is added (requirement 6); a held purge that
   no update names moves nothing, as it is bound to the old tip. When the statement is
   submitted, the hub asks for an active key, the authorizer for `purge` on `main`, a human owner
-  by the register at the tip of `main` (`not-owner -`; an agent never is an owner, ADR-003), and
+  by the register at the tip of `main` (`not-owner -`; the register gives the role of an owner to
+  humans only), and
   `main` at the old tip (`head <commit>`).
 - **The move.** A move of `main` whose evidence names a held purge statement goes past the gate;
   every other move of `main` after the first push goes through it, so a rewind without a held
@@ -927,8 +928,10 @@ no longer count.
   (`statements_of_open_pulls`) leave it out. The removal of unreachable objects takes the old
   history from the store of the hub, so there a commit that the store no longer holds and that
   no branch and no tag reaches counts as removed as well; one that a reference reaches and the
-  store lacks is damage. The store of a clone may lack any commit, so the selection of a fetch
-  counts an absent commit as kept. A statement that the hub accepted after the purge was judged
+  store lacks is damage, and so is a branch or a tag whose own commit is missing. The store of a
+  clone may lack any commit, so the selection of a fetch counts an absent commit as kept; where
+  that store fails, the selection leaves out every statement that lies before a purge and names
+  a commit. A statement that the hub accepted after the purge was judged
   by the new history and keeps counting. A pull request whose opening is left out is unknown, so
   its branch can be opened again, and its merge in the record is skipped.
 - **Registers that the purge removed.** The lines of a held statement and of a record entry
@@ -946,7 +949,11 @@ What this slice found, for the open item on clones (see the open items):
 
 - A branch that reaches a removed commit keeps the old objects on the hub, as no rule asks for
   its deletion; only tags are asked for. A purge that is to remove a secret from the hub has to
-  delete such branches as well, by their write owners.
+  delete such branches as well, by their write owners. Once the removal of unreachable objects
+  has taken the old tip, a commit of the old history that such a branch keeps can no longer be
+  told from a commit that the old tip never reached, so a statement about it counts again. A
+  rule that asks for these branches as for tags would close this as well; keeping the removed
+  set beside the entry would give the hub a state of its own, which ADR-025 avoids.
 - The push of a clone takes `previous` and `old` from its remote references, so a clone signs no
   purge yet: there is no command, and `push` names no evidence. The entry `push` of a clone
   records a move of `main` that is no fast-forward like any other.

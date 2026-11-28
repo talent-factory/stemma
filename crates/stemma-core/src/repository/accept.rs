@@ -877,11 +877,12 @@ impl Repository {
 
     /// Whether the register of the new commit of `main` holds every owner that `namespace`
     /// demands: the register of the first push, which the sender was read from, or the register
-    /// of the merge `M`, which the gate found usable.
+    /// of the merge `M` or of the new tip of a purge, which the gate or the check of the purge
+    /// found usable.
     ///
     /// # Errors
     ///
-    /// [`AcceptError::Register`] if the register of `M` cannot be read from the store.
+    /// [`AcceptError::Register`] if the register of the new commit cannot be read from the store.
     fn namespace_owners(
         &self,
         namespace: &Namespace,
@@ -898,7 +899,8 @@ impl Repository {
             let Some(merged) = moved.new_commit() else {
                 return Ok(Err(RefusalReason::Gate));
             };
-            // The gate refused an `M` without a usable register before (`unusable`), so a
+            // The gate and the check of a purge refused a new commit without a usable register
+            // before (`usable`), so a
             // failure here is one of the store.
             read = Register::at_commit(self.objects(), &merged)
                 .map_err(|error| AcceptError::Register(Box::new(error)))?

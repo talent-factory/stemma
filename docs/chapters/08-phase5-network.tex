@@ -330,8 +330,8 @@ Die Aufzeichnung der Ref-Updates ist keine Wurzel; was ein Rewrite oder das Lös
 Referenz zurücklässt, geht mit.
 Der Hub schont ausserdem die neuen Commits und das Register des letzten Eintrags, solange eine
 seiner Bewegungen noch nicht ausgeführt ist.
-Danach schont er sie nicht mehr, denn das Register eines Purge ist die alte Spitze, deren
-Geschichte er entfernt.
+Danach schont er sie nicht mehr, denn das Register des Eintrags eines Purge ist die alte Spitze,
+deren Geschichte er entfernt.
 Zwischen Upload und Ref-Update hält der Hub keinen Zustand.
 Er schont deshalb jedes Objekt, das jünger ist als eine Frist, die er selbst wählt,
 und alles, was ein solches Objekt erreicht, damit kein Commit seine Geschichte verliert.
@@ -1471,8 +1471,8 @@ das es ablehnt.
 selbst signiert.
 Die Erklärung nennt die alte und die neue Spitze der Bewegung, und kein früherer Eintrag hat
 sie genannt.
-\item Register und Policy der neuen Spitze sind lesbar, denn jedes spätere Ref-Update liest sie,
-und das Register führt den Absender als Owner.
+\item Register und Policy der neuen Spitze sind vorhanden und gültig, denn jedes spätere
+Ref-Update liest sie, und das Register führt den Absender als Owner.
 \item Kein Tag, der nach dem Update bleibt, erreicht einen entfernten Commit.
 Entfernt ist, was die alte Spitze erreicht und die neue nicht.
 Ein Tag auf der alten Geschichte wird vorher oder im selben Update gelöscht, nach der Regel von
@@ -1491,8 +1491,10 @@ Die alten Objekte gehen mit dem nächsten Entfernen unerreichbarer Objekte.
 {\bf Was der Purge auf dem Hub nicht abdeckt.}
 \startitemize
 \item Ein Branch, der einen entfernten Commit erreicht, hält die alten Objekte auf dem Hub;
-nur Tags werden verlangt.
+das Löschen verlangt der Hub nur für Tags.
 Wer ein Geheimnis vom Hub entfernen will, löscht solche Branches mit ihren Schreibinhabern.
+Hat der Hub die alte Spitze entfernt, lässt sich ein Commit, den ein solcher Branch behält, nicht
+mehr als entfernt erkennen, und eine Erklärung über ihn zählt wieder.
 \item Ein Befehl, der den Purge signiert und sendet, fehlt noch, und ein Klon erkennt einen
 Purge beim Fetch nicht.
 Seine Erklärungen über entfernte Commits zählen in seinem lokalen Gate weiter.
@@ -1501,9 +1503,12 @@ ADR-025 schlägt den nächsten Schritt vor.
 hält und den kein Branch und kein Tag erreicht, ebenfalls als entfernt.
 Fehlt ein Commit, den eine Referenz erreicht, ist der Speicher beschädigt.
 Im Klon beweist ein fehlender Commit nichts, und die Auswahl eines Fetch zählt ihn als behalten.
-\item Die Register der entfernten Spitzen fehlen dann ebenfalls.
-Der Hub liest den Akteur einer alten Zeile dann aus seiner Identität allein und scheitert nicht
+\item Die Register der entfernten Spitzen fehlen dann ebenfalls, und der Hub scheitert nicht
 daran.
+Führt das Register an der Spitze die Identität einer alten Zeile nicht mehr, nimmt er den Akteur
+aus der Identität allein.
+Ein Eintrag, der \type{main} auf eine entfernte Spitze bewegt hat, beendet einen Schlüssel, der
+an der Spitze nicht mehr aktiv ist.
 \stopitemize
 \stopinfobox
 
@@ -2169,7 +2174,7 @@ Jeder Teil entsteht mit seiner Umsetzung (\in{Kapitel}[chap:cli]).
 \item Purge auf dem Hub: Die Regel der Annahme ist gebaut (\in{Abschnitt}[sec:hub-purge]).
 Offen ist, wie Klone einem \type{main} folgen, das ein Purge auf dem Hub umgeschrieben hat,
 wie ein Purge Remote-Referenzen behandelt (bis dahin lehnt er ab, wenn eine auf einen Commit
-zeigt, den er umschreiben würde)
+zeigt, den er umschreiben würde),
 was aus den Erklärungen eines Klons über entfernte Commits wird und ob ein Branch, der einen
 entfernten Commit erreicht, mit dem Purge gelöscht werden muss wie ein Tag (ADR-014, ADR-025).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem

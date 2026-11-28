@@ -7,8 +7,8 @@
 //! that names the pull request: `M` has the single parent `T`, its tree is the clean merge of the
 //! head onto `T`, and the level, the checks, the approvals, and the bounds are counted over the
 //! held statements in the order of the hub. The hub merges nothing and creates no commit
-//! (ADR-015): the tree merge writes blobs and trees only, which a purge treats as every object
-//! that no reference reaches (requirement 4 of STEMMA-278).
+//! (ADR-015): the tree merge writes blobs and trees only, which the removal of unreachable
+//! objects treats as every object that no reference reaches (requirement 4 of STEMMA-278).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -50,7 +50,7 @@ struct HubProofs<'a> {
     /// would read as final, though a repeat may find the store whole.
     unreadable: RefCell<Option<ModeError>>,
     /// What the references reach after a purge ([`Repository::live`]): an entry whose commit a
-    /// purge removed says nothing about a key and is passed over.
+    /// purge removed ends the key, as an unknown register does, and is no damage.
     live: Option<&'a std::collections::HashSet<CommitId>>,
 }
 
@@ -59,9 +59,10 @@ impl HubProofs<'_> {
     /// longer holds `key` of `identity` as active, after one that held it so, or `None`. A
     /// register before the key was added does not hold it and ends nothing. After that, every
     /// entry ends the key whose register does not hold it as active: one that retired or
-    /// revoked it, one that removed the key or its identity, one without a register, and one
-    /// whose register cannot be read. A store that fails must not widen the window in which a
-    /// key counts, so the reading fails closed.
+    /// revoked it, one that removed the key or its identity, one without a register, one whose
+    /// register cannot be read, and one whose commit a purge removed, which is no failure of the
+    /// hub. A store that fails must not widen the window in which a key counts, so the reading
+    /// fails closed.
     fn ended_at(&self, identity: &Identity, key: &PublicKey) -> Option<u64> {
         let main = super::main_reference();
         let mut registers = self.registers.borrow_mut();

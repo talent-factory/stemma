@@ -6,8 +6,9 @@
 //! ref update whose evidence line names its hash. The accepting operation applies no gate to the
 //! move. It asks who sends it, whether the statement fits the move, and what the new history
 //! carries: a register and a policy that every later update reads, the sender as an owner in that
-//! register, and no tag that keeps the old history. From the entry on, a statement about a commit
-//! that the purge removed no longer counts ([`voided_by_purges`](super::statement::voided_by_purges)).
+//! register, and no tag that keeps the old history. From the entry on, a statement that lies
+//! before it and names a commit that the purge removed no longer counts
+//! ([`voided_by_purges`](super::statement::voided_by_purges)).
 //! The old objects leave the store with the removal of unreachable objects (ADR-007), whose roots
 //! are the references alone.
 
@@ -15,15 +16,18 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::statement::reached_from;
 use super::{AcceptError, Record, Sender};
+use crate::conflict::AnyCommit;
 use crate::history::{self, HistoryError};
 use crate::object::CommitId;
 use crate::protocol::held::HeldStatement;
 use crate::protocol::record::Move;
 use crate::protocol::refusal::{PurgeRefusal, RefusalReason};
 use crate::protocol::statement::{Body, Purge};
+use crate::protocol::Reason;
 use crate::refs::{BranchName, RefKind};
-use crate::register::Identity;
+use crate::register::{Identity, ModeError};
 use crate::repository::Repository;
+use crate::store::ObjectStore;
 
 /// The held purge statement that the evidence of a move of `main` names, or `None` if it names
 /// none: the move then goes through the gate on a hub.
@@ -82,6 +86,16 @@ impl Repository {
             });
         if used {
             return refuse(PurgeRefusal::Used);
+        }
+        // A commit that records an open conflict has no one tree to read a register from, and
+        // `main` never holds one (ADR-019).
+        match self.objects().get_any_commit(&purge.new_tip()) {
+            Ok(Some(AnyCommit::Commit2(_))) => {
+                let reason = Reason::from_message(&"the new tip records an open conflict");
+                return refuse(PurgeRefusal::Unusable(reason));
+            }
+            Ok(_) => {}
+            Err(error) => return Err(AcceptError::Register(Box::new(ModeError::Store(error)))),
         }
         let register = match self.usable(&purge.new_tip(), "the new tip")? {
             Ok(register) => register,

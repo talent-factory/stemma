@@ -822,8 +822,9 @@ pub enum PurgeRefusal {
     /// The register of the new tip does not hold the sender as an owner, so the new history
     /// would leave the repository without the owner who purged it.
     OwnerMissing,
-    /// A tag reaches a commit that the purge removes from `main`, and the update does not delete
-    /// it. Carries the name of the first such tag.
+    /// A tag that stays after the update (one that it does not delete, or one that it sets)
+    /// reaches a commit that the purge removes from `main`. Carries the name of the first such
+    /// tag.
     Tag(BranchName),
     /// The register or the policy of the new tip cannot be used, which every later update of
     /// `main` reads. Carries what the reader reported.

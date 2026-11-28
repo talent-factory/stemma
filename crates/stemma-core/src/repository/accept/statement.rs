@@ -525,7 +525,8 @@ pub(super) fn voided_by_purges(
         }
         let kept = reached_from(store, cut.new)?;
         let old = reached_from(store, cut.old)?;
-        let mut present: HashMap<CommitId, bool> = HashMap::new();
+        // The verdict for every commit that was asked, so a commit is judged once per cut.
+        let mut removed_by_cut: HashMap<CommitId, bool> = HashMap::new();
         for one in before {
             let mut removed = false;
             for commit in one.statement().body().commits() {
@@ -534,16 +535,15 @@ pub(super) fn voided_by_purges(
                 }
                 let gone = if old.contains(&commit) {
                     true
-                } else if let Some(known) = present.get(&commit) {
-                    !known
+                } else if let Some(known) = removed_by_cut.get(&commit) {
+                    *known
                 } else {
                     let there = match history::read_commit(store, commit, None) {
                         Ok(_) => true,
                         Err(HistoryError::Missing { .. }) => false,
                         Err(error) => return Err(error),
                     };
-                    present.insert(commit, there);
-                    match (there, live) {
+                    let verdict = match (there, live) {
                         (true, _) | (false, None) => false,
                         // A reference that reaches an absent commit has a damaged history.
                         (false, Some(live)) if live.contains(&commit) => {
@@ -553,7 +553,9 @@ pub(super) fn voided_by_purges(
                             });
                         }
                         (false, Some(_)) => true,
-                    }
+                    };
+                    removed_by_cut.insert(commit, verdict);
+                    verdict
                 };
                 if gone {
                     removed = true;
@@ -629,7 +631,9 @@ impl<'a> Actors<'a> {
     /// the identity alone, an agent with its own ID in the place of the sponsor: the rules of
     /// the fold and of the writers compare identities, but the independence of a check
     /// ([`crate::check::is_independent`]) reads the sponsor. A register at `at` that cannot be
-    /// read is kept in [`Actors::unreadable`], which the gate on a hub asks.
+    /// read is kept in [`Actors::unreadable`], which the gate on a hub asks, except a register
+    /// commit that a purge removed ([`gone`]): that is no damage, and the actor is the identity
+    /// alone.
     pub(super) fn of(&self, identity: &Identity, at: CommitId) -> Actor {
         self.register
             .actor_of(identity)
@@ -1196,6 +1200,9 @@ impl Repository {
             .chain(refs.tags().map_err(AcceptError::from)?);
         let mut live = HashSet::new();
         for (_, tip) in tips {
+            // A reference whose commit is missing is damage, never a purge: `reached_from`
+            // gives no commit for an absent start, which would count its history as removed.
+            history::read_commit(self.objects(), tip, None)?;
             live.extend(reached_from(self.objects(), tip)?);
         }
         Ok(Some(live))
