@@ -477,6 +477,21 @@ impl Transport for HttpTransport {
         Ok(SignedIn::Accepted(lifetime))
     }
 
+    // The statements on a hub (ADR-025, STEMMA-326). The range of a reading request travels as
+    // the body, as `Range::encode` writes it, so the transport reads no message here either.
+
+    fn submit_statement(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Statements, Method::Post(request))
+    }
+
+    fn statements(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::StatementRange, Method::Post(request))
+    }
+
+    fn record(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::RecordRange, Method::Post(request))
+    }
+
     // The push (STEMMA-317): the upload of its objects and the anchor of the log after it.
 
     fn upload(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {

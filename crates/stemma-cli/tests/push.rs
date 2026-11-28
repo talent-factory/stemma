@@ -842,8 +842,8 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
     assert_eq!(elsewhere.code, 1, "{}", elsewhere.stderr);
     // The local verdict judges on the tip of the hub first, and refuses before anything is
     // sent: the policy asks for the approval of an agent. (The merge that lands, and its
-    // repetition on `Stale`, are tested against the transport in memory in the core, as long as
-    // the statements that the hub counts cannot be submitted over HTTP.)
+    // repetition on `Stale`, are tested against the transport in memory in the core; this
+    // fixture serves no statements.)
     let entries = world.hub.entries();
     let merged = run(
         copy,

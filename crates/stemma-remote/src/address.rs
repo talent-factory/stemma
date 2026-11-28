@@ -24,6 +24,13 @@ pub(crate) enum Endpoint {
     Challenge,
     /// `POST <repo>/token`.
     Token,
+    // The statements on a hub (ADR-025, STEMMA-326).
+    /// `POST <repo>/statements`: submitting a statement.
+    Statements,
+    /// `POST <repo>/statements/range`: reading the statements of a range by their numbers.
+    StatementRange,
+    /// `POST <repo>/record/range`: reading the record of ref updates by a range of numbers.
+    RecordRange,
     // The push (STEMMA-317).
     /// `POST <repo>/objects`, the upload of a push.
     Objects,
@@ -38,6 +45,9 @@ impl Endpoint {
             Self::Fetch => "fetch",
             Self::Challenge => "challenge",
             Self::Token => "token",
+            Self::Statements => "statements",
+            Self::StatementRange => "statements/range",
+            Self::RecordRange => "record/range",
             Self::Objects => "objects",
             Self::Anchors => "anchors",
         }
@@ -190,6 +200,18 @@ mod tests {
         assert_eq!(
             base.url(Endpoint::Token),
             "https://hub.example/ns/repo/token"
+        );
+        assert_eq!(
+            base.url(Endpoint::Statements),
+            "https://hub.example/ns/repo/statements"
+        );
+        assert_eq!(
+            base.url(Endpoint::StatementRange),
+            "https://hub.example/ns/repo/statements/range"
+        );
+        assert_eq!(
+            base.url(Endpoint::RecordRange),
+            "https://hub.example/ns/repo/record/range"
         );
         assert_eq!(
             base.url(Endpoint::Objects),
