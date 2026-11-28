@@ -1,0 +1,9 @@
+stemma-protocol 1
+namespace-statement namespace-grant
+hub https://hub.example
+namespace a1b2c3d4e5f60718293a4b5c6d7e8f90
+after 1
+account student-1
+right read
+key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICASy5DKYOjl2Nr2biJy0iM+BIbVV+jGYUHtiSAXfX63
+signature U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgIBLLkMpg6OXY2vZuInLSIz4EhtVX6MZhQe2JIBd9frcAAAAMc3RlbW1hLXByb29mAAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5AAAAQNkoCzRVotWSzHLcaBl54/Rmv+oYDUi2ruAOrYEFT4GfWT8yTREasKcr+54nMOecwo0G51ePYMyqBj4IS20WGQY=

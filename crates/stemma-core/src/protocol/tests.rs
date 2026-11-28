@@ -272,6 +272,16 @@ fn written(example_name: &str) -> Vec<u8> {
         "error-refused-namespace-owner" => {
             refusal::tests::example_refused_namespace_owner().encode()
         }
+        // The statements of a namespace (ADR-027, STEMMA-298).
+        "held-namespace-reservation" => namespace::tests::example_held_reservation().encode(),
+        "held-namespace-statement" => namespace::tests::example_held().encode(),
+        other if other.starts_with("namespace-statement-") => {
+            let kind = namespace::NamespaceKind::ALL
+                .into_iter()
+                .find(|kind| other.strip_prefix("namespace-statement-") == Some(kind.name()))
+                .unwrap_or_else(|| panic!("no value for the example {other}"));
+            namespace::tests::example(kind).encode()
+        }
         other => {
             let kind = statement::StatementKind::ALL
                 .into_iter()
@@ -311,6 +321,13 @@ fn round_trips(message: Message, bytes: &[u8]) -> bool {
         Message::HeldAnchor => anchor::HeldAnchor::parse(bytes).is_ok_and(|m| m.encode() == bytes),
         Message::AnchorsRequest => {
             anchor::AnchorsRequest::parse(bytes).is_ok_and(|m| m.encode() == bytes)
+        }
+        // The statements of a namespace (STEMMA-298).
+        Message::NamespaceStatement => {
+            namespace::NamespaceStatement::parse(bytes).is_ok_and(|m| m.encode() == bytes)
+        }
+        Message::HeldNamespaceStatement => {
+            namespace::HeldNamespaceStatement::parse(bytes).is_ok_and(|m| m.encode() == bytes)
         }
     }
 }
@@ -357,6 +374,8 @@ fn every_example_is_refused_by_the_readers_of_the_other_messages() {
         Message::Anchor,
         Message::HeldAnchor,
         Message::AnchorsRequest,
+        Message::NamespaceStatement,
+        Message::HeldNamespaceStatement,
     ];
     for example in examples::ALL {
         for other in all {
