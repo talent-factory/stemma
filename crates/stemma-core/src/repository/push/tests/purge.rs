@@ -178,7 +178,7 @@ fn an_owner_purges_main_past_the_gate_and_every_reader_sees_why() {
         p.hub().repository.objects().get_commit(&p.merged).unwrap(),
         None
     );
-    // The same statement counts once.
+    // The statement is bound to the old tip, so it does not move `main` a second time.
     let rewritten = p.rewritten(&register_of().encode());
     let error = p.send(
         vec![p.main_to(rewritten, Some(statement.hash()))],
@@ -445,13 +445,12 @@ fn statements_about_removed_commits_no_longer_count() {
         statement_refusal(p.submit(&approval)),
         StatementRefusal::NoPull
     );
-    // The same holds after the removal of unreachable objects took the merge from the store.
-    let later = SystemTime::now() + Duration::from_secs(365 * 24 * 3600);
-    p.hub()
-        .repository
-        .remove_unreachable_objects_at(&mut *p.hub().record.borrow_mut(), Duration::ZERO, later)
-        .unwrap();
-    assert!(!open(&p));
+    // The hub keeps to it after the removal of unreachable objects took the merge from its
+    // store: what no reference reaches and the store no longer holds was removed. The selection
+    // of a fetch reads the store of a clone, which may lack any commit, so there an absent
+    // commit proves nothing and the opening is selected again; what a clone does with it is open.
+    remove_unreachable(&p);
+    assert!(open(&p));
     assert_eq!(
         statement_refusal(p.submit(&approval)),
         StatementRefusal::NoPull
@@ -460,4 +459,143 @@ fn statements_about_removed_commits_no_longer_count() {
     let again = Opening::try_new(Some(repository_id()), branch("fix"), head, vec![], None).unwrap();
     let again = Statement::sign(Body::Opening(again), &mia()).unwrap();
     p.submit(&again).unwrap();
+}
+
+/// Removes the objects that nothing reaches, at a time long after the grace period.
+fn remove_unreachable(p: &Purging) {
+    let later = SystemTime::now() + Duration::from_secs(365 * 24 * 3600);
+    p.hub()
+        .repository
+        .remove_unreachable_objects_at(&mut *p.hub().record.borrow_mut(), Duration::ZERO, later)
+        .unwrap();
+}
+
+/// The register of these tests without Mia.
+fn register_without_mia() -> Register {
+    let mut register =
+        Register::with_owner(Identity::human("daniel").unwrap(), daniel().public()).unwrap();
+    register
+        .add_human(
+            Identity::human("ana").unwrap(),
+            Role::Member,
+            ana().public(),
+        )
+        .unwrap();
+    let sponsor = Identity::human("daniel").unwrap();
+    let payload = register::sponsorship_payload(&agent("bot"), Role::Member, &sponsor);
+    let cosign = signature::sign(&daniel(), PayloadKind::Sponsorship, &payload).unwrap();
+    register
+        .add_agent(agent("bot"), Role::Member, sponsor, bot().public(), cosign)
+        .unwrap();
+    register
+}
+
+#[test]
+fn the_gate_judges_after_the_old_history_and_its_registers_left_the_store() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    // After the merge Mia opens a pull request, which the hub holds by the register of `M`.
+    let register = register_of().encode();
+    let files = p.m.f.files_with(&register, &[("docs/c.md", "c\n")]);
+    let head = p.m.f.commit("mia", &files, vec![p.root()]);
+    p.m.f.set("later", head);
+    let target = PushTarget::new(name("heads/later"), Some(head));
+    p.f()
+        .push_by(&mia(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("later"), head, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let held = p.submit(&opening).unwrap();
+    assert_eq!(held.register(), merged);
+    // The new history holds no Mia, and the removal takes `M` and its register.
+    let rewritten = p.rewritten(&register_without_mia().encode());
+    let statement = p.statement(rewritten, &daniel());
+    p.submit(&statement).unwrap();
+    p.send(
+        vec![p.main_to(rewritten, Some(statement.hash()))],
+        &daniel(),
+    )
+    .unwrap();
+    remove_unreachable(&p);
+    assert_eq!(
+        p.hub().repository.objects().get_commit(&merged).unwrap(),
+        None
+    );
+
+    // A move of `main` with her opening is judged by the gate, which folds the statements, and
+    // the hub does not fail for the register that the purge removed.
+    let without = register_without_mia().encode();
+    let files =
+        p.m.f
+            .files_with(&without, &[("docs/c.md", "not the merge\n")]);
+    let child = p.m.f.commit("daniel", &files, vec![rewritten]);
+    p.upload(child);
+    let answer = p.send(vec![p.main_to(child, Some(opening.hash()))], &daniel());
+
+    let reason = refusal_of_main(answer);
+    assert!(
+        matches!(reason, RefusalReason::Verdict(ref verdict) if *verdict != GateRefusal::Parents
+            && *verdict != GateRefusal::NoPull),
+        "{reason:?}"
+    );
+    // Her statement after the purge is judged as well, and a statement of another kind too.
+    let approval = Approval::new(Some(repository_id()), opening.hash(), head);
+    let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+    p.submit(&approval).unwrap();
+}
+
+#[test]
+fn a_tag_that_the_same_update_sets_on_the_old_history_is_refused() {
+    let mut p = Purging::new();
+    let root = p.root();
+    let statement = p.statement(root, &daniel());
+    p.submit(&statement).unwrap();
+    let tag = Move::try_new(name("tags/keep"), None, None, Some(p.merged), None).unwrap();
+
+    let answer = p.send(
+        vec![p.main_to(root, Some(statement.hash())), tag],
+        &daniel(),
+    );
+
+    assert_eq!(
+        refusal_of_main(answer),
+        RefusalReason::Purge(PurgeRefusal::Tag(branch("keep")))
+    );
+    assert_eq!(p.hub().branch("main"), Some(p.merged));
+}
+
+#[test]
+fn a_purge_that_stopped_after_its_entry_keeps_its_new_tip_until_it_is_completed() {
+    let mut p = Purging::new();
+    let rewritten = p.rewritten(&register_of().encode());
+    let statement = p.statement(rewritten, &daniel());
+    p.submit(&statement).unwrap();
+    p.send(
+        vec![p.main_to(rewritten, Some(statement.hash()))],
+        &daniel(),
+    )
+    .unwrap();
+    // The entry is written and `main` did not move: the process ended in between.
+    let repository = &p.hub().repository;
+    let file = repository.metadata_dir().join("refs/heads/main");
+    std::fs::write(&file, crate::refs::encode_branch(&p.merged)).unwrap();
+
+    remove_unreachable(&p);
+
+    // Nothing but the last entry names the new tip, and it stays for the completion.
+    assert!(p
+        .hub()
+        .repository
+        .objects()
+        .get_commit(&rewritten)
+        .unwrap()
+        .is_some());
+    let target = PushTarget::new(name("heads/other"), Some(p.root()));
+    p.f()
+        .push_by(&mia(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.hub().branch("main"), Some(rewritten));
 }

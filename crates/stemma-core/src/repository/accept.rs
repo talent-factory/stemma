@@ -638,8 +638,10 @@ impl Repository {
     ///   names the old and the new commit of the move and was named by no entry before, the
     ///   register and the policy of the new tip can be used, that register holds the sender as an
     ///   owner, and no tag that stays after the update reaches a commit that the purge removes
-    ///   from `main`. Every refusal is [`RefusalReason::Purge`]. From the entry on, a statement
-    ///   that lies before it and names a commit that the purge removed no longer counts.
+    ///   from `main`. Every refusal is [`RefusalReason::Purge`]. The owners that a namespace
+    ///   demands are asked as for every move of `main`, and the entry then names the namespace
+    ///   policy; it names no policy of `T`. From the entry on, a statement that lies before it
+    ///   and names a commit that the purge removed no longer counts.
     ///
     /// The operation demands nothing from the sender that only a clone has: no operation log, no
     /// anchor, and no ID of a log (ADR-025). It reads the whole record under the lock; the

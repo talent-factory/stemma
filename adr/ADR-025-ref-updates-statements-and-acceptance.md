@@ -918,16 +918,24 @@ no longer count.
   The removed commits are those that the old tip reaches and the new tip does not. A tag that
   the same update deletes (by `untag`) does not stay, and one that it sets does. The owners that
   a namespace demands stand in the register of the new tip as in every `M` (ADR-027). The entry
-  names no `policy` line for the purge, as its verdict rests on no policy, and its
+  names no policy of `T`, as the purge rests on none; in a namespace it names the commit of the
+  namespace policy, whose owners were asked, as for every move of `main`. Its
   `fast-forward` line says `no` where the new tip is no descendant of the old one.
 - **Statements about removed commits.** A held statement that lies before the entry of a purge
   and names a commit that the new tip does not reach and that the old tip reaches no longer
   counts: the fold of the gate, the rules of `accept_statement`, and the selection of a fetch
   (`statements_of_open_pulls`) leave it out. The removal of unreachable objects takes the old
-  history from the store, so a commit that the store no longer holds counts as removed as well;
-  such a statement names nothing that a reference reaches. A statement that the hub accepted
-  after the purge was judged by the new history and keeps counting. A pull request whose
-  opening is left out is unknown, so its branch can be opened again.
+  history from the store of the hub, so there a commit that the store no longer holds and that
+  no branch and no tag reaches counts as removed as well; one that a reference reaches and the
+  store lacks is damage. The store of a clone may lack any commit, so the selection of a fetch
+  counts an absent commit as kept. A statement that the hub accepted after the purge was judged
+  by the new history and keeps counting. A pull request whose opening is left out is unknown, so
+  its branch can be opened again, and its merge in the record is skipped.
+- **Registers that the purge removed.** The lines of a held statement and of a record entry
+  name the register commit of their time, which may be a removed tip. On the hub such a commit
+  is no damage: the actor of the identity is the identity alone, where the register at the tip
+  no longer holds it, and an entry that moved `main` to a removed commit ends a key that no
+  longer is active at the tip, as a register that is not known does.
 - **The old objects** leave the store with the removal of unreachable objects (STEMMA-292),
   whose roots are the references alone. The `register` line of the entry of a purge names the
   old tip, so the removal keeps the commits and the register of the last entry only while one of

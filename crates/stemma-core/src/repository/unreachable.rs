@@ -134,8 +134,12 @@ impl Repository {
                 let name = moved.name();
                 let found = match self.refs_store().recorded(name.kind(), name.name()) {
                     Ok(found) => found,
-                    // Something holds the name in the way; the next accepting call reports it.
-                    Err(RefError::Conflict { .. }) => None,
+                    // Something holds the name in the way: the state of the move is not known,
+                    // so its roots are kept; the next accepting call reports it.
+                    Err(RefError::Conflict { .. }) => {
+                        stopped = true;
+                        continue;
+                    }
                     Err(error) => return Err(refs(error)),
                 };
                 stopped |= found != moved.new_commit();

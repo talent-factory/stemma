@@ -1497,8 +1497,13 @@ Wer ein Geheimnis vom Hub entfernen will, löscht solche Branches mit ihren Schr
 Purge beim Fetch nicht.
 Seine Erklärungen über entfernte Commits zählen in seinem lokalen Gate weiter.
 ADR-025 schlägt den nächsten Schritt vor.
-\item Hat der Speicher die alten Commits schon entfernt, gilt ein Commit, den er nicht mehr hält
-und den die neue Spitze nicht erreicht, ebenfalls als entfernt.
+\item Hat der Hub die alten Commits schon entfernt, gilt ein Commit, den sein Speicher nicht mehr
+hält und den kein Branch und kein Tag erreicht, ebenfalls als entfernt.
+Fehlt ein Commit, den eine Referenz erreicht, ist der Speicher beschädigt.
+Im Klon beweist ein fehlender Commit nichts, und die Auswahl eines Fetch zählt ihn als behalten.
+\item Die Register der entfernten Spitzen fehlen dann ebenfalls.
+Der Hub liest den Akteur einer alten Zeile dann aus seiner Identität allein und scheitert nicht
+daran.
 \stopitemize
 \stopinfobox
 

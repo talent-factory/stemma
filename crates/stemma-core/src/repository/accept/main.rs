@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
-use super::statement::{placed_in_order, voided_by_purges, Actors};
+use super::statement::{gone, placed_in_order, voided_by_purges, Actors};
 use super::{AcceptError, Record};
 use crate::conflict::AnyCommit;
 use crate::evidence;
@@ -49,6 +49,9 @@ struct HubProofs<'a> {
     /// ended there, and the hub then fails instead of answering with the verdict: the refusal
     /// would read as final, though a repeat may find the store whole.
     unreadable: RefCell<Option<ModeError>>,
+    /// What the references reach after a purge ([`Repository::live`]): an entry whose commit a
+    /// purge removed says nothing about a key and is passed over.
+    live: Option<&'a std::collections::HashSet<CommitId>>,
 }
 
 impl HubProofs<'_> {
@@ -71,6 +74,12 @@ impl HubProofs<'_> {
                 .iter()
                 .find(|moved| moved.name() == &main)
                 .and_then(Move::new_commit)?;
+            // The register of a commit that a purge removed is gone. It ends the key, as a
+            // register that is not known does, so the key never counts longer than the remaining
+            // entries allow; it is no damage, so the hub does not fail for it.
+            if gone(self.store, self.live, commit) {
+                return Some(entry.number());
+            }
             let register = registers.entry(commit).or_insert_with(|| {
                 Register::at_commit(self.store, &commit)
                     .map_err(|error| {
@@ -169,10 +178,21 @@ impl Repository {
         let Some(opening) = moved.evidence() else {
             return refuse(GateRefusal::NoPull);
         };
-        let actors = Actors::new(state.register, self.objects());
         // A statement about a commit that a purge removed no longer counts (STEMMA-310).
-        let void = voided_by_purges(state.held, &state.record.entries, self.objects())
-            .map_err(|error| AcceptError::History(Box::new(error)))?;
+        let live = match self.live(state.held, &state.record.entries) {
+            Ok(live) => live,
+            Err(super::StatementError::History(error)) => return Err(AcceptError::History(error)),
+            Err(super::StatementError::Hub(error)) => return Err(*error),
+            Err(other) => return Err(AcceptError::Statements(Box::new(other))),
+        };
+        let actors = Actors::new(state.register, self.objects()).with_live(live.as_ref());
+        let void = voided_by_purges(
+            state.held,
+            &state.record.entries,
+            self.objects(),
+            live.as_ref(),
+        )
+        .map_err(|error| AcceptError::History(Box::new(error)))?;
         let (placed, merges, order) =
             placed_in_order(state.held, &state.record.entries, &actors, &void);
         let evidence = evidence::fold(&placed, &merges);
@@ -213,6 +233,7 @@ impl Repository {
             order: &order,
             registers: RefCell::default(),
             unreadable: RefCell::default(),
+            live: live.as_ref(),
         };
         let case = Case {
             tip,
