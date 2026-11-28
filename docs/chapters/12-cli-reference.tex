@@ -3345,7 +3345,8 @@ Hub lehnt sie ab. \type{open --remote} nennt das Repository des Remotes, und die
 die Schliessung des Pull Requests nennen dasselbe. Der Befehl schreibt zuerst den Eintrag wie
 ohne Remote, und die Erklärung gilt im Klon sofort; danach übermittelt er die Erklärungen des
 Pull Requests an den Hub. Gelingt das nicht, weil der Hub nicht erreichbar ist, besetzt ist oder
-die Anfrage nicht trägt, bleibt der Eintrag, und \type{pr submit} holt die Übermittlung nach.
+die Anfrage nicht im Protokoll beantwortet, bleibt der Eintrag,
+und \type{pr submit} holt die Übermittlung nach.
 \type{submit} sendet alle Erklärungen des Pull Requests, die der Klon zählt, in der Reihenfolge
 ihrer Einträge: die Öffnung, die Prüfungen eines Heads, die Genehmigungen und die Schliessung.
 Eine Erklärung, die der Hub schon hält, beantwortet er mit den Zeilen, mit denen er sie hält;
@@ -3369,7 +3370,8 @@ liest er die Referenzliste und die Erklärungen des Hubs, prüft das Repository 
 wie \type{fetch} und zeigt zu jeder Erklärung die Zeilen des Hubs. Eine Erklärung, die nur der
 Hub hält, steht am Ende. Dass Erklärungen anderer Klone in den eigenen Klon kommen, bringt
 \type{fetch} (STEMMA-325). Der Client trägt die Anfragen über HTTP (STEMMA-326); solange ein Hub
-sie nicht beantwortet, endet eine Übermittlung mit dem Fehler seiner Antwort.
+sie nicht beantwortet, endet eine Übermittlung mit dem Fehler seiner Antwort oder, ohne Antwort,
+wie bei einem Hub, der nicht erreichbar ist.
 
 Das Gate bewegt nur den Branch.
 Danach zieht \type{merge} den Worktree nach, der \type{main} ausgecheckt hat,

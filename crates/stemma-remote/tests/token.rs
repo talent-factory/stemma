@@ -96,6 +96,15 @@ fn the_token_goes_with_the_requests_and_into_no_error_and_no_log() {
         Action::Respond(message(example("held-statement"))),
         Action::Respond(message(example("held-statement"))),
         Action::Respond(message(example("receipt"))),
+        Action::Respond(response(
+            401,
+            &[
+                ("WWW-Authenticate", "Bearer"),
+                ("Content-Type", "text/html"),
+            ],
+            page,
+        )),
+        Action::Close,
         Action::Respond(message(example("challenge"))),
     ]);
     let mut transport = HttpTransport::new(&responder.remote(), Timeouts::DEFAULT).unwrap();
@@ -150,6 +159,14 @@ fn the_token_goes_with_the_requests_and_into_no_error_and_no_log() {
         transport.record(&mut &example("range")[..]).unwrap(),
         Answer::Message(_)
     ));
+    // The errors of a statement request hold no token either: an answer that is none, and a
+    // connection closed without one.
+    for _ in 0..2 {
+        let error = transport
+            .submit_statement(&mut &example("statement-pr-opening")[..])
+            .unwrap_err();
+        texts.push(error_text(&error));
+    }
     // A challenge while a token is held goes without it as well.
     assert!(matches!(transport.challenge().unwrap(), Answer::Message(_)));
     texts.push(format!("{transport:?}"));
@@ -202,6 +219,8 @@ fn the_token_goes_with_the_requests_and_into_no_error_and_no_log() {
         ("statements", Some(bearer.as_str())),
         ("statements/range", Some(bearer.as_str())),
         ("record/range", Some(bearer.as_str())),
+        ("statements", Some(bearer.as_str())),
+        ("statements", Some(bearer.as_str())),
         ("challenge", None),
     ];
     assert_eq!(authorization.len(), expected.len());

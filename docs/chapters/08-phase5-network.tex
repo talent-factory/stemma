@@ -587,7 +587,7 @@ reference=tab:hub-requests]
 
 Die beiden lesenden Anfragen nach einem Bereich sind ein \type{POST}, kein \type{GET}:
 Der Bereich steht als Nachricht im Rumpf, wie der Kern ihn schreibt, sodass der Client auch hier
-keine Nachricht liest und keine Antwort in einem Cache landet.
+die Anfrage nicht selbst liest und der Bereich auf der Leitung nur eine Form hat.
 Eine weitere Anfrage liest die Anker eines Log; ADR-023 führt sie auf.
 Der Statuscode nennt nur die grobe Klasse eines Fehlers, der genaue Grund steht als Nachricht im
 Rumpf der Antwort.
@@ -1154,9 +1154,10 @@ Schlüssels zurück; sie gilt, wenn die Referenzliste diesen Schlüssel für ihr
 {\bf Was noch fehlt.}
 Der Client trägt die drei Anfragen für Erklärungen über HTTP (STEMMA-326), der Hub beantwortet
 sie erst mit STEMMA-315.
-Bis dahin endet die Einreichung nach einem Eintrag mit dem Fehler, den der Hub an ihrer Stelle
-gibt, und die Erklärung zählt im Klon; ist der Hub nicht erreichbar, mit Exit-Code 3.
-\type{pr submit}, das nichts schreibt, endet dann mit Exit-Code 1.
+Bis dahin zählt die Erklärung nach einem Eintrag im Klon, und die Einreichung endet mit dem Code
+des Fehlers, den der Hub an ihrer Stelle gibt: 1 für eine Ablehnung oder eine Antwort ausserhalb
+des Protokolls, 6 für einen besetzten Hub, und 3, wenn der Hub nicht erreichbar ist.
+\type{pr submit}, das nichts schreibt, endet auch dann mit Exit-Code 1.
 Die Schritte 2 und 4 im zweiten Klon setzen zudem STEMMA-325 voraus. Dass \type{fetch} die
 Erklärungen anderer Klone in die Menge bringt, kommt mit STEMMA-325, und der Merge über den Hub
 mit \type{push} und \type{pr merge} mit STEMMA-309 und STEMMA-317. Die Befehle dieses Abschnitts

@@ -7,7 +7,7 @@ STEMMA-274 and STEMMA-276) and carried into the ADRs by STEMMA-280. The module
 "The first number is 1"), with the ref update and its receipt (STEMMA-291, ADR-025) and with the
 two errors that answer a ref update (STEMMA-296), with the submission of a statement, the
 reading of the statements and of the record by a range, and their two errors (STEMMA-299,
-ADR-025), and their mapping to HTTP in `stemma-remote` (STEMMA-326), and the
+ADR-025), and the mapping of these requests to HTTP in `stemma-remote` (STEMMA-326), and the
 receiving side of an object stream exists in `stemma_core::receive` (STEMMA-289, see "The
 receiving side"), and the answering side of the list of references and of a fetch exists in
 `stemma_core::serve` (STEMMA-288, see "The answering side"), and the fetch and the clone of a
@@ -472,15 +472,13 @@ the slices that build them; the names of the endpoints are reserved (ADR-027).
 The two reading requests by a range are a `POST` with the range as its body, as
 `Range::encode` writes it, the same message that the in-memory transport carries (STEMMA-326).
 So the client reads no message for them, as for every request but the token answer, and the
-range has one form on the wire, which the hub reads with `Range::parse`. A `POST` is also kept
-by no cache. The paths lie below `statements` and `record`, so that `POST <repo>/statements`
+range has one form on the wire, which the hub is to read with `Range::parse`. The paths lie below `statements` and `record`, so that `POST <repo>/statements`
 stays the submission and the names of ADR-027 stay free for later requests of the same
 resource.
 
 Rejected: a `GET` with the range in the query (`?first=1&last=5`), because the client would have
 to read the range from the message and write a second form of it that the hub reads by other
-rules, and because a `GET` invites a cache that the hub has to turn away with
-`Cache-Control: no-store`.
+rules.
 
 Headers:
 
