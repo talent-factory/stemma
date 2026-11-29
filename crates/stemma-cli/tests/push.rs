@@ -15,12 +15,14 @@ use std::thread;
 
 use common::{ok, operations, run, track_ok, write, Dir, ACTOR};
 use stemma_core::protocol::anchor::Anchor;
+use stemma_core::protocol::held::Range;
 use stemma_core::protocol::record::{read_record, Chain, HubAddress, HubKeys, RefUpdate};
 use stemma_core::protocol::{ErrorMessage, FetchRequest, FormerKeys, RepositoryId};
 use stemma_core::receive::Bounds;
 use stemma_core::refs::BranchName;
 use stemma_core::repository::{
-    AcceptContext, AnchorDestination, RecordDestination, Repository, StatementDestination,
+    held_in, record_in, AcceptContext, AnchorDestination, ReadAccess, RecordDestination,
+    Repository, StatementDestination,
 };
 use stemma_core::serve::ListFacts;
 use stemma_core::signature::{PublicKey, SshKeygen};
@@ -336,6 +338,22 @@ fn serve(side: &Side<'_>, state: &mut State, method: &str, path: &str, body: &[u
                     None => failure(),
                 },
             }
+        }
+        // The report on what a key did reads the statements and the record (STEMMA-314).
+        ("POST", "range") => {
+            let Ok(range) = Range::parse(body) else {
+                return failure();
+            };
+            let bytes: Option<Vec<u8>> = if path.ends_with("/record/range") {
+                record_in(&mut state.record, &range, ReadAccess::Granted)
+                    .ok()
+                    .map(|entries| entries.iter().flat_map(|entry| entry.encode()).collect())
+            } else {
+                held_in(&mut state.statements, &range, ReadAccess::Granted)
+                    .ok()
+                    .map(|held| held.iter().flat_map(|one| one.encode()).collect())
+            };
+            bytes.map_or_else(failure, message)
         }
         _ => ("404 Not Found", String::new(), "", Vec::new()),
     }
@@ -968,4 +986,82 @@ fn a_damaged_tag_does_not_stop_the_push_of_the_branch_of_the_same_name() {
     let bare = world.push(copy, &["feat"]);
     assert_ne!(bare.code, 0, "{}", bare.stdout);
     assert_eq!(world.hub.entries(), entries);
+}
+
+// The report on what a key did on a hub (STEMMA-314). The merges that rest on statements are
+// tested against the transport in memory in the core; here the command runs against the hub.
+
+#[test]
+fn activity_lists_the_entries_that_a_key_signed_in_a_range_and_changes_nothing() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "topic"]);
+    let pushed = world.push(copy, &["topic"]);
+    assert_eq!(pushed.code, 0, "{}", pushed.stderr);
+    let public = format!("{}.pub", world.key);
+    let before = operations(copy);
+
+    let all = ok(copy, &["activity", "--actor", ACTOR, "--json", &public]).stdout;
+    let late = ok(
+        copy,
+        &[
+            "activity", "--actor", ACTOR, "--from", "2", "--to", "2", &public,
+        ],
+    )
+    .stdout;
+
+    assert!(all.contains("\"from\":1,\"to\":null,\"last\":2"), "{all}");
+    assert!(all.contains("\"number\":1,"), "{all}");
+    assert!(all.contains("\"number\":2,"), "{all}");
+    assert!(all.contains("\"name\":\"heads/topic\""), "{all}");
+    assert!(all.contains("\"checkable\":true,\"gone\":[]"), "{all}");
+    assert!(all.contains("\"statements\":[],\"rested\":[]"), "{all}");
+    assert!(late.contains("in the record entry 2 of `origin`"), "{late}");
+    assert!(late.contains("  2 at "), "{late}");
+    assert!(!late.contains("  1 at "), "{late}");
+    assert!(late.contains("heads/topic - -> "), "{late}");
+    // The report writes nothing.
+    assert_eq!(operations(copy), before);
+}
+
+#[test]
+fn activity_of_a_key_without_entries_is_empty_and_its_failures_keep_their_codes() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    let keys = Dir::new();
+    let Some(other) = generate_key(keys.path(), "other") else {
+        return;
+    };
+    let other = format!("{other}.pub");
+
+    let empty = ok(copy, &["activity", "--actor", ACTOR, &other]).stdout;
+    let no_range = run(copy, &["activity", "--actor", ACTOR, "--from", "0", &other]);
+    let backwards = run(
+        copy,
+        &[
+            "activity", "--actor", ACTOR, "--from", "3", "--to", "2", &other,
+        ],
+    );
+    let no_file = run(copy, &["activity", "--actor", ACTOR, "missing.pub"]);
+    let no_remote = run(
+        copy,
+        &["activity", "--actor", ACTOR, "--remote", "nowhere", &other],
+    );
+    world.hub.set(Mode::Busy);
+    let busy = run(copy, &["activity", "--actor", ACTOR, &other]);
+
+    assert_eq!(empty.matches("  none\n").count(), 3, "{empty}");
+    assert!(
+        empty.contains("the last entry of the record is 1"),
+        "{empty}"
+    );
+    for failed in [&no_range, &backwards, &no_file, &no_remote] {
+        assert_eq!(failed.code, 1, "{}", failed.stderr);
+    }
+    assert!(
+        no_range.stderr.contains("is no range"),
+        "{}",
+        no_range.stderr
+    );
+    assert_eq!(busy.code, 6, "{}", busy.stderr);
 }

@@ -284,8 +284,8 @@ Ein anderes Exit-Code 3, etwa bei einem \type{commit}, der nur einen Zeiger bewe
 schreibt kein Objekt, denn es gibt noch kein Ergebnis.
 Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass der Befehl
 gelang; es entscheidet der Exit-Code.
-Die Befehle \type{remote}, \type{clone}, \type{fetch} und \type{push} schreiben mit
-\type{--json} ebenfalls JSON; ihre Abschnitte nennen die Felder.
+Die Befehle \type{remote}, \type{clone}, \type{fetch}, \type{push} und \type{activity}
+schreiben mit \type{--json} ebenfalls JSON; ihre Abschnitte nennen die Felder.
 Die übrigen Befehle haben keine JSON-Form; sie folgt mit den Schnittstellen der Phase 6.
 
 {\bf Exit-Codes.} Ein Skript kann sich auf diese Werte verlassen.
@@ -4378,6 +4378,102 @@ Pushed to `origin` as record entry 12: 2 references, 3 commits uploaded.
 $ stemma push --actor "human mia" --key ~/.ssh/mia origin --delete feat
 Pushed to `origin` as record entry 13: 1 reference, 0 commits uploaded.
   heads/feat  deleted (was 7c41e0a9d2b3)
+\stoptyping
+
+\section{activity}
+
+Listet, was ein Schlüssel auf dem Hub eines Remote in einem Bereich von Nummern der Aufzeichnung
+getan hat (ADR-003, ADR-025): die Einträge der Aufzeichnung, die er signiert hat, seine
+Erklärungen und die Bewegungen von \type{main}, die auf ihnen beruhten.
+Der Befehl ist das Werkzeug nach dem Diebstahl eines Schlüssels.
+Er ändert nichts und schlägt nichts vor; das Aufräumen mit einem Revert oder einem Purge bleibt
+bei den Menschen.
+
+\starttyping
+stemma activity [-C VERZEICHNIS] [--actor AKTEUR] [--key SCHLÜSSELDATEI] [--json]
+                [--remote NAME] [--from N] [--to N] PUBLIC_KEY_FILE
+\stoptyping
+
+\startitemize
+\item {\bf PUBLIC\_KEY\_FILE:} Die Datei des öffentlichen Ed25519-Schlüssels, um den es geht
+(eine \type{.pub}-Datei).
+\item {\bf \type{--remote} NAME:} Der Remote, dessen Hub die Aufzeichnung führt, Standard
+\type{origin}.
+\item {\bf \type{--from} N, \type{--to} N:} Der Bereich der Nummern, beide eingeschlossen.
+Ohne \type{--from} beginnt er beim ersten Eintrag, ohne \type{--to} reicht er bis zum Ende der
+Aufzeichnung.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} wie bei \type{fetch}, für einen Remote mit Anmeldung.
+\item {\bf \type{--json}:} Schreibt den Bericht als ein JSON-Objekt.
+\stopitemize
+
+{\bf Vorbedingungen.}
+Ein Remote mit festgehaltenem Schlüssel des Hubs.
+Ein Register braucht der Bericht nicht: Jeder Eintrag und jede Erklärung trägt den Schlüssel, der
+sie signiert hat, also kann jeder Leser des Repositorys den Bericht machen.
+
+{\bf Verhalten.}
+Der Kern fragt den Autorisierer nach \type{fetch} mit dem Ziel \type{remote NAME}, wie
+\type{pr show --remote}.
+Er liest die Erklärungen des Hubs, die Liste der Referenzen und die ganze Aufzeichnung.
+Er prüft, was jeder Leser prüft: die Repository-ID und den festgehaltenen Schlüssel, die
+Signatur des Hubs an jedem Eintrag und jeder Erklärung und die Kette der Aufzeichnung ab ihrem
+ersten Eintrag.
+Ein Eintrag liegt im Bereich nach seiner Nummer.
+Eine Erklärung liegt im Bereich, wenn der erste Eintrag nach ihr dort liegt; ein Bereich bis zum
+Ende nimmt auch die Erklärungen nach dem letzten Eintrag.
+Eine Bewegung von \type{main} beruht auf einer Erklärung des Schlüssels, wenn die Erklärung vor
+ihrem Eintrag liegt und ihr Beleg ist (die Eröffnung des Pull Requests eines Merge oder die
+Erklärung eines Purge) oder eine Freigabe oder ein Prüfergebnis des Kopfes dieser Eröffnung.
+Solche Bewegungen sucht der Befehl vom ersten Eintrag des Bereichs bis zum Ende der Aufzeichnung,
+denn ein Merge nach dem Bereich kann auf einer Freigabe in ihm beruhen.
+Einen Eintrag, dessen Commits dieser Klon nicht hat, nennt der Bericht mit diesen Commits als
+nicht mehr prüfbar und nicht als Schaden: Ein Purge kann sie vom Hub entfernt haben, oder kein
+\type{fetch} hat sie gebracht.
+Der Befehl schreibt keinen Eintrag ins Log.
+
+{\bf Textform.}
+Eine Zeile mit dem Fingerabdruck des Schlüssels, dem Bereich und dem letzten Eintrag der
+Aufzeichnung.
+Darauf folgen drei Teile, jeder mit \type{none}, wenn er leer ist:
+die Einträge, die der Schlüssel signiert hat, je mit Nummer, Zeit, Akteur und den Referenzen mit
+altem und neuem Commit; seine Erklärungen mit Art, Hash und den Zeilen des Hubs;
+die Bewegungen von \type{main}, die auf ihnen beruhten, mit ihrem Beleg und den Erklärungen.
+Ein nicht mehr prüfbarer Eintrag endet mit \type{no longer checkable here} und den fehlenden
+Commits.
+{\bf JSON-Form.}
+\type{schema}, \type{remote}, \type{key}, \type{fingerprint}, \type{from}, \type{to} (oder
+\type{null}), \type{last}, \type{moves}, \type{statements} und \type{rested}.
+Ein Eintrag hat \type{number}, \type{hash}, \type{time}, \type{actor}, \type{refs} (eine Liste
+mit \type{name}, \type{old}, \type{new} und \type{evidence}), \type{checkable} und \type{gone}.
+Eine Erklärung hat \type{hash}, \type{kind} und \type{held} wie bei \type{pr show}.
+Eine Bewegung in \type{rested} hat \type{entry}, \type{evidence} und \type{statements}.
+
+{\bf Fehler.}
+Exit-Code 0 auch für einen leeren Bericht.
+Exit-Code 1: ein Bereich, der keiner ist (\type{--from 0} oder \type{--to} vor
+\type{--from}), eine Schlüsseldatei, die sich nicht lesen lässt, ein unbekanntes Remote, ein
+Remote ohne festgehaltenen Schlüssel oder mit einem anderen Schlüssel des Hubs (die Meldung nennt
+\type{remote pin}), ein Hub, der nicht erreichbar ist oder ablehnt, und eine Antwort, die zu lang
+ist oder sich nicht lesen lässt.
+Exit-Code 5: ein Schaden im Klon oder in der Aufzeichnung, die der Hub schickte, etwa eine
+Lücke in der Kette, ein Eintrag eines anderen Repositorys oder ohne Signatur des Hubs.
+Exit-Code 6: ein beschäftigter Hub oder einer, der Anfragen begrenzt.
+
+{\bf Wiederholen.}
+\type{activity} liest nur und lässt sich nach Erfolg, Fehler und Absturz wiederholen.
+
+\starttyping
+$ stemma activity --actor "human daniel" --from 40 ~/.ssh/bot.pub
+The key SHA256:Xq3v... in the record entries from 40 on of `origin`; the last entry of the
+record is 47.
+Record entries that the key signed:
+  41 at 1800000041 by agent bot: heads/fix f5d52b9e7a81 -> 7c41e0a9d2b3
+Statements that the key signed:
+  pr-approval 3a9e01c4d2f7: held as 18 at 1800000043 (record 42, agent bot)
+Moves of `main` that rested on them:
+  44 at 1800000044 by human mia: heads/main e6d3b2bcdb12 -> 0b7d55e1a2c9, evidence
+  5c20f1d9e8a3, on 3a9e01c4d2f7
+Nothing was changed; a revert or a purge is for the humans to decide.
 \stoptyping
 
 \stopappendices

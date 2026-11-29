@@ -83,6 +83,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 
+// The report on what a key did on a hub (STEMMA-314).
+mod activity;
 mod network;
 mod push;
 mod review;
@@ -204,6 +206,11 @@ enum Command {
     /// Create, move, or delete branches, and create or delete tags, on the hub of a remote,
     /// under one signature; moves the remote references after the receipt of the hub
     Push(push::PushArgs),
+    // The report on what a key did on a hub (STEMMA-314).
+    /// List what a key did on the hub of a remote in a range of record numbers: the record
+    /// entries and the statements that it signed, and the moves of `main` that rested on them;
+    /// changes nothing
+    Activity(activity::ActivityArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -1921,6 +1928,7 @@ fn run(cli: Cli, out: &mut dyn Write) -> Result<ExitCode, CliError> {
         Command::Clone(args) => network::clone(args, out).map(|()| ExitCode::SUCCESS),
         Command::Fetch(args) => network::fetch(args, out).map(|()| ExitCode::SUCCESS),
         Command::Push(args) => push::push(args, out).map(|()| ExitCode::SUCCESS),
+        Command::Activity(args) => activity::activity(args, out).map(|()| ExitCode::SUCCESS),
         Command::Worktree {
             command: WorktreeCommand::Add(args),
         } => worktree_add(args, out).map(|()| ExitCode::SUCCESS),

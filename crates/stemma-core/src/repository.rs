@@ -61,6 +61,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod accept;
+// The report on what a key did on a hub (STEMMA-314).
+mod activity;
 // The anchors of a log in a clone (ADR-026, STEMMA-300).
 mod anchor;
 mod bounds;
@@ -103,6 +105,8 @@ mod verdict;
 mod worktree;
 
 pub use accept::{AcceptContext, AcceptError, RecordDestination, RecordStep};
+// The report on what a key did on a hub (STEMMA-314).
+pub use activity::{ActivityError, KeyActivity, KeyMove, RestedMove, MAX_RECORD};
 // The second entry of the accepting operation (STEMMA-299).
 pub use accept::{
     held_in, record_in, statements_of_open_pulls, RangeError, ReadAccess, StatementDestination,
