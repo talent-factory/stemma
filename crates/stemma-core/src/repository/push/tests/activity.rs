@@ -4,7 +4,7 @@
 //! and Daniel merges it into `main` on the hub.
 
 use super::*;
-use crate::protocol::held::Range;
+use crate::protocol::held::{HubLines, Range};
 use crate::protocol::statement::Purge;
 use crate::repository::{ActivityError, KeyActivity, SubmitError};
 use crate::Decision;
@@ -560,4 +560,28 @@ fn an_approval_of_another_pull_request_on_the_same_head_carries_no_merge() {
         1,
         "only the approval of the merged opening"
     );
+}
+
+/// Seals the last statement again with the key of the hub, as if the hub had held it after
+/// the first entry: its number still rises, and the entry it names falls.
+fn named_earlier(held: &mut Vec<HeldStatement>) {
+    let last = held.pop().unwrap();
+    let lines = HubLines {
+        record: 1,
+        ..last.lines().clone()
+    };
+    held.push(HeldStatement::seal(last.statement().clone(), lines, &hub_key()).unwrap());
+}
+
+#[test]
+fn statements_whose_entries_fall_are_damage() {
+    let (mut m, _) = merged();
+
+    let error = report_on(&mut m.f, &bot(), named_earlier).unwrap_err();
+
+    assert!(
+        matches!(error, ActivityError::StatementOrder(_)),
+        "{error:?}"
+    );
+    assert!(error.is_hub_damage());
 }

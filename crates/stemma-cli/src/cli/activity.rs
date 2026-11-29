@@ -2,8 +2,8 @@
 //! STEMMA-314), the tool after the theft of a key. The command reads the record and the held
 //! statements of the hub and lists the record entries that the key signed, the statements that
 //! it signed, and the moves of `main` that rested on those statements
-//! (`Repository::key_activity`). It writes nothing and proposes nothing: a revert or a purge
-//! stays with the humans.
+//! (`Repository::key_activity`). It writes nothing, takes no lock of the clone, and proposes
+//! nothing: a revert or a purge stays with the humans.
 //!
 //! Exit codes (chapter 12): 0 for a report, also an empty one; 1 for a refusal, a failure of
 //! the hub, an unreachable one among them, a key file that cannot be read, a range that is not

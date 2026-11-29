@@ -4470,6 +4470,7 @@ Exit-Code 6: ein beschäftigter Hub oder einer, der Anfragen begrenzt.
 
 {\bf Wiederholen.}
 \type{activity} liest nur und lässt sich nach Erfolg, Fehler und Absturz wiederholen.
+Er nimmt keine Sperre des Klons und läuft auch, während ein anderer Schreiber sie hält.
 
 \starttyping
 $ stemma activity --actor "human daniel" --from 40 ~/.ssh/bot.pub
