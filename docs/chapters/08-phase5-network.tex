@@ -48,7 +48,8 @@ die Befehle, die die Erklärungen eines Pull Requests einreichen und lesen,
 der Befehl \type{push} mit dem Merge über den Hub an der Kommandozeile,
 der Purge von \type{main} auf dem Hub mit seiner Erklärung,
 der Fehler, der den neuen Namen eines umbenannten Repositorys nennt,
-und die Befehle der Anker, \type{op anchor}, \type{op verify --hub} und \type{remote verify}.
+die Befehle der Anker, \type{op anchor}, \type{op verify --hub} und \type{remote verify},
+und der Bericht \type{activity} über das, was ein Schlüssel auf dem Hub getan hat.
 Dieses Kapitel beschreibt den entschiedenen Entwurf; jeder Abschnitt wächst mit dem Teil, der
 gebaut wird, und die Befehle kommen mit ihrer Umsetzung in \in{Kapitel}[chap:cli].
 Der Hub selbst gehört zum getrennten Projekt stemma-hub (ADR-003).
@@ -2369,12 +2370,20 @@ den Anker; ein Fetch eines privaten Repositorys kostet eine.
 Wer oft pusht, tut es als Agent mit einem Schlüssel in einer Datei, und der Mensch mit dem
 Hardware-Schlüssel gibt frei und führt die Handlungen der Stufe 3 aus.
 
-Der Bericht ist ein Befehl, der aus der Aufzeichnung und den Erklärungen zusammenstellt, was ein
-Schlüssel in einem Bereich von Nummern getan hat: welche Referenzen er bewegt hat, welche
-Erklärungen von ihm stammen und welche Merges nach \type{main} darauf beruhten.
+Der Bericht ist der Befehl \type{activity}.
+Er stellt aus der Aufzeichnung und den Erklärungen des Hubs zusammen, was ein Schlüssel in einem
+Bereich von Nummern getan hat: welche Referenzen er bewegt hat, welche Erklärungen von ihm stammen
+und welche Bewegungen von \type{main} darauf beruhten, ein Merge über seine Eröffnung, Freigabe
+oder sein bestandenes Prüfergebnis, ein Purge über seine Erklärung.
+Jeder Leser kann ihn machen, denn jeder Eintrag und jede Erklärung trägt den Schlüssel, der sie
+signiert hat; ein Register braucht er nicht.
+Ein Eintrag, dessen Commits ein Purge entfernt hat, erscheint als nicht mehr prüfbar und nicht als
+Schaden.
 Nach einem Diebstahl wirkt der Widerruf ab dem Eintrag, der \type{main} auf ihn bewegt, und die
 Freigaben des Schlüssels verfallen.
+Der Bericht ändert nichts und schlägt nichts vor:
 Das Aufräumen bleibt bei den Menschen, mit einem Revert oder einem Purge.
+Den Vertrag des Befehls nennt \in{Kapitel}[chap:cli].
 
 \startwarnbox
 {\bf Grenzen, die bleiben.}

@@ -411,6 +411,27 @@ impl OtherSide for Hub {
             })
     }
 
+    // The report on what a key did reads the statements and the record (STEMMA-314), the check
+    // of the anchors the record (STEMMA-313).
+    fn statements(
+        &self,
+        range: &crate::protocol::held::Range,
+    ) -> Result<Vec<HeldStatement>, Refusal> {
+        let mut statements = self.statements.borrow_mut();
+        crate::repository::held_in(
+            &mut *statements,
+            range,
+            crate::repository::ReadAccess::Granted,
+        )
+        .map_err(refused)
+    }
+
+    fn record(&self, range: &crate::protocol::held::Range) -> Result<Vec<RecordEntry>, Refusal> {
+        let mut record = self.record.borrow_mut();
+        crate::repository::record_in(&mut *record, range, crate::repository::ReadAccess::Granted)
+            .map_err(refused)
+    }
+
     fn anchor(&self, anchor: &Anchor) -> Result<HeldAnchor, Refusal> {
         if self.no_anchors.get() {
             return Err(Refusal::Failed("the anchors are down".to_owned()));
@@ -428,14 +449,7 @@ impl OtherSide for Hub {
             })
     }
 
-    // The reading of the record and of the anchors of a log (STEMMA-313).
-
-    fn record(&self, range: &crate::protocol::held::Range) -> Result<Vec<RecordEntry>, Refusal> {
-        let mut record = self.record.borrow_mut();
-        crate::repository::record_in(&mut *record, range, crate::repository::ReadAccess::Granted)
-            .map_err(refused)
-    }
-
+    // The reading of the anchors of a log (STEMMA-313); the record above serves it as well.
     fn anchors(
         &self,
         request: &crate::protocol::anchor::AnchorsRequest,
@@ -1999,6 +2013,8 @@ fn a_push_whose_entry_the_log_cannot_hold_sends_nothing() {
 }
 
 // The purge of `main` on a hub (STEMMA-310).
+// The report on what a key did on a hub (STEMMA-314).
+mod activity;
 mod purge;
 
 // The checks of a clone against its hub (STEMMA-313).

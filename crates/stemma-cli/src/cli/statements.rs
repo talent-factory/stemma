@@ -203,7 +203,7 @@ fn refusal_line(outcome: &Outcome) -> Option<(String, String)> {
     Some((word.to_owned(), facts.to_owned()))
 }
 
-fn kind_name(kind: StatementKind) -> String {
+pub(super) fn kind_name(kind: StatementKind) -> String {
     kind.to_string()
 }
 
@@ -238,7 +238,7 @@ fn submissions_text(submitted: &[Submission]) -> String {
     text
 }
 
-fn held_json(held: &HeldStatement) -> String {
+pub(super) fn held_json(held: &HeldStatement) -> String {
     format!(
         "{{\"number\":{},\"time\":{},\"register\":{},\"record\":{},\"actor\":{}}}",
         held.number(),
@@ -334,7 +334,7 @@ fn send(
 /// The error of a request to the hub of `remote` at `address`, with what the status of the last
 /// answer adds, for a key of the hub that is not pinned or changed the command that pins it, and
 /// for a renamed repository its new address with `nothing`, what the command left undone.
-fn hub_error(
+pub(super) fn hub_error(
     error: &SubmitError,
     remote: &RemoteName,
     address: &RemoteAddress,
@@ -629,7 +629,7 @@ pub(super) struct PrShowArgs {
     remote: Option<RemoteName>,
 }
 
-fn write_out(out: &mut dyn Write, text: &str) -> Result<(), CliError> {
+pub(super) fn write_out(out: &mut dyn Write, text: &str) -> Result<(), CliError> {
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         Err(error) => {
