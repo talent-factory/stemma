@@ -741,6 +741,17 @@ pub enum PullError {
         /// The number.
         number: u64,
     },
+    /// The record of the hub, which a fetch named, merged the pull request with another commit
+    /// than the head that this merge pushed (STEMMA-325): the receipt and the record of the hub
+    /// disagree. No entry `pr-merge` was written.
+    MergedOtherHead {
+        /// The number of the pull request.
+        number: u64,
+        /// The commit that the record merged.
+        merged: CommitId,
+        /// The head that this merge pushed.
+        head: CommitId,
+    },
     /// Only the opener and an owner close a pull request.
     NotAllowedToClose {
         /// The number.
@@ -831,6 +842,16 @@ impl fmt::Display for PullError {
             Self::NotOpen { number } => {
                 write!(f, "the pull request {number} is closed or merged already")
             }
+            Self::MergedOtherHead {
+                number,
+                merged,
+                head,
+            } => write!(
+                f,
+                "the record of the hub merged the pull request {number} with the commit \
+                 {merged}, not with the head {head} that this merge pushed; the receipt and the \
+                 record of the hub disagree, and no `pr-merge` was written"
+            ),
             Self::NotAllowedToClose { number } => write!(
                 f,
                 "only the opener and an owner close the pull request {number}"

@@ -244,16 +244,28 @@ impl Repository {
         }
         let openings = openings_of(entries);
         let mut named: Vec<StatementHash> = Vec::new();
-        let mut unsigned = 0;
+        let (mut unsigned, mut unproven) = (0, 0);
         for entry in entries {
             // A statement that a fetch received is checked by the hub that held it and by the
-            // pinned key when it arrived; here the set must hold it (STEMMA-325).
+            // pinned key when it arrived; here the set must hold it (STEMMA-325). Its signature
+            // is asked of the register of the clone, which can be older than that of the hub:
+            // one that does not hold there is counted, not refused.
             for received in entry.change().map_or(&[][..], |change| change.received()) {
                 let (number, hash) = (entry.number(), received.hash);
-                if !held.contains_key(&hash) {
-                    return Err(StatementCheckError::Missing { number, hash });
-                }
+                let statement = held
+                    .get(&hash)
+                    .ok_or(StatementCheckError::Missing { number, hash })?;
                 named.push(hash);
+                let Some(register) = register else {
+                    continue;
+                };
+                let actor = actor_of_identity(Some(register), &received.actor);
+                match register.verify_statement(&actor, statement, Some(number)) {
+                    Ok(_) => {}
+                    Err(ProofError::KeyNoLongerCounts { .. })
+                        if statement.kind() == StatementKind::Approval => {}
+                    Err(_) => unproven += 1,
+                }
             }
             let Some(hash) = entry.statement() else {
                 continue;
@@ -283,6 +295,7 @@ impl Repository {
             statements: held.len(),
             unnamed: held.len() - named.len(),
             unsigned,
+            unproven,
         })
     }
 }
@@ -533,6 +546,11 @@ pub struct StatementsVerified {
     /// opening, an approval, and the result of a check among them do not count there; a
     /// closing still ends its pull request. Always 0 in the open mode.
     pub unsigned: usize,
+    /// How many statements that an entry `fetch` received do not hold against the register of
+    /// the clone for the identity that the hub named (STEMMA-325). The hub accepted them under
+    /// its own register, which can be newer; here an opening among them makes no pull request,
+    /// and an approval or a check result does not count. Always 0 in the open mode.
+    pub unproven: usize,
 }
 
 /// Why the evidence of a clone cannot be read.
@@ -843,7 +861,8 @@ mod tests {
             StatementsVerified {
                 statements: 0,
                 unnamed: 0,
-                unsigned: 0
+                unsigned: 0,
+                unproven: 0
             }
         );
         // The fold reads statements only: the pull request is opened again, the check is

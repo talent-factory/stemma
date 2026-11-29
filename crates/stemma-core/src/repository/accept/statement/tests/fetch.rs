@@ -406,6 +406,18 @@ fn an_opening_whose_signature_the_register_does_not_accept_makes_no_pull_request
         .unwrap();
     assert!(clone.evidence(Some(&without_ana)).unwrap().pulls.is_empty());
     assert_eq!(clone.evidence(None).unwrap().pulls.len(), 1);
+    // `op verify` counts the statement that does not hold here, and it is no damage: the
+    // register of the hub may be newer than that of the clone.
+    let entries = clone.oplog().verify().unwrap();
+    let verified = clone
+        .verify_statements(&entries, Some(&without_ana))
+        .unwrap();
+    assert_eq!((verified.statements, verified.unproven), (1, 1));
+    let verified = clone
+        .verify_statements(&entries, Some(&register_of()))
+        .unwrap();
+    assert_eq!(verified.unproven, 0);
+    assert_eq!(clone.verify_statements(&entries, None).unwrap().unproven, 0);
 }
 
 #[test]

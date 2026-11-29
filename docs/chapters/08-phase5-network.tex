@@ -1239,15 +1239,19 @@ Eine verlorene oder beschädigte Datei legt der nächste Fetch zurück, der sie 
 Eintrag, der sie nennt, platziert sie wieder.
 Läuft zwischen der Quittung eines Merge über den Hub und dem Eintrag \type{pr-merge} ein Fetch,
 nennt er den Merge zuerst; das Merge-Gate nimmt dann diesen Eintrag als Aufzeichnung und schreibt
-keinen zweiten.
+keinen zweiten. Nennt der Eintrag einen anderen Commit als den gesendeten Kopf, widersprechen
+Quittung und Aufzeichnung des Hubs einander; das Gate schreibt dann kein \type{pr-merge} und
+meldet beide Commits.
 
 \startinfobox
 {\bf Grenzen.}
 Bringt ein Fetch mehrere Eröffnungen, teilen sie die Nummer seines Eintrags. Die Befehle, die
 eine Nummer nehmen, lehnen eine geteilte Nummer ab, auch wenn das Präfix des Hashes den Pull
-Request findet; Befehle, die den Hash nehmen, heben diese Grenze später auf.
+Request findet; Befehle, die den Hash nehmen, heben diese Grenze später auf (STEMMA-331).
 Eine Zeile \type{statement} ohne Datei platziert nichts: Sie nennt keinen Pull Request, für den
 ein Ersatz das Schliessen festhalten könnte, und \type{op verify} meldet sie.
+Eine geholte Erklärung, die das Register des Klons nicht annimmt, etwa weil es älter ist als das
+des Hubs, zählt im Klon nicht; \type{op verify} zählt sie, ohne einen Schaden zu melden.
 \type{op restore} eines Eintrags \type{fetch} setzt nur die Remote-Referenzen zurück; die Menge
 wächst nur.
 Ein lokaler Purge kennt die Commits der geholten Erklärungen nicht, weil der Eintrag sie nur mit
@@ -2439,7 +2443,7 @@ ein Branch, der einen entfernten Commit erreicht, mit dem Purge gelöscht werden
 (ADR-014, ADR-025).
 \item Pull Requests, die ein Fetch zusammen brachte, teilen eine Nummer, und die Befehle, die
 eine Nummer nehmen, lehnen sie ab; Befehle mit dem Hash der Eröffnung heben das auf
-(\in{Abschnitt}[sec:fetch-statements]).
+(STEMMA-331, \in{Abschnitt}[sec:fetch-statements]).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind nicht gemessen
 (ADR-015, ADR-023).

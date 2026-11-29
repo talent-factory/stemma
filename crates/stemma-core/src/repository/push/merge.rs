@@ -396,7 +396,8 @@ impl Repository {
 
     /// Writes `pr-merge` for the pull request `number`, or returns the entry `fetch` that named
     /// the merge of the head `head` already: a fetch of another process of the clone that ran
-    /// after the receipt (STEMMA-325, ADR-011).
+    /// after the receipt (STEMMA-325, ADR-011). A fetch that named a merge of another commit
+    /// gives [`PullError::MergedOtherHead`].
     fn record_or_fetched(
         &self,
         lock: &crate::refs::WriteLock,
@@ -409,10 +410,15 @@ impl Repository {
             Err(PullError::NotOpen { number }) => {
                 let evidence = self.evidence(register).map_err(PullError::from)?;
                 // A merge of the record of another head than the pushed one is no record of
-                // this merge: the pull request is not open for it.
+                // this merge: the hub disagrees with its own receipt.
                 match self.merged_by_fetch(&evidence, number)? {
                     Some((entry, merged)) if merged == head => Ok(entry),
-                    Some(_) | None => Err(PullError::NotOpen { number }),
+                    Some((_, merged)) => Err(PullError::MergedOtherHead {
+                        number,
+                        merged,
+                        head,
+                    }),
+                    None => Err(PullError::NotOpen { number }),
                 }
             }
             other => other,

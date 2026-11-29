@@ -1631,6 +1631,59 @@ fn a_merge_moves_the_local_main_even_when_a_fetch_moved_its_remote_reference() {
 }
 
 #[test]
+fn a_fetch_that_named_a_merge_of_another_commit_is_no_record_of_this_merge() {
+    use crate::oplog::{Change, ReceivedMerge};
+    let mut m = Merging::new();
+    m.approve(true);
+    let mode = Mode::Enforcing(register_of());
+    let (clone, opening, other) = (&m.f.clone, m.opening, m.root);
+    // Between the receipt and `pr-merge`, an entry `fetch` names a merge of the record of the
+    // pull request with another commit than the pushed head (STEMMA-325).
+    let mut after = After::new(&mut m.f.wire, move |_: &mut Wire| {
+        let merge = ReceivedMerge {
+            pull: opening,
+            commit: other,
+            actor: Identity::human("daniel").unwrap(),
+        };
+        let change =
+            Change::try_new_fetch(now(), human("daniel"), vec![], vec![], vec![merge]).unwrap();
+        clone.oplog().append(&change).unwrap();
+    });
+
+    let error = clone
+        .merge_gate_remote(
+            m.number,
+            &mode,
+            &origin(),
+            &address(),
+            &mut after,
+            &daniel(),
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap_err();
+    drop(after);
+
+    let RemoteMergeError::PullNotRecorded { source, .. } = &error else {
+        panic!("expected the merge not recorded, got {error:?}");
+    };
+    assert!(
+        matches!(
+            **source,
+            crate::repository::PullError::MergedOtherHead { number, merged, head }
+                if number == m.number && merged == m.root && head == m.head
+        ),
+        "{source:?}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("the receipt and the record of the hub disagree"),
+        "{message}"
+    );
+    assert_eq!(m.pr_merges(), 0);
+}
+
+#[test]
 fn a_push_that_the_clone_cannot_record_carries_the_receipt() {
     let mut f = Fixture::new();
     let root = f.root();

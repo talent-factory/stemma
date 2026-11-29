@@ -751,9 +751,12 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     kind, that says what its lines say. In an enforcing repository the signature of that
     statement is one of a key of the actor of the entry that counts for the number of the
     entry. Three things are no damage: a statement that no entry names, an unsigned statement
-    in an enforcing repository (an opening, an approval, and a check result do not count there), and an
-    approval of a key that was retired
-    or revoked since (it is void, which the recount shows).
+    in an enforcing repository (an opening, an approval, and a check result do not count there),
+    and an approval of a key that was retired or revoked since (it is void, which the recount
+    shows). A statement that an entry `fetch` names is checked against the register of the
+    clone for the identity that the hub named (STEMMA-325); one that does not hold there counts
+    for nothing in the clone and is counted (`StatementsVerified::unproven`), not refused,
+    because the register of the hub can be newer than that of the clone.
   - **Purge.** The entries are replaced by stubs as before (above). The purge does not touch
     the set: the statement of a stub stays as a statement that no entry names. A closing names
     no commit and stays; that its opening is a stub is no damage. What a purge does with such
@@ -790,7 +793,10 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
   - **The merge gate of the clone.** The merge with a remote writes `pr-merge` after the receipt.
     A fetch between the receipt and that entry, by another process of the clone or by the next
     call after a stop, names the merge first; the gate then takes that entry `fetch` as the
-    record of the merge and writes no second one, and the local `main` follows the hub.
+    record of the merge and writes no second one, and the local `main` follows the hub. A merge
+    of the record with another commit than the pushed head is no record of this merge: the
+    receipt and the record of the hub disagree, the gate writes no `pr-merge`, and the error
+    (`PullError::MergedOtherHead`) names both commits.
   - **The place: the number of the entry, the order of the hub inside it.** Each statement and
     each merge of the entry gets the number and the time of the entry, and the actor that the
     register of the reader names for its identity, else the identity alone, as on a hub
@@ -805,9 +811,9 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     name is the hash of its opening, as everywhere. Several openings of one fetch share that
     number. `pr approve`, `pr close`, and the merge take a number, so the writers refuse a number
     that several pull requests share (`PullError::SharedNumber`); the commands name such a pull
-    request by a prefix of its hash, and writers that take the hash are a later slice. An entry
-    `pr-approve`, `pr-close`, or `pr-merge` of this clone that names the number of a `fetch` entry
-    agrees with its statement if the entry `fetch` names that opening.
+    request by a prefix of its hash, and writers that take the hash are a later slice
+    (STEMMA-331). An entry `pr-approve`, `pr-close`, or `pr-merge` of this clone that names the
+    number of a `fetch` entry agrees with its statement if the entry `fetch` names that opening.
   - **The proof** is asked as for the entries of the clone: an opening is placed only if the
     register accepts its signature for the actor and the number of the entry, a closing whatever
     its signature. Before the fetch puts a statement into the set, every held statement must name

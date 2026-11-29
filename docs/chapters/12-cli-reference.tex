@@ -2923,6 +2923,12 @@ Beides ist kein Fehler: Die erste hinterlässt ein Abbruch zwischen Erklärung u
 ein Purge, die zweite ein Repository, das vom offenen in den durchsetzenden Modus wechselte.
 Eine Genehmigung, deren Schlüssel seither ausgemustert oder widerrufen wurde, ist ungültig und
 kein Fehler.
+Eine Erklärung, die ein \type{fetch} brachte, prüft der Befehl gegen das Register des Klons für
+die Identität, die der Hub nannte. Hält sie dort nicht, zählt eine weitere Zeile sie
+(\type{N statements that a fetch brought do not hold against the actor register of this clone;}
+\type{...}): Eine Eröffnung unter ihnen ergibt hier keinen Pull Request, eine Genehmigung und ein
+Ergebnis einer Prüfung zählen nicht. Auch das ist kein Fehler, denn das Register des Hubs kann
+neuer sein als das des Klons.
 Mit Exit-Code 5 endet der Befehl bei einer Datei, die keine Erklärung ist oder einen anderen
 Hash hat als ihr Name, bei einem Eintrag, dessen Erklärung fehlt oder ihm widerspricht, und bei
 einer Signatur, die das Register für den Akteur des Eintrags nicht annimmt.
@@ -3567,6 +3573,9 @@ Die Meldung nennt dann den Eintrag, den der Befehl schon schrieb, oder sagt, das
 \type{main} bewegte;
 nur wenn das lokale \type{main} dem Hub sicher folgte, bringt \type{switch main} einen Worktree
 mit \type{main} nach.
+Hat ein \type{fetch} nach der Quittung schon einen Merge aus der Aufzeichnung des Hubs genannt,
+gilt dieser Eintrag als Aufzeichnung; nennt er einen anderen Commit als den gesendeten Kopf,
+widersprechen Quittung und Aufzeichnung einander, und die Meldung nennt beide Commits.
 {\bf Wiederholung.} Nach jedem Fehler ist ein erneuter Aufruf sicher:
 Er holt zuerst und findet eine Änderung, die der Hub schon hält.
 

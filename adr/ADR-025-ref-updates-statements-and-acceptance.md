@@ -722,9 +722,10 @@ error not-readable                                             may not read
   list. Under the lock the clone puts the selected statements that no entry names yet into its
   set (`Repository::keep_received_statements`), and again those whose file is missing or
   damaged, and writes the new ones, with the merges of the record that end a pull request it
-  holds open, into the entry `fetch` (ADR-011, "The statements of the entry `fetch`"). The lines of the hub are not kept in the clone: the entry places the
-  statements by its own number, and in the order of the hub inside it. A side that is served
-  without a hub (`serve::Answering`) answers both reading requests with nothing.
+  holds open, into the entry `fetch` (ADR-011, "The statements of the entry `fetch`"). The lines
+  of the hub are not kept in the clone: the entry places the statements by its own number, and
+  in the order of the hub inside it. A side that is served without a hub (`serve::Answering`)
+  answers both reading requests with nothing.
 
 Example messages are checked in beside the others (`held-statement`, `range`,
 `range-to-the-end`, `error-statement-refused`, `error-not-readable`).
@@ -1037,7 +1038,7 @@ revocation on `main` takes the effect from the statements of a key.
       statement when it is submitted.
 - [ ] The writers of a clone take the number of a pull request. Several openings that one fetch
       brought share the number of its entry, and the writers refuse such a number
-      (STEMMA-325, ADR-011); writers that take the hash of the opening would lift it.
+      (STEMMA-325, ADR-011); writers that take the hash of the opening would lift it (STEMMA-331).
 - [ ] A local purge does not look at the commits that received statements name: the entry
       `fetch` names them by hash only (STEMMA-325). It belongs to the first open item.
 - [ ] How commands name a pull request for people (a prefix of the hash, a running number in the
