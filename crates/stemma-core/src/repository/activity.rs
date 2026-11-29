@@ -7,8 +7,9 @@
 //! Every reader can make the report, as every record entry and every statement carries the key
 //! that signed it; the report needs no register and judges no key. It checks what every reader
 //! of a hub checks: the repository and the key of the hub in the list of references, the
-//! signature of the hub on every entry and every statement, and the chain of the record from its
-//! first entry ([`Chain::accept`]).
+//! signature of the hub on every entry and every statement, the chain of the record from its
+//! first entry ([`Chain::accept`]), and the order of the statements: their numbers rise, and none
+//! names an entry after the last one.
 //!
 //! **The range.** A record entry lies in the range by its number. A held statement lies in it if
 //! the first entry after it does, as it was accepted between the entry before the range and its
@@ -118,8 +119,9 @@ impl Repository {
     /// [`SubmitError::Refused`] as there. [`ActivityError::Record`] for a record that the
     /// reader refuses, [`ActivityError::NotOfRemote`] and [`ActivityError::WrongHubKey`] for an
     /// entry of another repository or without a signature of the key of the hub,
-    /// [`ActivityError::Chain`] for entries that do not follow one another, and
-    /// [`ActivityError::Store`] if the store of the clone fails.
+    /// [`ActivityError::Chain`] for entries that do not follow one another,
+    /// [`ActivityError::StatementOrder`] for statements out of the order of the hub or after
+    /// the last entry, and [`ActivityError::Store`] if the store of the clone fails.
     pub fn key_activity(
         &self,
         remote: &RemoteName,
@@ -135,6 +137,16 @@ impl Repository {
             .held_statements(remote, transport, actor, authorizer)
             .map_err(ActivityError::Read)?;
         let entries = self.hub_record(remote, transport)?;
+        let last = entries.last().map_or(0, RecordEntry::number);
+        // The statements were read before the record, so none of an honest hub names a later
+        // entry, and their numbers rise as the hub held them.
+        let mut number = 0;
+        for statement in &held {
+            if statement.number() <= number || statement.record() > last {
+                return Err(ActivityError::StatementOrder(statement.hash()));
+            }
+            number = statement.number();
+        }
         let mut moves = Vec::new();
         for entry in entries
             .iter()
@@ -175,7 +187,7 @@ impl Repository {
         Ok(KeyActivity {
             key: key.clone(),
             range,
-            last: entries.last().map_or(0, RecordEntry::number),
+            last,
             moves,
             statements,
             rested,
@@ -326,6 +338,9 @@ pub enum ActivityError {
     WrongHubKey(u64),
     /// The entries of the record do not follow one another.
     Chain(ChainError),
+    /// The held statement with this hash does not follow the one before it in the numbers of
+    /// the hub, or names a record entry after the last one.
+    StatementOrder(StatementHash),
     /// The store of the clone could not be read.
     Store(StoreError),
 }
@@ -337,12 +352,22 @@ impl ActivityError {
         matches!(self, Self::Read(error) if error.is_unreachable())
     }
 
-    /// Whether the record that the hub answered with is damaged: unreadable, of another
-    /// repository, signed by another key, or broken in its chain.
-    pub fn is_damaged_record(&self) -> bool {
+    /// Whether the record or the statements that the hub answered with are damaged: unreadable,
+    /// of another repository, without a signature of the key of the hub, broken in the chain,
+    /// or out of order. The damage of the clone itself is not meant.
+    pub fn is_hub_damage(&self) -> bool {
         matches!(
             self,
-            Self::Record(_) | Self::NotOfRemote(_) | Self::WrongHubKey(_) | Self::Chain(_)
+            Self::Record(_)
+                | Self::NotOfRemote(_)
+                | Self::WrongHubKey(_)
+                | Self::Chain(_)
+                | Self::StatementOrder(_)
+                | Self::Read(
+                    SubmitError::Held(_)
+                        | SubmitError::NotOfRemote(_)
+                        | SubmitError::WrongHubKey(_)
+                )
         )
     }
 
@@ -372,6 +397,11 @@ impl fmt::Display for ActivityError {
                  hub nor a former key of the hub for its number"
             ),
             Self::Chain(error) => write!(f, "the record of the hub is broken: {error}"),
+            Self::StatementOrder(hash) => write!(
+                f,
+                "the held statement {hash} is out of the order of the hub, or names a record \
+                 entry after the last one"
+            ),
             Self::Store(error) => write!(f, "the store of the clone: {error}"),
         }
     }
@@ -384,7 +414,7 @@ impl Error for ActivityError {
             Self::Record(error) => Some(error),
             Self::Chain(error) => Some(error),
             Self::Store(error) => Some(error),
-            Self::NotOfRemote(_) | Self::WrongHubKey(_) => None,
+            Self::NotOfRemote(_) | Self::WrongHubKey(_) | Self::StatementOrder(_) => None,
         }
     }
 }
@@ -398,14 +428,14 @@ mod tests {
         assert!(ActivityError::WrongHubKey(4)
             .to_string()
             .contains("entry 4"));
-        assert!(ActivityError::NotOfRemote(2).is_damaged_record());
+        assert!(ActivityError::NotOfRemote(2).is_hub_damage());
         let store = StoreError::Io {
             operation: "read the object file",
             path: std::path::PathBuf::from("objects"),
             source: std::io::Error::other("the disk failed"),
         };
         let error = ActivityError::Store(store);
-        assert!(!error.is_damaged_record());
+        assert!(!error.is_hub_damage());
         assert!(error.io_error().is_some());
     }
 }

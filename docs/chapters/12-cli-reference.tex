@@ -4416,8 +4416,9 @@ Der Kern fragt den Autorisierer nach \type{fetch} mit dem Ziel \type{remote NAME
 \type{pr show --remote}.
 Er liest die Erklärungen des Hubs, die Liste der Referenzen und die ganze Aufzeichnung.
 Er prüft, was jeder Leser prüft: die Repository-ID und den festgehaltenen Schlüssel, die
-Signatur des Hubs an jedem Eintrag und jeder Erklärung und die Kette der Aufzeichnung ab ihrem
-ersten Eintrag.
+Signatur des Hubs an jedem Eintrag und jeder Erklärung, die Kette der Aufzeichnung ab ihrem
+ersten Eintrag und die Ordnung der Erklärungen: Ihre Nummern steigen, und keine nennt einen
+Eintrag nach dem letzten.
 Ein Eintrag liegt im Bereich nach seiner Nummer.
 Eine Erklärung liegt im Bereich, wenn der erste Eintrag nach ihr dort liegt; ein Bereich bis zum
 Ende nimmt auch die Erklärungen nach dem letzten Eintrag.
@@ -4454,9 +4455,11 @@ Exit-Code 1: ein Bereich, der keiner ist (\type{--from 0} oder \type{--to} vor
 \type{--from}), eine Schlüsseldatei, die sich nicht lesen lässt, ein unbekanntes Remote, ein
 Remote ohne festgehaltenen Schlüssel oder mit einem anderen Schlüssel des Hubs (die Meldung nennt
 \type{remote pin}), ein Hub, der nicht erreichbar ist oder ablehnt, und eine Antwort, die zu lang
-ist oder sich nicht lesen lässt.
-Exit-Code 5: ein Schaden im Klon oder in der Aufzeichnung, die der Hub schickte, etwa eine
-Lücke in der Kette, ein Eintrag eines anderen Repositorys oder ohne Signatur des Hubs.
+ist.
+Exit-Code 5: ein Schaden im Klon oder in dem, was der Hub schickte, bei der Aufzeichnung wie bei
+den Erklärungen: eine Antwort, die sich nicht lesen lässt, eine Lücke in der Kette, ein Eintrag
+oder eine Erklärung eines anderen Repositorys oder ohne Signatur des Hubs und Erklärungen
+ausserhalb der Ordnung des Hubs.
 Exit-Code 6: ein beschäftigter Hub oder einer, der Anfragen begrenzt.
 
 {\bf Wiederholen.}

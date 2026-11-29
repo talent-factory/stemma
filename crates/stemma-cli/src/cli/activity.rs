@@ -88,16 +88,17 @@ pub(super) fn activity(args: ActivityArgs, out: &mut dyn Write) -> Result<(), Cl
     let mut transport = connect(&config, args.key.as_deref())?;
     let report = repository
         .key_activity(&args.remote, &key, range, &mut transport, &who, &AllowAll)
-        .map_err(|error| match error {
-            ActivityError::Read(inner) => hub_error(&inner, &args.remote, &transport),
-            ActivityError::Store(inner) => NetworkError::of_kind(inner.to_string(), inner.kind()),
-            other => {
-                let kind = if other.is_damaged_record() {
-                    FailureKind::Damaged
-                } else {
-                    FailureKind::Other
-                };
-                with_status(other.to_string(), kind, &transport)
+        .map_err(|error| {
+            let message = error.to_string();
+            match error {
+                // Damage that the hub answered with is exit 5, of the statements as of the
+                // record.
+                damaged if damaged.is_hub_damage() => {
+                    with_status(message, FailureKind::Damaged, &transport)
+                }
+                ActivityError::Read(inner) => hub_error(&inner, &args.remote, &transport),
+                ActivityError::Store(inner) => NetworkError::of_kind(message, inner.kind()),
+                _ => with_status(message, FailureKind::Other, &transport),
             }
         })?;
     let text = if args.json {

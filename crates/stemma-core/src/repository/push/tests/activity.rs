@@ -183,8 +183,8 @@ fn an_entry_whose_commits_a_purge_removed_is_no_longer_checkable_and_no_damage()
     assert!(!rested.moved.checkable());
 }
 
-/// A transport to the hub that answers the record without its second entry.
-struct Gap<'a>(&'a mut Wire);
+/// A transport to the hub that answers the record without the entry of this number.
+struct Gap<'a>(&'a mut Wire, u64);
 
 impl Transport for Gap<'_> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
@@ -217,7 +217,7 @@ impl Transport for Gap<'_> {
     fn record(&mut self, _: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
         let mut bytes = Vec::new();
         for entry in self.0.side().entries() {
-            if entry.number() != 2 {
+            if entry.number() != self.1 {
                 bytes.extend(entry.encode());
             }
         }
@@ -235,14 +235,14 @@ fn a_record_with_a_gap_is_damage_and_no_report() {
                 &origin(),
                 &mia().public(),
                 Range::all(),
-                &mut Gap(&mut m.f.wire),
+                &mut Gap(&mut m.f.wire, 2),
                 &human("daniel"),
                 &AllowAll,
             )
             .unwrap_err();
 
     assert!(matches!(error, ActivityError::Chain(_)), "{error:?}");
-    assert!(error.is_damaged_record());
+    assert!(error.is_hub_damage());
 }
 
 #[test]
@@ -275,4 +275,122 @@ fn the_report_is_refused_without_the_authorizer_and_for_a_remote_that_does_not_e
         missing,
         Err(ActivityError::Read(SubmitError::NoSuchRemote(_)))
     ));
+}
+
+/// A statement of `signer` with this body, submitted to the hub past the transport.
+fn submit(m: &Merging, body: Body, signer: &Seeded) -> StatementHash {
+    let statement = Statement::sign(body, signer).unwrap();
+    m.f.hub().submit(&statement);
+    statement.hash()
+}
+
+#[test]
+fn a_check_of_another_commit_carries_no_merge() {
+    // The hub refuses an approval of another head than that of the opening, so only the
+    // check can name another commit.
+    let mut m = Merging::new();
+    m.approve(true);
+    let other = Checked::try_new(Some(repository_id()), m.root, None, CheckResult::Pass).unwrap();
+    let other = submit(&m, Body::Check(other), &bot());
+    m.merge().unwrap();
+
+    let activity = report(&mut m.f, &bot(), Range::all()).unwrap();
+
+    assert_eq!(activity.statements.len(), 2);
+    let [rested] = activity.rested.as_slice() else {
+        panic!("one move of `main`: {:?}", activity.rested);
+    };
+    assert_eq!(rested.statements.len(), 1, "only the approval of the head");
+    assert!(!rested.statements.contains(&other));
+}
+
+#[test]
+fn a_statement_after_the_merge_is_reported_and_carries_nothing() {
+    let (mut m, merged) = merged();
+    let late = Checked::try_new(Some(repository_id()), merged, None, CheckResult::Pass).unwrap();
+    let late = submit(&m, Body::Check(late), &bot());
+
+    let all = report(&mut m.f, &bot(), Range::all()).unwrap();
+    let after = report(&mut m.f, &bot(), range(4, None)).unwrap();
+    let closed = report(&mut m.f, &bot(), range(1, Some(3))).unwrap();
+
+    // The check was held after entry 3, the last one: an open range takes it.
+    assert!(all.statements.iter().any(|held| held.hash() == late));
+    assert_eq!(all.rested.len(), 1);
+    assert!(!all.rested[0].statements.contains(&late));
+    assert_eq!(after.statements.len(), 1);
+    assert_eq!(after.statements[0].hash(), late);
+    assert!(after.rested.is_empty());
+    assert!(closed.statements.iter().all(|held| held.hash() != late));
+}
+
+#[test]
+fn a_merge_after_the_range_that_rests_on_a_statement_in_it_is_reported() {
+    let mut m = Merging::new();
+    // The approval is held after entry 2, then Daniel pushes another branch as entry 3, and
+    // the merge is entry 4.
+    m.approve(true);
+    let root = m.root;
+    m.f.set("extra", root);
+    let target = PushTarget::new(name("heads/extra"), Some(root));
+    m.f.push_by(&daniel(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    m.merge().unwrap();
+    assert_eq!(m.f.hub().entries().len(), 4);
+
+    let activity = report(&mut m.f, &bot(), range(1, Some(3))).unwrap();
+
+    // The approval lies in the range by the entry after it, and the merge after the range
+    // rests on it.
+    assert_eq!(activity.statements.len(), 1);
+    let [rested] = activity.rested.as_slice() else {
+        panic!("one move of `main`: {:?}", activity.rested);
+    };
+    assert_eq!(rested.moved.entry.number(), 4);
+    assert_eq!(rested.statements, [activity.statements[0].hash()]);
+}
+
+#[test]
+fn an_entry_without_the_signature_of_the_hub_is_damage() {
+    let (mut m, _) = merged();
+    // The hub signs the next receipt with another key; the clone refuses it, and the entry
+    // stays in the record of the hub.
+    m.f.hub().rogue.set(true);
+    let head = m.head;
+    m.f.set("other", head);
+    let target = PushTarget::new(name("heads/other"), Some(head));
+    assert!(m.f.push_by(&mia(), &[target], PIECE_BYTES).is_err());
+    m.f.hub().rogue.set(false);
+
+    let error = report(&mut m.f, &mia(), Range::all()).unwrap_err();
+
+    assert!(matches!(error, ActivityError::WrongHubKey(4)), "{error:?}");
+    assert!(error.is_hub_damage());
+}
+
+#[test]
+fn a_statement_that_names_an_entry_after_the_record_is_damage() {
+    let (mut m, merged) = merged();
+    let late = Checked::try_new(Some(repository_id()), merged, None, CheckResult::Pass).unwrap();
+    submit(&m, Body::Check(late), &bot());
+
+    // The record is answered without its last entry, which the check names.
+    let error =
+        m.f.clone
+            .key_activity(
+                &origin(),
+                &bot().public(),
+                Range::all(),
+                &mut Gap(&mut m.f.wire, 3),
+                &human("daniel"),
+                &AllowAll,
+            )
+            .unwrap_err();
+
+    assert!(
+        matches!(error, ActivityError::StatementOrder(_)),
+        "{error:?}"
+    );
+    assert!(error.is_hub_damage());
 }

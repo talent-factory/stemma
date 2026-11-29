@@ -341,19 +341,19 @@ fn serve(side: &Side<'_>, state: &mut State, method: &str, path: &str, body: &[u
         }
         // The report on what a key did reads the statements and the record (STEMMA-314).
         ("POST", "range") => {
-            let Ok(range) = Range::parse(body) else {
-                return failure();
-            };
-            let bytes: Option<Vec<u8>> = if path.ends_with("/record/range") {
-                record_in(&mut state.record, &range, ReadAccess::Granted)
-                    .ok()
-                    .map(|entries| entries.iter().flat_map(|entry| entry.encode()).collect())
+            let range = Range::parse(body).expect("the range of the request");
+            let bytes: Vec<u8> = if path.ends_with("/record/range") {
+                let entries = record_in(&mut state.record, &range, ReadAccess::Granted)
+                    .expect("the record of the fixture");
+                entries.iter().flat_map(|entry| entry.encode()).collect()
+            } else if path.ends_with("/statements/range") {
+                let held = held_in(&mut state.statements, &range, ReadAccess::Granted)
+                    .expect("the statements of the fixture");
+                held.iter().flat_map(|one| one.encode()).collect()
             } else {
-                held_in(&mut state.statements, &range, ReadAccess::Granted)
-                    .ok()
-                    .map(|held| held.iter().flat_map(|one| one.encode()).collect())
+                return ("404 Not Found", String::new(), "", Vec::new());
             };
-            bytes.map_or_else(failure, message)
+            message(bytes)
         }
         _ => ("404 Not Found", String::new(), "", Vec::new()),
     }
