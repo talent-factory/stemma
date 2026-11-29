@@ -292,8 +292,22 @@ fn check_failure(
         HubCheckError::NoSuchRemote(_) => {
             NetworkError::refused(format!("{error}; add it with `remote add`"))
         }
+        // What the hub served does not hold. A failure of the store of this clone while it
+        // reads a register is no finding (`Classify`), and takes the arms below.
+        HubCheckError::Chain(_)
+        | HubCheckError::ReceiptMissing { .. }
+        | HubCheckError::ReceiptRewritten { .. }
+        | HubCheckError::ListDisagrees { .. }
+            if error.kind() == FailureKind::Damaged =>
+        {
+            NetworkError::of_kind(
+                format!("{error}; do not trust the hub of `{remote}` until it is cleared up"),
+                FailureKind::Damaged,
+            )
+        }
+        // The log of this clone, or a file of it, is damaged.
         _ if error.kind() == FailureKind::Damaged => NetworkError::of_kind(
-            format!("{error}; do not trust the hub of `{remote}` until it is cleared up"),
+            format!("{error}; the clone failed, not the hub: `stemma op verify` checks the log"),
             FailureKind::Damaged,
         ),
         _ => with_status(error.to_string(), error.kind(), transport),
@@ -352,6 +366,7 @@ mod tests {
 
     use stemma_core::oplog::Receipt;
     use stemma_core::remote::RemoteAddress;
+    use stemma_core::repository::LogAnchorError;
     use stemma_core::repository::RemoteSetup;
     use stemma_remote::Timeouts;
 
@@ -378,6 +393,17 @@ mod tests {
         assert!(
             failure.to_string().contains("do not trust the hub"),
             "{failure}"
+        );
+        // Damage of the log of this clone is not laid on the hub.
+        let error = HubCheckError::Log(Box::new(LogAnchorError::LogIdDamaged {
+            path: "log-id".into(),
+        }));
+        let failure = check_failure(&error, &origin(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(5));
+        let text = failure.to_string();
+        assert!(
+            text.contains("the clone failed, not the hub") && !text.contains("do not trust"),
+            "{text}"
         );
         let error = HubCheckError::NoSuchRemote(origin());
         let failure = check_failure(&error, &origin(), &transport());

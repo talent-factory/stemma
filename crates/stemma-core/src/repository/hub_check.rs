@@ -22,6 +22,7 @@
 //! Nothing here writes, except [`send_anchor_to`](Repository::send_anchor_to), which keeps the
 //! confirmation as a push does (ADR-009). None of them writes an entry of the log.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
@@ -34,7 +35,7 @@ use crate::protocol::anchor::HeldAnchor;
 use crate::protocol::anchor::{read_held_anchors, AnchorsRequest, HeldAnchorParseError};
 use crate::protocol::held::Range;
 use crate::protocol::record::{
-    read_record, Chain, ChainError, HubAddress, RecordError, RecordParseError,
+    read_record, Chain, HubAddress, RecordEntry, RecordError, RecordParseError,
 };
 use crate::protocol::{ErrorMessage, QualifiedName, RecordHash};
 use crate::refs::RefError;
@@ -116,8 +117,10 @@ pub enum HubCheckError {
         /// The hash of the entry with that number in the record.
         found: RecordHash,
     },
-    /// The list of references names another last record entry for a reference than the record
-    /// that was read: one of the two leaves entries out.
+    /// The list of references names an entry for a reference that is none of the entries of
+    /// that name in the record that was read (nor the one before the first of them), or names
+    /// a reference that a record read from entry 1 never lists: one of the two leaves entries
+    /// out.
     ListDisagrees {
         /// The reference.
         name: QualifiedName,
@@ -143,7 +146,7 @@ impl fmt::Display for HubCheckError {
             Self::ReceiptMissing { receipt, last } => write!(
                 f,
                 "the log names the receipt of record entry {} with the hash {}, and the record \
-                 of the hub ends at entry {last}: the record was cut",
+                 of the hub, which ends at entry {last}, does not hold it: the record was cut",
                 receipt.number, receipt.hash
             ),
             Self::ReceiptRewritten { receipt, found } => write!(
@@ -304,33 +307,42 @@ impl Repository {
                 Some(_) => {}
             }
         }
-        let (mut chain, rest) = match (first, entries.split_first()) {
-            // The entry of the first receipt was checked when it came and again above; the
-            // chain goes on from it.
-            (Some(number), Some((head, rest))) if head.number() == number => {
-                if !keys.signed(head) {
-                    return Err(HubCheckError::Chain(RecordError::HubKey { number }));
-                }
-                (Chain::after(config.repository, number, head.hash()), rest)
+        // The chain begins before the entry of the first receipt, so that entry is checked as
+        // every later one: its link, its key, its actor, and the names it moves. Its hash was
+        // compared with the receipt above.
+        let mut chain = match (first, entries.first().and_then(RecordEntry::previous)) {
+            (Some(number), Some(previous)) if number > 1 => {
+                Chain::after(config.repository, number - 1, previous)
             }
-            (Some(number), Some((head, _))) => {
-                return Err(HubCheckError::Chain(RecordError::Chain(
-                    ChainError::Number {
-                        expected: number,
-                        found: head.number(),
-                    },
-                )))
-            }
-            (_, _) => (Chain::new(config.repository), entries.as_slice()),
+            _ => Chain::new(config.repository),
         };
         let unchecked = chain
-            .verify(rest, &keys, self.objects())
+            .verify(&entries, &keys, self.objects())
             .map_err(HubCheckError::Chain)?;
+        // The entries of every name in what was read, and the entry before the first of them
+        // that the update names as `previous`. The list was read before the record, so a push
+        // in between leaves it at an earlier entry of the name, which is no disagreement.
+        let mut known: BTreeMap<&QualifiedName, BTreeSet<RecordHash>> = BTreeMap::new();
+        for entry in &entries {
+            for moved in entry.update().payload().moves() {
+                let hashes = known.entry(moved.name()).or_insert_with(|| {
+                    moved
+                        .previous()
+                        .into_iter()
+                        .collect::<BTreeSet<RecordHash>>()
+                });
+                hashes.insert(entry.hash());
+            }
+        }
+        // Read from entry 1, the record names every reference that the list names; read from a
+        // receipt, a reference that it does not name may have its last entry before it.
+        let whole = first.is_none_or(|number| number == 1);
         for reference in list.references() {
-            if chain
-                .entry_of(reference.name())
-                .is_some_and(|entry| entry != reference.entry())
-            {
+            let agrees = match known.get(reference.name()) {
+                Some(hashes) => hashes.contains(&reference.entry()),
+                None => !whole,
+            };
+            if !agrees {
                 return Err(HubCheckError::ListDisagrees {
                     name: reference.name().clone(),
                 });

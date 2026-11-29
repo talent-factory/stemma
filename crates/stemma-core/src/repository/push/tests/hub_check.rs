@@ -336,3 +336,140 @@ fn a_record_signed_by_another_key_does_not_hold() {
         "{error}"
     );
 }
+
+#[test]
+fn a_list_that_names_a_reference_that_the_record_from_entry_1_never_lists_is_found() {
+    let mut f = Fixture::new();
+    f.two_pushes();
+    // `topic` exists only in entry 3, which the hub leaves out of the record it serves.
+    let root = f.hub().branch("main").unwrap();
+    let moved = f.hub().move_of("heads/topic", root, None);
+    let payload =
+        RefUpdatePayload::try_new(address(), repository_id(), vec![moved], daniel().public())
+            .unwrap();
+    f.hub().accept(&payload.sign(&daniel()).unwrap()).unwrap();
+    let mut wire = CutRecord {
+        wire: &mut f.wire,
+        keep: 2,
+    };
+    let error = f.clone.verify_record(&origin(), &mut wire).unwrap_err();
+    assert!(
+        matches!(&error, HubCheckError::ListDisagrees { name: listed } if listed == &name("heads/topic")),
+        "{error}"
+    );
+}
+
+/// A transport to the hub on which another writer moves `feature` after the list of
+/// references is read and before the record is.
+struct PushInBetween<'a> {
+    wire: &'a mut Wire,
+}
+
+impl Transport for PushInBetween<'_> {
+    fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.wire.refs()
+    }
+
+    fn fetch(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
+        self.wire.fetch(request)
+    }
+
+    fn ref_update(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
+        self.wire.ref_update(request)
+    }
+
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.wire.challenge()
+    }
+
+    fn answer_challenge(
+        &mut self,
+        request: &mut dyn io::Read,
+    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
+        self.wire.answer_challenge(request)
+    }
+
+    fn record(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
+        let hub = self.wire.side();
+        let root = hub.branch("main").unwrap();
+        let moved = hub.move_of("heads/feature", root, None);
+        let payload =
+            RefUpdatePayload::try_new(address(), repository_id(), vec![moved], daniel().public())
+                .unwrap();
+        hub.accept(&payload.sign(&daniel()).unwrap()).unwrap();
+        self.wire.record(request)
+    }
+}
+
+#[test]
+fn a_push_between_the_list_and_the_record_is_no_disagreement() {
+    let mut f = Fixture::new();
+    f.two_pushes();
+    let mut wire = PushInBetween { wire: &mut f.wire };
+    let check = f.clone.verify_record(&origin(), &mut wire).unwrap();
+    assert_eq!((check.entries, check.last, check.receipts), (3, 3, 2));
+}
+
+#[test]
+fn the_receipts_count_from_the_last_addition_of_the_remote_and_the_check_starts_there() {
+    let mut f = Fixture::new();
+    f.two_pushes();
+    f.clone
+        .remove_remote(&origin(), &human("daniel"), &AllowAll)
+        .unwrap();
+    let address = RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    f.clone
+        .add_remote(
+            &origin(),
+            &RemoteSetup::new(address),
+            &mut f.wire,
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap();
+    // The receipts of before name no entry of the remote as it is configured now.
+    let check = f.verify_record().unwrap();
+    assert_eq!((check.first, check.receipts, check.entries), (1, 0, 2));
+    // A receipt after it: the check reads from its entry and checks that entry in full.
+    let root = f.hub().branch("main").unwrap();
+    f.push("heads/late", root).unwrap().unwrap();
+    let check = f.verify_record().unwrap();
+    assert_eq!((check.first, check.last, check.entries), (3, 3, 1));
+    assert_eq!(check.receipts, 1);
+}
+
+#[test]
+fn a_contradicting_anchor_is_shown_and_the_check_holds() {
+    let mut f = Fixture::new();
+    let root = f.root();
+    f.push("heads/main", root).unwrap().unwrap();
+    f.set("topic", root);
+    let confirmed = f.send_anchor().unwrap();
+    // A second writer of the same log sends an anchor of an earlier entry, which arrives late:
+    // the hub holds it as contradicting, and the log still holds every confirmed entry.
+    let entries = f.clone.oplog().entries().unwrap();
+    // The entry before the push, which no confirmed anchor names.
+    let earlier = &entries[entries.len() - 3];
+    let tip = crate::protocol::anchor::Point {
+        number: earlier.number(),
+        hash: earlier.hash().unwrap(),
+    };
+    let payload = crate::protocol::anchor::AnchorPayload::try_new(
+        address(),
+        repository_id(),
+        f.clone.log_id().unwrap(),
+        tip,
+        None,
+        daniel().public(),
+    )
+    .unwrap();
+    let late = payload.sign(&daniel()).unwrap();
+    assert!(f.hub().anchor(&late).is_err());
+
+    let check = f.verify_anchors().unwrap();
+    assert_eq!(check.last, Some(confirmed.tip()));
+    let [held] = check.contradictions.as_slice() else {
+        panic!("{:?}", check.contradictions);
+    };
+    assert_eq!(held.tip(), tip);
+}

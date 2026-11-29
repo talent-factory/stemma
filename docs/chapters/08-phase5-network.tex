@@ -2083,8 +2083,11 @@ hat der Hub sie umgeschrieben.
 \item Ab dem ersten gelesenen Eintrag prüft er die Kette des Repositorys und jedes Namens,
 die Signatur des Hubs je Nummer und, soweit er den genannten Commit hat,
 dass der Akteur jedes Eintrags in dessen Register aktiv war.
-\item Zuletzt muss jede Referenz der Liste, die die gelesene Aufzeichnung nennt,
-dort ihren letzten Eintrag haben.
+\item Zuletzt muss jede Referenz der Liste einen Eintrag ihres Namens in der gelesenen
+Aufzeichnung haben.
+Die Liste kam vor der Aufzeichnung, also darf ein Push dazwischen sie bei einem früheren Eintrag
+lassen.
+Eine Referenz, die eine Aufzeichnung ab Eintrag 1 gar nicht nennt, ist ein Befund.
 \stopitemize
 
 {\bf Garantien.}

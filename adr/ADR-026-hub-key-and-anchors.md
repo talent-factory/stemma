@@ -230,11 +230,15 @@ How it is built (STEMMA-300):
     entry that added or removed it, reads the list of references for the keys of the hub by
     record number, and reads the record from the smallest receipt (from entry 1 without one).
     Every receipt must be in the record with its hash: a missing number is a cut record, another
-    entry that the key of the hub signed a rewritten one. From the first entry read on, the
-    chain of the repository and of every name, the key of the hub for each number, and the
-    standing of each actor are checked (`Chain::verify`); an actor whose register commit the
-    clone does not hold is reported, not refused. Last, every reference of the list that the
-    record lists must have its last entry there. A finding is exit code 5.
+    entry that the key of the hub signed a rewritten one. From the first entry read on, that
+    entry included, the chain of the repository and of every name, the key of the hub for each
+    number, and the standing of each actor are checked (`Chain::verify`, begun after the entry
+    that the first one names as `previous`); an actor whose register commit the clone does not
+    hold is reported, not refused. Last, the entry that the list names for a reference must be
+    one of the entries of that name in the record read, or the one before the first of them:
+    the list is read first, so a push in between leaves it at an earlier entry. A record read
+    from entry 1 must list every reference of the list. A finding is exit code 5; a failure of
+    the store of the clone while it reads a register is not one.
   - The record before the first receipt is not read. A hub that cuts everything after the last
     receipt of a clone and adapts its list is found only by a clone with a later receipt.
 

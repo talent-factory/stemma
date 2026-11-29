@@ -4280,7 +4280,9 @@ des Hubs und liest die Aufzeichnung ab der kleinsten Quittung, ohne Quittung ab 
 Jede Quittung muss mit ihrem Hash darin stehen.
 Danach prüft er die Kette des Repositorys und jedes Namens, die Signatur des Hubs für jede
 Nummer, den Akteur jedes Eintrags gegen das Register des genannten Commits, soweit der Klon ihn
-hat, und dass jede Referenz der Liste dort ihren letzten Eintrag hat.
+hat, und dass jede Referenz der Liste dort einen Eintrag ihres Namens hat, den letzten oder,
+nach einem Push zwischen den beiden Anfragen, einen früheren.
+Ab Eintrag 1 gelesen, muss die Aufzeichnung jede Referenz der Liste nennen.
 
 {\bf Textform.}
 Eine Zeile mit der Zahl der geprüften Einträge, dem ersten und dem letzten, eine Zeile mit der
@@ -4297,7 +4299,8 @@ Die Aufzeichnung endet vor einer Quittung (\type{the record was cut}), der Hub h
 Nummer einer Quittung einen anderen Eintrag, den sein Schlüssel signiert hat
 (\type{the hub rewrote its record}), ein Eintrag setzt die Kette nicht fort, ist nicht vom
 Schlüssel für seine Nummer signiert oder nennt einen Akteur, der im Register nicht aktiv war,
-oder die Liste nennt für eine Referenz einen anderen letzten Eintrag als die Aufzeichnung.
+oder die Liste nennt für eine Referenz einen Eintrag, den die Aufzeichnung für diesen Namen
+nicht hat.
 Exit-Code 1: ein unbekanntes Remote, ein Remote ohne festgehaltenen oder mit geändertem
 Schlüssel (die Meldung nennt \type{remote pin}), eine Liste eines anderen Repositorys, eine
 Anmeldung, die scheitert, und eine Antwort, die sich nicht lesen lässt.

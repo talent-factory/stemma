@@ -633,7 +633,9 @@ fn remote_verify_finds_a_hub_that_cut_or_rewrote_its_record() {
     assert!(
         cut.stderr
             .contains("the log names the receipt of record entry 2")
-            && cut.stderr.contains("ends at entry 1: the record was cut")
+            && cut
+                .stderr
+                .contains("which ends at entry 1, does not hold it: the record was cut")
             && cut.stderr.contains("do not trust the hub of `origin`"),
         "{}",
         cut.stderr

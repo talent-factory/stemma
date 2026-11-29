@@ -528,6 +528,24 @@ impl Classify for crate::repository::HubCheckError {
             Self::List(error) | Self::Answer(error) => error.kind(),
             // A log that no longer holds what the hub confirmed, as in `LogAnchorError`.
             Self::Log(error) => error.kind(),
+            // The store of this clone failed while it read the register of an entry: a failure
+            // here, as in `LogAnchorError::Register`, and no finding about the hub.
+            Self::Chain(crate::protocol::record::RecordError::Standing {
+                source:
+                    crate::protocol::record::StandingError::Unreadable(
+                        crate::register::ModeError::Store(error),
+                    ),
+                ..
+            }) => error
+                .store_error()
+                .map_or(FailureKind::Damaged, Classify::kind),
+            Self::Chain(crate::protocol::record::RecordError::Standing {
+                source:
+                    crate::protocol::record::StandingError::Unreadable(crate::register::ModeError::Io(
+                        _,
+                    )),
+                ..
+            }) => FailureKind::Other,
             // A record of the hub that is cut, rewritten, or does not hold, and a list that
             // disagrees with it: the damage that the check is there to find.
             Self::Chain(_)
