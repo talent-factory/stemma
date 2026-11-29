@@ -773,6 +773,27 @@ impl Classify for crate::repository::FetchError {
             | Self::OtherRepository { .. }
             | Self::HubKey(_) => FailureKind::Other,
             Self::RemoteChanged(_) => FailureKind::Locked,
+            // The statements of the hub (STEMMA-325): what the hub answered says nothing about
+            // this repository; a file of the set that is no statement does.
+            Self::Statements(error) => {
+                use crate::repository::FetchStatementsError as E;
+                use crate::statements::SetError;
+                match &**error {
+                    E::Set(SetError::Io { .. }) => FailureKind::Other,
+                    E::Set(
+                        SetError::TooLarge { .. }
+                        | SetError::Malformed { .. }
+                        | SetError::WrongName { .. }
+                        | SetError::UnexpectedFile(_),
+                    ) => FailureKind::Damaged,
+                    E::Held(_)
+                    | E::Record(_)
+                    | E::Chain(_)
+                    | E::NotOfRemote { .. }
+                    | E::OtherKey { .. }
+                    | E::Register(_) => FailureKind::Other,
+                }
+            }
         }
     }
 }

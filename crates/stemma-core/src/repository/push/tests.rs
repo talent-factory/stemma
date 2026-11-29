@@ -25,8 +25,8 @@ use crate::register::{self, Identity, Mode, Register, Role};
 use crate::remote::RemoteAddress;
 use crate::repository::statements::by_hand;
 use crate::repository::{
-    AcceptContext, AnchorDestination, GateError, InitOptions, RecordDestination, RemoteSetup,
-    StatementDestination,
+    held_in, record_in, AcceptContext, AnchorDestination, GateError, InitOptions, ReadAccess,
+    RecordDestination, RemoteSetup, StatementDestination,
 };
 use crate::serve::ListFacts;
 use crate::signature::{self, PayloadKind};
@@ -381,6 +381,24 @@ impl OtherSide for Hub {
             })
     }
 
+    // The reading requests of a fetch (STEMMA-325).
+
+    fn statements(
+        &self,
+        range: &crate::protocol::held::Range,
+    ) -> Result<Vec<HeldStatement>, Refusal> {
+        held_in(
+            &mut *self.statements.borrow_mut(),
+            range,
+            ReadAccess::Granted,
+        )
+        .map_err(refused)
+    }
+
+    fn record(&self, range: &crate::protocol::held::Range) -> Result<Vec<RecordEntry>, Refusal> {
+        record_in(&mut *self.record.borrow_mut(), range, ReadAccess::Granted).map_err(refused)
+    }
+
     fn anchor(&self, anchor: &Anchor) -> Result<HeldAnchor, Refusal> {
         if self.no_anchors.get() {
             return Err(Refusal::Failed("the anchors are down".to_owned()));
@@ -515,6 +533,16 @@ impl Transport for After<'_> {
 
     fn anchor(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
         self.wire.anchor(request)
+    }
+
+    // The reading requests of a fetch (STEMMA-325).
+
+    fn statements(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
+        self.wire.statements(request)
+    }
+
+    fn record(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
+        self.wire.record(request)
     }
 }
 
@@ -724,7 +752,7 @@ fn a_first_push_moves_the_remote_reference_after_the_receipt_and_writes_one_entr
     assert_eq!(f.clone.oplog().read(entry.number()).unwrap(), entry);
     assert_eq!(
         std::fs::read_to_string(f.clone.metadata_dir().join("format")).unwrap(),
-        "stemma-repository 22\n"
+        "stemma-repository 23\n"
     );
     // The upload was one piece, and the anchor of the entry is confirmed and kept.
     assert_eq!(pushed.uploaded.passes, 1);
@@ -1228,6 +1256,65 @@ fn a_merge_that_the_hub_accepts_moves_main_only_after_the_receipt() {
             .unwrap()
             .unwrap();
     assert_eq!(commit.parents(), [m.root]);
+}
+
+#[test]
+fn another_clone_learns_the_merge_from_the_record_with_its_next_fetch() {
+    // A second clone fetches while the pull request is open, and once more after the merge
+    // (STEMMA-325): its entry `fetch` names the merge of the record, which ends the pull request
+    // there as well.
+    let mut m = Merging::new();
+    m.approve(true);
+    let dir = TempDir::new();
+    let address = RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    let (other, fetched) = Repository::clone_remote(
+        dir.path().join("other"),
+        &InitOptions::default(),
+        &origin(),
+        &RemoteSetup::new(address),
+        &mut m.f.wire,
+        &human("ana"),
+        &AllowAll,
+    )
+    .unwrap();
+    // The opening, the check of its head, and the approval.
+    assert_eq!(fetched.statements.len(), 3);
+    let register = register_of();
+    let pulls = other.pull_requests(Some(&register)).unwrap();
+    assert_eq!(pulls.len(), 1);
+    assert!(pulls[0].is_open());
+
+    let merged = m.merge().unwrap();
+    let fetched = other
+        .fetch(&origin(), &mut m.f.wire, &human("ana"), &AllowAll)
+        .unwrap();
+    assert_eq!(fetched.merges, [m.opening]);
+    let change = fetched.entry.as_ref().unwrap().change().unwrap();
+    let [merge] = change.merges() else {
+        panic!("one merge");
+    };
+    assert_eq!((merge.pull, merge.commit), (m.opening, m.head));
+    assert_eq!(merge.actor, Identity::human("daniel").unwrap());
+    let pulls = other.pull_requests(Some(&register)).unwrap();
+    assert!(
+        matches!(pulls[0].state(), crate::pull::PullState::Merged { commit, .. } if *commit == m.head),
+        "{:?}",
+        pulls[0].state()
+    );
+    let _ = merged;
+    // The merging clone recorded the merge itself and names none.
+    let own =
+        m.f.clone
+            .fetch(&origin(), &mut m.f.wire, &human("daniel"), &AllowAll)
+            .unwrap();
+    assert!(own.merges.is_empty());
+    // A merge is named once.
+    let again = other
+        .fetch(&origin(), &mut m.f.wire, &human("ana"), &AllowAll)
+        .unwrap();
+    assert!(again.entry.is_none());
+    let entries = other.oplog().verify().unwrap();
+    other.verify_statements(&entries, Some(&register)).unwrap();
 }
 
 #[test]

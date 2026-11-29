@@ -1,0 +1,401 @@
+//! The fetch that brings the statements of a hub into a clone (STEMMA-325, ADR-011, ADR-025):
+//! a clone of [`Hub`] through the transport in memory, its entry `fetch`, and what its fold makes
+//! of the statements that the entry names.
+
+use std::fs;
+
+use super::*;
+use crate::oplog::{Entry, Received};
+use crate::protocol::held::HubLines;
+use crate::refs::RefStore;
+use crate::remote::{RemoteAddress, RemoteName};
+use crate::repository::{FetchError, FetchStatementsError, Fetched, InitOptions, PullError};
+use crate::transport::{SignedIn, TransportError};
+
+fn origin() -> RemoteName {
+    RemoteName::try_new("origin").unwrap()
+}
+
+fn actor() -> Actor {
+    Actor::human("daniel").unwrap()
+}
+
+/// Clones the hub behind `wire` into `dir`.
+fn clone_of(dir: &TempDir, wire: &mut dyn Transport) -> (Repository, Fetched) {
+    let setup = crate::repository::RemoteSetup::new(
+        RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap(),
+    );
+    Repository::clone_remote(
+        dir.path().join("clone"),
+        &InitOptions::default(),
+        &origin(),
+        &setup,
+        wire,
+        &actor(),
+        &AllowAll,
+    )
+    .unwrap()
+}
+
+fn fetch(clone: &Repository, wire: &mut dyn Transport) -> Result<Fetched, FetchError> {
+    clone.fetch(&origin(), wire, &actor(), &AllowAll)
+}
+
+/// The statements that the entry `fetch` of `fetched` names.
+fn named(fetched: &Fetched) -> Vec<Received> {
+    fetched
+        .entry
+        .as_ref()
+        .and_then(Entry::change)
+        .map(|change| change.received().to_vec())
+        .unwrap_or_default()
+}
+
+/// Every file of the log and of the set of `clone`, to see that nothing was written.
+fn state(clone: &Repository) -> (u64, Vec<StatementHash>, Vec<String>) {
+    let last = clone
+        .oplog()
+        .entries()
+        .unwrap()
+        .last()
+        .map_or(0, Entry::number);
+    let hashes = clone.statement_set().hashes().unwrap();
+    let remotes = clone
+        .refs_store()
+        .remote_refs()
+        .unwrap()
+        .into_iter()
+        .map(|(name, value)| format!("{name} {}", value.commit))
+        .collect();
+    (last, hashes, remotes)
+}
+
+/// A new commit on the branch `side` of the hub, so that a fetch has a reference to move.
+fn advance(started: &Started, text: &str) {
+    let hub = started.wire.side();
+    let next = hub.commit("daniel", &[("a.txt", text)], vec![started.root]);
+    hub.push(&daniel(), vec![("heads/side", Some(next))]);
+}
+
+#[test]
+fn a_fetch_brings_an_opening_its_approvals_and_its_checks() {
+    let (mut started, held) = opened();
+    let feature = started.feature;
+    let approved = submit(
+        &mut started.wire,
+        &approval(held.hash(), feature, &daniel()),
+    )
+    .unwrap();
+    let checked = submit(
+        &mut started.wire,
+        &check(feature, CheckResult::Pass, &daniel()),
+    )
+    .unwrap();
+    let dir = TempDir::new();
+    let (clone, fetched) = clone_of(&dir, &mut started.wire);
+
+    // One entry names the remote references and the three statements, in the order of the hub,
+    // each with the identity that the hub gave it.
+    let entry = fetched.entry.as_ref().unwrap();
+    assert!(!entry.change().unwrap().remotes().is_empty());
+    let names: Vec<(StatementHash, Identity)> = named(&fetched)
+        .into_iter()
+        .map(|line| (line.hash, line.actor))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (held.hash(), human("mia")),
+            (approved.hash(), human("daniel")),
+            (checked.hash(), human("daniel")),
+        ]
+    );
+    assert_eq!(
+        fetched.statements,
+        [held.hash(), approved.hash(), checked.hash()]
+    );
+
+    // The fold of the clone knows the pull request, with the number of the entry and its name
+    // everywhere, and the approval and the check of its head, in an enforcing reading as well.
+    let register = register_of();
+    let evidence = clone.evidence(Some(&register)).unwrap();
+    assert_eq!(evidence.pulls.len(), 1);
+    let pull = &evidence.pulls[0];
+    assert_eq!(pull.id(), held.hash());
+    assert_eq!(pull.number(), entry.number());
+    assert!(pull.is_open());
+    assert_eq!(pull.opener(), &Actor::human("mia").unwrap());
+    assert_eq!(evidence.approvals.len(), 1);
+    assert_eq!(evidence.checks.len(), 1);
+
+    // The log and the set hold, and a fetch with nothing new writes no entry.
+    let entries = clone.oplog().verify().unwrap();
+    let verified = clone.verify_statements(&entries, Some(&register)).unwrap();
+    assert_eq!((verified.statements, verified.unnamed), (3, 0));
+    let again = fetch(&clone, &mut started.wire).unwrap();
+    assert!(again.entry.is_none());
+    assert!(again.statements.is_empty());
+}
+
+#[test]
+fn a_closing_ends_the_pull_request_in_the_clone() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    assert!(clone.evidence(None).unwrap().pulls[0].is_open());
+
+    let closed = submit(&mut started.wire, &closing(held.hash(), &mia())).unwrap();
+    let fetched = fetch(&clone, &mut started.wire).unwrap();
+    // The closing moved no reference: the entry names the statement alone.
+    let entry = fetched.entry.as_ref().unwrap();
+    assert!(entry.change().unwrap().remotes().is_empty());
+    assert_eq!(fetched.statements, [closed.hash()]);
+    let evidence = clone.evidence(Some(&register_of())).unwrap();
+    assert_eq!(evidence.pulls.len(), 1);
+    assert!(!evidence.pulls[0].is_open());
+
+    // The closing is named once: the next fetch, which selects it again, names nothing.
+    assert!(fetch(&clone, &mut started.wire).unwrap().entry.is_none());
+    // A lost file comes back with the next fetch, which names it again.
+    fs::remove_file(clone.statement_set().path_of(&closed.hash())).unwrap();
+    let entries = clone.oplog().verify().unwrap();
+    assert!(matches!(
+        clone.verify_statements(&entries, None),
+        Err(crate::repository::StatementCheckError::Missing { hash, .. }) if hash == closed.hash()
+    ));
+    let fetched = fetch(&clone, &mut started.wire).unwrap();
+    assert_eq!(fetched.statements, [closed.hash()]);
+    let entries = clone.oplog().verify().unwrap();
+    clone.verify_statements(&entries, None).unwrap();
+}
+
+#[test]
+fn a_statement_under_another_key_of_the_hub_is_refused_and_nothing_moves() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    let before = state(&clone);
+
+    // The hub now serves an approval whose lines a stranger signed, and a new branch.
+    let approval = approval(held.hash(), started.feature, &daniel());
+    let lines = HubLines {
+        number: 2,
+        time: START,
+        register: started.root,
+        record: 2,
+        actor: human("daniel"),
+    };
+    let forged = HeldStatement::seal(approval, lines, &stranger()).unwrap();
+    started
+        .wire
+        .side()
+        .statements
+        .borrow_mut()
+        .bytes
+        .extend_from_slice(&forged.encode());
+    advance(&started, "three\n");
+
+    let error = fetch(&clone, &mut started.wire).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            FetchError::Statements(inner)
+                if matches!(**inner, FetchStatementsError::OtherKey { number: 2 })
+        ),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("no remote reference moved"),
+        "{error}"
+    );
+    assert_eq!(state(&clone), before);
+}
+
+#[test]
+fn a_held_statement_of_another_repository_is_refused() {
+    let (mut started, _) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    let before = state(&clone);
+    let other = "ffeeddccbbaa99887766554433221100".parse().unwrap();
+    let checked = Checked::try_new(Some(other), started.root, None, CheckResult::Pass).unwrap();
+    let lines = HubLines {
+        number: 2,
+        time: START,
+        register: started.root,
+        record: 2,
+        actor: human("daniel"),
+    };
+    let foreign =
+        HeldStatement::seal(signed(Body::Check(checked), &daniel()), lines, &hub_key()).unwrap();
+    started
+        .wire
+        .side()
+        .statements
+        .borrow_mut()
+        .bytes
+        .extend_from_slice(&foreign.encode());
+    let error = fetch(&clone, &mut started.wire).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            FetchError::Statements(inner)
+                if matches!(**inner, FetchStatementsError::NotOfRemote { number: 2 })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(state(&clone), before);
+}
+
+/// A transport that passes every request on and cuts the answer to the reading request of the
+/// statements or of the record after `keep` bytes: a carrier that reports an early end as an end.
+struct Cut<'a> {
+    inner: &'a mut Wire,
+    record: bool,
+    keep: usize,
+}
+
+impl Cut<'_> {
+    fn cut(answer: Answer<'_>, keep: usize) -> Answer<'static> {
+        match answer {
+            Answer::Message(body) => {
+                let mut bytes = read_all(body);
+                bytes.truncate(keep);
+                Answer::Message(Box::new(std::io::Cursor::new(bytes)))
+            }
+            Answer::Error(body) => Answer::Error(Box::new(std::io::Cursor::new(read_all(body)))),
+        }
+    }
+}
+
+impl Transport for Cut<'_> {
+    fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.inner.refs()
+    }
+
+    fn fetch(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.inner.fetch(request)
+    }
+
+    fn ref_update(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.inner.ref_update(request)
+    }
+
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.inner.challenge()
+    }
+
+    fn answer_challenge(&mut self, request: &mut dyn Read) -> Result<SignedIn<'_>, TransportError> {
+        self.inner.answer_challenge(request)
+    }
+
+    fn statements(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let (record, keep) = (self.record, self.keep);
+        let answer = self.inner.statements(request)?;
+        Ok(if record {
+            Self::cut(answer, usize::MAX)
+        } else {
+            Self::cut(answer, keep)
+        })
+    }
+
+    fn record(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let (record, keep) = (self.record, self.keep);
+        let answer = self.inner.record(request)?;
+        Ok(if record {
+            Self::cut(answer, keep)
+        } else {
+            Self::cut(answer, usize::MAX)
+        })
+    }
+}
+
+#[test]
+fn a_read_that_ends_in_a_part_of_an_entry_is_damage_and_not_cut_away() {
+    let (mut started, held) = opened();
+    submit(
+        &mut started.wire,
+        &approval(held.hash(), started.feature, &daniel()),
+    )
+    .unwrap();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    advance(&started, "three\n");
+    let held_len = held.encode().len();
+    let record_len = started.wire.side().record.borrow().bytes.len();
+    let before = state(&clone);
+    // The first held statement whole and a part of the second, and then the record with a part
+    // of its last entry: both are damage, and nothing moves.
+    for (record, keep, what) in [
+        (false, held_len + 10, "statements"),
+        (true, record_len - 10, "record"),
+    ] {
+        let mut cut = Cut {
+            inner: &mut started.wire,
+            record,
+            keep,
+        };
+        let error = fetch(&clone, &mut cut).unwrap_err();
+        let expected = match &error {
+            FetchError::Statements(inner) => match **inner {
+                FetchStatementsError::Held(_) => "statements",
+                FetchStatementsError::Record(_) => "record",
+                _ => "other",
+            },
+            _ => "other",
+        };
+        assert_eq!(expected, what, "{error:?}");
+        assert_eq!(
+            crate::failure::Classify::kind(&error),
+            crate::failure::FailureKind::Other
+        );
+        assert_eq!(state(&clone), before);
+    }
+    // The whole answers move the references.
+    assert!(fetch(&clone, &mut started.wire).unwrap().entry.is_some());
+}
+
+#[test]
+fn the_openings_of_one_fetch_share_its_number_and_a_writer_refuses_it() {
+    let (mut started, held) = opened();
+    let hub = started.wire.side();
+    hub.push(&ana(), vec![("heads/other", Some(started.root))]);
+    let other = submit(
+        &mut started.wire,
+        &opening("other", started.root, &["daniel"], &ana()),
+    )
+    .unwrap();
+    let dir = TempDir::new();
+    let (clone, fetched) = clone_of(&dir, &mut started.wire);
+    let number = fetched.entry.as_ref().unwrap().number();
+    let pulls = clone.pull_requests(None).unwrap();
+    assert_eq!(pulls.len(), 2);
+    assert!(pulls.iter().all(|pull| pull.number() == number));
+    let ids: Vec<StatementHash> = pulls.iter().map(|pull| pull.id()).collect();
+    assert_eq!(ids, [held.hash(), other.hash()]);
+    let error = clone
+        .close_pull(number, &actor(), None, None, &AllowAll)
+        .unwrap_err();
+    assert!(
+        matches!(error, PullError::SharedNumber { number: n } if n == number),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_pull_request_that_a_fetch_brought_alone_is_closed_in_the_clone_by_its_number() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, fetched) = clone_of(&dir, &mut started.wire);
+    let number = fetched.entry.as_ref().unwrap().number();
+    // The opener closes it in the clone, in the open mode: the entry `pr-close` names the number
+    // of the entry `fetch`, and its statement the opening that this entry received.
+    clone
+        .close_pull(number, &Actor::human("mia").unwrap(), None, None, &AllowAll)
+        .unwrap();
+    let pulls = clone.pull_requests(None).unwrap();
+    assert_eq!(pulls[0].id(), held.hash());
+    assert!(!pulls[0].is_open());
+    let entries = clone.oplog().verify().unwrap();
+    clone.verify_statements(&entries, None).unwrap();
+}

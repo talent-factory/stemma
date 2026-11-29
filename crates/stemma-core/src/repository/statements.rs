@@ -8,6 +8,11 @@
 //! the entries, places the statements, and folds them with the one function that a hub calls
 //! for its set as well ([`evidence::fold`]).
 //!
+//! A fetch from a hub brings statements of other clones (STEMMA-325): its entry `fetch` names
+//! each with the identity that the hub gave it, and the merges of the record that end a pull
+//! request of the clone. They take the number and the time of the entry, in the order of its
+//! lines ([`Repository::placed`]).
+//!
 //! The reading is tolerant, as every reading of evidence is: an entry whose statement is
 //! missing, is damaged, or says something else than the entry places nothing, so what it would
 //! have been does not count. `stemma op verify` is the reader that reports it
@@ -19,10 +24,10 @@ use std::fmt;
 
 use super::Repository;
 use crate::evidence::{self, Evidence, Merge, Placed};
-use crate::oplog::{CheckResult, Entry, OpLogError, PullKind, Record};
+use crate::oplog::{CheckResult, Entry, OpLogError, PullKind, Received, Record};
 use crate::protocol::statement::{Body, Checked, Closing, Statement, StatementHash, StatementKind};
 use crate::refs::RefError;
-use crate::register::{Identity, ProofError, Register};
+use crate::register::{Identity, IdentityKind, ProofError, Register};
 use crate::statements::{SetError, StatementSet, STATEMENT_DIR};
 use crate::Actor;
 
@@ -83,6 +88,14 @@ impl Repository {
     /// stand-in as well; `op verify` reports it. A stand-in does only what makes things
     /// stricter: the gate keeps the reservation of a pull request that it ended, and a failing
     /// run that stands in only makes its commit red (ADR-019).
+    ///
+    /// An entry `fetch` places the statements that it received, in the order of its lines, each
+    /// at the number and the time of the entry and with the actor that `register` names for its
+    /// identity, else the identity alone ([`actor_of_identity`]); and it records the merges that
+    /// it names, after them. A received opening is placed only if its signature is proven, a
+    /// received closing whatever its signature, as above. A received statement that the set
+    /// does not hold, or holds damaged, places nothing: its line names no pull request that a
+    /// stand-in could end (ADR-011).
     pub(super) fn placed(
         &self,
         entries: &[Entry],
@@ -92,9 +105,29 @@ impl Repository {
         let openings = openings_of(entries);
         let mut placed = Vec::new();
         let mut merges = Vec::new();
+        // The merges of a pull request that a fetch brought: its number is that of the entry
+        // `fetch`, which is known once the entry has placed its openings (STEMMA-325).
+        let mut of_received: Vec<(u64, &Entry)> = Vec::new();
         for entry in entries {
-            if let Some(merge) = merge_of(entry, &openings) {
-                merges.push(merge);
+            match merge_of(entry, &openings) {
+                Some(MergeOf::Merge(merge)) => merges.push(merge),
+                Some(MergeOf::Received(number)) => of_received.push((number, entry)),
+                None => {}
+            }
+            if let Some(change) = entry.change() {
+                for received in change.received() {
+                    self.place_received(&set, entry, received, register, &mut placed)?;
+                }
+                for merge in change.merges() {
+                    merges.push(Merge {
+                        pull: merge.pull,
+                        number: entry.number(),
+                        time: entry.time(),
+                        by: actor_of_identity(register, &merge.actor),
+                        commit: merge.commit,
+                    });
+                }
+                continue;
             }
             let Some(hash) = entry.statement() else {
                 continue;
@@ -124,7 +157,41 @@ impl Repository {
                 }
             }
         }
+        for (number, entry) in of_received {
+            if let Some(merge) = received_merge(entry, number, &placed) {
+                merges.push(merge);
+            }
+        }
+        merges.sort_by_key(|merge| merge.number);
         Ok((placed, merges))
+    }
+
+    /// Places one statement that an entry `fetch` received (see [`placed`](Self::placed)).
+    fn place_received(
+        &self,
+        set: &StatementSet,
+        entry: &Entry,
+        received: &Received,
+        register: Option<&Register>,
+        placed: &mut Vec<Placed>,
+    ) -> Result<(), SetError> {
+        let statement = match set.get(&received.hash) {
+            Ok(Some(statement)) => statement,
+            Ok(None) => return Ok(()),
+            Err(error @ SetError::Io { .. }) => return Err(error),
+            Err(_) => return Ok(()),
+        };
+        let (number, time) = (entry.number(), entry.time());
+        let actor = actor_of_identity(register, &received.actor);
+        let proven = proof_of(register, &actor, number, &statement).is_ok();
+        match statement.body() {
+            Body::Opening(_) if !proven => {}
+            Body::Closing(_) if !proven => {
+                placed.push(Placed::stand_in(number, time, actor, statement));
+            }
+            _ => placed.push(Placed::new(number, time, actor, statement)),
+        }
+        Ok(())
     }
 
     /// Checks the statements of this clone and the entries that name them, for
@@ -179,6 +246,15 @@ impl Repository {
         let mut named: Vec<StatementHash> = Vec::new();
         let mut unsigned = 0;
         for entry in entries {
+            // A statement that a fetch received is checked by the hub that held it and by the
+            // pinned key when it arrived; here the set must hold it (STEMMA-325).
+            for received in entry.change().map_or(&[][..], |change| change.received()) {
+                let (number, hash) = (entry.number(), received.hash);
+                if !held.contains_key(&hash) {
+                    return Err(StatementCheckError::Missing { number, hash });
+                }
+                named.push(hash);
+            }
             let Some(hash) = entry.statement() else {
                 continue;
             };
@@ -212,7 +288,7 @@ impl Repository {
 }
 
 /// What the log says about the opening with the number of an entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Opened {
     /// The entry is a `pr-open` that names this statement: the local name of a pull request and
     /// its name everywhere.
@@ -220,10 +296,14 @@ pub(crate) enum Opened {
     /// The entry is a stub. A purge replaced it (ADR-014), and what it named cannot be told
     /// any more.
     Purged,
+    /// The entry is a `fetch` that received these statements (STEMMA-325): a pull request
+    /// whose opening is among them has the number of the entry.
+    Received(Vec<StatementHash>),
 }
 
 /// The opening behind each number that an entry `pr-close`, `pr-approve`, or `pr-merge` can
-/// name: every entry `pr-open` that names a statement, and every stub.
+/// name: every entry `pr-open` that names a statement, every entry `fetch` that received one,
+/// and every stub.
 fn openings_of(entries: &[Entry]) -> HashMap<u64, Opened> {
     entries
         .iter()
@@ -233,6 +313,9 @@ fn openings_of(entries: &[Entry]) -> HashMap<u64, Opened> {
                 Record::Pull(pull) if pull.kind() == PullKind::Open => {
                     Opened::Named(pull.statement()?)
                 }
+                Record::Change(change) if !change.received().is_empty() => {
+                    Opened::Received(change.received().iter().map(|one| one.hash).collect())
+                }
                 _ => return None,
             };
             Some((entry.number(), opened))
@@ -240,20 +323,70 @@ fn openings_of(entries: &[Entry]) -> HashMap<u64, Opened> {
         .collect()
 }
 
+/// What an entry `pr-merge` records.
+enum MergeOf {
+    /// The merge of a pull request whose opening an entry `pr-open` names.
+    Merge(Merge),
+    /// The merge of a pull request that the entry `fetch` with this number brought, whose
+    /// opening is known once that entry has placed its statements.
+    Received(u64),
+}
+
 /// The merge that an entry `pr-merge` records, if its pull request has an opening that names a
 /// statement.
-fn merge_of(entry: &Entry, openings: &HashMap<u64, Opened>) -> Option<Merge> {
+fn merge_of(entry: &Entry, openings: &HashMap<u64, Opened>) -> Option<MergeOf> {
     let pull = entry.pull().filter(|pull| pull.kind() == PullKind::Merge)?;
-    let Opened::Named(opening) = *openings.get(&pull.pull()?)? else {
-        return None;
+    let number = pull.pull()?;
+    let opening = match openings.get(&number)? {
+        Opened::Named(opening) => *opening,
+        Opened::Received(_) => return Some(MergeOf::Received(number)),
+        Opened::Purged => return None,
     };
-    Some(Merge {
+    Some(MergeOf::Merge(Merge {
         pull: opening,
         number: entry.number(),
         time: entry.time(),
         by: entry.actor().clone(),
         commit: *pull.commit()?,
+    }))
+}
+
+/// The merge that the entry `pr-merge` `entry` records for the pull request that the entry
+/// `fetch` with the number `number` brought: the one opening that this entry placed. Several
+/// openings share the number, and a merge of such a number is not told apart, so it records
+/// nothing; the writers refuse such a number (`PullError::SharedNumber`).
+fn received_merge(entry: &Entry, number: u64, placed: &[Placed]) -> Option<Merge> {
+    let pull = entry.pull()?;
+    let mut openings = placed.iter().filter(|placed| {
+        placed.number() == number && matches!(placed.statement().body(), Body::Opening(_))
+    });
+    let opening = openings.next()?;
+    if openings.next().is_some() {
+        return None;
+    }
+    Some(Merge {
+        pull: opening.hash(),
+        number: entry.number(),
+        time: entry.time(),
+        by: entry.actor().clone(),
+        commit: *pull.commit()?,
     })
+}
+
+/// The actor of an identity that a hub named (ADR-025): the one that `register` names for it,
+/// else the identity alone, an agent with its own ID in the place of the sponsor. It is how a
+/// hub and a clone name the actor of a step of another clone.
+pub(crate) fn actor_of_identity(register: Option<&Register>, identity: &Identity) -> Actor {
+    register
+        .and_then(|register| register.actor_of(identity))
+        .unwrap_or_else(|| {
+            let id = identity.id();
+            match identity.kind() {
+                IdentityKind::Human => Actor::human(id),
+                IdentityKind::Agent => Actor::agent(id, "-", "-", id),
+            }
+            .expect("an identity is a valid actor")
+        })
 }
 
 /// Why `statement` is not what `entry` says it made, or `None` if the two agree: the kind is
@@ -276,6 +409,7 @@ pub(crate) fn disagreement(
         .and_then(|number| openings.get(&number))
     {
         Some(Opened::Named(opening)) => *opening == pull,
+        Some(Opened::Received(received)) => received.contains(&pull),
         Some(Opened::Purged) => true,
         None => false,
     };
@@ -327,6 +461,12 @@ fn held_back(entry: &Entry, openings: &HashMap<u64, Opened>) -> Option<Statement
         Record::Pull(pull) if pull.kind() == PullKind::Close => {
             match openings.get(&pull.pull()?)? {
                 Opened::Named(opening) => Body::Closing(Closing::new(None, *opening)),
+                // A closing of a pull request that a fetch brought stands in only where that
+                // entry received one statement, its opening (STEMMA-325).
+                Opened::Received(received) => match received.as_slice() {
+                    [opening] => Body::Closing(Closing::new(None, *opening)),
+                    _ => return None,
+                },
                 Opened::Purged => return None,
             }
         }

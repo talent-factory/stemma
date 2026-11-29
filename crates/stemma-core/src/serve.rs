@@ -51,7 +51,8 @@ use crate::conflict::AnyCommit;
 use crate::history::{read_commit, HistoryError};
 use crate::namespace::{KeptNamespace, Namespace};
 use crate::object::{CommitId, EntryMode, Kind, ObjectId, Tree, TreeEntry, TreeId};
-use crate::protocol::record::{Chain, HubKeys};
+use crate::protocol::held::{HeldStatement, Range};
+use crate::protocol::record::{Chain, HubKeys, RecordEntry};
 use crate::protocol::{
     ErrorMessage, FetchRequest, ObjectStreamWriter, QualifiedName, RecordHash, RefList, Reference,
     RepositoryId,
@@ -852,16 +853,38 @@ impl Repository {
 /// a side that failed, with its message as the detail. What such a call had written of a stream
 /// is discarded by the transport in memory, so its caller sees no stream that is cut off. A
 /// carrier over a network answers a failure in its own words and does not pass the message on.
+///
+/// The two reading requests of the statements on a hub (ADR-025) are answered with the held
+/// statements and the record entries that the side was given in the range that is asked for
+/// ([`with_statements`](Self::with_statements)); a repository that is served without a hub holds
+/// neither and answers both with nothing (STEMMA-325).
 #[derive(Debug)]
 pub struct Answering<'a> {
     repository: &'a Repository,
     facts: ListFacts<'a>,
+    // The statements on a hub (STEMMA-325).
+    held: Vec<HeldStatement>,
+    record: Vec<RecordEntry>,
 }
 
 impl<'a> Answering<'a> {
     /// The other side that answers from `repository`, with the facts of its list of references.
     pub fn new(repository: &'a Repository, facts: ListFacts<'a>) -> Self {
-        Self { repository, facts }
+        Self {
+            repository,
+            facts,
+            held: Vec::new(),
+            record: Vec::new(),
+        }
+    }
+
+    /// The side that answers the reading requests with `held` and `record`, which are held
+    /// statements and record entries from number 1 on, as a hub keeps them (STEMMA-325).
+    #[must_use]
+    pub fn with_statements(mut self, held: Vec<HeldStatement>, record: Vec<RecordEntry>) -> Self {
+        self.held = held;
+        self.record = record;
+        self
     }
 }
 
@@ -880,6 +903,26 @@ impl OtherSide for Answering<'_> {
                 Some(message) => Refusal::Error(message),
                 None => Refusal::Failed(error.to_string()),
             })
+    }
+
+    // The statements on a hub (STEMMA-325).
+
+    fn statements(&self, range: &Range) -> Result<Vec<HeldStatement>, Refusal> {
+        Ok(self
+            .held
+            .iter()
+            .filter(|held| range.contains(held.number()))
+            .cloned()
+            .collect())
+    }
+
+    fn record(&self, range: &Range) -> Result<Vec<RecordEntry>, Refusal> {
+        Ok(self
+            .record
+            .iter()
+            .filter(|entry| range.contains(entry.number()))
+            .cloned()
+            .collect())
     }
 }
 

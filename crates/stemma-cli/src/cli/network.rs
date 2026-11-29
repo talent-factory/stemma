@@ -829,7 +829,9 @@ fn moved_refs(fetched: &Fetched) -> Vec<(RemoteRefName, Option<RemoteRef>, Optio
 
 fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
     let moved = moved_refs(fetched);
-    if moved.is_empty() {
+    // A closing on the hub moves no reference, and its statement is new all the same.
+    let (statements, merges) = (fetched.statements.len(), fetched.merges.len());
+    if moved.is_empty() && statements == 0 && merges == 0 {
         return format!("Nothing new from `{remote}`.\n");
     }
     let mut text = format!(
@@ -848,6 +850,13 @@ fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
         };
         text.push_str(&line);
     }
+    if statements > 0 || merges > 0 {
+        text.push_str(&format!(
+            "  {} and {} of pull requests\n",
+            count(statements, "statement"),
+            count(merges, "merge")
+        ));
+    }
     text
 }
 
@@ -864,9 +873,16 @@ fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
             )
         })
         .collect();
+    let hashes = |hashes: &[stemma_core::protocol::statement::StatementHash]| {
+        hashes
+            .iter()
+            .map(|hash| quote(&hash.to_string()))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     format!(
         "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"entry\":{},\"commits\":{},\"objects\":{},\
-         \"references\":[{}]}}\n",
+         \"references\":[{}],\"statements\":[{}],\"merges\":[{}]}}\n",
         quote(remote.as_str()),
         fetched
             .entry
@@ -874,7 +890,9 @@ fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
             .map_or_else(|| "null".to_owned(), |entry| entry.number().to_string()),
         fetched.received.commits,
         fetched.received.objects,
-        references.join(",")
+        references.join(","),
+        hashes(&fetched.statements),
+        hashes(&fetched.merges)
     )
 }
 

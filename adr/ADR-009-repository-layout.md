@@ -130,9 +130,10 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   newline, and nothing else. The version is decimal, without a leading zero. The reader accepts
   what the writer writes and nothing else, as for objects (ADR-005). `Repository::open` rejects a
   missing file, a file that is not in canonical form, and any version other than the ones it
-  supports: `init` and `init_bare` write version 22, the version of the directory
-  `namespaces/` (STEMMA-311), and `open` reads the versions 2 to 22. Version 21 is the entry
-  `push` with its line `receipt` (STEMMA-309).
+  supports: `init` and `init_bare` write version 23, the version of the lines `statement` and
+  `merge` of the entry `fetch` (STEMMA-325), and `open` reads the versions 2 to 23. Version 22 is
+  the directory `namespaces/` (STEMMA-311), and version 21 the entry `push` with its line
+  `receipt` (STEMMA-309).
   A repository made before the purge existed (2), before the chain
   (3), before the owner (4), before the worktree of an entry (5), before the tags of a purge (6),
   before the leases (7, the entries `lease-acquire`, `lease-release`, `lease-takeover`, and
@@ -142,8 +143,9 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   (11), before the former owner of a worktree (12), before the remotes (13), before the bare
   repository (14), before the signed statements (15), before the line `remote` (16), or before
   the entry `remote-pin` (17), before the ID of the log (18), before the entries of a remote
-  (19), or before the entry `push` (20) rises to the current version with its next entry or
-  purge (ADR-014, ADR-011, ADR-010). Version 21 changes no file: a program that knows only version 20 would
+  (19), before the entry `push` (20), before the directory `namespaces/` (21), or before the
+  lines `statement` and `merge` of the entry `fetch` (22) rises to the current version with its
+  next entry or purge (ADR-014, ADR-011, ADR-010). Version 21 changes no file: a program that knows only version 20 would
   refuse the line `receipt` of a `push` entry as damage, so it refuses the repository instead.
   The operation `push` is reserved for the entry with a receipt from version 21 on, as the
   operations of the earlier versions were; no command wrote a change named `push` before, so a
@@ -152,6 +154,10 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   each remote (ADR-027, see "The layout in Phase 5"). A program that knows only version 21
   would merge without the namespace policy, so it has to refuse the repository. The repository
   rises to 22 before a fetch writes the first file, and with its next entry or purge.
+  Version 23 changes no file: an entry `fetch` names the statements and the merges that it
+  received (ADR-011, STEMMA-325), and a program that knows only version 22 would refuse those
+  lines as damage, so it refuses the repository instead. A repository rises to 23 with its next
+  entry or purge.
   Version 19 adds the file `log-id` and the directory `anchors/` (ADR-026, see "The layout in
   Phase 5"). `init` and `clone` write the ID; a repository of version 18 or before rises to 19
   when it gets its ID or keeps a confirmation, and with its next entry or purge, as every

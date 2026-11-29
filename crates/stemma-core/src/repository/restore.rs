@@ -277,7 +277,7 @@ impl Repository {
                             branches: plan.branches.clone(),
                             tags: Vec::new(),
                             remotes: plan.remotes.clone(),
-                            receipt: None,
+                            ..Pointers::default()
                         },
                     )
                     .map_err(|error| {

@@ -139,6 +139,11 @@ impl OtherSide for Side<'_> {
             .cloned()
             .collect())
     }
+
+    // The fetch reads the record as well (STEMMA-325); this side keeps none.
+    fn record(&self, _range: &Range) -> Result<Vec<crate::protocol::record::RecordEntry>, Refusal> {
+        Ok(Vec::new())
+    }
 }
 
 /// A hub with one commit on `main`, and a clone of it with the branch `topic` at that commit.

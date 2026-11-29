@@ -18,8 +18,8 @@
 //! the range of record numbers that its `record` line, or the entry after it, falls in.
 //!
 //! Nothing here writes into the clone: neither the log nor the set of statements changes. The
-//! lines of the hub are not kept in the clone; the entry `fetch` that brings statements into the
-//! set belongs to STEMMA-325.
+//! lines of the hub are not kept in the clone; the entry `fetch` brings statements into the set
+//! (STEMMA-325).
 
 use std::error::Error;
 use std::fmt;
@@ -361,7 +361,7 @@ fn submit_one(
 /// after the record entry of its `record` line and before the next one, so the key is the one
 /// that signed either of the two: a rotation between them leaves both possible. A former key
 /// counts only for its range, as for a record entry ([`HubKeys::at`]).
-fn signed_by_hub(held: &HeldStatement, keys: &HubKeys) -> bool {
+pub(super) fn signed_by_hub(held: &HeldStatement, keys: &HubKeys) -> bool {
     let key = held.hub_key();
     key == *keys.at(held.record()) || key == *keys.at(held.record().saturating_add(1))
 }

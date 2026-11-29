@@ -126,7 +126,7 @@ fn a_remote_is_added_with_the_key_of_the_hub_pinned_and_one_entry() {
     assert!(repository.refs_store().remote_refs().unwrap().is_empty());
     assert_eq!(
         fs::read_to_string(repository.metadata_dir().join("format")).unwrap(),
-        "stemma-repository 22\n"
+        "stemma-repository 23\n"
     );
     // `op restore` does not undo it.
     assert!(matches!(
@@ -396,6 +396,22 @@ impl<F: Fn()> crate::transport::OtherSide for Meanwhile<'_, F> {
             (self.during)();
         }
         self.side.fetch(request, stream)
+    }
+
+    // The reading requests of a fetch (STEMMA-325).
+
+    fn statements(
+        &self,
+        range: &crate::protocol::held::Range,
+    ) -> Result<Vec<crate::protocol::held::HeldStatement>, crate::transport::Refusal> {
+        self.side.statements(range)
+    }
+
+    fn record(
+        &self,
+        range: &crate::protocol::held::Range,
+    ) -> Result<Vec<crate::protocol::record::RecordEntry>, crate::transport::Refusal> {
+        self.side.record(range)
     }
 }
 

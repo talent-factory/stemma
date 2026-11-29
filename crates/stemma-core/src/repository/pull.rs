@@ -270,7 +270,7 @@ impl Repository {
     /// # Errors
     ///
     /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`] for a number that no opening
-    /// has, [`PullError::NotOpen`] for a pull request that is closed or merged already,
+    /// has, [`PullError::SharedNumber`] for one that several share, [`PullError::NotOpen`] for a pull request that is closed or merged already,
     /// [`PullError::NotAllowedToClose`] for an actor who may not, the errors of the signature,
     /// and the errors of the log, the lock, and the set of statements (see
     /// [`open_pull`](Self::open_pull)).
@@ -321,9 +321,9 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::NotOpen`],
-    /// [`PullError::NoSuchCommit`] if the store lacks `commit`, and the errors of the log and the
-    /// lock (see [`open_pull`](Self::open_pull)).
+    /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::SharedNumber`],
+    /// [`PullError::NotOpen`], [`PullError::NoSuchCommit`] if the store lacks `commit`, and the
+    /// errors of the log and the lock (see [`open_pull`](Self::open_pull)).
     ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see
@@ -387,9 +387,9 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::NotOpen`],
-    /// [`PullError::NoSuchBranch`], [`PullError::SelfApproval`] for the ban, [`PullError::HeadMoved`]
-    /// if the branch moved while the signature was made, [`PullError::SignatureRequired`] for a
+    /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::SharedNumber`],
+    /// [`PullError::NotOpen`], [`PullError::NoSuchBranch`], [`PullError::SelfApproval`] for the
+    /// ban, [`PullError::HeadMoved`] if the branch moved while the signature was made, [`PullError::SignatureRequired`] for a
     /// register and no signer, [`PullError::Sign`] and [`PullError::Proof`] for a signature that
     /// cannot be made or that the register does not accept, [`PullError::KeyNotActive`] for a
     /// retired key, and the errors of the log, the lock, and the set of statements (see
@@ -658,10 +658,13 @@ impl From<NotSigned> for PullError {
 
 /// The pull request `number` if it is open.
 pub(super) fn open_pull_of(pulls: &[PullRequest], number: u64) -> Result<&PullRequest, PullError> {
-    let pull = pulls
-        .iter()
-        .find(|pull| pull.number() == number)
-        .ok_or(PullError::NoSuchPull { number })?;
+    let mut with_number = pulls.iter().filter(|pull| pull.number() == number);
+    let pull = with_number.next().ok_or(PullError::NoSuchPull { number })?;
+    // The openings that one fetch brought share the number of its entry (STEMMA-325, ADR-011):
+    // the number names none of them.
+    if with_number.next().is_some() {
+        return Err(PullError::SharedNumber { number });
+    }
     if pull.is_open() {
         Ok(pull)
     } else {
@@ -723,6 +726,12 @@ pub enum PullError {
     },
     /// The statements have no opening with this number.
     NoSuchPull {
+        /// The number.
+        number: u64,
+    },
+    /// Several pull requests have this number: their openings came with one fetch, whose entry
+    /// gives them its number (STEMMA-325). Nothing was written.
+    SharedNumber {
         /// The number.
         number: u64,
     },
@@ -813,6 +822,11 @@ impl fmt::Display for PullError {
                  again"
             ),
             Self::NoSuchPull { number } => write!(f, "there is no pull request {number}"),
+            Self::SharedNumber { number } => write!(
+                f,
+                "several pull requests have the number {number}, as one fetch brought them; this \
+                 command takes the number of one pull request only"
+            ),
             Self::NotOpen { number } => {
                 write!(f, "the pull request {number} is closed or merged already")
             }
@@ -1002,7 +1016,7 @@ mod tests {
         let pull = entry.pull().unwrap();
         assert_eq!(pull.kind(), PullKind::Open);
         assert_eq!(pull.commit(), Some(&start));
-        assert_eq!(format(&dir), "stemma-repository 22\n");
+        assert_eq!(format(&dir), "stemma-repository 23\n");
         let pulls = repository.pull_requests(None).unwrap();
         assert_eq!(pulls.len(), 1);
         assert_eq!(pulls[0].number(), entry.number());

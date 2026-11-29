@@ -14,7 +14,8 @@ the commands that submit and read statements (STEMMA-312, see "The commands of t
 built"), and the client side of a push and the merge of a pull request with a remote
 (STEMMA-309, see "The push and the merge with a remote as built"), and the purge of `main` on
 a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on a hub as
-built"). The owner override on a hub is not built. The names of functions that are not built
+built"), and the fetch that brings the statements of a hub into a clone (STEMMA-325, see "The
+statements on a hub as built"). The owner override on a hub is not built. The names of functions that are not built
 yet are a direction for the slices.
 
 ## Context
@@ -712,10 +713,18 @@ error not-readable                                             may not read
   clone learns from the record, which the entry `fetch` reads as well. The actor of a step is
   the one that the register at the tip of `main` names for its identity, else the one of the
   register commit in its lines; where neither holds it, the identity alone, which the gate on
-  a hub asks the register about itself. The clone puts them into its set after it checked that the pinned key
-  of the hub signed them, for the entry `fetch` that names them (ADR-011). That entry and the
-  wiring into `fetch` come with the fetch in the core (STEMMA-295). The lines of the hub are not
-  kept in the clone yet: the entry `fetch` places the statements in the order of the clone.
+  a hub asks the register about itself. *Built in STEMMA-325*: every fetch reads the held
+  statements and the record from number 1 on, after the objects and before the lock. A part of
+  an entry at the end of either answer is damage, and no reference moves. Every held statement
+  must name the repository of the remote and carry the signature of the key of the hub at its
+  time, as for a submission, and the record must hold its chains and the signatures of the keys
+  of the hub (`Chain::verify`); the register for the selection is the one at the `main` of the
+  list. Under the lock the clone puts the selected statements that no entry names yet into its
+  set (`Repository::keep_received_statements`) and writes them, with the merges of the record
+  that end an open pull request which a fetch brought, into the entry `fetch` (ADR-011, "The statements of the
+  entry `fetch`"). The lines of the hub are not kept in the clone: the entry places the
+  statements by its own number, and in the order of the hub inside it. A side that is served
+  without a hub (`serve::Answering`) answers both reading requests with nothing.
 
 Example messages are checked in beside the others (`held-statement`, `range`,
 `range-to-the-end`, `error-statement-refused`, `error-not-readable`).
@@ -836,8 +845,8 @@ Built in STEMMA-312, as a proposal that the review confirms: `Repository::open_p
 - **HTTP.** `stemma-remote` carries the three requests as `POST <repo>/statements`,
   `POST <repo>/statements/range` and `POST <repo>/record/range`, the range as the body
   (STEMMA-326, ADR-023 "Mapping to HTTP"); the hub serves them with STEMMA-315.
-- **Not yet.** The statements of other clones in the set (STEMMA-325), and the submission of
-  an owner override, which the hub refuses as a kind of its own.
+- **Not yet.** The submission of an owner override, which the hub refuses as a kind of its
+  own. The statements of other clones come into the set with a fetch (STEMMA-325).
 
 ### The push and the merge with a remote as built
 
@@ -1026,6 +1035,14 @@ revocation on `main` takes the effect from the statements of a key.
       stand-in, which may only make things stricter, so the gate keeps the reservation of the
       pull request it ended (ADR-011, ADR-019). `op verify` reports it, and a hub checks every
       statement when it is submitted.
+- [ ] The writers of a clone take the number of a pull request. Several openings that one fetch
+      brought share the number of its entry, and the writers refuse such a number
+      (STEMMA-325, ADR-011); writers that take the hash of the opening would lift it.
+- [ ] A pull request that a clone opened itself learns no merge from the record: the merge
+      gate of the clone writes `pr-merge` and needs the pull request open for it (STEMMA-325).
+      Merged from another clone, it stays open in the clone that opened it.
+- [ ] A local purge does not look at the commits that received statements name: the entry
+      `fetch` names them by hash only (STEMMA-325). It belongs to the first open item.
 - [ ] How commands name a pull request for people (a prefix of the hash, a running number in the
       lines of the hub). It belongs to the command surface.
 - [ ] A policy that names the writers of checks. Possible later without a break, because it only

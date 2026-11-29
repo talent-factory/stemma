@@ -15,12 +15,14 @@ use std::thread;
 
 use common::{ok, operations, run, track_ok, write, Dir, ACTOR};
 use stemma_core::protocol::anchor::Anchor;
+use stemma_core::protocol::held::Range;
 use stemma_core::protocol::record::{read_record, Chain, HubAddress, HubKeys, RefUpdate};
 use stemma_core::protocol::{ErrorMessage, FetchRequest, FormerKeys, RepositoryId};
 use stemma_core::receive::Bounds;
 use stemma_core::refs::BranchName;
 use stemma_core::repository::{
-    AcceptContext, AnchorDestination, RecordDestination, Repository, StatementDestination,
+    held_in, record_in, AcceptContext, AnchorDestination, ReadAccess, RecordDestination,
+    Repository, StatementDestination,
 };
 use stemma_core::serve::ListFacts;
 use stemma_core::signature::{PublicKey, SshKeygen};
@@ -261,6 +263,23 @@ fn serve(side: &Side<'_>, state: &mut State, method: &str, path: &str, body: &[u
     state.time += 1;
     let time = state.time;
     let message = |bytes: Vec<u8>| ("200 OK", String::new(), MESSAGE, bytes);
+    // The two reading requests of a fetch (STEMMA-325): the held statements and the record.
+    if method == "POST" && path.ends_with("/range") {
+        let Ok(range) = Range::parse(body) else {
+            return failure();
+        };
+        let read = if path.ends_with("/statements/range") {
+            held_in(&mut state.statements, &range, ReadAccess::Granted)
+                .map(|held| held.iter().flat_map(|one| one.encode()).collect())
+        } else {
+            record_in(&mut state.record, &range, ReadAccess::Granted)
+                .map(|entries| entries.iter().flat_map(|one| one.encode()).collect())
+        };
+        return match read {
+            Ok(bytes) => message(bytes),
+            Err(_) => failure(),
+        };
+    }
     match (method, path.rsplit('/').next().unwrap_or("")) {
         ("GET", "refs") => {
             let mut chain = Chain::new(repository_id());
@@ -843,7 +862,7 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
     // The local verdict judges on the tip of the hub first, and refuses before anything is
     // sent: the policy asks for the approval of an agent. (The merge that lands, and its
     // repetition on `Stale`, are tested against the transport in memory in the core; this
-    // fixture serves no statements.)
+    // fixture accepts no submitted statement.)
     let entries = world.hub.entries();
     let merged = run(
         copy,

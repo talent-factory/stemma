@@ -12,7 +12,8 @@ that the actor cannot change, the statement about what a hub sees, and the entri
 signed statement were decided for phase 5 on 2026-11-23 and 2026-11-24 (STEMMA-273, STEMMA-274,
 STEMMA-56; see "The log and a hub"). The entries that name a signed statement are implemented
 (STEMMA-290, see "The entries that name a signed statement"), and so is the entry `fetch` with
-its remote references (STEMMA-295); the rest is not yet.
+its remote references (STEMMA-295) and with the statements and the merges that it receives
+(STEMMA-325, see "The statements of the entry `fetch`"); the rest is not yet.
 
 ## Context
 
@@ -240,8 +241,9 @@ decides them. Implementation: `crates/stemma-core/src/oplog.rs` (the log) and
   with the kind in the stub (below), version 13 with the line `former-owner` (below), and
   version 16 with the entries that name a signed statement (below; the versions 14 and 15
   changed no entry, ADR-009), version 17 with the line `remote` (below), version 18 with the
-  entry `remote-pin` (below), version 20 with the entries of a remote (below), and version 21
-  with the entry `push` (below).
+  entry `remote-pin` (below), version 20 with the entries of a remote (below), version 21
+  with the entry `push` (below), and version 23 with the lines `statement` and `merge` of the
+  entry `fetch` (below).
 - **Each entry names the hash of the entry before it** *(confirmed; STEMMA-41)*. Entry encoding
   `stemma-oplog 3` adds the line `previous <hash>` after the actor, or `previous -` for the entry
   that starts the chain. The writer writes this version for a change and a `purge` entry; a new stub has version 4
@@ -761,9 +763,66 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     damaged, or says something else (`PurgeError::UnreadableOpening`, exit code 5): whether
     that pull request is open cannot be told, and a stub would hide the damage from
     `op verify` for good. The statement is restored first.
-  - **Not built.** The `fetch` entry that names the statements received, and an entry
-    `lease-override` that names the statement of an owner override, whose format exists
-    (ADR-025). They come with their slices.
+  - **Not built.** An entry `lease-override` that names the statement of an owner override,
+    whose format exists (ADR-025). It comes with its slice. The entry `fetch` that names the
+    statements received is built (STEMMA-325, below).
+
+- **The statements of the entry `fetch`** *(decided and built in STEMMA-325)*. A fetch from a
+  hub brings the statements of its open pull requests and every closing into the set of the
+  clone (ADR-025, `statements_of_open_pulls`), and the merges of the record that end an open
+  pull request which a fetch brought. Its one entry names them, so that they count in the clone.
+  - **The lines.** After the remote references come one line `statement <hash> <identity>` for
+    each statement that the fetch put into the set, and then one line
+    `merge <opening> <commit> <identity>` for each merge. The hash is that of the statement; the
+    identity is the `actor` line that the hub gave the held statement or the record entry
+    (`human <id>` or `agent <id>`); `opening` is the hash of the opening of the pull request and
+    `commit` its head. The statements stand in the order of the hub, by the numbers of the held
+    statements, and the merges in the order of the record; each hash is named once in an entry.
+    Only an entry `fetch` has these lines, and it may have them without a remote reference: a
+    closing on the hub moves no reference.
+  - **Which ones.** The fetch names a statement that the selection returns and that no entry of
+    the log names yet, or whose file the set lacks: a lost file comes back with the next fetch.
+    It names a merge of the record whose opening the clone holds as an open pull request that
+    an earlier entry `fetch` placed (`Repository::evidence` without a register, which places
+    every opening). A pull request that the clone opened itself ends with its own entry
+    `pr-merge`: the merge gate writes it after the receipt, and its repair after a stop, and both
+    need the pull request open, so a merge in the record does not end it first. That such a
+    pull request, merged from another clone, stays open here is an open item of ADR-025. A fetch
+    that moves no reference and names nothing writes no entry, as before.
+  - **The place: the number of the entry, the order of the hub inside it.** Each statement and
+    each merge of the entry gets the number and the time of the entry, and the actor that the
+    register of the reader names for its identity, else the identity alone, as on a hub
+    (ADR-025). The fold sorts by number and keeps the order of equal numbers, so inside the
+    entry the order of its lines holds: an opening before its approvals, a closing after them,
+    and a merge after every statement of the entry. Two other ways were weighed. The numbers of
+    the hub cannot be mixed with the numbers of the log, which are the one order of a clone, and
+    the bound of a retired or revoked key in another log is already a number of a `fetch`
+    entry. One entry per statement would break "one entry per fetch" and make the log grow with
+    the activity of the hub. The lines of the hub are not kept, as decided before.
+  - **The number of a pull request** that a fetch brought is the number of its entry, and its
+    name is the hash of its opening, as everywhere. Several openings of one fetch share that
+    number. `pr approve`, `pr close`, and the merge take a number, so the writers refuse a number
+    that several pull requests share (`PullError::SharedNumber`); the commands name such a pull
+    request by a prefix of its hash, and writers that take the hash are a later slice. An entry
+    `pr-approve`, `pr-close`, or `pr-merge` of this clone that names the number of a `fetch` entry
+    agrees with its statement if the entry `fetch` names that opening.
+  - **The proof** is asked as for the entries of the clone: an opening is placed only if the
+    register accepts its signature for the actor and the number of the entry, a closing whatever
+    its signature. Before the fetch puts a statement into the set, every held statement must name
+    the repository of the remote and carry the signature of the key of the hub at its time (the
+    pinned key, or a former key of the list for its range), and the record must be signed by the
+    keys of the hub and hold its chains; otherwise nothing is written and no reference moves.
+  - **Missing statements.** A line whose statement the set does not hold, or holds damaged,
+    places nothing. It has no stand-in: the line names no pull request. `op verify` reports it as
+    a missing statement, and the next fetch puts the file back and names it again.
+  - **Restore and purge.** A restore of a `fetch` entry moves the remote references back and names
+    no statement: the act of receiving is not undone, and the set only grows. A `merge` line names
+    a commit, so it is a root of the garbage collection, and a purge that rewrites it replaces
+    the entry by a stub; a `statement` line names no commit, and what a purge does with the
+    commits of received statements belongs to the open item of ADR-025 on clones and purges.
+  - **The format rises to 23.** An older program would read the lines as an unknown pointer,
+    which is damage, so it has to refuse the repository (ADR-009). The encoding stays
+    `stemma-oplog 3`.
 
 - **The log and a hub** *(decided for phase 5 in STEMMA-56, STEMMA-273 and STEMMA-274; the
   entries that name a statement are implemented, see above, and so are the ID of the log, the
@@ -798,7 +857,7 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     `pr-close` names its statement as well, since a closing is one.
   - **`fetch` and `push` are operations with one entry each.** A `fetch` entry names the remote
     references it moves and removes, with their old and new state, and the statements received
-    (the statements come with their slice). A
+    (built in STEMMA-325, see "The statements of the entry `fetch`"). A
     `push` entry is written after the receipt and names the remote references it moved and the
     number and hash of the receipt (ADR-008). `pr-merge` is written after the receipt as well,
     in a repository whose `main` follows a remote. Pinning the key of a hub again writes an
