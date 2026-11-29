@@ -1172,16 +1172,17 @@ impl Error for ErrorMessageError {}
 /// is not accepted, whose lines are those of the module [`refusal`]. The refusal of a statement
 /// comes with the slice that builds it, and the refusal of a bound with the slice that carries an
 /// upload over a transport: the bounds themselves are set by the receiver
-/// ([`crate::receive::Bounds`]).
+/// ([`crate::receive::Bounds`]). The old name of a renamed repository answers with
+/// [`Renamed`](Self::Renamed), which names the new name (ADR-027).
 ///
 /// ```text
 /// stemma-protocol <highest version spoken>      stemma-protocol 1
 /// error unsupported-version                     error malformed
 /// spoken <version> <version> ...                reason <one line>
 ///
-/// stemma-protocol 1
-/// error unknown-want
-/// want <commit>
+/// stemma-protocol 1                             stemma-protocol 1
+/// error unknown-want                            error renamed
+/// want <commit>                                 name <namespace>/<repository>
 /// ```
 ///
 /// `unsupported-version` is the one message that is read across versions: its form is the same
@@ -1220,6 +1221,57 @@ pub enum ErrorMessage {
     /// An anchor is not confirmed (ADR-026). Carries the typed reason
     /// ([`anchor::AnchorRefusal`]); a contradicting anchor is kept by the hub as evidence.
     AnchorRefused(anchor::AnchorRefusal),
+    // The rename of a repository (ADR-027, STEMMA-329).
+    /// The repository was renamed on the hub (ADR-027): its old name stays taken and answers a
+    /// reader with this error until an owner releases it. Carries the new name. The client
+    /// reports it and does not change its configuration on its own.
+    Renamed(RepositoryPath),
+}
+
+// The rename of a repository (ADR-027, STEMMA-329).
+/// The name of a repository on a hub, `<namespace>/<repository>` (ADR-027): the path of its
+/// address below the hub. Both parts are a [`namespace::Name`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RepositoryPath {
+    namespace: namespace::Name,
+    repository: namespace::Name,
+}
+
+impl RepositoryPath {
+    /// Joins the name of the namespace and of the repository.
+    pub fn new(namespace: namespace::Name, repository: namespace::Name) -> Self {
+        Self {
+            namespace,
+            repository,
+        }
+    }
+
+    /// The name of the namespace.
+    pub fn namespace(&self) -> &namespace::Name {
+        &self.namespace
+    }
+
+    /// The name of the repository in its namespace.
+    pub fn repository(&self) -> &namespace::Name {
+        &self.repository
+    }
+
+    /// Reads `<namespace>/<repository>` of the line `line`.
+    fn parse(line: usize, text: &str) -> Result<Self, ParseError> {
+        let Some((namespace, repository)) = text.split_once('/') else {
+            return Err(malformed(line, Malformed::Fields));
+        };
+        Ok(Self::new(
+            namespace::parse_name(line, namespace)?,
+            namespace::parse_name(line, repository)?,
+        ))
+    }
+}
+
+impl fmt::Display for RepositoryPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.namespace, self.repository)
+    }
 }
 
 impl ErrorMessage {
@@ -1263,6 +1315,10 @@ impl ErrorMessage {
                 first_line(VERSION),
                 anchor::encode_refusal(refusal)
             ),
+            // The rename of a repository (STEMMA-329).
+            Self::Renamed(path) => {
+                format!("{}error renamed\nname {path}\n", first_line(VERSION))
+            }
         }
         .into_bytes()
     }
@@ -1288,6 +1344,9 @@ impl ErrorMessage {
     ///
     /// `malformed` also refuses a reason that is empty or holds a control character or a line or
     /// paragraph separator, and `unknown-want` an object ID that is not in canonical form.
+    ///
+    /// `renamed` also refuses a `name` line that is not `<namespace>/<repository>` with two
+    /// valid names ([`namespace::Name`]).
     ///
     /// `stale` and `refused` also refuse a `ref` line that does not come after the one before it
     /// in the order of the qualified names, a name, a hash, a commit, an address, a repository
@@ -1354,6 +1413,13 @@ impl ErrorMessage {
             Some((_, "anchor-refused")) => {
                 anchor::read_refusal(&mut lines).map(Self::AnchorRefused)
             }
+            // The rename of a repository (STEMMA-329).
+            Some((_, "renamed")) => {
+                let (line, value) = lines.require("name")?;
+                let path = RepositoryPath::parse(line, value)?;
+                lines.end()?;
+                Ok(Self::Renamed(path))
+            }
             Some((line, _)) => Err(malformed(line, Malformed::UnknownError)),
             None => Err(malformed(lines.line, Malformed::Expected("error"))),
         }
@@ -1388,6 +1454,11 @@ impl fmt::Display for ErrorMessage {
             ),
             // The anchors of a log (STEMMA-300).
             Self::AnchorRefused(refusal) => refusal.fmt(f),
+            // The rename of a repository (STEMMA-329).
+            Self::Renamed(path) => write!(
+                f,
+                "the repository was renamed on the hub; its new name is {path}"
+            ),
         }
     }
 }
@@ -2287,6 +2358,8 @@ pub mod examples {
         example!("namespace-statement-private-only", NamespaceStatement),
         example!("held-namespace-reservation", HeldNamespaceStatement),
         example!("held-namespace-statement", HeldNamespaceStatement),
+        // The rename of a repository (ADR-027, STEMMA-329).
+        example!("error-renamed", Error),
     ];
 }
 

@@ -40,7 +40,13 @@ enum Mode {
     Redirect,
     /// 404 with the error `not-readable`.
     NotReadable,
+    // The rename of a repository (ADR-027, STEMMA-329).
+    /// 404 with the error `renamed`, which names `ns/project-2` ([`RENAMED_TO`]).
+    Renamed,
 }
+
+/// The new name that the fixture answers in [`Mode::Renamed`].
+const RENAMED_TO: &str = "ns/project-2";
 
 struct State {
     key: &'static str,
@@ -183,6 +189,13 @@ fn answer(stream: TcpStream, served: &Path, key: &str, mode: Mode) -> std::io::R
             String::new(),
             ERROR,
             ErrorMessage::NotReadable.encode(),
+        ),
+        // The rename of a repository (STEMMA-329).
+        Mode::Renamed => (
+            "404 Not Found",
+            String::new(),
+            ERROR,
+            format!("stemma-protocol 1\nerror renamed\nname {RENAMED_TO}\n").into_bytes(),
         ),
         Mode::Serve => serve(served, key, &method, &path, &body),
     };
@@ -545,6 +558,86 @@ fn a_busy_hub_is_code_6_and_a_redirect_and_a_missing_repository_are_named() {
     // Nothing was written by any of them.
     assert_eq!(ok(local.path(), &["remote", "list"]).stdout, "");
     assert_eq!(operations(local.path()).len(), 1);
+}
+
+// The rename of a repository (ADR-027, STEMMA-329).
+/// The old name of a renamed repository: `remote add`, `fetch`, `remote pin` and `clone` name the
+/// new address, end with the code of a refusal, and change no configuration.
+#[test]
+fn a_renamed_repository_is_named_with_its_new_address_and_nothing_changes() {
+    let hub = Hub::start();
+    let local = repository();
+    let new = hub.address.replace("ns/project", RENAMED_TO);
+    let names_new = |stderr: &str| {
+        assert!(
+            stderr.contains(&format!("its new name is {RENAMED_TO}")) && stderr.contains(&new),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("or was renamed"), "{stderr}");
+    };
+
+    hub.set(KEY, Mode::Renamed);
+    let added = run(
+        local.path(),
+        &["remote", "add", "--actor", ACTOR, "origin", &hub.address],
+    );
+    assert_eq!(added.code, 1, "{}", added.stderr);
+    names_new(&added.stderr);
+    assert!(
+        added.stderr.contains("nothing was written"),
+        "{}",
+        added.stderr
+    );
+    assert_eq!(ok(local.path(), &["remote", "list"]).stdout, "");
+    assert_eq!(operations(local.path()).len(), 1);
+
+    // A remote added before the rename keeps its address after a fetch and a pinning.
+    hub.set(KEY, Mode::Serve);
+    ok(
+        local.path(),
+        &["remote", "add", "--actor", ACTOR, "origin", &hub.address],
+    );
+    let listed = ok(local.path(), &["remote", "list"]).stdout;
+    let entries = operations(local.path()).len();
+    hub.set(KEY, Mode::Renamed);
+    let fetched = run(local.path(), &["fetch", "--actor", ACTOR]);
+    assert_eq!(fetched.code, 1, "{}", fetched.stderr);
+    names_new(&fetched.stderr);
+    assert!(
+        fetched.stderr.contains("stemma remote remove origin"),
+        "{}",
+        fetched.stderr
+    );
+    let pinned = run(
+        local.path(),
+        &[
+            "remote",
+            "pin",
+            "--actor",
+            ACTOR,
+            "--expect-key",
+            &fingerprint(KEY),
+            "origin",
+        ],
+    );
+    assert_eq!(pinned.code, 1, "{}", pinned.stderr);
+    names_new(&pinned.stderr);
+    assert_eq!(ok(local.path(), &["remote", "list"]).stdout, listed);
+    assert_eq!(operations(local.path()).len(), entries);
+
+    let place = Dir::new();
+    let cloned = run(
+        place.path(),
+        &["clone", "--actor", ACTOR, &hub.address, "copy"],
+    );
+    assert_eq!(cloned.code, 1, "{}", cloned.stderr);
+    names_new(&cloned.stderr);
+    assert!(
+        cloned.stderr.contains("nothing was made"),
+        "{}",
+        cloned.stderr
+    );
+    assert!(!place.path().join("copy").exists());
 }
 
 #[test]

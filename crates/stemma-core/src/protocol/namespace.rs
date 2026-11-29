@@ -892,7 +892,7 @@ fn verified(statement: NamespaceStatement, line: usize) -> Result<NamespaceState
     Ok(statement)
 }
 
-fn parse_name(line: usize, text: &str) -> Result<Name, ParseError> {
+pub(super) fn parse_name(line: usize, text: &str) -> Result<Name, ParseError> {
     Name::try_new(text).map_err(|reason| problem(line, NamespaceProblem::Name(reason)))
 }
 

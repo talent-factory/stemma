@@ -405,6 +405,10 @@ spoken <version> <version> ...
 stemma-protocol 1                                   the refusal of a fetch request
 error unknown-want
 want <commit>
+
+stemma-protocol 1                                   the old name of a renamed repository
+error renamed
+name <namespace>/<repository>
 ```
 
 - **List of references.** A key is an Ed25519 public key in the OpenSSH form without a comment.
@@ -435,7 +439,11 @@ want <commit>
   as built"). A refused statement is answered with `statement-refused` and one line
   `refused <reason> <facts>`, and a reading request of a requester that may not read the
   repository with `not-readable` without a further line; both stand in ADR-025 ("The statements
-  on a hub as built"). The refusals of the bounds add their kinds with their slice.
+  on a hub as built"). The old name of a renamed repository answers every request of a reader
+  with `renamed` and one line `name <namespace>/<repository>`, the new name (ADR-027,
+  STEMMA-329); the reader refuses a line without the slash and a part that is no valid name.
+  The client reports the new name and its address and changes no configuration on its own.
+  The refusals of the bounds add their kinds with their slice.
 - **Statements and ranges.** The held statement that answers a submission, and the range by
   which the statements and the record are read, are messages of number 1 as well; their lines
   and rules stand in ADR-025 ("The statements on a hub as built"). The answer to a range is the
@@ -504,7 +512,7 @@ Status codes are the coarse class only:
 | 400 | A message that cannot be read, or an unknown protocol version (the answer names the versions the hub speaks) |
 | 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed |
 | 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate), or a count of a namespace exceeded |
-| 404 | A repository that is missing or that the sender with a token may not read |
+| 404 | A repository that is missing or that the sender with a token may not read; and the old name of a renamed repository, whose body is the error `renamed` |
 | 409 | A ref update that is `Stale` |
 | 413 | An object, a request or a quota exceeded |
 | 415 | An unknown content encoding |
@@ -532,6 +540,14 @@ Rejected: a sign-in below a path of the hub (the client would have to find the r
 which is ambiguous behind a proxy with a path prefix), 404 without a token (the client would not
 learn that a sign-in could help), and the kind of an error from the status alone (it has no
 counterpart in the in-memory `Transport`).
+
+The error `renamed` travels with 404 (STEMMA-329): no repository lies at the old address any
+more, and the typed error in the body names the new name, as rule 3 asks. Rejected: a 3xx with
+the new address (the client follows no redirect and reads no body of a 3xx, and the new name would
+not be a typed error), and 410 (the old name is not gone for good; an owner can release it, and
+then it can name another repository). The hub sends `renamed` only to a sender that may read the
+repository, so rule 2 holds: a private repository answers 401 without a token, and a sender
+with a token who may not read it gets the 404 of a missing repository.
 
 ### Requests per command
 

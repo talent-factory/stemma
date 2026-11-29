@@ -28,6 +28,7 @@ use clap::{Args, Subcommand};
 use stemma_core::failure::{Classify, FailureKind};
 use stemma_core::oplog::{Entry, OpLogError};
 use stemma_core::protocol::record::HubAddress;
+use stemma_core::protocol::ErrorMessage;
 use stemma_core::refs::{BranchName, RefKind};
 use stemma_core::remote::{CaFile, HubKeyError, RemoteAddress, RemoteConfig, RemoteName};
 use stemma_core::remote::{RemoteRef, RemoteRefName};
@@ -509,6 +510,25 @@ pub(super) fn with_status(
     }
 }
 
+// The rename of a repository (ADR-027, STEMMA-329).
+/// The new address of a repository that the hub answered as renamed (ADR-027), if it did: the
+/// hub of `address` with the new name, or the new name alone if the address names no hub.
+fn renamed_address(error: &FetchError, address: &RemoteAddress) -> Option<String> {
+    let FetchError::Refused(ErrorMessage::Renamed(path)) = error else {
+        return None;
+    };
+    Some(match hub_of(address) {
+        Some(hub) => format!("{hub}/{path}"),
+        None => path.to_string(),
+    })
+}
+
+/// The refusal of a command whose hub answered that the repository was renamed: the message with
+/// `advice`, which names the new address. The client changes no configuration on its own.
+fn renamed(message: impl fmt::Display, advice: impl fmt::Display) -> NetworkError {
+    NetworkError::refused(format!("{message}; {advice}"))
+}
+
 /// The command that pins the new key of a hub that changed its key.
 pub(super) fn key_hint(error: &HubKeyError, remote: &RemoteName) -> String {
     match error {
@@ -612,6 +632,10 @@ fn remote_add(args: RemoteAddArgs, out: &mut dyn Write) -> Result<(), CliError> 
     let added = match repository.add_remote(&args.name, &setup, &mut transport, &who, &AllowAll) {
         Ok(added) => added,
         Err(RemoteConfigError::List(error)) => {
+            if let Some(new) = renamed_address(&error, &setup.address) {
+                let advice = format!("nothing was written; add the remote with the address {new}");
+                return Err(renamed(error, advice).into());
+            }
             let kind = error.kind();
             return Err(
                 with_status(format!("{error}; nothing was written"), kind, &transport).into(),
@@ -754,6 +778,9 @@ fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> 
         .ok_or_else(|| NetworkError::refused(format!("there is no remote `{}`", args.name)))?;
     let mut transport = connect(&config, args.key.key.as_deref())?;
     let list = read_ref_list(&mut transport).map_err(|error| {
+        if let Some(new) = renamed_address(&error, &config.address) {
+            return renamed(error, unchanged(&args.name, &new, "nothing was pinned"));
+        }
         let kind = error.kind();
         with_status(format!("{error}; nothing was pinned"), kind, &transport)
     })?;
@@ -783,6 +810,15 @@ fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> 
 }
 
 // `fetch`.
+
+/// The advice for a remote whose repository was renamed: its configuration stays as it is, and
+/// following the rename is a decision of the user.
+fn unchanged(remote: &RemoteName, new: &str, nothing: &str) -> String {
+    format!(
+        "{nothing}, and the remote `{remote}` keeps its address; to follow the rename, run \
+         `stemma remote remove {remote}` and add it again with the address {new}"
+    )
+}
 
 pub(super) fn fetch_error(
     error: FetchError,
@@ -895,7 +931,10 @@ pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError
     let mut transport = connect(&config, args.key.key.as_deref())?;
     let fetched = repository
         .fetch(&args.remote, &mut transport, &who, &AllowAll)
-        .map_err(|error| fetch_error(error, &args.remote, &transport))?;
+        .map_err(|error| match renamed_address(&error, &config.address) {
+            Some(new) => renamed(&error, unchanged(&args.remote, &new, "nothing was fetched")),
+            None => fetch_error(error, &args.remote, &transport),
+        })?;
     let text = if args.json {
         fetched_json(&args.remote, &fetched)
     } else {
@@ -940,7 +979,16 @@ fn refuse_used_directory(directory: &Path) -> Result<(), NetworkError> {
     Ok(())
 }
 
-fn clone_error(error: CloneError, transport: &HttpTransport) -> NetworkError {
+fn clone_error(
+    error: CloneError,
+    address: &RemoteAddress,
+    transport: &HttpTransport,
+) -> NetworkError {
+    if let CloneError::Before(fetch) = &error {
+        if let Some(new) = renamed_address(fetch, address) {
+            return renamed(&error, format!("nothing was made; clone the address {new}"));
+        }
+    }
     let kind = error.kind();
     match &error {
         CloneError::After { .. } => NetworkError::incomplete(error.to_string()),
@@ -972,7 +1020,7 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
         &who,
         &AllowAll,
     )
-    .map_err(|error| clone_error(error, &transport))?;
+    .map_err(|error| clone_error(error, &setup.address, &transport))?;
     let made = |what: String| {
         NetworkError::incomplete(format!(
             "the clone in `{}` is made, but {what}",
