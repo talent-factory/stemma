@@ -50,7 +50,8 @@ der Purge von \type{main} auf dem Hub mit seiner Erklärung,
 der Fehler, der den neuen Namen eines umbenannten Repositorys nennt,
 die Befehle der Anker, \type{op anchor}, \type{op verify --hub} und \type{remote verify},
 der Bericht \type{activity} über das, was ein Schlüssel auf dem Hub getan hat,
-und der Fetch, der die Erklärungen des Hubs mit seinem Eintrag in den Klon bringt.
+der Fetch, der die Erklärungen des Hubs mit seinem Eintrag in den Klon bringt,
+und die Schreiber, die einen Pull Request beim Hash seiner Eröffnung nennen.
 Dieses Kapitel beschreibt den entschiedenen Entwurf; jeder Abschnitt wächst mit dem Teil, der
 gebaut wird, und die Befehle kommen mit ihrer Umsetzung in \in{Kapitel}[chap:cli].
 Der Hub selbst gehört zum getrennten Projekt stemma-hub (ADR-003).
@@ -1246,6 +1247,34 @@ Ein Pull Request, den ein Fetch brachte, hat im Klon die Nummer dieses Eintrags 
 als Namen; eine Freigabe im Klon nennt diese Nummer wie die eines Eintrags \type{pr-open}.
 Eine Eröffnung zählt wie im Klon selbst nur mit einer Signatur, die das Register annimmt.
 
+{\bf Die Zeile \type{opening}.}
+Bringt ein Fetch mehrere Eröffnungen, teilen sie die Nummer seines Eintrags.
+Die Erklärung einer Freigabe und eines Schliessens nennt ihre Eröffnung, ein Merge aber hat keine
+Erklärung, und der Ersatz für ein verlorenes Schliessen kennt nur die Zeilen seines Eintrags.
+Deshalb nennen die Einträge \type{pr-close}, \type{pr-approve} und \type{pr-merge} seit Version 24
+des Repository-Formats nach der Nummer auch die Eröffnung (STEMMA-331, ADR-011):
+
+\starttyping
+operation pr-merge
+pull 12
+opening b3:4ab8…
+commit b3:8cb4…
+\stoptyping
+
+Die Schreiber nehmen die Nummer oder den Hash der Eröffnung.
+Eine Nummer, die mehrere Pull Requests teilen, lehnen sie ab und nennen deren Hashes; an der
+Kommandozeile genügt ein Präfix von mindestens acht Stellen, wie es \type{pr list} und
+\type{pr show} zeigen.
+Die Zeile schreiben sie für jeden Pull Request, nicht nur für einen geholten: Eine Regel genügt,
+und der Eintrag nennt seinen Pull Request mit dem Namen, der überall gilt.
+Ein Eintrag mit der Zeile nennt die Eröffnung, wenn sie eine Eröffnung seiner Nummer ist; eine
+Freigabe oder ein Schliessen, das ein Fetch brachte, ist keine.
+Ein Merge, dessen Zeile nicht passt, hält nichts fest, und \type{op verify} meldet jede solche
+Zeile.
+Der Ersatz für ein Schliessen folgt der signierten Erklärung, nicht der Zeile, und auch die
+Reservierung des Merge-Gates unterscheidet die Pull Requests eines Fetch an ihrem Hash.
+Ein Eintrag eines älteren Formats ohne die Zeile wird gelesen wie bisher.
+
 {\bf Garantien.}
 Lehnt der Fetch eine Erklärung oder die Aufzeichnung ab, bricht eine Antwort mitten in einem
 Eintrag ab oder fehlt eine, bewegt sich keine Remote-Referenz und nichts kommt in die Menge; was
@@ -1262,9 +1291,10 @@ meldet beide Commits.
 
 \startinfobox
 {\bf Grenzen.}
-Bringt ein Fetch mehrere Eröffnungen, teilen sie die Nummer seines Eintrags. Die Befehle, die
-eine Nummer nehmen, lehnen eine geteilte Nummer ab, auch wenn das Präfix des Hashes den Pull
-Request findet; Befehle, die den Hash nehmen, heben diese Grenze später auf (STEMMA-331).
+Bringt ein Fetch mehrere Eröffnungen, teilen sie die Nummer seines Eintrags; die Befehle nennen
+einen solchen Pull Request mit dem Präfix seines Hashes.
+Ein Merge eines älteren Formats ohne die Zeile \type{opening}, dessen Nummer mehrere Eröffnungen
+teilen, hält nichts fest.
 Eine Zeile \type{statement} ohne Datei platziert nichts: Sie nennt keinen Pull Request, für den
 ein Ersatz das Schliessen festhalten könnte, und \type{op verify} meldet sie.
 Eine geholte Erklärung, die das Register des Klons nicht annimmt, etwa weil es älter ist als das
@@ -1275,8 +1305,8 @@ Ein lokaler Purge kennt die Commits der geholten Erklärungen nicht, weil der Ei
 ihrem Hash nennt (\in{Abschnitt}[sec:phase5-open]). Ersetzt er einen Merge, den ein Fetch nannte,
 ersetzt er den Eintrag \type{fetch} der Eröffnung mit; einen Eintrag \type{fetch} mit der
 Eröffnung eines offenen Pull Requests ersetzt er nicht.
-Mit den Zeilen \type{statement} und \type{merge} steigt das Repository-Format auf Version 23
-(ADR-009).
+Mit den Zeilen \type{statement} und \type{merge} steigt das Repository-Format auf Version 23,
+mit der Zeile \type{opening} auf Version 24 (ADR-009).
 \stopinfobox
 
 \section[sec:push-command]{Push und Merge über den Hub an der Kommandozeile}
@@ -2541,9 +2571,6 @@ zeigt, den er umschreiben würde),
 was aus den Erklärungen eines Klons über entfernte Commits wird, auch aus den geholten, und ob
 ein Branch, der einen entfernten Commit erreicht, mit dem Purge gelöscht werden muss wie ein Tag
 (ADR-014, ADR-025).
-\item Pull Requests, die ein Fetch zusammen brachte, teilen eine Nummer, und die Befehle, die
-eine Nummer nehmen, lehnen sie ab; Befehle mit dem Hash der Eröffnung heben das auf
-(STEMMA-331, \in{Abschnitt}[sec:fetch-statements]).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind nicht gemessen
 (ADR-015, ADR-023).

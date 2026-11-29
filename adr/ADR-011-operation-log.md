@@ -13,7 +13,9 @@ signed statement were decided for phase 5 on 2026-11-23 and 2026-11-24 (STEMMA-2
 STEMMA-56; see "The log and a hub"). The entries that name a signed statement are implemented
 (STEMMA-290, see "The entries that name a signed statement"), and so is the entry `fetch` with
 its remote references (STEMMA-295) and with the statements and the merges that it receives
-(STEMMA-325, see "The statements of the entry `fetch`"); the rest is not yet.
+(STEMMA-325, see "The statements of the entry `fetch`"). The line `opening` of the entries
+of a pull request was decided on 2026-11-29 and is implemented (STEMMA-331); the rest is not
+yet.
 
 ## Context
 
@@ -242,8 +244,9 @@ decides them. Implementation: `crates/stemma-core/src/oplog.rs` (the log) and
   version 16 with the entries that name a signed statement (below; the versions 14 and 15
   changed no entry, ADR-009), version 17 with the line `remote` (below), version 18 with the
   entry `remote-pin` (below), version 20 with the entries of a remote (below), version 21
-  with the entry `push` (below), and version 23 with the lines `statement` and `merge` of the
-  entry `fetch` (below).
+  with the entry `push` (below), version 23 with the lines `statement` and `merge` of the
+  entry `fetch` (below), and version 24 with the line `opening` of the entries `pr-close`,
+  `pr-approve`, and `pr-merge` (below).
 - **Each entry names the hash of the entry before it** *(confirmed; STEMMA-41)*. Entry encoding
   `stemma-oplog 3` adds the line `previous <hash>` after the actor, or `previous -` for the entry
   that starts the chain. The writer writes this version for a change and a `purge` entry; a new stub has version 4
@@ -523,7 +526,8 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     the pull request declares to repair (ADR-019). A closing has `operation pr-close` and
     `pull <number>`. A merge has `operation pr-merge`, `pull <number>`, and `commit <id>`, the
     head that was merged. Any other order, a missing line, or an extra line is an error. The
-    target is always `main`, so no line names it.
+    target is always `main`, so no line names it. Since format 24 a closing and a merge have
+    the line `opening <hash>` after the number (see "The line `opening`").
   - **The rules of the writer.** They are checked under the lock of the references
     (`Repository::open_pull`, `close_pull`, `record_pull_merge`). Only the write owner opens: where
     the branch has a lease, the actor holds a valid one. A branch has at most one open pull
@@ -605,6 +609,7 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     calling the entry damaged (ADR-009).
   - **The lines.** `operation pr-approve`, `pull <number>`, and `commit <id>`, the head that the
     reviewer reviewed. Any other line is an error. The reviewer is the actor of the entry.
+    Since format 24 the line `opening <hash>` follows the number (see "The line `opening`").
   - **The signature is not a line.** This is the approval of the formats 10 to 15; since
     format 16 the signature is part of the statement that the entry names, and an approval has
     no proof file (see "The entries that name a signed statement"). Where the repository has a
@@ -809,11 +814,12 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     the activity of the hub. The lines of the hub are not kept, as decided before.
   - **The number of a pull request** that a fetch brought is the number of its entry, and its
     name is the hash of its opening, as everywhere. Several openings of one fetch share that
-    number. `pr approve`, `pr close`, and the merge take a number, so the writers refuse a number
-    that several pull requests share (`PullError::SharedNumber`); the commands name such a pull
-    request by a prefix of its hash, and writers that take the hash are a later slice
-    (STEMMA-331). An entry `pr-approve`, `pr-close`, or `pr-merge` of this clone that names the
-    number of a `fetch` entry agrees with its statement if the entry `fetch` names that opening.
+    number. The writers take the hash of the opening beside the number, and refuse a number
+    that several pull requests share (`PullError::SharedNumber`, which names their hashes); the
+    commands name such a pull request by a prefix of its hash, and the entries that the writers
+    make name the opening (STEMMA-331, "The line `opening`" below). An entry `pr-approve`,
+    `pr-close`, or `pr-merge` of this clone that names the number of a `fetch` entry agrees
+    with its statement if the entry `fetch` names that opening.
   - **The proof** is asked as for the entries of the clone: an opening is placed only if the
     register accepts its signature for the actor and the number of the entry, a closing whatever
     its signature. Before the fetch puts a statement into the set, every held statement must name
@@ -835,6 +841,45 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
   - **The format rises to 23.** An older program would read the lines as an unknown pointer,
     which is damage, so it has to refuse the repository (ADR-009). The encoding stays
     `stemma-oplog 3`.
+
+- **The line `opening` of the entries of a pull request** *(confirmed; STEMMA-331)*. The
+  openings that one fetch brought share the number of its entry, so the number of an entry
+  `pr-close`, `pr-approve`, or `pr-merge` does not tell them apart. The statement of a closing
+  and of an approval names the opening, but a merge names no statement, and the stand-in of a
+  closing whose statement is lost has only the lines of the entry.
+  - **The line.** Since format 24 the writers add `opening <hash>`, the hash of the opening of
+    the pull request, after `pull <number>` to every entry `pr-close`, `pr-approve`, and
+    `pr-merge`. They write it for every pull request, not only for one that a fetch brought: one
+    rule for the writer, and the entry names its pull request by its name everywhere. The
+    number stays, as the name of the pull request in this log, which `op log` shows. The reader
+    takes the line as optional, since the entries of the formats 9 to 23 have none.
+  - **The writers take the hash.** `close_pull`, `approve_pull`, `record_pull_merge`, the merge
+    gate, the recount, and the statements of a pull request take a `PullName`: a number of this
+    clone or the hash of an opening. A number that several pull requests share is refused with
+    their hashes (`PullError::SharedNumber`); a unique number works as before. The command line
+    resolves a prefix of the hash (chapter 12), and the core takes the whole hash.
+  - **The reader.** An entry with the line names the opening that the line names, if the
+    opening at its number is that one: the opening of the entry `pr-open`, or one of the
+    openings that the entry `fetch` received, as the set holds them; another statement of the
+    fetch, such as an approval, names no pull request (after a stub any, as before). An entry
+    without the line names the opening of its number as before: the one of the entry `pr-open`,
+    or the one opening that the entry `fetch` placed. A closing and an approval agree with
+    their statement only if the line and the statement name the same opening. A merge whose
+    line disagrees with its number records nothing. `op verify` reports every line that names
+    no opening of its number with an error of its own (`StatementCheckError::OpeningDisagrees`),
+    and a line that names another opening than the statement as an entry whose lines disagree.
+    The stand-in of a closing whose statement is lost or disagrees ends the opening of the
+    entry `pr-open` whatever the line says; among the openings of a fetch it ends the one that
+    the signed statement closes, else the one of the line. So a line never ends another pull
+    request than the signed statement, and the stand-in stays the stricter side.
+  - **The reservation of the gate** tells the pull requests apart by the hash of the opening as
+    well: two openings of one fetch share a number and the time of the entry, and the first of
+    them in the order of the fold holds the reservation.
+  - **The format rises to 24.** A program that knows only version 23 would refuse the line as
+    damage, so it has to refuse the repository (ADR-009). The encoding stays `stemma-oplog 3`.
+  - **Rejected: a line only for a pull request of a fetch.** It would spare the line where the
+    number names one opening, but give the writer two rules and leave an entry that names its
+    pull request only through the log.
 
 - **The log and a hub** *(decided for phase 5 in STEMMA-56, STEMMA-273 and STEMMA-274; the
   entries that name a statement are implemented, see above, and so are the ID of the log, the

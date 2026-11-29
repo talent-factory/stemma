@@ -116,6 +116,9 @@ pub fn text(entry: &Entry, outcome: Outcome, pending: bool) -> String {
             if let Some(number) = pull.pull() {
                 let _ = write!(out, "    pull {number}");
             }
+            if let Some(opening) = pull.opening() {
+                let _ = write!(out, "  opening {opening}");
+            }
             if let Some(commit) = pull.commit() {
                 let _ = write!(out, "  commit {commit}");
             }
@@ -309,9 +312,10 @@ fn moved_json<T: Display>(moved: &Moved<T>) -> String {
 /// `lease`, `pull`, or `check`. A check has `time`, `actor`, `operation` (`check`), `commit`,
 /// `base` (`null` for a run on the tip of `main` itself), and `result` (`pass` or `fail`).
 /// A pull request entry has `time`, `actor`, `operation` (`pr-open`,
-/// `pr-close`, or `pr-merge`), `branch`, `pull`, `commit`, `reviewers`, a list that is empty
-/// where the operation has none, and `repairs`; the other fields that the operation has not are
-/// `null`. A lease has `time`, `actor`, `operation`
+/// `pr-close`, `pr-merge`, or `pr-approve`), `branch`, `pull`, `opening` (the hash of the
+/// opening that a closing, a merge, or an approval of the format 24 names, STEMMA-331),
+/// `commit`, `reviewers`, a list that is empty where the operation has none, and `repairs`; the
+/// other fields that the operation has not are `null`. A lease has `time`, `actor`, `operation`
 /// (`lease-acquire`, `lease-release`, `lease-takeover`, or `lease-override`), `branch`, `from`, `expires`, and `reason`; the last
 /// three are `null` where the operation has none.
 /// The pinning of the key of a hub has `time`, `actor`, `operation` (`remote-pin`), `remote`,
@@ -416,7 +420,8 @@ fn pull_json(entry: &Entry, pull: &PullEntry) -> String {
         .collect();
     format!(
         "{{\"schema\":{JSON_SCHEMA},\"number\":{},\"kind\":\"pull\",\"time\":{},\"actor\":{},\"operation\":{},\
-         \"branch\":{},\"pull\":{},\"commit\":{},\"reviewers\":[{}],\"repairs\":{}}}",
+         \"branch\":{},\"pull\":{},\"opening\":{},\"commit\":{},\"reviewers\":[{}],\
+         \"repairs\":{}}}",
         entry.number(),
         entry.time(),
         quote(&entry.actor().to_string()),
@@ -424,6 +429,7 @@ fn pull_json(entry: &Entry, pull: &PullEntry) -> String {
         text(pull.branch().map(ToString::to_string)),
         pull.pull()
             .map_or_else(|| "null".to_owned(), |number| number.to_string()),
+        text(pull.opening().map(|opening| opening.to_string())),
         text(pull.commit().map(ToString::to_string)),
         reviewers.join(","),
         text(pull.repairs().map(ToString::to_string))
@@ -661,8 +667,8 @@ mod tests {
             format!(
                 "{{\"schema\":1,\"number\":7,\"kind\":\"pull\",\"time\":1700000000,\
                  \"actor\":\"human mia\",\"operation\":\"pr-open\",\"branch\":\"feature/x\",\
-                 \"pull\":null,\"commit\":\"{commit}\",\"reviewers\":[\"human daniel\"],\
-                 \"repairs\":null}}"
+                 \"pull\":null,\"opening\":null,\"commit\":\"{commit}\",\
+                 \"reviewers\":[\"human daniel\"],\"repairs\":null}}"
             )
         );
         let text = "stemma-oplog 3\nnumber 8\ntime 1700000000\nactor human mia\nprevious -\n\
@@ -675,8 +681,27 @@ mod tests {
         let line = json(&close, Outcome::Unknown, false);
         assert!(
             line.ends_with(
-                "\"branch\":null,\"pull\":7,\"commit\":null,\"reviewers\":[],\"repairs\":null}"
+                "\"branch\":null,\"pull\":7,\"opening\":null,\"commit\":null,\"reviewers\":[],\
+                 \"repairs\":null}"
             ),
+            "{line}"
+        );
+        // Since the format 24 a closing names the opening of its pull request (STEMMA-331).
+        let opening = format!("b3:{}", "5e".repeat(32));
+        let text = format!(
+            "stemma-oplog 3\nnumber 9\ntime 1700000000\nactor human mia\nprevious -\n\
+             operation pr-close\npull 7\nopening {opening}\n"
+        );
+        let close = Entry::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            super::text(&close, Outcome::Unknown, false),
+            format!(
+                "9  2023-11-14T22:13:20Z  human mia  pr-close\n    pull 7  opening {opening}\n"
+            )
+        );
+        let line = json(&close, Outcome::Unknown, false);
+        assert!(
+            line.contains(&format!("\"pull\":7,\"opening\":\"{opening}\",")),
             "{line}"
         );
     }

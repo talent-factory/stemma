@@ -850,7 +850,9 @@ fn submit_pull_after(
     entry: &Entry,
 ) -> Option<(String, Option<CliError>)> {
     let destination = destination?;
-    let later = format!("`stemma pr submit {}`", pull.number());
+    // The hash names the pull request even where its number is one that the openings of a
+    // fetch share (STEMMA-331).
+    let later = format!("`stemma pr submit {}`", short_name(pull.id()));
     let hashes = match statements::hashes_of_pull(repository, register, pull) {
         Ok(hashes) => hashes,
         Err(error) => {
@@ -896,7 +898,7 @@ fn pr_close(args: PrNumberArgs, out: &mut dyn Write) -> Result<(), CliError> {
     }
     let entry = repository
         .close_pull(
-            pull.number(),
+            pull.id(),
             &who,
             register.as_ref(),
             as_signer(&signer),
@@ -937,7 +939,7 @@ fn pr_approve(args: PrApproveArgs, out: &mut dyn Write) -> Result<(), CliError> 
     }
     let entry = repository
         .approve_pull(
-            pull.number(),
+            pull.id(),
             &who,
             register.as_ref(),
             as_signer(&signer),
@@ -1001,7 +1003,7 @@ fn pr_merge(args: PrMergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
                 Some(register) => Mode::Enforcing(register),
                 None => Mode::Open,
             };
-            super::push::merge_remote(&repository, number, &mode, &remote, key, &who)?
+            super::push::merge_remote(&repository, &pull, &mode, &remote, key, &who)?
         }
         None => {
             if args.remote.is_some() || args.key.is_some() {
@@ -1015,7 +1017,7 @@ fn pr_merge(args: PrMergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             let level = RiskLevel::from_number(args.level.unwrap_or(3))
                 .expect("the parser limits the level to 0..=3");
             let merged = repository
-                .merge_gate(number, level, register.as_ref(), &who, &AllowAll)
+                .merge_gate(pull.id(), level, register.as_ref(), &who, &AllowAll)
                 .map_err(gate_error)?;
             let text = if merged.repaired {
                 format!(
@@ -1157,7 +1159,7 @@ fn pr_list(args: PrListArgs, out: &mut dyn Write) -> Result<(), CliError> {
             PullState::Merged { .. } => "merged",
         };
         let approvals = if pull.is_open() {
-            match repository.recount_approvals(pull.number(), register.as_ref()) {
+            match repository.recount_approvals(pull.id(), register.as_ref()) {
                 Err(error) => format!(" approvals unknown ({error})"),
                 Ok(recount) => {
                     let void = recount.void().len();
