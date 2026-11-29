@@ -4360,6 +4360,9 @@ Schreibeigner, und weder Hub noch Klon bewegten sich.
 Exit-Code 1 für eine veraltete Aktualisierung (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.
+Exit-Code 1 für ein Repository, das auf dem Hub umbenannt wurde (\type{renamed}):
+Die Meldung nennt den neuen Namen, der Remote behält seine Adresse, und nichts bewegte sich;
+ebenso bei \type{pr merge} über den Hub und beim Einreichen einer Erklärung.
 Exit-Code 6 für einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429),
 und eine gehaltene Sperre.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht

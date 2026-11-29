@@ -551,7 +551,9 @@ fn a_busy_hub_is_code_6_and_a_redirect_and_a_missing_repository_are_named() {
     );
     assert_eq!(missing.code, 1, "{}", missing.stderr);
     assert!(
-        missing.stderr.contains("or was renamed"),
+        missing
+            .stderr
+            .contains("the repository does not exist or may not be read with this sign-in"),
         "{}",
         missing.stderr
     );
@@ -573,7 +575,7 @@ fn a_renamed_repository_is_named_with_its_new_address_and_nothing_changes() {
             stderr.contains(&format!("its new name is {RENAMED_TO}")) && stderr.contains(&new),
             "{stderr}"
         );
-        assert!(!stderr.contains("or was renamed"), "{stderr}");
+        assert!(!stderr.contains("does not exist"), "{stderr}");
     };
 
     hub.set(KEY, Mode::Renamed);
@@ -622,6 +624,11 @@ fn a_renamed_repository_is_named_with_its_new_address_and_nothing_changes() {
     );
     assert_eq!(pinned.code, 1, "{}", pinned.stderr);
     names_new(&pinned.stderr);
+    assert!(
+        pinned.stderr.contains("nothing was pinned"),
+        "{}",
+        pinned.stderr
+    );
     assert_eq!(ok(local.path(), &["remote", "list"]).stdout, listed);
     assert_eq!(operations(local.path()).len(), entries);
 

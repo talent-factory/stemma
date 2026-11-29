@@ -45,11 +45,11 @@ use stemma_core::protocol::{ErrorMessage, RepositoryId};
 use stemma_core::pull::{PullRequest, PullState};
 use stemma_core::register::Register;
 use stemma_core::remote::{RemoteConfig, RemoteName};
-use stemma_core::repository::{Outcome, Repository, Submission, SubmitError};
+use stemma_core::repository::{FetchError, Outcome, Repository, Submission, SubmitError};
 use stemma_core::{Actor, AllowAll};
 
 use super::network::{
-    connect, connect_noting, key_hint, parse_remote_name, with_status, NetworkError,
+    connect, connect_noting, key_hint, parse_remote_name, with_answer, NetworkError,
 };
 use super::review::{pull_error, pull_kind, register_of};
 use super::{actor, mask_controls, open, short_id, CliError, ACTOR_ENV};
@@ -335,7 +335,21 @@ fn hub_error(
         SubmitError::HubKey(inner) => key_hint(inner, remote),
         _ => String::new(),
     };
-    with_status(format!("{error}{hint}"), submit_kind(error), transport)
+    // The rename of a repository (STEMMA-329).
+    let answer = match error {
+        SubmitError::Refused(answer) => Some(answer),
+        SubmitError::List(inner) => match inner.as_ref() {
+            FetchError::Refused(answer) => Some(answer),
+            _ => None,
+        },
+        _ => None,
+    };
+    with_answer(
+        format!("{error}{hint}"),
+        submit_kind(error),
+        transport,
+        answer,
+    )
 }
 
 /// The kind of a failure of a submission: damage of the log, the set, or the configuration of

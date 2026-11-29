@@ -40,6 +40,10 @@ enum Mode {
     NoAnchors,
     /// The answers of the accepting side, but the receipt of an accepted update is cut.
     CutReceipt,
+    // The rename of a repository (ADR-027, STEMMA-329).
+    /// The sign-in is answered, and every other request with 404 and the error `renamed`, which
+    /// names `ns/project-2`. The sign-in does not look at the repository (ADR-023).
+    Renamed,
 }
 
 /// A file of the hub in memory: its record, its statements, or its anchors.
@@ -222,12 +226,20 @@ fn answer(stream: TcpStream, side: &Side<'_>, state: &mut State) -> io::Result<(
         body.resize(length, 0);
         reader.read_exact(&mut body)?;
     }
+    let signing_in = path.ends_with("/challenge") || path.ends_with("/token");
     let (status, extra, kind, bytes) = if state.mode == Mode::Busy {
         (
             "503 Service Unavailable",
             "Retry-After: 7\r\n".to_owned(),
             "",
             Vec::new(),
+        )
+    } else if state.mode == Mode::Renamed && !signing_in {
+        (
+            "404 Not Found",
+            String::new(),
+            ERROR,
+            b"stemma-protocol 1\nerror renamed\nname ns/project-2\n".to_vec(),
         )
     } else {
         serve(side, state, &method, &path, &body)
@@ -622,6 +634,28 @@ fn a_busy_hub_is_code_6_and_a_later_push_succeeds() {
     world.hub.set(Mode::Serve);
     let later = world.push(copy, &["v1"]);
     assert_eq!(later.code, 0, "{}", later.stderr);
+}
+
+// The rename of a repository (ADR-027, STEMMA-329).
+/// A push to the old name of a renamed repository names the new name, ends with the code of a
+/// refusal, and writes nothing; the text of a missing repository does not follow it.
+#[test]
+fn a_push_to_a_renamed_repository_names_the_new_name_and_writes_nothing() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    ok(copy, &["tag", "--actor", ACTOR, "v1"]);
+    let before = operations(copy).len();
+    world.hub.set(Mode::Renamed);
+    let refused = world.push(copy, &["v1"]);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("its new name is ns/project-2")
+            && refused.stderr.contains("the remote keeps its address")
+            && !refused.stderr.contains("does not exist"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(operations(copy).len(), before);
 }
 
 #[test]

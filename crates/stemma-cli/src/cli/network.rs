@@ -487,6 +487,26 @@ pub(super) fn with_status(
     kind: FailureKind,
     transport: &HttpTransport,
 ) -> NetworkError {
+    with_answer(message, kind, transport, None)
+}
+
+/// [`with_status`] for an error whose hub answered `answer`. The old name of a renamed
+/// repository answers 404 with the error `renamed`, whose message names the new name; it gets
+/// the advice of a rename and not the text of a repository that the hub does not serve
+/// (ADR-027, STEMMA-329).
+pub(super) fn with_answer(
+    message: String,
+    kind: FailureKind,
+    transport: &HttpTransport,
+    answer: Option<&ErrorMessage>,
+) -> NetworkError {
+    if let Some(ErrorMessage::Renamed(_)) = answer {
+        return renamed(
+            message,
+            "the remote keeps its address; to follow the rename, run `stemma remote remove` and \
+             add the remote again with the new name",
+        );
+    }
     // The message of the transport names the status, the wait, and the new address already.
     match transport.last_status() {
         Some(Status::Busy(_)) | Some(Status::RateLimited(_)) if kind == FailureKind::Other => {
@@ -499,8 +519,7 @@ pub(super) fn with_status(
             NetworkError::refused(format!("{message}; check the address of the remote"))
         }
         Some(Status::NotFound) => NetworkError::refused(format!(
-            "{message}; the repository does not exist, may not be read with this sign-in, or was \
-             renamed"
+            "{message}; the repository does not exist or may not be read with this sign-in"
         )),
         Some(Status::SignInNeeded) => NetworkError::refused(format!(
             "{message}; the hub asks for a sign-in: add the remote with `--sign-in` and pass \
@@ -836,6 +855,9 @@ pub(super) fn fetch_error(
         FetchError::HubKey(inner) => {
             let hint = key_hint(inner, remote);
             NetworkError::refused(format!("{error}{hint}"))
+        }
+        FetchError::Refused(answer) => {
+            with_answer(error.to_string(), kind, transport, Some(answer))
         }
         _ => with_status(error.to_string(), kind, transport),
     }

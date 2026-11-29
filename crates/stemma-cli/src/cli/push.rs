@@ -50,7 +50,7 @@ use stemma_remote::{HttpTransport, Status};
 
 use super::network::{
     connect, count, fetch_error, hub_address, json_or_null, key_hint, parse_remote_name,
-    with_status, write_out, NetworkError,
+    with_answer, with_status, write_out, NetworkError,
 };
 use super::{actor, mask_controls, open, short_id, CliError, ACTOR_ENV};
 use crate::op_log::{quote, JSON_SCHEMA};
@@ -264,6 +264,10 @@ fn push_failure(
         }
         PushError::NoSuchRemote(_) => {
             NetworkError::refused(format!("{message}; add it with `remote add`"))
+        }
+        // The rename of a repository (STEMMA-329).
+        PushError::Refused(answer) => {
+            with_answer(message, push_kind(error), transport, Some(answer))
         }
         _ => with_status(message, push_kind(error), transport),
     }
