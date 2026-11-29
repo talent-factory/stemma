@@ -33,7 +33,7 @@ use crate::register::{Identity, Mode, ModeError, Register, RegisterAuthorizer, V
 use crate::repository::statements::actor_of_identity;
 use crate::repository::submit::signed_by_hub;
 use crate::repository::{PolicyError, Repository};
-use crate::statements::SetError;
+use crate::statements::{SetError, MAX_STATEMENT_LEN};
 use crate::store::ObjectStore;
 use crate::{Actor, AllowAll, Authorizer};
 
@@ -1164,7 +1164,13 @@ impl Repository {
             .map(|held| match set.put(held.statement()) {
                 // A file under the name of the statement that is no such statement, or too long
                 // to be one, is replaced by the statement of the hub, which was checked
-                // (STEMMA-325).
+                // (STEMMA-325). A statement of the hub that is too long itself is refused by
+                // `put` before it reads the file, and that error stays.
+                Err(SetError::TooLarge { .. })
+                    if held.statement().encode().len() > MAX_STATEMENT_LEN =>
+                {
+                    Err(ReceivedError::Set(SetError::TooLarge { hash: held.hash() }))
+                }
                 Err(
                     SetError::TooLarge { .. }
                     | SetError::Malformed { .. }

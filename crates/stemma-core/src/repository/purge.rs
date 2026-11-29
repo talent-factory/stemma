@@ -434,6 +434,19 @@ impl Repository {
             .map_err(statements_unreadable)?
             .pulls;
         for entry in &replaced {
+            // An entry `fetch` gives its number to every opening that it received, and a stub
+            // would end each of them; the received hashes that name no pull request are its
+            // approvals, checks, and closings (STEMMA-325).
+            let received = entry.change().map_or(&[][..], |change| change.received());
+            if let Some(pull) = received.iter().find_map(|received| {
+                pulls
+                    .iter()
+                    .find(|pull| pull.id() == received.hash && pull.is_open())
+            }) {
+                return Err(PurgeError::OpenPullRequest {
+                    number: pull.number(),
+                });
+            }
             let opening = entry
                 .pull()
                 .filter(|pull| pull.kind() == PullKind::Open)
@@ -1803,6 +1816,55 @@ mod tests {
             .expect("a merged pull request does not stand in the way");
         assert!(plan.entries().contains(&opened), "{:?}", plan.entries());
         assert!(plan.entries().contains(&merged), "{:?}", plan.entries());
+    }
+
+    #[test]
+    fn a_purge_refuses_to_replace_a_fetch_that_brought_the_opening_of_an_open_pull_request() {
+        use crate::oplog::{Change, Received, ReceivedMerge};
+        use crate::protocol::statement::{Body, Opening, Statement};
+        use crate::register::Identity;
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        let [first, second, _] = history(&dir, &repository);
+        // One fetch brought two openings; a later one names the merge of the first with a
+        // commit after the secret, and the second is still open (STEMMA-325).
+        let put = |name: &str| {
+            let branch = BranchName::try_new(name).unwrap();
+            let opening = Opening::try_new(None, branch, first, Vec::new(), None).unwrap();
+            repository
+                .statement_set()
+                .put(&Statement::unsigned(Body::Opening(opening)))
+                .unwrap()
+        };
+        let (merged, open) = (put("feature"), put("other"));
+        let mia = Identity::human("mia").unwrap();
+        let received = |hash| Received {
+            hash,
+            actor: mia.clone(),
+        };
+        let opened = Change::try_new_fetch(
+            1,
+            actor(),
+            vec![],
+            vec![received(merged), received(open)],
+            vec![],
+        )
+        .unwrap();
+        let opened = repository.oplog().append(&opened).unwrap().number();
+        let merge = ReceivedMerge {
+            pull: merged,
+            commit: second,
+            actor: mia.clone(),
+        };
+        let merge = Change::try_new_fetch(2, actor(), vec![], vec![], vec![merge]).unwrap();
+        repository.oplog().append(&merge).unwrap();
+        let error = repository
+            .plan_purge(secret(), &actor(), &AllowAll)
+            .unwrap_err();
+        assert!(
+            matches!(error, PurgeError::OpenPullRequest { number } if number == opened),
+            "{error:?}"
+        );
     }
 
     #[test]

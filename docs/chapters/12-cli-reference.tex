@@ -2929,8 +2929,9 @@ Beides ist kein Fehler: Die erste hinterlässt ein Abbruch zwischen Erklärung u
 ein Purge, die zweite ein Repository, das vom offenen in den durchsetzenden Modus wechselte.
 Eine Genehmigung, deren Schlüssel seither ausgemustert oder widerrufen wurde, ist ungültig und
 kein Fehler.
-Eine Erklärung, die ein \type{fetch} brachte, prüft der Befehl gegen das Register des Klons für
-die Identität, die der Hub nannte. Hält sie dort nicht, zählt eine weitere Zeile sie
+In einem durchsetzenden Repository prüft der Befehl eine Erklärung, die ein \type{fetch} brachte,
+gegen das Register des Klons für die Identität, die der Hub nannte.
+Hält sie dort nicht, zählt eine weitere Zeile sie
 (\type{N statements that a fetch brought do not hold against the actor register of this clone;}
 \type{...}): Eine Eröffnung unter ihnen ergibt hier keinen Pull Request, eine Genehmigung und ein
 Ergebnis einer Prüfung zählen nicht. Auch das ist kein Fehler, denn das Register des Hubs kann

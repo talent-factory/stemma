@@ -173,6 +173,11 @@ fn a_closing_ends_the_pull_request_in_the_clone() {
     assert!(fetch(&clone, &mut started.wire).unwrap().entry.is_none());
     let entries = clone.oplog().verify().unwrap();
     clone.verify_statements(&entries, None).unwrap();
+    // A file too long to be a statement is replaced as well.
+    fs::write(&path, vec![b'x'; crate::statements::MAX_STATEMENT_LEN + 1]).unwrap();
+    assert!(fetch(&clone, &mut started.wire).unwrap().entry.is_none());
+    clone.verify_statements(&entries, None).unwrap();
+    assert!(!clone.evidence(None).unwrap().pulls[0].is_open());
 }
 
 #[test]
@@ -493,4 +498,29 @@ fn a_lost_closing_of_a_fetched_pull_request_with_its_approval_keeps_it_closed() 
     let pulls = clone.pull_requests(None).unwrap();
     assert_eq!(pulls[0].id(), held.hash());
     assert!(!pulls[0].is_open());
+}
+
+#[test]
+fn op_verify_counts_a_received_statement_without_a_signature_as_unsigned() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    // An entry `fetch` names an approval without a signature, as of a hub of the open mode.
+    let approval = Approval::new(Some(repository_id()), held.hash(), started.feature);
+    let hash = clone
+        .statement_set()
+        .put(&Statement::unsigned(Body::Approval(approval)))
+        .unwrap();
+    let received = Received {
+        hash,
+        actor: human("daniel"),
+    };
+    let change =
+        crate::oplog::Change::try_new_fetch(1, actor(), vec![], vec![received], vec![]).unwrap();
+    clone.oplog().append(&change).unwrap();
+    let entries = clone.oplog().verify().unwrap();
+    let verified = clone
+        .verify_statements(&entries, Some(&register_of()))
+        .unwrap();
+    assert_eq!((verified.unsigned, verified.unproven), (1, 0));
 }

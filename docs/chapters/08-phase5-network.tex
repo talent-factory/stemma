@@ -1272,7 +1272,9 @@ des Hubs, zählt im Klon nicht; \type{op verify} zählt sie, ohne einen Schaden 
 \type{op restore} eines Eintrags \type{fetch} setzt nur die Remote-Referenzen zurück; die Menge
 wächst nur.
 Ein lokaler Purge kennt die Commits der geholten Erklärungen nicht, weil der Eintrag sie nur mit
-ihrem Hash nennt (\in{Abschnitt}[sec:phase5-open]).
+ihrem Hash nennt (\in{Abschnitt}[sec:phase5-open]). Ersetzt er einen Merge, den ein Fetch nannte,
+ersetzt er den Eintrag \type{fetch} der Eröffnung mit; einen Eintrag \type{fetch} mit der
+Eröffnung eines offenen Pull Requests ersetzt er nicht.
 Mit den Zeilen \type{statement} und \type{merge} steigt das Repository-Format auf Version 23
 (ADR-009).
 \stopinfobox

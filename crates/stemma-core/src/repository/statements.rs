@@ -262,6 +262,7 @@ impl Repository {
                 let actor = actor_of_identity(Some(register), &received.actor);
                 match register.verify_statement(&actor, statement, Some(number)) {
                     Ok(_) => {}
+                    Err(ProofError::Unsigned) => unsigned += 1,
                     Err(ProofError::KeyNoLongerCounts { .. })
                         if statement.kind() == StatementKind::Approval => {}
                     Err(_) => unproven += 1,
@@ -542,9 +543,10 @@ pub struct StatementsVerified {
     pub statements: usize,
     /// How many of them no entry of the log names. They count for nothing.
     pub unnamed: usize,
-    /// How many entries of an enforcing repository name a statement without a signature. An
-    /// opening, an approval, and the result of a check among them do not count there; a
-    /// closing still ends its pull request. Always 0 in the open mode.
+    /// How many entries of an enforcing repository name a statement without a signature, and
+    /// how many statements without one an entry `fetch` received (STEMMA-325). An opening, an
+    /// approval, and the result of a check among them do not count there; a closing still ends
+    /// its pull request. Always 0 in the open mode.
     pub unsigned: usize,
     /// How many statements that an entry `fetch` received do not hold against the register of
     /// the clone for the identity that the hub named (STEMMA-325). The hub accepted them under

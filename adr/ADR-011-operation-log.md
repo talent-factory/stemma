@@ -826,8 +826,12 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
   - **Restore and purge.** A restore of a `fetch` entry moves the remote references back and names
     no statement: the act of receiving is not undone, and the set only grows. A `merge` line names
     a commit, so it is a root of the garbage collection, and a purge that rewrites it replaces
-    the entry by a stub; a `statement` line names no commit, and what a purge does with the
-    commits of received statements belongs to the open item of ADR-025 on clones and purges.
+    the entry by a stub. As for `pr-merge` (STEMMA-238), the entry `fetch` that received the
+    opening of that merge is replaced with it, so that the pull request does not open again. A
+    purge refuses to replace an entry `fetch` that received the opening of a pull request that
+    is still open, as it refuses for an entry `pr-open`. A `statement` line names no commit, and
+    what a purge does with the commits of received statements belongs to the open item of
+    ADR-025 on clones and purges.
   - **The format rises to 23.** An older program would read the lines as an unknown pointer,
     which is damage, so it has to refuse the repository (ADR-009). The encoding stays
     `stemma-oplog 3`.
