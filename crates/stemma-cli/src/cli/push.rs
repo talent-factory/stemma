@@ -490,24 +490,26 @@ pub(super) fn push(args: PushArgs, out: &mut dyn Write) -> Result<(), CliError> 
 
 // `pr merge` of a pull request of a hub.
 
-/// Lands the pull request `number` on `main` of the remote `remote` (ADR-019, ADR-025), and
-/// returns the lines of the merge and the number of its entry `pr-merge`. The caller brings the
+/// Lands the pull request `pull` on `main` of the remote `remote` (ADR-019, ADR-025), and
+/// returns the lines of the merge and the number of its entry `pr-merge`. The core finds it by
+/// the hash of its opening (STEMMA-331), and the lines name its number. The caller brings the
 /// worktree of `main` along.
 pub(super) fn merge_remote(
     repository: &Repository,
-    number: u64,
+    pull: &stemma_core::pull::PullRequest,
     mode: &stemma_core::register::Mode,
     remote: &RemoteName,
     key: &std::path::Path,
     who: &stemma_core::Actor,
 ) -> Result<(String, u64), CliError> {
+    let number = pull.number();
     let config = super::statements::named_remote(repository, remote)?;
     let hub = hub_address(&config)?;
     let mut transport = connect(&config, Some(key))?;
     let signer = SshKeygen::new(key);
     let merged = repository
         .merge_gate_remote(
-            number,
+            pull.id(),
             mode,
             remote,
             &hub,

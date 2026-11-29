@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(check.result(), CheckResult::Pass);
         assert_eq!(
             std::fs::read_to_string(dir.path().join(".stemma/format")).unwrap(),
-            "stemma-repository 23\n"
+            "stemma-repository 24\n"
         );
         let found = f.repository.checks().unwrap();
         assert_eq!(found.len(), 1);

@@ -8,7 +8,10 @@
 //! The running number of the hub is not a name: it exists only once the hub holds the opening,
 //! and it differs between hubs. A text of decimal digits alone is a number, so that a number
 //! that does not exist names no other pull request by chance; a prefix of such digits alone
-//! takes `b3:`. A prefix that more than one pull request has is refused as ambiguous.
+//! takes `b3:`. A prefix that more than one pull request has is refused as ambiguous, and so is
+//! a number that several pull requests share: the openings that one fetch brought have the
+//! number of its entry (STEMMA-325), and the refusal names their prefixes, which the writers
+//! take (STEMMA-331).
 //!
 //! **The submission.** A statement reaches a hub only if it names the repository of the hub.
 //! `pr open --remote NAME` and `check record --remote NAME` make it so; the approvals and the
@@ -112,18 +115,27 @@ pub(super) fn resolve_pull(
             }
         ))
         .into()),
-        // Only prefixes are left to match more than one.
+        // A prefix of the hash, or a number that the openings of one fetch share.
         several => {
             let names: Vec<String> = several
                 .iter()
                 .map(|pull| format!("{} ({})", pull.number(), short_name(pull.id())))
                 .collect();
-            Err(NetworkError::refused(format!(
-                "`{}` names more than one pull request: {}; give more digits of the hash",
-                mask_controls(text),
-                names.join(", ")
-            ))
-            .into())
+            let message = if decimal {
+                format!(
+                    "several pull requests have the number {}, as one fetch brought them: {}; \
+                     name one by at least {MIN_PREFIX} digits of the hash of its opening",
+                    mask_controls(text),
+                    names.join(", ")
+                )
+            } else {
+                format!(
+                    "`{}` names more than one pull request: {}; give more digits of the hash",
+                    mask_controls(text),
+                    names.join(", ")
+                )
+            };
+            Err(NetworkError::refused(message).into())
         }
     }
 }
@@ -281,7 +293,7 @@ pub(super) fn hashes_of_pull(
     pull: &PullRequest,
 ) -> Result<Vec<StatementHash>, NetworkError> {
     let statements = repository
-        .statements_of_pull(pull.number(), register)
+        .statements_of_pull(pull.id(), register)
         .map_err(|error| NetworkError::of_kind(error.to_string(), submit_kind(&error)))?;
     Ok(statements.iter().map(Statement::hash).collect())
 }
@@ -728,7 +740,7 @@ pub(super) fn pr_show(args: PrShowArgs, out: &mut dyn Write) -> Result<(), CliEr
     let register = register_of(&repository)?;
     let pull = resolve_pull(&repository, register.as_ref(), &args.hub.pull)?;
     let statements = repository
-        .statements_of_pull(pull.number(), register.as_ref())
+        .statements_of_pull(pull.id(), register.as_ref())
         .map_err(|error| NetworkError::of_kind(error.to_string(), submit_kind(&error)))?;
     let hashes: Vec<StatementHash> = statements.iter().map(Statement::hash).collect();
     let kinds: Vec<StatementKind> = statements.iter().map(Statement::kind).collect();

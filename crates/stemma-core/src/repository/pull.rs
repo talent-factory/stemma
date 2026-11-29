@@ -32,9 +32,11 @@ use crate::oplog::{
     PR_MERGE, PR_OPEN,
 };
 use crate::protocol::record::SealError;
-use crate::protocol::statement::{self, Body, Closing, Opening, Statement, StatementProblem};
+use crate::protocol::statement::{
+    self, Body, Closing, Opening, Statement, StatementHash, StatementProblem,
+};
 use crate::protocol::RepositoryId;
-use crate::pull::{self, Approval, PullRequest, Recount, TARGET};
+use crate::pull::{self, Approval, PullName, PullRequest, Recount, TARGET};
 use crate::refs::{BranchName, RefError};
 use crate::register::{Identity, ProofError, Register};
 use crate::repository::statements::{proof_of, EvidenceError};
@@ -260,17 +262,19 @@ impl Repository {
         Ok(self.append_pull(&lock, &entry.with_statement(hash)?)?)
     }
 
-    /// Ends the open pull request `number` without a merge. Only the opener and, where the
+    /// Ends the open pull request `pull` without a merge. Only the opener and, where the
     /// repository has a register, an owner may.
     ///
-    /// The closing is a signed statement ([`Closing`]) that names the pull request by the hash
-    /// of its opening, signed and checked as the opening is (see
-    /// [`open_pull`](Self::open_pull)).
+    /// `pull` is its number in this clone or the hash of its opening ([`PullName`]). The
+    /// closing is a signed statement ([`Closing`]) that names the pull request by the hash of
+    /// its opening, signed and checked as the opening is (see [`open_pull`](Self::open_pull)).
+    /// The entry `pr-close` names the number and the opening (STEMMA-331).
     ///
     /// # Errors
     ///
     /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`] for a number that no opening
-    /// has, [`PullError::SharedNumber`] for one that several share, [`PullError::NotOpen`] for a
+    /// has, [`PullError::NoSuchOpening`] for a hash that names no opening,
+    /// [`PullError::SharedNumber`] for a number that several share, [`PullError::NotOpen`] for a
     /// pull request that is closed or merged already, [`PullError::NotAllowedToClose`] for an
     /// actor who may not, the errors of the signature, and the errors of the log, the lock, and
     /// the set of statements (see [`open_pull`](Self::open_pull)).
@@ -280,40 +284,45 @@ impl Repository {
     /// [`is_bare`](crate::repository::Repository::is_bare).
     pub fn close_pull(
         &self,
-        number: u64,
+        pull: impl Into<PullName>,
         actor: &Actor,
         register: Option<&Register>,
         signer: Option<&dyn Signer>,
         authorizer: &dyn Authorizer,
     ) -> Result<Entry, PullError> {
         self.require_oplog("close a pull request")?;
+        let name = pull.into();
         let allowed =
-            self.allowed_for_pull(PR_CLOSE, &format!("pull {number}"), actor, authorizer)?;
+            self.allowed_for_pull(PR_CLOSE, &format!("pull {name}"), actor, authorizer)?;
         let may_close = |pull: &PullRequest| {
             let is_owner = register.is_some_and(|register| register.is_owner(actor));
             if pull.opener() == actor || is_owner {
                 Ok(())
             } else {
-                Err(PullError::NotAllowedToClose { number })
+                Err(PullError::NotAllowedToClose {
+                    number: pull.number(),
+                })
             }
         };
         // The name of the pull request does not change, so the statement can be made before
-        // the lock; whether it is still open is asked again under it.
+        // the lock; whether it is still open is asked again under it, by the hash of its
+        // opening.
         let pulls = self.evidence(register)?.pulls;
-        let pull = open_pull_of(&pulls, number)?;
+        let pull = open_pull_of(&pulls, name)?;
         may_close(pull)?;
-        let id = pull.id();
+        let (id, number) = (pull.id(), pull.number());
         let closing = Body::Closing(Closing::new(pull.repository(), id));
         let statement = make_statement(closing, actor, register, signer)?;
         let lock = self.refs_store().lock_writer(&allowed)?;
         let pulls = self.evidence(register)?.pulls;
-        may_close(open_pull_of(&pulls, number)?)?;
-        let entry = PullEntry::close(now(), actor.clone(), number)?;
+        may_close(open_pull_of(&pulls, PullName::Opening(id))?)?;
+        let entry = PullEntry::close(now(), actor.clone(), number)?.with_opening(id)?;
         let hash = self.statement_set().put(&statement)?;
         Ok(self.append_pull(&lock, &entry.with_statement(hash)?)?)
     }
 
-    /// Records that the open pull request `number` was merged with the head `commit`. The entry is
+    /// Records that the open pull request `pull` (a [`PullName`]) was merged with the head
+    /// `commit`; the entry `pr-merge` names its number and its opening (STEMMA-331). The entry is
     /// the record of the merge, not the merge: it moves no pointer, checks no approval, and runs
     /// no gate. The merge gate calls it after it moved `main` (ADR-019). It makes no statement:
     /// "merged" is a fact of whoever holds the statements (ADR-025), in a clone this entry.
@@ -321,8 +330,9 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::SharedNumber`],
-    /// [`PullError::NotOpen`], [`PullError::NoSuchCommit`] if the store lacks `commit`, and the
+    /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::NoSuchOpening`],
+    /// [`PullError::SharedNumber`], [`PullError::NotOpen`], [`PullError::NoSuchCommit`] if the
+    /// store lacks `commit`, and the
     /// errors of the log and the lock (see [`open_pull`](Self::open_pull)).
     ///
     /// On a bare repository the call is refused before anything else, with the error
@@ -330,17 +340,18 @@ impl Repository {
     /// [`is_bare`](crate::repository::Repository::is_bare).
     pub fn record_pull_merge(
         &self,
-        number: u64,
+        pull: impl Into<PullName>,
         actor: &Actor,
         commit: CommitId,
         register: Option<&Register>,
         authorizer: &dyn Authorizer,
     ) -> Result<Entry, PullError> {
         self.require_oplog("record the merge of a pull request")?;
+        let name = pull.into();
         let allowed =
-            self.allowed_for_pull(PR_MERGE, &format!("pull {number}"), actor, authorizer)?;
+            self.allowed_for_pull(PR_MERGE, &format!("pull {name}"), actor, authorizer)?;
         let lock = self.refs_store().lock_writer(&allowed)?;
-        self.record_pull_merge_locked(&lock, number, actor, commit, register)
+        self.record_pull_merge_locked(&lock, name, actor, commit, register)
     }
 
     /// The body of [`record_pull_merge`](Self::record_pull_merge) for a caller that holds the lock
@@ -349,22 +360,24 @@ impl Repository {
     pub(super) fn record_pull_merge_locked(
         &self,
         lock: &crate::refs::WriteLock,
-        number: u64,
+        pull: PullName,
         actor: &Actor,
         commit: CommitId,
         register: Option<&Register>,
     ) -> Result<Entry, PullError> {
         let pulls = self.evidence(register)?.pulls;
-        open_pull_of(&pulls, number)?;
+        let pull = open_pull_of(&pulls, pull)?;
         self.ensure_commit(commit)?;
-        let entry = PullEntry::merge(now(), actor.clone(), number, commit)?;
+        let entry = PullEntry::merge(now(), actor.clone(), pull.number(), commit)?
+            .with_opening(pull.id())?;
         Ok(self.append_pull(lock, &entry)?)
     }
 
-    /// `actor` approves the head of the open pull request `number`, which is the tip of its
-    /// branch now. The approval is a signed statement ([`statement::Approval`]) that names the
-    /// pull request by the hash of its opening, and that head; it binds the approval to it, and
-    /// any later commit voids it (ADR-004 rule 4). The entry `pr-approve` names the statement.
+    /// `actor` approves the head of the open pull request `pull` (a [`PullName`]), which is the
+    /// tip of its branch now. The approval is a signed statement ([`statement::Approval`]) that
+    /// names the pull request by the hash of its opening, and that head; it binds the approval
+    /// to it, and any later commit voids it (ADR-004 rule 4). The entry `pr-approve` names the
+    /// statement, and the number and the opening of the pull request (STEMMA-331).
     ///
     /// The rules, checked under the lock of the references:
     ///
@@ -387,8 +400,9 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::SharedNumber`],
-    /// [`PullError::NotOpen`], [`PullError::NoSuchBranch`], [`PullError::SelfApproval`] for the
+    /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::NoSuchOpening`],
+    /// [`PullError::SharedNumber`], [`PullError::NotOpen`], [`PullError::NoSuchBranch`],
+    /// [`PullError::SelfApproval`] for the
     /// ban, [`PullError::HeadMoved`] if the branch moved while the signature was made,
     /// [`PullError::SignatureRequired`] for a register and no signer, [`PullError::Sign`] and
     /// [`PullError::Proof`] for a signature that cannot be made or that the register does not
@@ -401,29 +415,35 @@ impl Repository {
     /// [`is_bare`](crate::repository::Repository::is_bare).
     pub fn approve_pull(
         &self,
-        number: u64,
+        pull: impl Into<PullName>,
         actor: &Actor,
         register: Option<&Register>,
         signer: Option<&dyn Signer>,
         authorizer: &dyn Authorizer,
     ) -> Result<Entry, PullError> {
         self.require_oplog("approve a pull request")?;
+        let name = pull.into();
         if register.is_some() && signer.is_none() {
             return Err(PullError::SignatureRequired);
         }
-        let (signed_head, statement) = {
+        let (id, signed_head, statement) = {
             let pulls = self.evidence(register)?.pulls;
-            let pull = open_pull_of(&pulls, number)?;
+            let pull = open_pull_of(&pulls, name)?;
             let head = self.branch_head(pull.branch())?;
             let approval =
                 Body::Approval(statement::Approval::new(pull.repository(), pull.id(), head));
-            (head, make_statement(approval, actor, register, signer)?)
+            (
+                pull.id(),
+                head,
+                make_statement(approval, actor, register, signer)?,
+            )
         };
         let allowed =
-            self.allowed_for_pull(PR_APPROVE, &format!("pull {number}"), actor, authorizer)?;
+            self.allowed_for_pull(PR_APPROVE, &format!("pull {name}"), actor, authorizer)?;
         let lock = self.refs_store().lock_writer(&allowed)?;
         let pulls = self.evidence(register)?.pulls;
-        let pull = open_pull_of(&pulls, number)?;
+        let pull = open_pull_of(&pulls, PullName::Opening(id))?;
+        let number = pull.number();
         let head = self.branch_head(pull.branch())?;
         if signed_head != head {
             return Err(PullError::HeadMoved { number });
@@ -432,12 +452,12 @@ impl Repository {
         if let Some(reason) = self_approval(actor, pull.opener(), &authors) {
             return Err(PullError::SelfApproval { number, reason });
         }
-        let entry = PullEntry::approve(now(), actor.clone(), number, head)?;
+        let entry = PullEntry::approve(now(), actor.clone(), number, head)?.with_opening(id)?;
         let hash = self.statement_set().put(&statement)?;
         Ok(self.append_pull(&lock, &entry.with_statement(hash)?)?)
     }
 
-    /// Which approvals of the pull request `number` count for its current head, as
+    /// Which approvals of the pull request `pull` (a [`PullName`]) count for its current head, as
     /// [`pull::recount`] decides, with the statements and the history as its input. The
     /// head is the tip of the branch, so the pull request must be open. The `register` is the one
     /// of the base commit; without one there is no signature to check.
@@ -450,8 +470,9 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// Returns [`PullError::NoSuchPull`], [`PullError::NotOpen`], [`PullError::NoSuchBranch`], and
-    /// the errors of reading
+    /// Returns [`PullError::NoSuchPull`], [`PullError::NoSuchOpening`],
+    /// [`PullError::SharedNumber`], [`PullError::NotOpen`], [`PullError::NoSuchBranch`], and the
+    /// errors of reading
     /// the log, the references, and the history. A statement that is missing or damaged is no
     /// error: the approval is not listed, and `op verify` reports it.
     ///
@@ -460,21 +481,14 @@ impl Repository {
     /// [`is_bare`](crate::repository::Repository::is_bare).
     pub fn recount_approvals(
         &self,
-        number: u64,
+        pull: impl Into<PullName>,
         register: Option<&Register>,
     ) -> Result<Recount, PullError> {
         self.require_oplog("read the pull requests")?;
         let evidence = self.evidence(register)?;
-        let pull = evidence
-            .pulls
-            .iter()
-            .find(|pull| pull.number() == number)
-            .ok_or(PullError::NoSuchPull { number })?;
         // Only an open pull request is counted: the authors are the commits that `main` lacks,
         // and after a merge `main` has all of them, so no author would be found.
-        if !pull.is_open() {
-            return Err(PullError::NotOpen { number });
-        }
+        let pull = open_pull_of(&evidence.pulls, pull.into())?;
         let head = self.branch_head(pull.branch())?;
         let authors = self.pull_authors(&head)?;
         let proof = |approval: &Approval| -> Result<(), String> {
@@ -657,19 +671,69 @@ impl From<NotSigned> for PullError {
     }
 }
 
-/// The pull request `number` if it is open.
-pub(super) fn open_pull_of(pulls: &[PullRequest], number: u64) -> Result<&PullRequest, PullError> {
-    let mut with_number = pulls.iter().filter(|pull| pull.number() == number);
-    let pull = with_number.next().ok_or(PullError::NoSuchPull { number })?;
-    // The openings that one fetch brought share the number of its entry (STEMMA-325, ADR-011):
-    // the number names none of them.
-    if with_number.next().is_some() {
-        return Err(PullError::SharedNumber { number });
+/// A pull request that a writer resolved once (STEMMA-331): the hash of its opening, by which
+/// every later step finds it again, and its number in this clone, for the messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Resolved {
+    /// The hash of the opening.
+    pub(crate) id: StatementHash,
+    /// The number in this clone.
+    pub(crate) number: u64,
+}
+
+impl Resolved {
+    /// The pull request `pull`.
+    pub(crate) fn of(pull: &PullRequest) -> Self {
+        Self {
+            id: pull.id(),
+            number: pull.number(),
+        }
     }
+
+    /// The name that finds it again.
+    pub(crate) fn name(self) -> PullName {
+        PullName::Opening(self.id)
+    }
+}
+
+/// The pull request that `name` names, open or not.
+///
+/// # Errors
+///
+/// [`PullError::NoSuchPull`] for a number that no opening has, [`PullError::NoSuchOpening`] for
+/// a hash that names none, and [`PullError::SharedNumber`] for a number that several share.
+pub(crate) fn pull_of(pulls: &[PullRequest], name: PullName) -> Result<&PullRequest, PullError> {
+    let mut named = pulls.iter().filter(|pull| name.names(pull));
+    let pull = named.next().ok_or(match name {
+        PullName::Number(number) => PullError::NoSuchPull { number },
+        PullName::Opening(opening) => PullError::NoSuchOpening { opening },
+    })?;
+    // The openings that one fetch brought share the number of its entry (STEMMA-325, ADR-011):
+    // the number names none of them, and the hash of the opening names each (STEMMA-331).
+    if named.clone().next().is_some() {
+        return Err(PullError::SharedNumber {
+            number: pull.number(),
+            openings: std::iter::once(pull)
+                .chain(named)
+                .map(PullRequest::id)
+                .collect(),
+        });
+    }
+    Ok(pull)
+}
+
+/// The pull request that `name` names if it is open (see [`pull_of`]).
+pub(super) fn open_pull_of(
+    pulls: &[PullRequest],
+    name: PullName,
+) -> Result<&PullRequest, PullError> {
+    let pull = pull_of(pulls, name)?;
     if pull.is_open() {
         Ok(pull)
     } else {
-        Err(PullError::NotOpen { number })
+        Err(PullError::NotOpen {
+            number: pull.number(),
+        })
     }
 }
 
@@ -730,11 +794,19 @@ pub enum PullError {
         /// The number.
         number: u64,
     },
+    /// The statements have no opening with this hash.
+    NoSuchOpening {
+        /// The hash.
+        opening: StatementHash,
+    },
     /// Several pull requests have this number: their openings came with one fetch, whose entry
-    /// gives them its number (STEMMA-325). Nothing was written.
+    /// gives them its number (STEMMA-325). The hash of an opening names one of them
+    /// (STEMMA-331). Nothing was written.
     SharedNumber {
         /// The number.
         number: u64,
+        /// The hashes of the openings that share it, in the order of the fold.
+        openings: Vec<StatementHash>,
     },
     /// The pull request is closed or merged.
     NotOpen {
@@ -834,11 +906,18 @@ impl fmt::Display for PullError {
                  again"
             ),
             Self::NoSuchPull { number } => write!(f, "there is no pull request {number}"),
-            Self::SharedNumber { number } => write!(
-                f,
-                "several pull requests have the number {number}, as one fetch brought them; this \
-                 command takes the number of one pull request only"
-            ),
+            Self::NoSuchOpening { opening } => {
+                write!(f, "there is no pull request with the opening {opening}")
+            }
+            Self::SharedNumber { number, openings } => {
+                let names: Vec<String> = openings.iter().map(ToString::to_string).collect();
+                write!(
+                    f,
+                    "several pull requests have the number {number}, as one fetch brought them: \
+                     {}; name one by the hash of its opening",
+                    names.join(", ")
+                )
+            }
             Self::NotOpen { number } => {
                 write!(f, "the pull request {number} is closed or merged already")
             }
@@ -1038,7 +1117,7 @@ mod tests {
         let pull = entry.pull().unwrap();
         assert_eq!(pull.kind(), PullKind::Open);
         assert_eq!(pull.commit(), Some(&start));
-        assert_eq!(format(&dir), "stemma-repository 23\n");
+        assert_eq!(format(&dir), "stemma-repository 24\n");
         let pulls = repository.pull_requests(None).unwrap();
         assert_eq!(pulls.len(), 1);
         assert_eq!(pulls[0].number(), entry.number());
@@ -1269,6 +1348,41 @@ mod tests {
             repository.close_pull(number + 50, &mia(), None, None, &AllowAll),
             Err(PullError::NoSuchPull { .. })
         ));
+    }
+
+    #[test]
+    fn a_writer_takes_the_hash_of_the_opening_beside_the_number() {
+        let dir = TempDir::new();
+        let (repository, start) = repository(&dir);
+        let opened = repository
+            .open_pull(&feature(), &daniel(), vec![], None, None, None, &AllowAll)
+            .unwrap();
+        let id = opened.statement().unwrap();
+        // A hash that names no opening is refused, and nothing is written.
+        let before = repository.oplog().entries().unwrap().len();
+        let unknown = Statement::unsigned(Body::Closing(Closing::new(None, id))).hash();
+        assert!(matches!(
+            repository.close_pull(unknown, &daniel(), None, None, &AllowAll),
+            Err(PullError::NoSuchOpening { opening }) if opening == unknown
+        ));
+        assert!(matches!(
+            repository.record_pull_merge(unknown, &daniel(), start, None, &AllowAll),
+            Err(PullError::NoSuchOpening { .. })
+        ));
+        assert_eq!(repository.oplog().entries().unwrap().len(), before);
+        // The hash names it, and the entry names the number and the opening.
+        let entry = repository
+            .record_pull_merge(id, &daniel(), start, None, &AllowAll)
+            .unwrap();
+        let pull = entry.pull().unwrap();
+        assert_eq!(
+            (pull.pull(), pull.opening()),
+            (Some(opened.number()), Some(id))
+        );
+        let pulls = repository.pull_requests(None).unwrap();
+        assert!(matches!(pulls[0].state(), PullState::Merged { .. }));
+        let entries = repository.oplog().verify().unwrap();
+        repository.verify_statements(&entries, None).unwrap();
     }
 
     #[test]

@@ -49,14 +49,15 @@ use crate::oplog::{Entry, OperationName, PR_MERGE};
 use crate::protocol::anchor::HeldAnchor;
 use crate::protocol::record::{HubAddress, Move, RecordEntry};
 use crate::protocol::QualifiedName;
-use crate::pull::PullState;
 use crate::pull::TARGET;
+use crate::pull::{PullName, PullState};
 use crate::refs::{BranchName, RefKind};
 use crate::refs::{Logged, RefError};
 use crate::register::{Mode, Register};
 use crate::remote::RemoteName;
 use crate::repository::fetch::{FetchError, Fetched};
 use crate::repository::gate::MAX_ATTEMPTS;
+use crate::repository::pull::{pull_of, Resolved};
 use crate::repository::verdict::{Case, LogProofs, Rules, Verdict};
 use crate::repository::{now, GateError, PullError, Repository, UpdateError};
 use crate::signature::Signer;
@@ -98,9 +99,9 @@ pub struct RemoteMerge {
 }
 
 impl Repository {
-    /// Lands the open pull request `number` on the `main` of the remote `remote` and then on the
-    /// local `main` (ADR-019, ADR-025): fetches, judges the change locally on the tip `T` of
-    /// `main` on the hub by the policy of `T` and `mode`, as
+    /// Lands the open pull request `pull` (a [`PullName`]) on the `main` of the remote `remote`
+    /// and then on the local `main` (ADR-019, ADR-025): fetches, judges the change locally on
+    /// the tip `T` of `main` on the hub by the policy of `T` and `mode`, as
     /// [`merge_gate_by_policy`](Self::merge_gate_by_policy) does, builds `M` without a move,
     /// sends the ref update with the opening as its evidence, and only after the receipt moves
     /// the local `main` and the remote reference with one entry `push` and writes `pr-merge`.
@@ -134,7 +135,7 @@ impl Repository {
     #[allow(clippy::too_many_arguments)]
     pub fn merge_gate_remote(
         &self,
-        number: u64,
+        pull: impl Into<PullName>,
         mode: &Mode,
         remote: &RemoteName,
         hub: &HubAddress,
@@ -149,13 +150,21 @@ impl Repository {
             Mode::Open => None,
             Mode::Enforcing(register) => Some(register),
         };
+        let name = pull.into();
         let pr_merge = OperationName::try_new(PR_MERGE).expect("an operation name");
         // The record of the merge is asked for as well; its proof is not needed, as `pr-merge`
         // is written under the lock that the proof of the push opens (as in the local gate).
         drop(
-            self.authorize(actor, authorizer, &pr_merge, &format!("pull {number}"))
+            self.authorize(actor, authorizer, &pr_merge, &format!("pull {name}"))
                 .map_err(|error| RemoteMergeError::Gate(Box::new(denied(error))))?,
         );
+        // The name is resolved once, open or not: a fetch of an attempt may find it merged by
+        // an earlier call. Every attempt finds it again by the hash of its opening (STEMMA-331).
+        let resolved = self
+            .pull_requests(register)
+            .and_then(|pulls| pull_of(&pulls, name).map(Resolved::of))
+            .map_err(|error| RemoteMergeError::Gate(Box::new(GateError::Pull(error))))?;
+        let number = resolved.number;
         let allowed = authorize_push(remote, actor, authorizer).map_err(|error| match error {
             PushError::Update(error) => RemoteMergeError::Gate(Box::new(denied(error))),
             other => RemoteMergeError::Push(Box::new(other)),
@@ -163,7 +172,7 @@ impl Repository {
         let mut uploaded = Uploaded::default();
         for attempt in 1..=MAX_ATTEMPTS {
             let attempted = self.remote_attempt(
-                number,
+                resolved,
                 register,
                 remote,
                 hub,
@@ -193,7 +202,7 @@ impl Repository {
     #[allow(clippy::too_many_arguments)]
     fn remote_attempt(
         &self,
-        number: u64,
+        resolved: Resolved,
         register: Option<&Register>,
         remote: &RemoteName,
         hub: &HubAddress,
@@ -205,6 +214,7 @@ impl Repository {
         uploaded: &mut Uploaded,
     ) -> Result<Option<RemoteMerge>, RemoteMergeError> {
         let gate = |error: GateError| RemoteMergeError::Gate(Box::new(error));
+        let number = resolved.number;
         // Step 1: the state of the hub.
         let _fetched: Fetched = self
             .fetch(remote, transport, actor, authorizer)
@@ -237,18 +247,18 @@ impl Repository {
         let evidence = self
             .evidence(register)
             .map_err(|error| gate(GateError::Pull(PullError::from(error))))?;
-        let pull = match super::super::pull::open_pull_of(&evidence.pulls, number) {
+        let pull = match super::super::pull::open_pull_of(&evidence.pulls, resolved.name()) {
             Ok(pull) => pull,
             // The fetch of this attempt named the merge that an earlier call got the receipt
             // for and stopped before its entries (STEMMA-325): the entry `fetch` records it.
             Err(PullError::NotOpen { .. }) => match self
-                .merged_by_fetch(&evidence, number)
+                .merged_by_fetch(&evidence, resolved)
                 .map_err(|error| gate(GateError::Pull(error)))?
             {
                 Some((recorded, head)) => {
                     return self
                         .record_remote_landed(
-                            number,
+                            resolved,
                             head,
                             tip,
                             local,
@@ -306,7 +316,9 @@ impl Repository {
             Ok(Verdict::Merge(merge)) => merge.tree,
             Ok(Verdict::Landed) => {
                 return self
-                    .record_remote_landed(number, head, tip, local, register, actor, allowed, None)
+                    .record_remote_landed(
+                        resolved, head, tip, local, register, actor, allowed, None,
+                    )
                     .map(Some)
             }
             Err(refusal) => return Err(gate(GateError::refused(refusal, number, tip, pull))),
@@ -371,7 +383,7 @@ impl Repository {
             )
             .map_err(unrecorded)?;
         let entry = self
-            .record_or_fetched(&lock, number, actor, head, register)
+            .record_or_fetched(&lock, resolved, actor, head, register)
             .map_err(|error| RemoteMergeError::PullNotRecorded {
                 pushed: pushed.clone().map(Box::new),
                 main_followed,
@@ -401,17 +413,17 @@ impl Repository {
     fn record_or_fetched(
         &self,
         lock: &crate::refs::WriteLock,
-        number: u64,
+        resolved: Resolved,
         actor: &Actor,
         head: CommitId,
         register: Option<&Register>,
     ) -> Result<Entry, PullError> {
-        match self.record_pull_merge_locked(lock, number, actor, head, register) {
+        match self.record_pull_merge_locked(lock, resolved.name(), actor, head, register) {
             Err(PullError::NotOpen { number }) => {
                 let evidence = self.evidence(register).map_err(PullError::from)?;
                 // A merge of the record of another head than the pushed one is no record of
                 // this merge: the hub disagrees with its own receipt.
-                match self.merged_by_fetch(&evidence, number)? {
+                match self.merged_by_fetch(&evidence, resolved)? {
                     Some((entry, merged)) if merged == head => Ok(entry),
                     Some((_, merged)) => Err(PullError::MergedOtherHead {
                         number,
@@ -425,17 +437,17 @@ impl Repository {
         }
     }
 
-    /// The entry `fetch` that ended the pull request `number` with a merge of the record, and the
-    /// head that was merged, or `None` if it ended otherwise (STEMMA-325, ADR-011).
+    /// The entry `fetch` that ended the pull request `resolved` with a merge of the record, and
+    /// the head that was merged, or `None` if it ended otherwise (STEMMA-325, ADR-011).
     fn merged_by_fetch(
         &self,
         evidence: &crate::evidence::Evidence,
-        number: u64,
+        resolved: Resolved,
     ) -> Result<Option<(Entry, CommitId)>, PullError> {
         let Some(PullState::Merged { entry, commit, .. }) = evidence
             .pulls
             .iter()
-            .find(|pull| pull.number() == number)
+            .find(|pull| pull.id() == resolved.id)
             .map(|pull| pull.state())
         else {
             return Ok(None);
@@ -457,7 +469,7 @@ impl Repository {
     #[allow(clippy::too_many_arguments)]
     fn record_remote_landed(
         &self,
-        number: u64,
+        resolved: Resolved,
         head: CommitId,
         tip: CommitId,
         local: Option<CommitId>,
@@ -467,6 +479,7 @@ impl Repository {
         recorded: Option<Entry>,
     ) -> Result<RemoteMerge, RemoteMergeError> {
         let gate = |error: GateError| RemoteMergeError::Gate(Box::new(error));
+        let number = resolved.number;
         let lock = self
             .refs_store()
             .lock_writer(allowed)
@@ -476,7 +489,7 @@ impl Repository {
             let pulls = self
                 .pull_requests(register)
                 .map_err(|error| gate(GateError::Pull(error)))?;
-            let pull = super::super::pull::open_pull_of(&pulls, number)
+            let pull = super::super::pull::open_pull_of(&pulls, resolved.name())
                 .map_err(|error| gate(GateError::Pull(error)))?;
             if self
                 .branch_head(pull.branch())
@@ -537,7 +550,7 @@ impl Repository {
         }
         let entry = match recorded {
             Some(entry) => Ok(entry),
-            None => self.record_or_fetched(&lock, number, actor, head, register),
+            None => self.record_or_fetched(&lock, resolved, actor, head, register),
         }
         .map_err(|source| match &moved {
             // `main` moved, as in the local gate: the entry of the move stands.

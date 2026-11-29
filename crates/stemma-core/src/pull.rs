@@ -38,6 +38,57 @@ use crate::Actor;
 /// The branch that every pull request targets: the protected trunk (ADR-004 rule 3, ADR-006).
 pub const TARGET: &str = "main";
 
+/// How a caller names a pull request (STEMMA-331): by its number in this clone, or by the hash
+/// of its opening, its name everywhere. The openings that one fetch brought share the number of
+/// its entry (ADR-011), so only the hash names each of them; a writer refuses a number that
+/// several pull requests share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PullName {
+    /// The number of the opening in this clone, as [`PullRequest::number`].
+    Number(u64),
+    /// The hash of the opening, as [`PullRequest::id`].
+    Opening(StatementHash),
+}
+
+impl PullName {
+    /// Whether `pull` has this name.
+    pub fn names(&self, pull: &PullRequest) -> bool {
+        match self {
+            Self::Number(number) => pull.number() == *number,
+            Self::Opening(opening) => pull.id() == *opening,
+        }
+    }
+}
+
+impl From<u64> for PullName {
+    fn from(number: u64) -> Self {
+        Self::Number(number)
+    }
+}
+
+impl From<StatementHash> for PullName {
+    fn from(opening: StatementHash) -> Self {
+        Self::Opening(opening)
+    }
+}
+
+impl From<&PullRequest> for PullName {
+    /// The name that holds for `pull` alone: the hash of its opening.
+    fn from(pull: &PullRequest) -> Self {
+        Self::Opening(pull.id())
+    }
+}
+
+impl fmt::Display for PullName {
+    /// The number as it is, the hash with `b3:`, as the command line takes them.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(number) => write!(f, "{number}"),
+            Self::Opening(opening) => write!(f, "{opening}"),
+        }
+    }
+}
+
 /// Where a pull request stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullState {

@@ -5,8 +5,9 @@
 use std::fs;
 
 use super::*;
-use crate::oplog::{Entry, Received};
+use crate::oplog::{Entry, PullEntry, Received};
 use crate::protocol::held::HubLines;
+use crate::pull::{PullRequest, PullState};
 use crate::refs::RefStore;
 use crate::remote::{RemoteAddress, RemoteName};
 use crate::repository::{FetchError, FetchStatementsError, Fetched, InitOptions, PullError};
@@ -447,9 +448,153 @@ fn the_openings_of_one_fetch_share_its_number_and_a_writer_refuses_it() {
         .close_pull(number, &actor(), None, None, &AllowAll)
         .unwrap_err();
     assert!(
-        matches!(error, PullError::SharedNumber { number: n } if n == number),
+        matches!(&error, PullError::SharedNumber { number: n, openings }
+            if *n == number && *openings == [held.hash(), other.hash()]),
         "{error:?}"
     );
+    // The message names the hashes, by which a writer takes each of them (STEMMA-331).
+    let message = error.to_string();
+    assert!(
+        message.contains(&held.hash().to_string()) && message.contains(&other.hash().to_string()),
+        "{message}"
+    );
+}
+
+/// A clone of a hub with two open pull requests, which one fetch brought: Mia's of `feature`
+/// (the commit of Ana) and Ana's of `other` (the root). Both branches exist in the clone, made
+/// by Ana; Daniel made the clone, so Zoe is the reviewer who wrote none of it. Returns the
+/// clone, the number of the entry `fetch`, the hub, and the two openings.
+fn two_fetched(dir: &TempDir) -> (Repository, u64, Started, StatementHash, StatementHash) {
+    let (mut started, held) = opened();
+    let hub = started.wire.side();
+    hub.push(&ana(), vec![("heads/other", Some(started.root))]);
+    let other = submit(
+        &mut started.wire,
+        &opening("other", started.root, &["daniel"], &ana()),
+    )
+    .unwrap();
+    let (clone, fetched) = clone_of(dir, &mut started.wire);
+    let number = fetched.entry.as_ref().unwrap().number();
+    let operation = crate::oplog::OperationName::try_new("branch").unwrap();
+    for (name, commit) in [("feature", started.feature), ("other", started.root)] {
+        if clone.refs().branch(&branch(name)).unwrap().is_none() {
+            clone
+                .update_branch(
+                    &operation,
+                    &branch(name),
+                    None,
+                    commit,
+                    &Actor::human("ana").unwrap(),
+                    &AllowAll,
+                )
+                .unwrap();
+        }
+    }
+    (clone, number, started, held.hash(), other.hash())
+}
+
+#[test]
+fn a_clone_approves_closes_and_merges_each_pull_request_of_one_fetch_by_its_hash() {
+    let dir = TempDir::new();
+    let (clone, number, started, feature, other) = two_fetched(&dir);
+    let (daniel, ana, zoe) = (
+        actor(),
+        Actor::human("ana").unwrap(),
+        Actor::human("zoe").unwrap(),
+    );
+
+    // Zoe approves both, each by the hash of its opening; each entry names the number of the
+    // entry `fetch` and the opening.
+    for opening in [feature, other] {
+        let entry = clone
+            .approve_pull(opening, &zoe, None, None, &AllowAll)
+            .unwrap();
+        let pull = entry.pull().unwrap();
+        assert_eq!((pull.pull(), pull.opening()), (Some(number), Some(opening)));
+        let recount = clone.recount_approvals(opening, None).unwrap();
+        assert_eq!(recount.count(), 1, "{opening}");
+    }
+    // Ana closes her own, and the merge of Mia's is recorded as the gate records it.
+    let closed = clone
+        .close_pull(other, &ana, None, None, &AllowAll)
+        .unwrap();
+    assert_eq!(closed.pull().unwrap().opening(), Some(other));
+    let merged = clone
+        .record_pull_merge(feature, &daniel, started.feature, None, &AllowAll)
+        .unwrap();
+    assert_eq!(merged.pull().unwrap().opening(), Some(feature));
+
+    // The fold tells the two apart, and `op verify` agrees with it.
+    let state = |clone: &Repository| -> Vec<(StatementHash, &'static str)> {
+        clone
+            .pull_requests(None)
+            .unwrap()
+            .iter()
+            .map(|pull| {
+                let state = match pull.state() {
+                    PullState::Open => "open",
+                    PullState::Closed { .. } => "closed",
+                    PullState::Merged { .. } => "merged",
+                };
+                (pull.id(), state)
+            })
+            .collect()
+    };
+    assert_eq!(state(&clone), [(feature, "merged"), (other, "closed")]);
+    let entries = clone.oplog().verify().unwrap();
+    clone.verify_statements(&entries, None).unwrap();
+
+    // A lost closing stands in for the opening of its line: Ana's stays closed.
+    let path = clone
+        .statement_set()
+        .path_of(&closed.pull().unwrap().statement().unwrap());
+    fs::remove_file(&path).unwrap();
+    assert_eq!(state(&clone), [(feature, "merged"), (other, "closed")]);
+
+    // The number names neither of them, now as before.
+    assert!(matches!(
+        clone.close_pull(number, &ana, None, None, &AllowAll),
+        Err(PullError::SharedNumber { .. })
+    ));
+}
+
+#[test]
+fn a_merge_whose_line_opening_disagrees_with_its_number_records_nothing() {
+    let dir = TempDir::new();
+    let (clone, number, started, feature, _) = two_fetched(&dir);
+    let merge = |opening: Option<StatementHash>| {
+        let entry = PullEntry::merge(1, actor(), number, started.feature).unwrap();
+        match opening {
+            Some(opening) => entry.with_opening(opening).unwrap(),
+            None => entry,
+        }
+    };
+    // An entry of an older format names the number alone, which the two openings share: it
+    // records nothing, and it is no damage.
+    clone.oplog().append_pull(&merge(None)).unwrap();
+    assert!(clone
+        .pull_requests(None)
+        .unwrap()
+        .iter()
+        .all(PullRequest::is_open));
+    let entries = clone.oplog().verify().unwrap();
+    clone.verify_statements(&entries, None).unwrap();
+
+    // A line that names no opening of the entry `fetch` records nothing either, and `op verify`
+    // reports it.
+    let stranger = Statement::unsigned(Body::Closing(Closing::new(None, feature))).hash();
+    let written = clone.oplog().append_pull(&merge(Some(stranger))).unwrap();
+    assert!(clone
+        .pull_requests(None)
+        .unwrap()
+        .iter()
+        .all(PullRequest::is_open));
+    let entries = clone.oplog().verify().unwrap();
+    assert!(matches!(
+        clone.verify_statements(&entries, None),
+        Err(crate::repository::StatementCheckError::Disagrees { number: n, .. })
+            if n == written.number()
+    ));
 }
 
 #[test]

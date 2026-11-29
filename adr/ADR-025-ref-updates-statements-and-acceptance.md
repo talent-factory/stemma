@@ -1036,9 +1036,11 @@ revocation on `main` takes the effect from the statements of a key.
       stand-in, which may only make things stricter, so the gate keeps the reservation of the
       pull request it ended (ADR-011, ADR-019). `op verify` reports it, and a hub checks every
       statement when it is submitted.
-- [ ] The writers of a clone take the number of a pull request. Several openings that one fetch
-      brought share the number of its entry, and the writers refuse such a number
-      (STEMMA-325, ADR-011); writers that take the hash of the opening would lift it (STEMMA-331).
+- [x] The writers of a clone take the number of a pull request or the hash of its opening.
+      Several openings that one fetch brought share the number of its entry (STEMMA-325); a
+      writer refuses such a number with their hashes and takes the hash of one of them, and the
+      entries `pr-close`, `pr-approve`, and `pr-merge` name the opening in the line `opening`
+      since format 24, so the fold tells the openings of one fetch apart (STEMMA-331, ADR-011).
 - [ ] A local purge does not look at the commits that received statements name: the entry
       `fetch` names them by hash only (STEMMA-325). It belongs to the first open item.
 - [ ] How commands name a pull request for people (a prefix of the hash, a running number in the

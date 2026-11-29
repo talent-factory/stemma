@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
+use super::pull::Resolved;
 use super::verdict::{Case, LogProofs, Refusal, Rules, Verdict};
 use super::{now, KeptNamespaceReadError, Pause, Repository};
 use crate::change::{ChangeId, GenerateError};
@@ -39,7 +40,7 @@ use crate::object::{Commit, CommitId};
 use crate::oplog::{Change, Entry, Moved, OpLogError, OperationName, PR_MERGE};
 use crate::policy::RiskLevel;
 use crate::protocol::refusal::LevelSource;
-use crate::pull::{NotCounted, PullRequest, TARGET};
+use crate::pull::{NotCounted, PullName, PullRequest, TARGET};
 use crate::refs::{BranchName, Logged, RefError};
 use crate::register::Mode;
 use crate::register::Register;
@@ -544,7 +545,7 @@ impl Repository {
     /// [`is_bare`](crate::repository::Repository::is_bare).
     pub fn merge_gate(
         &self,
-        number: u64,
+        pull: impl Into<PullName>,
         level: RiskLevel,
         register: Option<&Register>,
         actor: &Actor,
@@ -552,7 +553,7 @@ impl Repository {
     ) -> Result<GateMerge, GateError> {
         self.require_oplog("merge through the gate")
             .map_err(GateError::Refs)?;
-        self.merge_gate_with(number, Some(level), register, actor, authorizer)
+        self.merge_gate_with(pull.into(), Some(level), register, actor, authorizer)
     }
 
     /// [`merge_gate`](Self::merge_gate) with the rules of the policy of the base commit
@@ -592,7 +593,7 @@ impl Repository {
     /// [`is_bare`](crate::repository::Repository::is_bare).
     pub fn merge_gate_by_policy(
         &self,
-        number: u64,
+        pull: impl Into<PullName>,
         mode: &Mode,
         actor: &Actor,
         authorizer: &dyn Authorizer,
@@ -603,7 +604,7 @@ impl Repository {
             Mode::Open => None,
             Mode::Enforcing(register) => Some(register),
         };
-        self.merge_gate_with(number, None, register, actor, authorizer)
+        self.merge_gate_with(pull.into(), None, register, actor, authorizer)
     }
 
     /// The loop of the gate. `fixed` is the level that the caller gave; without one the level
@@ -611,7 +612,7 @@ impl Repository {
     /// repository is enforcing.
     fn merge_gate_with(
         &self,
-        number: u64,
+        name: PullName,
         fixed: Option<RiskLevel>,
         register: Option<&Register>,
         actor: &Actor,
@@ -629,11 +630,18 @@ impl Repository {
         };
         // The record of the merge is asked for as well; its proof is not needed, as the entry
         // is written under the lock that the proof of the move opens.
-        drop(ask(PR_MERGE, &format!("pull {number}"))?);
+        drop(ask(PR_MERGE, &format!("pull {name}"))?);
         let allowed = ask(OPERATION, TARGET)?;
+        // The name is resolved once; every attempt finds the pull request again by the hash of
+        // its opening (STEMMA-331).
+        let resolved = {
+            let pulls = self.pull_requests(register)?;
+            Resolved::of(super::pull::open_pull_of(&pulls, name)?)
+        };
+        let number = resolved.number;
         let mut last = Retry::Stale;
         for attempt in 1..=MAX_ATTEMPTS {
-            match self.gate_attempt(number, fixed, register, actor, &allowed)? {
+            match self.gate_attempt(resolved, fixed, register, actor, &allowed)? {
                 Ok(mut merged) => {
                     merged.attempts = attempt;
                     return Ok(merged);
@@ -656,15 +664,16 @@ impl Repository {
     /// One pass over the steps of the gate. `Err(retry)` inside means that the gate starts again.
     fn gate_attempt(
         &self,
-        number: u64,
+        resolved: Resolved,
         fixed: Option<RiskLevel>,
         register: Option<&Register>,
         actor: &Actor,
         allowed: &crate::Allowed,
     ) -> Result<Result<GateMerge, Retry>, GateError> {
+        let number = resolved.number;
         let objects = self.objects();
         let evidence = self.evidence(register).map_err(PullError::from)?;
-        let pull = super::pull::open_pull_of(&evidence.pulls, number)?;
+        let pull = super::pull::open_pull_of(&evidence.pulls, resolved.name())?;
         let head = self.branch_head(pull.branch())?;
         if head != *pull.head() {
             return Err(GateError::BranchMoved { number });
@@ -711,7 +720,7 @@ impl Repository {
             // `main`, or an earlier call moved `main` to its squash commit and stopped before
             // `pr-merge`. Only the record is missing then.
             Ok(Verdict::Landed) => {
-                return self.record_landed(number, head, tip, actor, register, allowed)
+                return self.record_landed(resolved, head, tip, actor, register, allowed)
             }
             Err(refusal) => return Err(GateError::refused(refusal, number, tip, pull)),
         };
@@ -738,7 +747,7 @@ impl Repository {
             Err(error) => return Err(error.into()),
         };
         let pulls = self.pull_requests(register)?;
-        let pull = super::pull::open_pull_of(&pulls, number)?;
+        let pull = super::pull::open_pull_of(&pulls, resolved.name())?;
         if self.branch_head(pull.branch())? != head {
             return Err(GateError::BranchMoved { number });
         }
@@ -760,7 +769,7 @@ impl Repository {
         let record = |moved: Entry| {
             #[cfg(test)]
             pause::after_move();
-            self.record_pull_merge_locked(&lock, number, actor, head, register)
+            self.record_pull_merge_locked(&lock, resolved.name(), actor, head, register)
                 .map(|entry| (moved.clone(), entry))
                 .map_err(|source| GateError::PullNotRecorded {
                     moved: Box::new(moved),
@@ -807,7 +816,7 @@ impl Repository {
     /// any other outcome.
     fn record_landed(
         &self,
-        number: u64,
+        resolved: Resolved,
         head: CommitId,
         tip: CommitId,
         actor: &Actor,
@@ -822,15 +831,17 @@ impl Repository {
             Err(error) => return Err(error.into()),
         };
         let pulls = self.pull_requests(register)?;
-        let pull = super::pull::open_pull_of(&pulls, number)?;
+        let pull = super::pull::open_pull_of(&pulls, resolved.name())?;
         if self.branch_head(pull.branch())? != head {
-            return Err(GateError::BranchMoved { number });
+            return Err(GateError::BranchMoved {
+                number: resolved.number,
+            });
         }
         let main = BranchName::try_new(TARGET).expect("`main` is a branch name");
         if self.refs().branch(&main)? != Some(tip) {
             return Ok(Err(Retry::Stale));
         }
-        let entry = self.record_pull_merge_locked(&lock, number, actor, head, register)?;
+        let entry = self.record_pull_merge_locked(&lock, resolved.name(), actor, head, register)?;
         Ok(Ok(GateMerge {
             commit: tip,
             tip,

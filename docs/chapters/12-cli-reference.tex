@@ -2659,6 +2659,8 @@ Ein Eintrag \type{pr-open} nennt in der zweiten Zeile Branch, Commit, Reviewer u
 Eröffner sie erklärt hat, \type{repairs}; \type{pr-close} und \type{pr-merge} nennen die Nummer
 des Pull Requests (\type{pull}), \type{pr-merge} dazu den gemergten Kopf und \type{pr-approve}
 dazu den Kopf, den der Reviewer freigegeben hat.
+Seit dem Repository-Format 24 nennen \type{pr-close}, \type{pr-merge} und \type{pr-approve} nach
+der Nummer den Hash der Eröffnung (\type{opening}, STEMMA-331).
 Wie die Einträge der Lease nennen sie keinen Zeiger; ihr Ausgang ist weder \type{!} noch
 \type{?}, und \type{op restore} lehnt sie ab.
 Ein Purge ersetzt \type{pr-open} und \type{pr-merge} eines beendeten Pull Requests durch einen
@@ -2740,9 +2742,10 @@ es keinen gab) und \type{new}; der Wert \type{remote-pin} von \type{kind} kam oh
 Ein Eintrag der Prüfung hat dazu \type{time}, \type{actor}, \type{operation}, \type{commit},
 \type{base} (\type{null} für einen Lauf ohne Basis) und \type{result}.
 Ein Eintrag des Pull Requests hat dazu \type{time}, \type{actor}, \type{operation},
-\type{branch}, \type{pull}, \type{commit}, \type{reviewers} (eine Liste, leer, wo die Operation
-keine kennt) und \type{repairs}; die übrigen Felder, die die Operation nicht kennt, sind
-\type{null}.
+\type{branch}, \type{pull}, \type{opening}, \type{commit}, \type{reviewers} (eine Liste, leer,
+wo die Operation keine kennt) und \type{repairs}; die übrigen Felder, die die Operation nicht
+kennt, sind \type{null}, auch \type{opening} eines Eintrags vor dem Format 24 (das Feld kam ohne
+neues \type{schema} dazu).
 Ein Eintrag der Lease hat dazu \type{time}, \type{actor}, \type{operation}, \type{branch},
 \type{from}, \type{expires} (Sekunden seit dem 1.1.1970) und \type{reason}; die letzten drei sind
 \type{null}, wo die Operation sie nicht kennt (das Feld \type{kind} kam mit einem Wert dazu,
@@ -3409,6 +3412,10 @@ erst, wenn der Hub die Öffnung hält, und jeder Hub zählt anders. Ein Text nur
 eine Nummer, damit eine Nummer, die es nicht gibt, nicht zufällig einen anderen Pull Request
 trifft; ein Präfix nur aus Ziffern braucht darum \type{b3:}. Ein Präfix, das mehrere Pull
 Requests haben, lehnt der Befehl als mehrdeutig ab.
+Die Pull Requests, die ein Fetch zusammen brachte, teilen die Nummer seines Eintrags; eine solche
+Nummer lehnt der Befehl ab und nennt Nummer und Präfix jedes dieser Pull Requests, und das
+Präfix nennt jeden von ihnen (STEMMA-331). \type{pr list} und \type{pr show} zeigen das Präfix
+mit zwölf Stellen.
 \item {\bf \type{--remote} NAME:} Bei \type{open} macht der Befehl die Öffnung für das
 Repository des Hubs dieses Remotes und übermittelt sie sofort. \type{close} und \type{approve}
 folgen der Öffnung: Nennt sie ein Repository eines Hubs, nennen es auch ihre Erklärungen, und der
@@ -3446,6 +3453,8 @@ des Logs und die Anmeldung eines Remote, der eine verlangt.
 {\bf Verhalten.} \type{open}, \type{close} und \type{approve} legen je eine Erklärung unter
 \type{.stemma/statements/} ab und schreiben den Eintrag, der ihren Hash nennt
 (\type{pr-open}, \type{pr-close}, \type{pr-approve}).
+Die Einträge \type{pr-close}, \type{pr-approve} und \type{pr-merge} nennen neben der Nummer
+auch den Hash der Öffnung (Zeile \type{opening}, Repository-Format 24); \type{op log} zeigt ihn.
 In einem durchsetzenden Repository signiert der Befehl die Erklärung mit dem Schlüssel und prüft
 die Signatur gegen das Register, bevor er etwas schreibt; in einem offenen trägt die Erklärung
 weder Schlüssel noch Signatur.
@@ -3697,8 +3706,9 @@ Exit-Code 1 die Fälle des Absatzes {\bf Erklärungen auf dem Hub}, ein unbekann
 Remote mit einem anderen Repository als dem der Öffnung,
 \type{--offline} ohne \type{--remote} bei \type{open}, \type{--remote} oder \type{--offline} bei
 einem Pull Request, der nur im Klon gilt, und ein Name, der keinen oder mehr als einen Pull
-Request nennt. \type{submit} schreibt nichts und endet darum nie mit Exit-Code 3: mit 1, wenn
-der Pull Request nur im Klon gilt, wenn der Hub nicht erreichbar ist, eine Erklärung ablehnt
+Request nennt, auch eine Nummer, die mehrere Pull Requests eines Fetch teilen.
+\type{submit} schreibt nichts und endet darum nie mit Exit-Code 3: mit 1, wenn der Pull Request
+nur im Klon gilt, wenn der Hub nicht erreichbar ist, eine Erklärung ablehnt
 oder nicht im Protokoll antwortet, mit 5 bei einer beschädigten Erklärung und mit 6 bei einem
 besetzten Hub; die Antworten bis dahin stehen auf der Standardausgabe. \type{show} endet ebenso.
 
@@ -3726,6 +3736,19 @@ stemma pr merge 4ab85376 --key ~/.ssh/daniel --actor "human daniel"
 stemma pr approve 4ab85376 --offline --key ~/.ssh/anna --actor "human anna"
 stemma pr submit 4ab85376 --key ~/.ssh/anna --actor "human anna"
 stemma pr show 4ab85376 --remote origin --actor "human anna"
+stemma pr approve 91c2e0d4 --key ~/.ssh/anna --actor "human anna"
+\stoptyping
+
+Brachte ein Fetch zwei Pull Requests mit der Nummer 12, nennt man jeden mit seinem Präfix (die
+Meldung steht auf einer Zeile und ist hier umbrochen):
+
+\starttyping
+$ stemma pr close 12 --actor "human ana"
+stemma: several pull requests have the number 12, as one fetch brought them:
+  12 (4ab8537678b1), 12 (91c2e0d4a7f3); name one by at least 8 digits of the hash of
+  its opening
+$ stemma pr close 91c2e0d4 --actor "human ana"
+Closed pull request 12 (91c2e0d4a7f3).
 \stoptyping
 
 \section{check}

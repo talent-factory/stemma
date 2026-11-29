@@ -77,6 +77,11 @@
 //! Only an entry `fetch` has the lines, and it may have them without a remote reference. They
 //! came with version 23 of the repository format.
 //!
+//! The entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331, ADR-011) name the opening
+//! of their pull request after its number, `opening <hash>`: the openings that one fetch brought
+//! share the number of its entry, and the hash tells them apart. The line came with version 24
+//! of the repository format, and an older entry has none.
+//!
 //! # Stubs and purges (version 2)
 //!
 //! A purge (ADR-014) replaces every entry that names a commit it rewrote by a *stub* with the same
@@ -1874,6 +1879,11 @@ impl PullKind {
 /// opening is its name everywhere. An entry without the line is one of the formats 9 to 15; it
 /// is read as an entry of the chain and is no evidence. A merge names no statement, as "merged"
 /// is none.
+///
+/// Since the repository format 24 a closing, a merge, and an approval name the opening of their
+/// pull request, as the line `opening <hash>` after the number (STEMMA-331, ADR-011,
+/// [`with_opening`](Self::with_opening)): the openings that one fetch brought share the number
+/// of its entry, and the hash tells them apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullEntry {
     time: i64,
@@ -1884,6 +1894,7 @@ pub struct PullEntry {
     commit: Option<CommitId>,
     reviewers: Vec<Actor>,
     repairs: Option<CommitId>,
+    opening: Option<StatementHash>,
     statement: Option<StatementHash>,
 }
 
@@ -2030,8 +2041,29 @@ impl PullEntry {
             commit,
             reviewers,
             repairs,
+            opening: None,
             statement: None,
         })
+    }
+
+    /// The entry with the hash of the opening of its pull request (STEMMA-331): a closing, a
+    /// merge, or an approval.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EntryError::BadPullShape`] for an opening, which is the opening itself.
+    pub fn with_opening(mut self, opening: StatementHash) -> Result<Self, EntryError> {
+        if self.kind == PullKind::Open {
+            return Err(EntryError::BadPullShape);
+        }
+        self.opening = Some(opening);
+        Ok(self)
+    }
+
+    /// The hash of the opening of the pull request that a closing, a merge, or an approval is
+    /// about, or `None` for an opening and for an entry from before the repository format 24.
+    pub fn opening(&self) -> Option<StatementHash> {
+        self.opening
     }
 
     /// The entry with the hash of the signed statement that it made (ADR-025): the opening, the
@@ -2112,6 +2144,9 @@ impl PullEntry {
         }
         if let Some(pull) = self.pull {
             out.push_str(&format!("pull {pull}\n"));
+        }
+        if let Some(opening) = &self.opening {
+            out.push_str(&format!("opening {opening}\n"));
         }
         if let Some(commit) = &self.commit {
             out.push_str(&format!("commit {commit}\n"));
@@ -3604,7 +3639,8 @@ fn statement_at(lines: &[&str], index: usize) -> Result<StatementHash, EntryPars
 
 /// Reads the body of a pull request entry, which starts with the line `operation pr-…` at the
 /// index `body`: `branch <name>` (an opening) or `pull <number>` (a closing, a merge, and an
-/// approval), then `commit <id>` (an opening, a merge, and an approval), and for an opening
+/// approval) with the line `opening <hash>` after it since the repository format 24, then
+/// `commit <id>` (an opening, a merge, and an approval), and for an opening
 /// `reviewer <actor>` in ascending order and `repairs <id>`. An opening, a closing, and an
 /// approval may end with `statement <hash>`.
 fn parse_pull(
@@ -3653,6 +3689,23 @@ fn parse_pull(
         );
     }
     next += 1;
+    // An entry of the repository format 24 names the opening of its pull request; one of an
+    // older format has no such line.
+    let mut opening = None;
+    if kind != PullKind::Open
+        && lines
+            .get(next)
+            .is_some_and(|line| line.starts_with("opening "))
+    {
+        let text = &lines[next]["opening ".len()..];
+        opening = Some(text.parse::<StatementHash>().map_err(|source| {
+            EntryParseError::InvalidObjectId {
+                line: next + 1,
+                source,
+            }
+        })?);
+        next += 1;
+    }
     let commit = if kind == PullKind::Close {
         None
     } else {
@@ -3698,6 +3751,10 @@ fn parse_pull(
         return Err(malformed(next + 1, EntryMalformed::TrailingLine));
     }
     PullEntry::build(time, actor, kind, branch, pull, commit, reviewers, repairs)
+        .and_then(|entry| match opening {
+            Some(opening) => entry.with_opening(opening),
+            None => Ok(entry),
+        })
         .and_then(|entry| match statement {
             Some(statement) => entry.with_statement(statement),
             None => Ok(entry),
@@ -10164,6 +10221,55 @@ mod tests {
             "operation pr-approve\npull 3\ncommit {}\n",
             commit(A)
         )));
+    }
+
+    #[test]
+    fn a_closing_a_merge_and_an_approval_name_their_opening_after_the_number() {
+        let opening = StatementHash::from_digest(blake3::hash(b"the opening"));
+        let entries = pull_entries();
+        let with = |index: usize| entries[index].clone().with_opening(opening).unwrap();
+        let text = |pull| String::from_utf8(pull_entry(7, pull).encode()).unwrap();
+        assert!(
+            text(with(1)).ends_with(&format!("operation pr-close\npull 3\nopening {opening}\n"))
+        );
+        assert!(text(with(2)).ends_with(&format!(
+            "operation pr-merge\npull 3\nopening {opening}\ncommit {}\n",
+            commit(B)
+        )));
+        let approve = with(3).with_statement(opening).unwrap();
+        assert!(text(approve.clone()).ends_with(&format!(
+            "operation pr-approve\npull 3\nopening {opening}\ncommit {}\nstatement {opening}\n",
+            commit(A)
+        )));
+        for pull in [with(1), with(2), approve] {
+            let entry = pull_entry(4, pull);
+            let again = Entry::parse(&entry.encode()).expect("reads back");
+            assert_eq!(again, entry);
+            assert_eq!(again.pull().and_then(PullEntry::opening), Some(opening));
+        }
+        // An opening is the opening itself and names none.
+        assert!(matches!(
+            entries[0].clone().with_opening(opening),
+            Err(EntryError::BadPullShape)
+        ));
+        // The line stands after the number, once, and names a hash.
+        let close = text(with(1));
+        for bad in [
+            close.replace(
+                &format!("pull 3\nopening {opening}\n"),
+                &format!("opening {opening}\npull 3\n"),
+            ),
+            close.clone() + &format!("opening {opening}\n"),
+            close.replace(&format!("opening {opening}"), "opening x"),
+        ] {
+            assert!(Entry::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+        let open = text(entries[0].clone());
+        let bad = open.replace(
+            "branch feature/x\n",
+            &format!("branch feature/x\nopening {opening}\n"),
+        );
+        assert!(Entry::parse(bad.as_bytes()).is_err(), "{bad}");
     }
 
     #[test]

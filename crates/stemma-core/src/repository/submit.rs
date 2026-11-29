@@ -26,6 +26,7 @@ use std::fmt;
 use std::io::{self, Read};
 
 use super::fetch::read_ref_list;
+use super::pull::pull_of;
 use super::{FetchError, PullError, Repository};
 use crate::evidence::Placed;
 use crate::object::CommitId;
@@ -34,6 +35,7 @@ use crate::protocol::held::{read_held, HeldParseError, HeldStatement, Range, Sta
 use crate::protocol::record::HubKeys;
 use crate::protocol::statement::{Body, Statement, StatementHash, StatementKind};
 use crate::protocol::{ErrorMessage, ParseError, RepositoryId};
+use crate::pull::PullName;
 use crate::refs::RefError;
 use crate::register::Register;
 use crate::remote::{HubKeyError, RemoteConfig, RemoteError, RemoteName};
@@ -97,10 +99,10 @@ impl Submission {
 }
 
 impl Repository {
-    /// The statements of the pull request `number` that this clone counts, in the order of
-    /// their entries (so a check recorded before the opening comes first): the opening, the
-    /// checks of a head of the pull request (the head of the opening or one that an approval
-    /// names), the approvals, and the closing. They name the repository that the opening
+    /// The statements of the pull request `pull` (a [`PullName`]) that this clone counts, in the
+    /// order of their entries (so a check recorded before the opening comes first): the
+    /// opening, the checks of a head of the pull request (the head of the opening or one that
+    /// an approval names), the approvals, and the closing. They name the repository that the opening
     /// names, or no repository for a pull request of this clone only
     /// ([`PullRequest::repository`](crate::pull::PullRequest::repository)). They are the statements that
     /// [`submit_statements`](Self::submit_statements) sends for the pull request. A closing or
@@ -110,14 +112,16 @@ impl Repository {
     /// # Errors
     ///
     /// [`SubmitError::Pull`] if the log or the set cannot be read,
-    /// and [`SubmitError::NoSuchPull`] if no pull request has the number.
+    /// [`SubmitError::NoSuchPull`] if no pull request has the number, and [`SubmitError::Pull`]
+    /// with [`PullError::NoSuchOpening`] or [`PullError::SharedNumber`] for a hash that names
+    /// none and a number that several share (STEMMA-331).
     ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see
     /// [`is_bare`](crate::repository::Repository::is_bare).
     pub fn statements_of_pull(
         &self,
-        number: u64,
+        pull: impl Into<PullName>,
         register: Option<&Register>,
     ) -> Result<Vec<Statement>, SubmitError> {
         self.require_oplog("read the statements of a pull request")
@@ -129,11 +133,11 @@ impl Repository {
         let evidence = self
             .evidence_of(&entries, register)
             .map_err(|error| SubmitError::Pull(PullError::Statements(error)))?;
-        let pull = evidence
-            .pulls
-            .iter()
-            .find(|pull| pull.number() == number)
-            .ok_or(SubmitError::NoSuchPull(number))?;
+        let pull = match pull_of(&evidence.pulls, pull.into()) {
+            Ok(pull) => pull,
+            Err(PullError::NoSuchPull { number }) => return Err(SubmitError::NoSuchPull(number)),
+            Err(error) => return Err(SubmitError::Pull(error)),
+        };
         let repository = pull.repository();
         let (placed, _) = self
             .placed(&entries, register)
