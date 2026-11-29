@@ -253,6 +253,52 @@ impl FromStr for Name {
     }
 }
 
+// The rename of a repository (ADR-027, STEMMA-329).
+/// The name of a repository on a hub, `<namespace>/<repository>` (ADR-027): the path of its
+/// address below the hub. Both parts are a [`Name`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RepositoryPath {
+    namespace: Name,
+    repository: Name,
+}
+
+impl RepositoryPath {
+    /// Joins the name of the namespace and of the repository.
+    pub fn new(namespace: Name, repository: Name) -> Self {
+        Self {
+            namespace,
+            repository,
+        }
+    }
+
+    /// The name of the namespace.
+    pub fn namespace(&self) -> &Name {
+        &self.namespace
+    }
+
+    /// The name of the repository in its namespace.
+    pub fn repository(&self) -> &Name {
+        &self.repository
+    }
+
+    /// Reads `<namespace>/<repository>` of the line `line`.
+    pub(super) fn parse(line: usize, text: &str) -> Result<Self, ParseError> {
+        let Some((namespace, repository)) = text.split_once('/') else {
+            return Err(malformed(line, Malformed::Fields));
+        };
+        Ok(Self::new(
+            parse_name(line, namespace)?,
+            parse_name(line, repository)?,
+        ))
+    }
+}
+
+impl fmt::Display for RepositoryPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.namespace, self.repository)
+    }
+}
+
 /// The ID that a hub assigned to a namespace: 128 random bits, written as 32 lowercase
 /// hexadecimal digits, of the same form as a [`RepositoryId`] (ADR-027).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -892,7 +938,7 @@ fn verified(statement: NamespaceStatement, line: usize) -> Result<NamespaceState
     Ok(statement)
 }
 
-pub(super) fn parse_name(line: usize, text: &str) -> Result<Name, ParseError> {
+fn parse_name(line: usize, text: &str) -> Result<Name, ParseError> {
     Name::try_new(text).map_err(|reason| problem(line, NamespaceProblem::Name(reason)))
 }
 

@@ -1228,52 +1228,6 @@ pub enum ErrorMessage {
     Renamed(RepositoryPath),
 }
 
-// The rename of a repository (ADR-027, STEMMA-329).
-/// The name of a repository on a hub, `<namespace>/<repository>` (ADR-027): the path of its
-/// address below the hub. Both parts are a [`namespace::Name`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct RepositoryPath {
-    namespace: namespace::Name,
-    repository: namespace::Name,
-}
-
-impl RepositoryPath {
-    /// Joins the name of the namespace and of the repository.
-    pub fn new(namespace: namespace::Name, repository: namespace::Name) -> Self {
-        Self {
-            namespace,
-            repository,
-        }
-    }
-
-    /// The name of the namespace.
-    pub fn namespace(&self) -> &namespace::Name {
-        &self.namespace
-    }
-
-    /// The name of the repository in its namespace.
-    pub fn repository(&self) -> &namespace::Name {
-        &self.repository
-    }
-
-    /// Reads `<namespace>/<repository>` of the line `line`.
-    fn parse(line: usize, text: &str) -> Result<Self, ParseError> {
-        let Some((namespace, repository)) = text.split_once('/') else {
-            return Err(malformed(line, Malformed::Fields));
-        };
-        Ok(Self::new(
-            namespace::parse_name(line, namespace)?,
-            namespace::parse_name(line, repository)?,
-        ))
-    }
-}
-
-impl fmt::Display for RepositoryPath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.namespace, self.repository)
-    }
-}
-
 impl ErrorMessage {
     /// Writes the message.
     pub fn encode(&self) -> Vec<u8> {
@@ -2379,6 +2333,8 @@ pub mod anchor;
 
 // The statements of a namespace (ADR-027, STEMMA-298).
 pub mod namespace;
+// The rename of a repository (ADR-027, STEMMA-329).
+pub use namespace::RepositoryPath;
 
 #[cfg(test)]
 mod tests;
