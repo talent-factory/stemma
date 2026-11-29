@@ -1386,6 +1386,29 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_whose_line_opening_is_not_the_opening_of_its_number_records_nothing() {
+        let dir = TempDir::new();
+        let (repository, start) = repository(&dir);
+        let opened = repository
+            .open_pull(&feature(), &daniel(), vec![], None, None, None, &AllowAll)
+            .unwrap();
+        let id = opened.statement().unwrap();
+        let other = Statement::unsigned(Body::Closing(Closing::new(None, id))).hash();
+        let merge = PullEntry::merge(now(), daniel(), opened.number(), start)
+            .unwrap()
+            .with_opening(other)
+            .unwrap();
+        let written = repository.oplog().append_pull(&merge).unwrap();
+        assert!(repository.pull_requests(None).unwrap()[0].is_open());
+        let entries = repository.oplog().verify().unwrap();
+        assert!(matches!(
+            repository.verify_statements(&entries, None),
+            Err(crate::repository::StatementCheckError::OpeningDisagrees { number, opening })
+                if number == written.number() && opening == other
+        ));
+    }
+
+    #[test]
     fn a_merge_is_recorded_once_and_ends_the_pull_request() {
         let dir = TempDir::new();
         let (repository, start) = repository(&dir);

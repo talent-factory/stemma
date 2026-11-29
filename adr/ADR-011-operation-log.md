@@ -859,14 +859,22 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     their hashes (`PullError::SharedNumber`); a unique number works as before. The command line
     resolves a prefix of the hash (chapter 12), and the core takes the whole hash.
   - **The reader.** An entry with the line names the opening that the line names, if the
-    opening at its number is that one: the opening of the entry `pr-open`, or one of those that
-    the entry `fetch` received (after a stub any, as before). An entry without the line names
-    the opening of its number as before: the one of the entry `pr-open`, or the one opening that
-    the entry `fetch` placed. A closing and an approval agree with their statement only if the
-    line and the statement name the same opening. A merge whose line disagrees with its number
-    records nothing, and `op verify` reports it as an entry whose lines disagree. The stand-in
-    of a lost closing names the opening of the line among those of a fetch, and the opening of
-    the entry `pr-open` whatever the line says, which keeps it the stricter side.
+    opening at its number is that one: the opening of the entry `pr-open`, or one of the
+    openings that the entry `fetch` received, as the set holds them; another statement of the
+    fetch, such as an approval, names no pull request (after a stub any, as before). An entry
+    without the line names the opening of its number as before: the one of the entry `pr-open`,
+    or the one opening that the entry `fetch` placed. A closing and an approval agree with
+    their statement only if the line and the statement name the same opening. A merge whose
+    line disagrees with its number records nothing. `op verify` reports every line that names
+    no opening of its number with an error of its own (`StatementCheckError::OpeningDisagrees`),
+    and a line that names another opening than the statement as an entry whose lines disagree.
+    The stand-in of a closing whose statement is lost or disagrees ends the opening of the
+    entry `pr-open` whatever the line says; among the openings of a fetch it ends the one that
+    the signed statement closes, else the one of the line. So a line never ends another pull
+    request than the signed statement, and the stand-in stays the stricter side.
+  - **The reservation of the gate** tells the pull requests apart by the hash of the opening as
+    well: two openings of one fetch share a number and the time of the entry, and the first of
+    them in the order of the fold holds the reservation.
   - **The format rises to 24.** A program that knows only version 23 would refuse the line as
     damage, so it has to refuse the repository (ADR-009). The encoding stays `stemma-oplog 3`.
   - **Rejected: a line only for a pull request of a fetch.** It would spare the line where the

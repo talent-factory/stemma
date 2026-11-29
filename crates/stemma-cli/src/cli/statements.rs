@@ -125,7 +125,7 @@ pub(super) fn resolve_pull(
                 format!(
                     "several pull requests have the number {}, as one fetch brought them: {}; \
                      name one by at least {MIN_PREFIX} digits of the hash of its opening",
-                    mask_controls(text),
+                    several[0].number(),
                     names.join(", ")
                 )
             } else {

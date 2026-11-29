@@ -168,6 +168,9 @@ impl Repository {
         };
         let n = Combined::new(policies).reservation_after();
         let mut candidates = Vec::new();
+        // The openings of the candidates, beside them: the openings that one fetch brought
+        // share a number, and only the hash tells them apart (STEMMA-331).
+        let mut ids = Vec::new();
         // A pull request that a closing without its proof ended keeps its reservation: that
         // closing may only make things stricter.
         for other in case
@@ -176,7 +179,7 @@ impl Repository {
             .iter()
             .filter(|pull| pull.is_open() || (register.is_some() && pull.ended_without_proof()))
         {
-            let own = other.number() == subject.pull.number();
+            let own = other.id() == subject.pull.id();
             let runs = if own { &checks } else { &proven };
             let held = |runs: &[Check]| {
                 bounds::reservation(runs, other.head(), &tip, other.opened(), n)
@@ -204,14 +207,26 @@ impl Repository {
             };
             if level.is_some_and(|level| level >= RiskLevel::Two) {
                 candidates.push((other.number(), other.opened(), window));
+                ids.push(other.id());
             }
         }
-        Ok(bounds::holder(&candidates, now)
-            .filter(|holder| holder.number != subject.pull.number())
-            .map(|holder| Pause::Reserved {
+        let Some(holder) = bounds::holder(&candidates, now) else {
+            return Ok(None);
+        };
+        // The holder is the first candidate of the least opening time and number whose window
+        // holds; of the openings of one fetch that is the first in the order of the fold.
+        let first = candidates
+            .iter()
+            .position(|(number, _, window)| {
+                *number == holder.number && *window == holder.window && window.holds_at(now)
+            })
+            .expect("the holder is one of the candidates");
+        Ok(
+            (ids[first] != subject.pull.id()).then_some(Pause::Reserved {
                 holder: holder.number,
                 until: holder.window.until,
-            }))
+            }),
+        )
     }
 
     /// The first-parent history of the tip of `main`, the tip first.

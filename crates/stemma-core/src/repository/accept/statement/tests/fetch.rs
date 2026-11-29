@@ -6,11 +6,14 @@ use std::fs;
 
 use super::*;
 use crate::oplog::{Entry, PullEntry, Received};
+use crate::policy::RiskLevel;
 use crate::protocol::held::HubLines;
 use crate::pull::{PullRequest, PullState};
 use crate::refs::RefStore;
 use crate::remote::{RemoteAddress, RemoteName};
-use crate::repository::{FetchError, FetchStatementsError, Fetched, InitOptions, PullError};
+use crate::repository::{
+    FetchError, FetchStatementsError, Fetched, GateError, InitOptions, PullError,
+};
 use crate::transport::{SignedIn, TransportError};
 
 fn origin() -> RemoteName {
@@ -592,9 +595,130 @@ fn a_merge_whose_line_opening_disagrees_with_its_number_records_nothing() {
     let entries = clone.oplog().verify().unwrap();
     assert!(matches!(
         clone.verify_statements(&entries, None),
+        Err(crate::repository::StatementCheckError::OpeningDisagrees { number: n, opening })
+            if n == written.number() && opening == stranger
+    ));
+}
+
+#[test]
+fn a_line_opening_that_names_a_received_statement_of_another_kind_names_no_pull_request() {
+    let (mut started, held) = opened();
+    let approved = submit(
+        &mut started.wire,
+        &approval(held.hash(), started.feature, &daniel()),
+    )
+    .unwrap();
+    let dir = TempDir::new();
+    let (clone, fetched) = clone_of(&dir, &mut started.wire);
+    let number = fetched.entry.as_ref().unwrap().number();
+    // The entry `fetch` received the approval as well, but it is no opening: a merge that names
+    // it records nothing, and `op verify` reports it.
+    let merge = PullEntry::merge(1, actor(), number, started.feature)
+        .unwrap()
+        .with_opening(approved.hash())
+        .unwrap();
+    let written = clone.oplog().append_pull(&merge).unwrap();
+    assert!(clone.pull_requests(None).unwrap()[0].is_open());
+    let entries = clone.oplog().verify().unwrap();
+    assert!(matches!(
+        clone.verify_statements(&entries, None),
+        Err(crate::repository::StatementCheckError::OpeningDisagrees { number: n, .. })
+            if n == written.number()
+    ));
+}
+
+#[test]
+fn an_approval_or_a_closing_whose_line_names_a_sibling_counts_for_none_of_them() {
+    let dir = TempDir::new();
+    let (clone, number, started, feature, other) = two_fetched(&dir);
+    let zoe = Actor::human("zoe").unwrap();
+    // An approval of Mia's pull request whose line names Ana's: the entry and its statement
+    // disagree, so it counts for neither, and `op verify` reports it.
+    let statement = Statement::unsigned(Body::Approval(Approval::new(
+        Some(repository_id()),
+        feature,
+        started.feature,
+    )));
+    let hash = clone.statement_set().put(&statement).unwrap();
+    let entry = PullEntry::approve(1, zoe, number, started.feature)
+        .unwrap()
+        .with_opening(other)
+        .unwrap()
+        .with_statement(hash)
+        .unwrap();
+    let written = clone.oplog().append_pull(&entry).unwrap();
+    assert_eq!(clone.recount_approvals(feature, None).unwrap().count(), 0);
+    assert_eq!(clone.recount_approvals(other, None).unwrap().count(), 0);
+    let entries = clone.oplog().verify().unwrap();
+    assert!(matches!(
+        clone.verify_statements(&entries, None),
         Err(crate::repository::StatementCheckError::Disagrees { number: n, .. })
             if n == written.number()
     ));
+
+    // A closing of Mia's pull request whose line names Ana's: the statement does not count, and
+    // the stand-in ends the pull request that the signed statement closes, not the one of the
+    // line.
+    let statement =
+        Statement::unsigned(Body::Closing(Closing::new(Some(repository_id()), feature)));
+    let hash = clone.statement_set().put(&statement).unwrap();
+    let entry = PullEntry::close(1, Actor::human("mia").unwrap(), number)
+        .unwrap()
+        .with_opening(other)
+        .unwrap()
+        .with_statement(hash)
+        .unwrap();
+    clone.oplog().append_pull(&entry).unwrap();
+    let pulls = clone.pull_requests(None).unwrap();
+    let open: Vec<(StatementHash, bool)> = pulls
+        .iter()
+        .map(|pull| (pull.id(), pull.is_open()))
+        .collect();
+    assert_eq!(open, [(feature, false), (other, true)]);
+    assert!(pulls[0].ended_without_proof());
+}
+
+#[test]
+fn the_merge_gate_refuses_a_shared_number_and_takes_the_hash() {
+    let dir = TempDir::new();
+    let (clone, number, started, feature, other) = two_fetched(&dir);
+    let main = branch("main");
+    // The clone follows the hub: its `main` is the root, as on the hub.
+    let operation = crate::oplog::OperationName::try_new("branch").unwrap();
+    if clone.refs().branch(&main).unwrap().is_none() {
+        clone
+            .update_branch(&operation, &main, None, started.root, &actor(), &AllowAll)
+            .unwrap();
+    }
+    let before = clone.refs().branch(&main).unwrap();
+    let error = clone
+        .merge_gate(number, RiskLevel::Zero, None, &actor(), &AllowAll)
+        .unwrap_err();
+    assert!(
+        matches!(&error, GateError::Pull(PullError::SharedNumber { openings, .. })
+            if *openings == [feature, other]),
+        "{error:?}"
+    );
+    assert_eq!(clone.refs().branch(&main).unwrap(), before);
+    // By the hash the gate finds Mia's pull request, with a passing run of its head on `main`,
+    // and its entry names the opening.
+    clone
+        .record_check(
+            started.feature,
+            Some(started.root),
+            CheckResult::Pass,
+            &Actor::human("zoe").unwrap(),
+            None,
+            None,
+            &AllowAll,
+        )
+        .unwrap();
+    let merged = clone
+        .merge_gate(feature, RiskLevel::Zero, None, &actor(), &AllowAll)
+        .unwrap();
+    assert_eq!(merged.merged.pull().unwrap().opening(), Some(feature));
+    let pulls = clone.pull_requests(None).unwrap();
+    assert!(!pulls[0].is_open() && pulls[1].is_open());
 }
 
 #[test]

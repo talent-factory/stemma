@@ -1267,8 +1267,12 @@ Kommandozeile genügt ein Präfix von mindestens acht Stellen, wie es \type{pr l
 \type{pr show} zeigen.
 Die Zeile schreiben sie für jeden Pull Request, nicht nur für einen geholten: Eine Regel genügt,
 und der Eintrag nennt seinen Pull Request mit dem Namen, der überall gilt.
-Ein Eintrag mit der Zeile nennt die Eröffnung, wenn sie zu seiner Nummer passt; ein Merge, dessen
-Zeile nicht passt, hält nichts fest, und \type{op verify} meldet ihn.
+Ein Eintrag mit der Zeile nennt die Eröffnung, wenn sie eine Eröffnung seiner Nummer ist; eine
+Freigabe oder ein Schliessen, das ein Fetch brachte, ist keine.
+Ein Merge, dessen Zeile nicht passt, hält nichts fest, und \type{op verify} meldet jede solche
+Zeile.
+Der Ersatz für ein Schliessen folgt der signierten Erklärung, nicht der Zeile, und auch die
+Reservierung des Merge-Gates unterscheidet die Pull Requests eines Fetch an ihrem Hash.
 Ein Eintrag eines älteren Formats ohne die Zeile wird gelesen wie bisher.
 
 {\bf Garantien.}
