@@ -270,10 +270,10 @@ impl Repository {
     /// # Errors
     ///
     /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`] for a number that no opening
-    /// has, [`PullError::SharedNumber`] for one that several share, [`PullError::NotOpen`] for a pull request that is closed or merged already,
-    /// [`PullError::NotAllowedToClose`] for an actor who may not, the errors of the signature,
-    /// and the errors of the log, the lock, and the set of statements (see
-    /// [`open_pull`](Self::open_pull)).
+    /// has, [`PullError::SharedNumber`] for one that several share, [`PullError::NotOpen`] for a
+    /// pull request that is closed or merged already, [`PullError::NotAllowedToClose`] for an
+    /// actor who may not, the errors of the signature, and the errors of the log, the lock, and
+    /// the set of statements (see [`open_pull`](Self::open_pull)).
     ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see
@@ -389,11 +389,12 @@ impl Repository {
     ///
     /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::SharedNumber`],
     /// [`PullError::NotOpen`], [`PullError::NoSuchBranch`], [`PullError::SelfApproval`] for the
-    /// ban, [`PullError::HeadMoved`] if the branch moved while the signature was made, [`PullError::SignatureRequired`] for a
-    /// register and no signer, [`PullError::Sign`] and [`PullError::Proof`] for a signature that
-    /// cannot be made or that the register does not accept, [`PullError::KeyNotActive`] for a
-    /// retired key, and the errors of the log, the lock, and the set of statements (see
-    /// [`open_pull`](Self::open_pull)). Nothing is written for any error but those of the log.
+    /// ban, [`PullError::HeadMoved`] if the branch moved while the signature was made,
+    /// [`PullError::SignatureRequired`] for a register and no signer, [`PullError::Sign`] and
+    /// [`PullError::Proof`] for a signature that cannot be made or that the register does not
+    /// accept, [`PullError::KeyNotActive`] for a retired key, and the errors of the log, the lock,
+    /// and the set of statements (see [`open_pull`](Self::open_pull)). Nothing is written for
+    /// any error but those of the log.
     ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see

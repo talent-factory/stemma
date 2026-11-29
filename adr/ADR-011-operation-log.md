@@ -769,8 +769,8 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
 
 - **The statements of the entry `fetch`** *(decided and built in STEMMA-325)*. A fetch from a
   hub brings the statements of its open pull requests and every closing into the set of the
-  clone (ADR-025, `statements_of_open_pulls`), and the merges of the record that end an open
-  pull request which a fetch brought. Its one entry names them, so that they count in the clone.
+  clone (ADR-025, `statements_of_open_pulls`), and the merges of the record that end a pull
+  request which the clone holds open. Its one entry names them, so that they count in the clone.
   - **The lines.** After the remote references come one line `statement <hash> <identity>` for
     each statement that the fetch put into the set, and then one line
     `merge <opening> <commit> <identity>` for each merge. The hash is that of the statement; the
@@ -781,14 +781,16 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     Only an entry `fetch` has these lines, and it may have them without a remote reference: a
     closing on the hub moves no reference.
   - **Which ones.** The fetch names a statement that the selection returns and that no entry of
-    the log names yet, or whose file the set lacks: a lost file comes back with the next fetch.
-    It names a merge of the record whose opening the clone holds as an open pull request that
-    an earlier entry `fetch` placed (`Repository::evidence` without a register, which places
-    every opening). A pull request that the clone opened itself ends with its own entry
-    `pr-merge`: the merge gate writes it after the receipt, and its repair after a stop, and both
-    need the pull request open, so a merge in the record does not end it first. That such a
-    pull request, merged from another clone, stays open here is an open item of ADR-025. A fetch
-    that moves no reference and names nothing writes no entry, as before.
+    the log names yet; each hash is named once in the log. A selected statement whose file the
+    set lacks, or holds damaged, is put back from the answer of the hub, which was checked, and
+    the entry that names it places it again. It names a merge of the record whose opening the
+    clone holds as an open pull request (`Repository::evidence` without a register, which places
+    every opening). A fetch that moves no reference and names nothing writes no entry, as
+    before.
+  - **The merge gate of the clone.** The merge with a remote writes `pr-merge` after the receipt.
+    A fetch between the receipt and that entry, by another process of the clone or by the next
+    call after a stop, names the merge first; the gate then takes that entry `fetch` as the
+    record of the merge and writes no second one, and the local `main` follows the hub.
   - **The place: the number of the entry, the order of the hub inside it.** Each statement and
     each merge of the entry gets the number and the time of the entry, and the actor that the
     register of the reader names for its identity, else the identity alone, as on a hub
@@ -814,7 +816,7 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     keys of the hub and hold its chains; otherwise nothing is written and no reference moves.
   - **Missing statements.** A line whose statement the set does not hold, or holds damaged,
     places nothing. It has no stand-in: the line names no pull request. `op verify` reports it as
-    a missing statement, and the next fetch puts the file back and names it again.
+    a missing statement, and the next fetch that selects it puts the file back.
   - **Restore and purge.** A restore of a `fetch` entry moves the remote references back and names
     no statement: the act of receiving is not undone, and the set only grows. A `merge` line names
     a commit, so it is a root of the garbage collection, and a purge that rewrites it replaces

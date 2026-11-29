@@ -145,8 +145,8 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   the entry `remote-pin` (17), before the ID of the log (18), before the entries of a remote
   (19), before the entry `push` (20), before the directory `namespaces/` (21), or before the
   lines `statement` and `merge` of the entry `fetch` (22) rises to the current version with its
-  next entry or purge (ADR-014, ADR-011, ADR-010). Version 21 changes no file: a program that knows only version 20 would
-  refuse the line `receipt` of a `push` entry as damage, so it refuses the repository instead.
+  next entry or purge (ADR-014, ADR-011, ADR-010). Version 21 changes no file: a program that
+  knows only version 20 would refuse the line `receipt` of a `push` entry as damage, so it refuses the repository instead.
   The operation `push` is reserved for the entry with a receipt from version 21 on, as the
   operations of the earlier versions were; no command wrote a change named `push` before, so a
   log of an older version holds none that the reader now refuses.

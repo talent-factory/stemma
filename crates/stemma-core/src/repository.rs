@@ -184,8 +184,8 @@ use worktree::POINTER_PREFIX;
 /// every new entry of the log move a repository to: version 23, the lines `statement` and
 /// `merge` of the entry `fetch` (STEMMA-325, ADR-011, ADR-009). Version 22 was the directory
 /// `namespaces/` with the namespace policy that a fetch brought from each remote (STEMMA-311,
-/// ADR-027, ADR-009). Version 21 was the entry `push` with the line `receipt` (STEMMA-309, ADR-008, ADR-009,
-/// ADR-011). Version 20 was the entries `remote-add` and
+/// ADR-027, ADR-009). Version 21 was the entry `push` with the line `receipt` (STEMMA-309,
+/// ADR-008, ADR-009, ADR-011). Version 20 was the entries `remote-add` and
 /// `remote-remove`, which add and remove a remote (STEMMA-305, ADR-009, ADR-011). Version 19
 /// was the file `log-id` with the ID of the log and the directory `anchors/` with the last
 /// confirmation of an anchor per remote (STEMMA-300, ADR-026, ADR-009). Version 18 was the

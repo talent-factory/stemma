@@ -38,8 +38,8 @@
 //! ([`statements_of_open_pulls`](crate::repository::statements_of_open_pulls)) gives the
 //! statements of the open pull requests and every closing. Under the lock of step 6 those that
 //! no entry names yet go into the set, and the entry `fetch` names them after its remote
-//! references, with the merges of the record that end an open pull request which a fetch
-//! brought (ADR-011, "The statements of the entry `fetch`").
+//! references, with the merges of the record that end a pull request which the clone holds
+//! open (ADR-011, "The statements of the entry `fetch`").
 //!
 //! A fetch that stops before step 6 leaves the journal, and the next fetch resumes from it. A
 //! fetch whose remote references have their values already, and that receives no statement and
@@ -356,8 +356,12 @@ impl Repository {
         }
         // The statements and the merges to name, decided under the lock, and the statements
         // put into the set before the entry names them (ADR-011).
-        let (statements, merges) = self.to_name(&hub)?;
-        self.keep_received_statements(&lock, &statements, &keys)
+        let ToName {
+            put,
+            statements,
+            merges,
+        } = self.to_name(&hub)?;
+        self.keep_received_statements(&lock, &put, &keys)
             .map_err(|error| FetchError::Statements(Box::new(error.into())))?;
         let lines: Vec<ReceivedLine> = statements
             .iter()
@@ -464,25 +468,24 @@ impl Repository {
             .iter()
             .find(|reference| *reference.name() == main)
             .map(|reference| reference.commit())
-            .ok_or_else(|| failed(FetchStatementsError::Register(ModeError::RegisterMissing)))?;
+            .ok_or_else(|| failed(FetchStatementsError::NoRegister))?;
         let register = Register::at_commit(self.objects(), &tip)
-            .and_then(|register| register.ok_or(ModeError::RegisterMissing))
-            .map_err(|error| failed(FetchStatementsError::Register(error)))?;
+            .map_err(|error| failed(FetchStatementsError::Register(error)))?
+            .ok_or_else(|| failed(FetchStatementsError::NoRegister))?;
         let selected = statements_of_open_pulls(&held, &record, &register, self.objects());
         let merges = merges_of_record(&held, &record, &register, self.objects());
         Ok(FromHub { selected, merges })
     }
 
     /// What of `hub` the entry `fetch` names, read under the lock (ADR-011): the selected
-    /// statements that no entry of the log names, or whose file the set lacks, and the merges of
-    /// the open pull requests that an earlier fetch brought, read without a register so that
-    /// every opening the log places counts.
-    fn to_name(
-        &self,
-        hub: &FromHub,
-    ) -> Result<(Vec<HeldStatement>, Vec<ReceivedMerge>), FetchError> {
+    /// statements that no entry of the log names, and the merges of
+    /// the pull requests that the clone holds open, read without a register so that every
+    /// opening the log places counts. A selected statement whose file the set lacks, or holds
+    /// damaged, goes into the set again without a new line: the entry that names it places it
+    /// once the file is back.
+    fn to_name(&self, hub: &FromHub) -> Result<ToName, FetchError> {
         if hub.selected.is_empty() && hub.merges.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(ToName::default());
         }
         let entries = self.oplog().entries().map_err(log_error)?;
         let mut named: HashSet<StatementHash> = HashSet::new();
@@ -494,36 +497,34 @@ impl Repository {
         }
         let set = self.statement_set();
         let failed = |error| FetchError::Statements(Box::new(FetchStatementsError::Set(error)));
+        let mut put = Vec::new();
         let mut statements = Vec::new();
         for held in &hub.selected {
-            let kept = named.contains(&held.hash())
-                && match set.get(&held.hash()) {
-                    Ok(found) => found.is_some(),
-                    Err(error @ SetError::Io { .. }) => return Err(failed(error)),
-                    Err(_) => false,
-                };
-            if !kept {
+            // A file that is missing or damaged is put back from the answer of the hub, which
+            // was checked; a statement that an entry names already is not named again.
+            let whole = match set.get(&held.hash()) {
+                Ok(found) => found.is_some(),
+                Err(error @ SetError::Io { .. }) => return Err(failed(error)),
+                Err(_) => false,
+            };
+            if !whole {
+                put.push(held.clone());
+            }
+            if !named.contains(&held.hash()) {
+                if whole {
+                    put.push(held.clone());
+                }
                 statements.push(held.clone());
             }
         }
-        // A pull request that this clone opened ends with its own entry `pr-merge`, which the
-        // merge gate writes after the receipt and in its repair; only one that a fetch brought
-        // learns its merge from the record (ADR-011).
-        let fetches: HashSet<u64> = entries
-            .iter()
-            .filter(|entry| {
-                entry
-                    .change()
-                    .is_some_and(|change| !change.received().is_empty())
-            })
-            .map(Entry::number)
-            .collect();
+        // The merge gate of this clone takes an entry `fetch` that named the merge as its record
+        // (ADR-011), so every open pull request learns its merge from the record.
         let open: HashSet<StatementHash> = self
             .evidence_of(&entries, None)
             .map_err(failed)?
             .pulls
             .iter()
-            .filter(|pull| pull.is_open() && fetches.contains(&pull.number()))
+            .filter(|pull| pull.is_open())
             .map(|pull| pull.id())
             .collect();
         let merges = hub
@@ -536,7 +537,11 @@ impl Repository {
                 actor: Identity::of(&merge.by),
             })
             .collect();
-        Ok((statements, merges))
+        Ok(ToName {
+            put,
+            statements,
+            merges,
+        })
     }
 
     /// The number of the last entry of the log, or 0 for a log without one.
@@ -563,6 +568,18 @@ impl Repository {
         }
         Ok(false)
     }
+}
+
+/// What the entry `fetch` names, and what goes into the set before it (STEMMA-325).
+#[derive(Default)]
+struct ToName {
+    /// The statements to put into the set: those to name, and those whose file is missing or
+    /// damaged, in the order of the hub.
+    put: Vec<HeldStatement>,
+    /// The statements that no entry names yet, in the order of the hub.
+    statements: Vec<HeldStatement>,
+    /// The merges of pull requests that the clone holds open.
+    merges: Vec<ReceivedMerge>,
 }
 
 /// What a fetch read from the hub for the entry `fetch` (STEMMA-325).
@@ -736,8 +753,9 @@ pub enum FetchStatementsError {
         /// Its number on the hub.
         number: u64,
     },
-    /// The register at the tip of `main` of the list cannot be read, or there is none, while
-    /// the hub holds statements.
+    /// The hub holds statements, and its list names no `main`, or no register at its tip.
+    NoRegister,
+    /// The register at the tip of `main` of the list cannot be read from the store.
     Register(ModeError),
     /// The set of statements cannot be read or written.
     Set(SetError),
@@ -765,6 +783,10 @@ impl fmt::Display for FetchStatementsError {
             Self::OtherKey { number } => write!(
                 f,
                 "the held statement {number} is not signed by the key of the hub for its time"
+            ),
+            Self::NoRegister => f.write_str(
+                "the hub holds statements, but its list names no `main` with a register that \
+                 names their actors",
             ),
             Self::Register(error) => write!(
                 f,
@@ -802,6 +824,7 @@ impl FetchError {
             Self::Namespace(KeepNamespaceError::Format(error)) => error.io_error(),
             Self::Statements(error) => match &**error {
                 FetchStatementsError::Set(error) => error.io_error(),
+                FetchStatementsError::Register(ModeError::Io(error)) => Some(error),
                 _ => None,
             },
             Self::NoSuchRemote(_)

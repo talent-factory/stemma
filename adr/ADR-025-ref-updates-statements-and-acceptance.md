@@ -15,8 +15,8 @@ built"), and the client side of a push and the merge of a pull request with a re
 (STEMMA-309, see "The push and the merge with a remote as built"), and the purge of `main` on
 a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on a hub as
 built"), and the fetch that brings the statements of a hub into a clone (STEMMA-325, see "The
-statements on a hub as built"). The owner override on a hub is not built. The names of functions that are not built
-yet are a direction for the slices.
+statements on a hub as built"). The owner override on a hub is not built. The names of
+functions that are not built yet are a direction for the slices.
 
 ## Context
 
@@ -721,7 +721,7 @@ error not-readable                                             may not read
   of the hub (`Chain::verify`); the register for the selection is the one at the `main` of the
   list. Under the lock the clone puts the selected statements that no entry names yet into its
   set (`Repository::keep_received_statements`) and writes them, with the merges of the record
-  that end an open pull request which a fetch brought, into the entry `fetch` (ADR-011, "The statements of the
+  that end a pull request it holds open, into the entry `fetch` (ADR-011, "The statements of the
   entry `fetch`"). The lines of the hub are not kept in the clone: the entry places the
   statements by its own number, and in the order of the hub inside it. A side that is served
   without a hub (`serve::Answering`) answers both reading requests with nothing.
@@ -1038,9 +1038,6 @@ revocation on `main` takes the effect from the statements of a key.
 - [ ] The writers of a clone take the number of a pull request. Several openings that one fetch
       brought share the number of its entry, and the writers refuse such a number
       (STEMMA-325, ADR-011); writers that take the hash of the opening would lift it.
-- [ ] A pull request that a clone opened itself learns no merge from the record: the merge
-      gate of the clone writes `pr-merge` and needs the pull request open for it (STEMMA-325).
-      Merged from another clone, it stays open in the clone that opened it.
 - [ ] A local purge does not look at the commits that received statements name: the entry
       `fetch` names them by hash only (STEMMA-325). It belongs to the first open item.
 - [ ] How commands name a pull request for people (a prefix of the hash, a running number in the

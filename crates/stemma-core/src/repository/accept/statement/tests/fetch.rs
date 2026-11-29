@@ -156,15 +156,21 @@ fn a_closing_ends_the_pull_request_in_the_clone() {
 
     // The closing is named once: the next fetch, which selects it again, names nothing.
     assert!(fetch(&clone, &mut started.wire).unwrap().entry.is_none());
-    // A lost file comes back with the next fetch, which names it again.
-    fs::remove_file(clone.statement_set().path_of(&closed.hash())).unwrap();
+    // A lost file comes back with the next fetch, and a damaged one is replaced; the entry
+    // that names the statement places it again, and no new entry names it a second time.
+    let path = clone.statement_set().path_of(&closed.hash());
+    fs::remove_file(&path).unwrap();
     let entries = clone.oplog().verify().unwrap();
     assert!(matches!(
         clone.verify_statements(&entries, None),
         Err(crate::repository::StatementCheckError::Missing { hash, .. }) if hash == closed.hash()
     ));
+    assert!(clone.evidence(None).unwrap().pulls[0].is_open());
     let fetched = fetch(&clone, &mut started.wire).unwrap();
-    assert_eq!(fetched.statements, [closed.hash()]);
+    assert!(fetched.entry.is_none() && fetched.statements.is_empty());
+    assert!(!clone.evidence(None).unwrap().pulls[0].is_open());
+    fs::write(&path, "not a statement").unwrap();
+    assert!(fetch(&clone, &mut started.wire).unwrap().entry.is_none());
     let entries = clone.oplog().verify().unwrap();
     clone.verify_statements(&entries, None).unwrap();
 }
@@ -253,6 +259,8 @@ struct Cut<'a> {
     inner: &'a mut Wire,
     record: bool,
     keep: usize,
+    /// Whether the answer of the record leaves out its first entry, whole.
+    drop_first: bool,
 }
 
 impl Cut<'_> {
@@ -300,8 +308,16 @@ impl Transport for Cut<'_> {
     }
 
     fn record(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        let (record, keep) = (self.record, self.keep);
+        let (record, keep, drop_first) = (self.record, self.keep, self.drop_first);
         let answer = self.inner.record(request)?;
+        if drop_first {
+            let Answer::Message(body) = answer else {
+                panic!("the record is answered");
+            };
+            let entries = read_record(&read_all(body)).unwrap();
+            let rest: Vec<u8> = entries[1..].iter().flat_map(RecordEntry::encode).collect();
+            return Ok(Answer::Message(Box::new(std::io::Cursor::new(rest))));
+        }
         Ok(if record {
             Self::cut(answer, keep)
         } else {
@@ -334,6 +350,7 @@ fn a_read_that_ends_in_a_part_of_an_entry_is_damage_and_not_cut_away() {
             inner: &mut started.wire,
             record,
             keep,
+            drop_first: false,
         };
         let error = fetch(&clone, &mut cut).unwrap_err();
         let expected = match &error {
@@ -351,8 +368,44 @@ fn a_read_that_ends_in_a_part_of_an_entry_is_damage_and_not_cut_away() {
         );
         assert_eq!(state(&clone), before);
     }
+    // A record whose chain does not hold, here without its first entry, is refused as well.
+    let mut cut = Cut {
+        inner: &mut started.wire,
+        record: true,
+        keep: usize::MAX,
+        drop_first: true,
+    };
+    let error = fetch(&clone, &mut cut).unwrap_err();
+    assert!(
+        matches!(&error, FetchError::Statements(inner)
+            if matches!(**inner, FetchStatementsError::Chain(_))),
+        "{error:?}"
+    );
+    assert_eq!(state(&clone), before);
     // The whole answers move the references.
     assert!(fetch(&clone, &mut started.wire).unwrap().entry.is_some());
+}
+
+#[test]
+fn an_opening_whose_signature_the_register_does_not_accept_makes_no_pull_request() {
+    // Ana's opening is held by the hub; a reader whose register has no key for Ana places it
+    // only in the open reading, where the actor is a claim.
+    let mut started = started();
+    let hub = started.wire.side();
+    hub.push(&ana(), vec![("heads/other", Some(started.root))]);
+    submit(
+        &mut started.wire,
+        &opening("other", started.root, &["daniel"], &ana()),
+    )
+    .unwrap();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    let mut without_ana = Register::with_owner(human("daniel"), daniel().public()).unwrap();
+    without_ana
+        .add_human(human("mia"), Role::Member, mia().public())
+        .unwrap();
+    assert!(clone.evidence(Some(&without_ana)).unwrap().pulls.is_empty());
+    assert_eq!(clone.evidence(None).unwrap().pulls.len(), 1);
 }
 
 #[test]

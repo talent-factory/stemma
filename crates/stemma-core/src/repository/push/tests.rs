@@ -1195,6 +1195,23 @@ impl Merging {
         )
     }
 
+    /// The entries that record the merge of the pull request: `pr-merge`, or an entry `fetch`
+    /// that named the merge of the record first (STEMMA-325).
+    fn merge_records(&self) -> usize {
+        let fetched = self
+            .f
+            .clone
+            .oplog()
+            .entries()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry.change().map(|change| change.merges().to_vec()))
+            .flatten()
+            .filter(|merge| merge.pull == self.opening)
+            .count();
+        self.pr_merges() + fetched
+    }
+
     fn pr_merges(&self) -> usize {
         self.f
             .clone
@@ -1277,14 +1294,15 @@ fn another_clone_learns_the_merge_from_the_record_with_its_next_fetch() {
         &AllowAll,
     )
     .unwrap();
-    // The opening, the check of its head, and the approval.
+    // The opening, the check of its head, and the approval, in the order of the hub.
     assert_eq!(fetched.statements.len(), 3);
+    assert_eq!(fetched.statements[0], m.opening);
     let register = register_of();
     let pulls = other.pull_requests(Some(&register)).unwrap();
     assert_eq!(pulls.len(), 1);
     assert!(pulls[0].is_open());
 
-    let merged = m.merge().unwrap();
+    m.merge().unwrap();
     let fetched = other
         .fetch(&origin(), &mut m.f.wire, &human("ana"), &AllowAll)
         .unwrap();
@@ -1301,7 +1319,6 @@ fn another_clone_learns_the_merge_from_the_record_with_its_next_fetch() {
         "{:?}",
         pulls[0].state()
     );
-    let _ = merged;
     // The merging clone recorded the merge itself and names none.
     let own =
         m.f.clone
@@ -1509,7 +1526,7 @@ fn a_merge_whose_receipt_was_not_recorded_is_recorded_by_the_next_call() {
         [(branch("main"), Moved::from_to(Some(m.root), Some(landed)))]
     );
     assert!(merged.anchor.is_none());
-    assert_eq!(m.pr_merges(), 1);
+    assert_eq!(m.merge_records(), 1);
 }
 
 #[test]
@@ -1610,7 +1627,7 @@ fn a_merge_moves_the_local_main_even_when_a_fetch_moved_its_remote_reference() {
             Moved::from_to(Some(m.root), Some(merged.commit))
         )]
     );
-    assert_eq!(m.pr_merges(), 1);
+    assert_eq!(m.merge_records(), 1);
 }
 
 #[test]
@@ -1978,7 +1995,7 @@ fn a_merge_whose_receipt_is_cut_is_not_known_and_the_next_call_records_it() {
     assert!(repaired.main_followed);
     assert_eq!(repaired.commit, landed);
     assert_eq!(m.f.local("main"), Some(landed));
-    assert_eq!(m.pr_merges(), 1);
+    assert_eq!(m.merge_records(), 1);
 }
 
 #[test]

@@ -1201,11 +1201,10 @@ Schlüssel des Hubs.
 Requests, ihre Freigaben, die Prüfergebnisse ihrer Köpfe und jedes Schliessen, dazu die Merges
 der Aufzeichnung. Die Akteure nennt das Register an der Spitze von \type{main} der Liste.
 \item Unter der Sperre der Referenzen legt er jede ausgewählte Erklärung, die noch kein Eintrag
-nennt oder deren Datei fehlt, in die Menge und schreibt den Eintrag \type{fetch}. Er nennt nach
-den Remote-Referenzen diese Erklärungen in der Ordnung des Hubs und danach jeden Merge eines
-offenen Pull Requests, den ein früherer Fetch brachte.
-Einen eigenen Pull Request beendet der Klon mit seinem Eintrag \type{pr-merge}, den das
-Merge-Gate nach der Quittung schreibt.
+nennt, in die Menge und schreibt den Eintrag \type{fetch}. Er nennt nach den Remote-Referenzen
+diese Erklärungen in der Ordnung des Hubs und danach jeden Merge eines Pull Requests, den der
+Klon offen hält. Fehlt die Datei einer ausgewählten Erklärung oder ist sie beschädigt, legt er
+sie aus der geprüften Antwort neu ab, ohne sie ein zweites Mal zu nennen.
 \stopitemize
 
 \starttyping
@@ -1236,7 +1235,11 @@ Eintrag ab oder fehlt eine, bewegt sich keine Remote-Referenz und nichts kommt i
 an Objekten ankam, bleibt für den nächsten Fetch.
 Ein Absturz zwischen der Menge und dem Eintrag hinterlässt Erklärungen, die kein Eintrag nennt;
 sie zählen nichts, und der nächste Fetch nennt sie.
-Eine verlorene Datei bringt der nächste Fetch zurück und nennt sie in einem neuen Eintrag.
+Eine verlorene oder beschädigte Datei legt der nächste Fetch zurück, und der Eintrag, der sie
+nennt, platziert sie wieder.
+Läuft zwischen der Quittung eines Merge über den Hub und dem Eintrag \type{pr-merge} ein Fetch,
+nennt er den Merge zuerst; das Merge-Gate nimmt dann diesen Eintrag als Aufzeichnung und schreibt
+keinen zweiten.
 
 \startinfobox
 {\bf Grenzen.}
@@ -1249,8 +1252,6 @@ ein Ersatz das Schliessen festhalten könnte, und \type{op verify} meldet sie.
 wächst nur.
 Ein lokaler Purge kennt die Commits der geholten Erklärungen nicht, weil der Eintrag sie nur mit
 ihrem Hash nennt (\in{Abschnitt}[sec:phase5-open]).
-Merget ein anderer Klon einen Pull Request, den dieser Klon eröffnet hat, bleibt er hier offen:
-Das Merge-Gate braucht ihn offen, um seinen eigenen Eintrag \type{pr-merge} zu schreiben.
 Mit den Zeilen \type{statement} und \type{merge} steigt das Repository-Format auf Version 23
 (ADR-009).
 \stopinfobox
@@ -2436,8 +2437,6 @@ zeigt, den er umschreiben würde),
 was aus den Erklärungen eines Klons über entfernte Commits wird, auch aus den geholten, und ob
 ein Branch, der einen entfernten Commit erreicht, mit dem Purge gelöscht werden muss wie ein Tag
 (ADR-014, ADR-025).
-\item Ein eigener Pull Request, den ein anderer Klon merget, bleibt im eröffnenden Klon offen
-(\in{Abschnitt}[sec:fetch-statements]).
 \item Pull Requests, die ein Fetch zusammen brachte, teilen eine Nummer, und die Befehle, die
 eine Nummer nehmen, lehnen sie ab; Befehle mit dem Hash der Eröffnung heben das auf
 (\in{Abschnitt}[sec:fetch-statements]).

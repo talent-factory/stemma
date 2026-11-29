@@ -704,7 +704,7 @@ pub fn statements_of_open_pulls(
 
 /// The merges of the record, in its order (ADR-025, STEMMA-325): every entry that moved `main`
 /// with the opening of a pull request as its evidence, which the fold of the hub counts. A fetch
-/// names those that end an open pull request which a fetch brought. The arguments are those of
+/// names those that end a pull request which the clone holds open. The arguments are those of
 /// [`statements_of_open_pulls`], and an opening that a purge voided names no merge, as there.
 pub(crate) fn merges_of_record(
     held: &[HeldStatement],
@@ -1140,7 +1140,8 @@ impl Repository {
     /// the hub at its time (ADR-026): the key that the clone pinned, or a former key of the list
     /// for its range, as for a submission. The caller holds the lock of the references, under
     /// which the set is written (ADR-009), and writes the entry after this call; a statement
-    /// that no entry names counts for nothing. Returns the hashes in the order of `held`.
+    /// that no entry names counts for nothing. A file under the name of a statement that holds
+    /// something else is replaced. Returns the hashes in the order of `held`.
     ///
     /// # Errors
     ///
@@ -1160,7 +1161,22 @@ impl Repository {
         }
         let set = self.statement_set();
         held.iter()
-            .map(|held| set.put(held.statement()).map_err(ReceivedError::Set))
+            .map(|held| match set.put(held.statement()) {
+                // A file under the name of the statement that is no such statement is replaced
+                // by the statement of the hub, which was checked (STEMMA-325).
+                Err(SetError::Malformed { .. } | SetError::WrongName { .. }) => {
+                    let path = set.path_of(&held.hash());
+                    std::fs::remove_file(&path).map_err(|source| {
+                        ReceivedError::Set(SetError::Io {
+                            operation: "remove the damaged statement",
+                            path,
+                            source,
+                        })
+                    })?;
+                    set.put(held.statement()).map_err(ReceivedError::Set)
+                }
+                other => other.map_err(ReceivedError::Set),
+            })
             .collect()
     }
 }

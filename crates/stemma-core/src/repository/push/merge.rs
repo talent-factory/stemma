@@ -31,6 +31,9 @@
 //! stopped before its entries, or lost the answer) is recorded as merged without an update
 //! ([`RemoteMerge::repaired`]): its fetch brought the remote reference along, and the local
 //! `main` moves to the tip of the hub with an entry `gate-merge`, as the local gate moves it.
+//! Where the fetch of the attempt already named the merge of the record for a pull request that
+//! a fetch brought (STEMMA-325, ADR-011), that entry `fetch` records the merge, and the local
+//! `main` follows without a second `pr-merge`.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -46,6 +49,7 @@ use crate::oplog::{Entry, OperationName, PR_MERGE};
 use crate::protocol::anchor::HeldAnchor;
 use crate::protocol::record::{HubAddress, Move, RecordEntry};
 use crate::protocol::QualifiedName;
+use crate::pull::PullState;
 use crate::pull::TARGET;
 use crate::refs::{BranchName, RefKind};
 use crate::refs::{Logged, RefError};
@@ -233,8 +237,29 @@ impl Repository {
         let evidence = self
             .evidence(register)
             .map_err(|error| gate(GateError::Pull(PullError::from(error))))?;
-        let pull = super::super::pull::open_pull_of(&evidence.pulls, number)
-            .map_err(|error| gate(GateError::Pull(error)))?;
+        let pull = match super::super::pull::open_pull_of(&evidence.pulls, number) {
+            Ok(pull) => pull,
+            // The fetch of this attempt named the merge that an earlier call got the receipt
+            // for and stopped before its entries (STEMMA-325): the entry `fetch` records it.
+            Err(PullError::NotOpen { .. }) => match self.merged_by_fetch(&evidence, number)? {
+                Some((recorded, head)) => {
+                    return self
+                        .record_remote_landed(
+                            number,
+                            head,
+                            tip,
+                            local,
+                            register,
+                            actor,
+                            allowed,
+                            Some(recorded),
+                        )
+                        .map(Some)
+                }
+                None => return Err(gate(GateError::Pull(PullError::NotOpen { number }))),
+            },
+            Err(error) => return Err(gate(GateError::Pull(error))),
+        };
         let head = self
             .branch_head(pull.branch())
             .map_err(|error| gate(GateError::Pull(error)))?;
@@ -278,7 +303,7 @@ impl Repository {
             Ok(Verdict::Merge(merge)) => merge.tree,
             Ok(Verdict::Landed) => {
                 return self
-                    .record_remote_landed(number, head, tip, local, register, actor, allowed)
+                    .record_remote_landed(number, head, tip, local, register, actor, allowed, None)
                     .map(Some)
             }
             Err(refusal) => return Err(gate(GateError::refused(refusal, number, tip, pull))),
@@ -343,7 +368,7 @@ impl Repository {
             )
             .map_err(unrecorded)?;
         let entry = self
-            .record_pull_merge_locked(&lock, number, actor, head, register)
+            .record_or_fetched(&lock, number, actor, head, register)
             .map_err(|error| RemoteMergeError::PullNotRecorded {
                 pushed: pushed.clone().map(Box::new),
                 main_followed,
@@ -366,11 +391,62 @@ impl Repository {
         }))
     }
 
+    /// Writes `pr-merge` for the pull request `number`, or returns the entry `fetch` that named
+    /// the merge of the head `head` already: a fetch of another process of the clone that ran
+    /// after the receipt (STEMMA-325, ADR-011).
+    fn record_or_fetched(
+        &self,
+        lock: &crate::refs::WriteLock,
+        number: u64,
+        actor: &Actor,
+        head: CommitId,
+        register: Option<&Register>,
+    ) -> Result<Entry, PullError> {
+        match self.record_pull_merge_locked(lock, number, actor, head, register) {
+            Err(PullError::NotOpen { number }) => {
+                let evidence = self.evidence(register).map_err(PullError::from)?;
+                match self.merged_by_fetch(&evidence, number) {
+                    Ok(Some((entry, merged))) if merged == head => Ok(entry),
+                    _ => Err(PullError::NotOpen { number }),
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// The entry `fetch` that ended the pull request `number` with a merge of the record, and the
+    /// head that was merged, or `None` if it ended otherwise (STEMMA-325, ADR-011).
+    fn merged_by_fetch(
+        &self,
+        evidence: &crate::evidence::Evidence,
+        number: u64,
+    ) -> Result<Option<(Entry, CommitId)>, RemoteMergeError> {
+        let gate = |error: GateError| RemoteMergeError::Gate(Box::new(error));
+        let Some(PullState::Merged { entry, commit, .. }) = evidence
+            .pulls
+            .iter()
+            .find(|pull| pull.number() == number)
+            .map(|pull| pull.state())
+        else {
+            return Ok(None);
+        };
+        let read = self
+            .oplog()
+            .read(*entry)
+            .map_err(|error| gate(GateError::Pull(PullError::Log(error))))?;
+        let fetched = read
+            .change()
+            .is_some_and(|change| change.operation().as_str() == crate::oplog::FETCH);
+        Ok(fetched.then_some((read, *commit)))
+    }
+
     /// The repair: the hub holds the change already. Under the lock, after the pull request is
     /// found open and its branch unchanged once more, the local `main` moves from `local`, its
     /// value when the attempt began, to the tip of the hub with an entry `gate-merge`, and then
     /// `pr-merge` is written. A local `main` that another writer moved in between keeps its
-    /// value.
+    /// value. With `recorded`, the entry `fetch` that names the merge already (STEMMA-325), the
+    /// pull request is not asked for and no `pr-merge` is written; `recorded` is the entry of the
+    /// merge.
     #[allow(clippy::too_many_arguments)]
     fn record_remote_landed(
         &self,
@@ -381,23 +457,27 @@ impl Repository {
         register: Option<&Register>,
         actor: &Actor,
         allowed: &Allowed,
+        recorded: Option<Entry>,
     ) -> Result<RemoteMerge, RemoteMergeError> {
         let gate = |error: GateError| RemoteMergeError::Gate(Box::new(error));
         let lock = self
             .refs_store()
             .lock_writer(allowed)
             .map_err(|error| gate(GateError::Refs(error)))?;
-        let pulls = self
-            .pull_requests(register)
-            .map_err(|error| gate(GateError::Pull(error)))?;
-        let pull = super::super::pull::open_pull_of(&pulls, number)
-            .map_err(|error| gate(GateError::Pull(error)))?;
-        if self
-            .branch_head(pull.branch())
-            .map_err(|error| gate(GateError::Pull(error)))?
-            != head
-        {
-            return Err(gate(GateError::BranchMoved { number }));
+        // A merge that an entry `fetch` records needs no open pull request and no `pr-merge`.
+        if recorded.is_none() {
+            let pulls = self
+                .pull_requests(register)
+                .map_err(|error| gate(GateError::Pull(error)))?;
+            let pull = super::super::pull::open_pull_of(&pulls, number)
+                .map_err(|error| gate(GateError::Pull(error)))?;
+            if self
+                .branch_head(pull.branch())
+                .map_err(|error| gate(GateError::Pull(error)))?
+                != head
+            {
+                return Err(gate(GateError::BranchMoved { number }));
+            }
         }
         let main = BranchName::try_new(TARGET).expect("`main` is a branch name");
         let mut moved = None;
@@ -448,17 +528,19 @@ impl Repository {
                 }
             };
         }
-        let entry = self
-            .record_pull_merge_locked(&lock, number, actor, head, register)
-            .map_err(|source| match &moved {
-                // `main` moved, as in the local gate: the entry of the move stands.
-                Some(entry) => gate(GateError::PullNotRecorded {
-                    moved: entry.clone(),
-                    commit: tip,
-                    source: Box::new(source),
-                }),
-                None => gate(GateError::Pull(source)),
-            })?;
+        let entry = match recorded {
+            Some(entry) => Ok(entry),
+            None => self.record_or_fetched(&lock, number, actor, head, register),
+        }
+        .map_err(|source| match &moved {
+            // `main` moved, as in the local gate: the entry of the move stands.
+            Some(entry) => gate(GateError::PullNotRecorded {
+                moved: entry.clone(),
+                commit: tip,
+                source: Box::new(source),
+            }),
+            None => gate(GateError::Pull(source)),
+        })?;
         Ok(RemoteMerge {
             commit: tip,
             tip,

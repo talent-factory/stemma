@@ -67,7 +67,7 @@
 //!
 //! The entry `fetch` (STEMMA-325, ADR-011) names, after its remote references, the statements
 //! that it put into the set, in the order of the hub, and then the merges of the record that end
-//! an open pull request which a fetch brought. Each names the identity that the hub gave it:
+//! a pull request which the clone held open. Each names the identity that the hub gave it:
 //!
 //! ```text
 //! statement b3:5e0d… human ana
@@ -937,7 +937,7 @@ impl Change {
 
     /// Builds the entry `fetch` (ADR-008, ADR-011, STEMMA-325): the remote references that it
     /// moved, created, or removed, the statements that it put into the set in the order of the
-    /// hub, and the merges of the record that end an open pull request which a fetch brought. It
+    /// hub, and the merges of the record that end a pull request which the clone holds open. It
     /// may name statements or merges without a remote reference.
     ///
     /// # Errors
