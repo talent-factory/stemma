@@ -178,6 +178,10 @@ pub(super) enum RemoteCommand {
     Remove(RemoteRemoveArgs),
     /// Pin a new key of the hub of a remote, after comparing its fingerprint on a second channel
     Pin(RemotePinArgs),
+    // The full check of the record (STEMMA-313).
+    /// Check the record of ref updates of the hub: its chains, the signatures of the hub, and
+    /// every receipt of this log
+    Verify(super::anchors::RemoteVerifyArgs),
 }
 
 #[derive(Debug, Args)]
@@ -598,6 +602,7 @@ pub(super) fn remote(command: RemoteCommand, out: &mut dyn Write) -> Result<(), 
         RemoteCommand::List(args) => remote_list(args, out),
         RemoteCommand::Remove(args) => remote_remove(args, out),
         RemoteCommand::Pin(args) => remote_pin(args, out),
+        RemoteCommand::Verify(args) => super::anchors::remote_verify(args, out),
     }
 }
 

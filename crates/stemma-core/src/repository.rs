@@ -72,6 +72,8 @@ mod difference;
 mod fetch;
 mod follow;
 mod gate;
+// The checks of a clone against the hub of a remote (STEMMA-313).
+mod hub_check;
 mod lease;
 mod merge_branch;
 // The namespace policy (ADR-027, STEMMA-311).
@@ -121,6 +123,8 @@ pub use difference::{Comparison, Content, Diff, DiffError, FileDiff, Side, TextD
 pub use fetch::{read_ref_list, CloneError, FetchError, Fetched, FETCH, MAX_REF_LIST};
 pub use follow::{Behind, Followed};
 pub use gate::{Dropped, DroppedReason, GateError, GateMerge, Retry, MAX_ATTEMPTS};
+// The checks of a clone against the hub of a remote (STEMMA-313).
+pub use hub_check::{HubCheckError, RecordCheck, MAX_HUB_LIST};
 pub use lease::{Claimed, LeaseError};
 pub use merge_branch::{MergeBranchError, MergeKind, MergeResult, Merged};
 // The namespace policy (ADR-027, STEMMA-311).

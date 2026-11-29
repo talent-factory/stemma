@@ -261,6 +261,36 @@ fn upload_and_anchor_are_posts_to_objects_and_anchors() {
 }
 
 #[test]
+fn the_anchors_of_a_log_are_read_with_a_post_to_anchors_log() {
+    // STEMMA-313: the request names the log in its body, and the answer is the held anchors;
+    // a repository that may not be read keeps its class.
+    let request = example("anchors");
+    let held = b"the held anchors of the log\n";
+    let error = example("error-malformed");
+    let responder = Responder::start(vec![
+        Action::Respond(message(held)),
+        Action::Respond(response(404, &[("Content-Type", ERROR_MEDIA_TYPE)], error)),
+    ]);
+    let mut transport = transport(&responder);
+    let (is_message, body) = read_all(transport.anchors(&mut &request[..]).unwrap());
+    assert!(is_message);
+    assert_eq!(body, held);
+    let (is_message, body) = read_all(transport.anchors(&mut &request[..]).unwrap());
+    assert!(!is_message);
+    assert_eq!(body, error);
+    assert_eq!(transport.last_status(), Some(&Status::NotFound));
+    for request_seen in responder.requests() {
+        assert_eq!(request_seen.method, "POST");
+        assert_eq!(request_seen.path, format!("{REPOSITORY_PATH}/anchors/log"));
+        assert_eq!(
+            request_seen.header("content-type"),
+            Some(MESSAGE_MEDIA_TYPE)
+        );
+        assert_eq!(request_seen.body, request);
+    }
+}
+
+#[test]
 fn a_large_body_streams_in_both_directions() {
     // Eight MiB each way: more than any buffer of the client or of the responder.
     let large: Vec<u8> = (0..8 * 1024 * 1024).map(|i| (i % 251) as u8).collect();

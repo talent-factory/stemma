@@ -473,13 +473,16 @@ The address of a remote is the address of the repository, `<hub>/<namespace>/<re
 | `POST <repo>/statements` | A signed statement; answers the statement as the hub holds it |
 | `POST <repo>/statements/range` | A range by numbers; answers the held statements of the range |
 | `POST <repo>/record/range` | A range by numbers; answers the record entries of the range |
-| `POST <repo>/anchors` | Sending an anchor; a further request reads the anchors of a log |
+| `POST <repo>/anchors` | Sending an anchor; answers its confirmation |
+| `POST <repo>/anchors/log` | The ID of a log; answers the anchors that the hub holds for it |
 
 Above the repository lie the requests of a namespace (ADR-027): reserving a namespace, creating a
 repository, submitting and reading the statements of a namespace, the list of the owner overrides
 of a namespace, and the repositories of a namespace that the requester may read. The methods and
-the exact paths of the requests above the repository and of the reading of the anchors belong to
-the slices that build them; the names of the endpoints are reserved (ADR-027).
+the exact paths of the requests above the repository belong to the slices that build them; the
+names of the endpoints are reserved (ADR-027). The anchors of a log are read with a `POST` whose
+body is the request `anchors <log ID>`, as `AnchorsRequest::encode` writes it, for the reason
+of the two reading requests by a range below (STEMMA-313).
 
 The two reading requests by a range are a `POST` with the range as its body, as
 `Range::encode` writes it, the same message that the in-memory transport carries (STEMMA-326).

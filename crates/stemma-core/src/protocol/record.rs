@@ -1825,6 +1825,24 @@ impl HubKeys {
         &entry.hub_key() == key
     }
 
+    /// Whether a key of the hub held `anchor` (ADR-026): the current key holds any anchor, and a
+    /// former key one that it held while it signed, from just before its first record entry to
+    /// its last one. The held anchor names the last record entry when the hub held it, so an
+    /// anchor held between the last entry of a key and the first of the next one may carry
+    /// either key. A stolen former key thus holds no anchor outside its range, and the former
+    /// keys count only for an anchor of the repository that they were signed for.
+    pub fn held(&self, anchor: &super::anchor::HeldAnchor) -> bool {
+        let key = anchor.hub_key();
+        if key == self.current {
+            return true;
+        }
+        let record = anchor.record();
+        self.former.of(anchor.anchor().payload().repository())
+            && self.former().iter().any(|former| {
+                former.key() == &key && (former.first() - 1..=former.last()).contains(&record)
+            })
+    }
+
     /// Whether two entries prove that the hub rewrote its record (ADR-026): both are of one
     /// repository and carry one number, their hashes differ, and the key of the hub for that
     /// number signed both.

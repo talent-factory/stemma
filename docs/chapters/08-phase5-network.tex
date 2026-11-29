@@ -46,8 +46,9 @@ die Befehle \type{remote}, \type{clone} und \type{fetch},
 der Push im Kern mit dem Merge eines Pull Requests über einen Remote,
 die Befehle, die die Erklärungen eines Pull Requests einreichen und lesen,
 der Befehl \type{push} mit dem Merge über den Hub an der Kommandozeile,
-der Purge von \type{main} auf dem Hub mit seiner Erklärung
-und der Fehler, der den neuen Namen eines umbenannten Repositorys nennt.
+der Purge von \type{main} auf dem Hub mit seiner Erklärung,
+der Fehler, der den neuen Namen eines umbenannten Repositorys nennt,
+und die Befehle der Anker, \type{op anchor}, \type{op verify --hub} und \type{remote verify}.
 Dieses Kapitel beschreibt den entschiedenen Entwurf; jeder Abschnitt wächst mit dem Teil, der
 gebaut wird, und die Befehle kommen mit ihrer Umsetzung in \in{Kapitel}[chap:cli].
 Der Hub selbst gehört zum getrennten Projekt stemma-hub (ADR-003).
@@ -588,9 +589,13 @@ reference=tab:hub-requests]
 \startxcell \type{POST record/range} \stopxcell
 \startxcell Ein Bereich von Nummern; die Antwort sind die Einträge der Aufzeichnung. \stopxcell
 \stopxrow
-\startxrow[bottomframe=on]
+\startxrow
 \startxcell \type{POST anchors} \stopxcell
 \startxcell Ein Anker des Operation Log; die Antwort ist die Bestätigung. \stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{POST anchors/log} \stopxcell
+\startxcell Eine Log-ID; die Antwort sind die Anker, die der Hub für das Log hält. \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
@@ -598,7 +603,7 @@ reference=tab:hub-requests]
 Die beiden lesenden Anfragen nach einem Bereich sind ein \type{POST}, kein \type{GET}:
 Der Bereich steht als Nachricht im Rumpf, wie der Kern ihn schreibt, sodass der Client auch hier
 die Anfrage nicht selbst liest und der Bereich auf der Leitung nur eine Form hat.
-Eine weitere Anfrage liest die Anker eines Log; ADR-023 führt sie auf.
+Ebenso nennt \type{POST anchors/log} die Log-ID im Rumpf, als Nachricht des Kerns.
 Der Statuscode nennt nur die grobe Klasse eines Fehlers, der genaue Grund steht als Nachricht im
 Rumpf der Antwort.
 So antwortet der alte Name eines umbenannten Repositorys mit 404 und dem Fehler \type{renamed}
@@ -683,7 +688,8 @@ ein Zertifikat, das ein Administrator dem Vertrauensspeicher des Systems hinzuf�
 Die Tests des Clients brauchen keinen Hub: Ein Responder auf einem Loopback-Socket beantwortet jede
 Anfrage mit Bytes, die der Test vorgibt, und spricht mit einer Test-CA auch TLS.
 Die Tests gegen einen echten Hub liegen in stemma-hub (ADR-022).
-Den Upload eines Push sendet der Client an \type{objects}, den Anker an \type{anchors}.
+Den Upload eines Push sendet der Client an \type{objects}, den Anker an \type{anchors};
+die Anker eines Log liest er mit \type{anchors/log}.
 Noch nicht gebaut ist die Wiederholung einer Anfrage, die der Hub wegen Auslastung ablehnt;
 bis dahin enden die Befehle, auch \type{push}, mit Exit-Code 6, und ein späterer Aufruf kann
 gelingen.
@@ -1953,8 +1959,8 @@ signieren müsste.
 Ein Hub bestätigt die Spitze eines Operation Log, ohne einen Eintrag zu sehen.
 Dafür braucht jedes Log eine Identität, einen Anker als signierte Nachricht des Akteurs und eine
 Bestätigung als signierte Nachricht des Hubs.
-Der Kern baut alle drei und sendet den Anker nach einem Push; die Befehle kommen mit ihren
-Teilen.
+Der Kern baut alle drei und sendet den Anker nach einem Push und mit dem Befehl
+\type{op anchor} (\in{Abschnitt}[sec:anchor-commands]).
 
 {\bf Die Log-ID.}
 \type{init} und \type{clone} schreiben die Datei \type{log-id} mit 128 zufälligen Bits als
@@ -2043,6 +2049,82 @@ Log nie erreicht hat; die Log-ID ist kein Geheimnis, denn das Register nennt sie
 Die echten Anker dieses Logs stehen dann als widersprechend da, und sein Klon liest ein
 abgeschnittenes Ende.
 Die Signatur des Akteurs steht im gehaltenen Anker, die Liste nennt also, wer es war.
+\stopinfobox
+
+\subsection[sec:anchor-commands]{Die Befehle der Anker}
+
+Ein Push sendet den Anker seiner Spitze und prüft die eine Quittung, die er bekommt;
+so bleibt seine Zahl der Anfragen klein.
+Den Rest machen drei Befehle, die keinen Eintrag ins Log schreiben.
+\type{op anchor} sendet den Anker der Spitze ohne Push, etwa nach einem Purge oder am Ende der
+Sitzung eines Agenten.
+\type{op verify --hub REMOTE} prüft das Log gegen alle Anker, die der Hub für seine Log-ID hält.
+\type{remote verify REMOTE} prüft die ganze Aufzeichnung des Hubs ab der ersten Quittung,
+die das Log nennt.
+
+{\bf Der Anker ohne Push.}
+\type{op anchor} ist der letzte Schritt eines Push für sich:
+Der Klon prüft sein Log gegen die letzte Bestätigung, baut und signiert den Anker, sendet ihn und
+hält die Bestätigung in \type{anchors/<remote>} fest.
+Er braucht einen Token, also einen Schlüssel, den das Register an der Spitze von \type{main} auf
+dem Hub als aktiv führt.
+Widerspricht der Anker, antwortet der Hub mit dem Anker, den er bestätigt hat, und der Befehl
+nennt ihn.
+
+{\bf Das Log gegen die Anker des Hubs.}
+\type{op verify --hub} prüft zuerst lokal wie ohne die Option.
+Danach liest es die Liste der Anker des Logs und prüft sie, wie
+\in{Abschnitt}[sec:anchor-confirm] es beschreibt.
+Die widersprechenden Anker nennt die Ausgabe mit ihrer Nummer, ihrem Eintrag und ihrer Zeit;
+sie sind kein Fehler.
+
+{\bf Nach einem Wechsel des Schlüssels.}
+Ein Anker, den der Hub vor einem Wechsel seines Schlüssels hielt, trägt die Signatur des
+früheren Schlüssels, und der Hub signiert ihn nicht neu.
+Er gilt, wenn die Referenzliste diesen Schlüssel als früheren nennt und der Anker in dessen Zeit
+liegt: Er nennt den letzten Eintrag der Aufzeichnung, als der Hub ihn hielt, und der muss
+zwischen dem Eintrag vor dem ersten und dem letzten des Schlüssels liegen.
+So prüfen \type{op verify --hub} die alten Anker und der nächste Anker die festgehaltene
+Bestätigung, wenn der Mensch den neuen Schlüssel mit \type{remote pin} festgehalten hat.
+Die Liste der Referenzen fragt der Klon dafür nur an, wenn ein Anker nicht vom festgehaltenen
+Schlüssel ist.
+
+{\bf Die volle Prüfung der Aufzeichnung.}
+\startitemize[n]
+\item Der Klon sammelt die Quittungen, die seine Einträge \type{push} für das Remote nennen,
+ab dem letzten Eintrag, der das Remote anlegte oder entfernte;
+ein neu angelegtes Remote kann ein anderes Repository nennen.
+\item Er liest die Liste der Referenzen für die Schlüssel des Hubs nach Nummer:
+den festgehaltenen und die früheren, die dieser signiert hat.
+\item Er liest die Aufzeichnung ab der kleinsten Quittung, ohne Quittung ab Eintrag 1.
+\item Jede Quittung muss mit ihrem Hash darin stehen.
+Fehlt ihre Nummer, ist die Aufzeichnung abgeschnitten;
+steht dort ein anderer Eintrag, den der Schlüssel des Hubs signiert hat,
+hat der Hub sie umgeschrieben.
+\item Ab dem ersten gelesenen Eintrag prüft er die Kette des Repositorys und jedes Namens,
+die Signatur des Hubs je Nummer und, soweit er den genannten Commit hat,
+dass der Akteur jedes Eintrags in dessen Register aktiv war.
+\item Zuletzt muss jede Referenz der Liste einen Eintrag ihres Namens in der gelesenen
+Aufzeichnung haben.
+Die Liste kam vor der Aufzeichnung, also darf ein Push dazwischen sie bei einem früheren Eintrag
+lassen.
+Eine Referenz, die eine Aufzeichnung ab Eintrag 1 gar nicht nennt, ist ein Befund.
+\stopitemize
+
+{\bf Garantien.}
+Hält die Prüfung, steht jede Quittung des Klons unverändert in der Aufzeichnung, die der Hub
+seinen Lesern zeigt, und die Einträge danach bilden eine Kette, die der Hub signiert hat.
+Findet sie etwas, endet der Befehl mit Exit-Code 5 und nennt den Eintrag; er ändert nichts.
+Beide Prüfungen lesen nur und lassen sich nach jedem Ausgang wiederholen.
+
+\startinfobox
+{\bf Grenzfälle der Prüfungen.}
+Die Einträge vor der ersten Quittung liest \type{remote verify} nicht;
+ein Klon ohne Quittung liest die ganze Aufzeichnung.
+Ein Eintrag, dessen Register-Commit der Klon nicht hat, wird ohne seinen Akteur geprüft:
+Kette und Signatur halten, und die Ausgabe nennt seine Nummer.
+Schneidet der Hub alles nach der letzten Quittung eines Klons ab und passt seine Liste dazu an,
+findet dieser Klon nichts; das zeigt erst ein Klon mit einer späteren Quittung.
 \stopinfobox
 
 \section[sec:namespaces]{Namespaces}

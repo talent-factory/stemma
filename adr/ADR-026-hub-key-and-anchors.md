@@ -8,8 +8,9 @@ pinning of the key in a clone with the signed list of former keys and the entry 
 the operation of the bare repository, `op verify` against the anchors, and the bound of the
 register in its log (STEMMA-300), and the commands `remote add`, `clone`, `remote pin`, and
 the check of the pinned key by `fetch` (STEMMA-305), and the request `anchor` of the trait
-`Transport` with the sending after a push (STEMMA-309). The commands of the anchors are not
-implemented yet.
+`Transport` with the sending after a push (STEMMA-309), and the commands of the anchors: `op
+anchor`, `op verify --hub`, and `remote verify`, with the request that reads the anchors of a
+log (STEMMA-313).
 
 ## Context
 
@@ -94,6 +95,12 @@ How it is built (STEMMA-297):
 - **Every receipt and every confirmation** is checked against the pinned key. Old record entries
   are checked through the keys of the hub by record number: the pinned key as the current key and
   the former keys of a list whose `key` line is the pinned key.
+- **An old held anchor** *(STEMMA-313)* is checked the same way. A held anchor names the last
+  record entry when the hub held it, so a former key holds an anchor from just before its first
+  entry to its last one, and the current key any anchor (`HubKeys::held`). A kept confirmation
+  of the old key is checked so before the next anchor is built, and the held anchors of the log
+  by `op verify --hub`. The list is asked for only when such an anchor is not one of the pinned
+  key, so a push keeps its number of requests.
 - **Pinning again** is an operation of a human (an agent is refused), with the fingerprint from
   the second channel and the list that the hub just sent. Under the lock of the references it
   writes the entry `remote-pin` with the old and the new key (ADR-011), then replaces the
@@ -212,7 +219,34 @@ How it is built (STEMMA-300):
   `Repository::push` builds it after its entry, sends it, and keeps the confirmation; a merge
   with a remote does the same after `pr-merge`, and its repair, which sends no update, sends
   none. A failure there is named in the result of the
-  push (`AnchorFailure`), which has happened all the same. The commands come with their slices.
+  push (`AnchorFailure`), which has happened all the same.
+- **The commands** *(STEMMA-313)*. The method `Transport::anchors` carries the request
+  `anchors <log ID>`, mapped to `POST <repo>/anchors/log` with the request as its body
+  (ADR-023). None of the three commands writes an entry of the log.
+  - `op anchor [REMOTE] --key KEY_FILE` sends the anchor of the tip without a push and keeps the
+    confirmation (`Repository::send_anchor_to`, step 6 of a push on its own). A contradicting
+    anchor ends with exit code 5 and names the anchor that the hub confirmed, as the refusal
+    `contradicts <number> <hash>` carries it; so does a log that no longer holds the kept
+    confirmation, which is found before anything is sent.
+  - `op verify --hub REMOTE` checks the log, after the local checks, against the list of the log
+    (`Repository::verify_anchors_at`). A cut or rewritten tail is exit code 5; the
+    contradicting anchors are shown and are no failure.
+  - `remote verify [REMOTE]` is the full check of the record (`Repository::verify_record`). It
+    collects the receipts that the entries `push` of the log name for the remote since the last
+    entry that added or removed it, reads the list of references for the keys of the hub by
+    record number, and reads the record from the smallest receipt (from entry 1 without one).
+    Every receipt must be in the record with its hash: a missing number is a cut record, another
+    entry that the key of the hub signed a rewritten one. From the first entry read on, that
+    entry included, the chain of the repository and of every name, the key of the hub for each
+    number, and the standing of each actor are checked (`Chain::verify`, begun after the entry
+    that the first one names as `previous`); an actor whose register commit the clone does not
+    hold is reported, not refused. Last, the entry that the list names for a reference must be
+    one of the entries of that name in the record read, or the one before the first of them:
+    the list is read first, so a push in between leaves it at an earlier entry. A record read
+    from entry 1 must list every reference of the list. A finding is exit code 5; a failure of
+    the store of the clone while it reads a register is not one.
+  - The record before the first receipt is not read. A hub that cuts everything after the last
+    receipt of a clone and adapts its list is found only by a clone with a later receipt.
 
 ### A contradicting anchor is recorded and blocks nothing
 
