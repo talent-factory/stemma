@@ -36,6 +36,9 @@ pub(crate) enum Endpoint {
     Objects,
     /// `POST <repo>/anchors`, the anchor of a log after a push.
     Anchors,
+    // The anchors of a log (STEMMA-313).
+    /// `POST <repo>/anchors/log`: reading the anchors that the hub holds for one log.
+    AnchorsOfLog,
 }
 
 impl Endpoint {
@@ -50,6 +53,7 @@ impl Endpoint {
             Self::RecordRange => "record/range",
             Self::Objects => "objects",
             Self::Anchors => "anchors",
+            Self::AnchorsOfLog => "anchors/log",
         }
     }
 }
@@ -220,6 +224,10 @@ mod tests {
         assert_eq!(
             base.url(Endpoint::Anchors),
             "https://hub.example/ns/repo/anchors"
+        );
+        assert_eq!(
+            base.url(Endpoint::AnchorsOfLog),
+            "https://hub.example/ns/repo/anchors/log"
         );
     }
 }

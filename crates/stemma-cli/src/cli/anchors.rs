@@ -1,0 +1,387 @@
+//! The commands of the anchors (ADR-026, STEMMA-313): `op anchor`, which sends the anchor of the
+//! tip of the log without a push, `remote verify`, the full check of the record of a hub, and the
+//! part of `op verify --hub` that checks the log against the anchors that the hub holds.
+//!
+//! The core builds, checks, and keeps; this module makes the transport from the configuration
+//! of the remote, signs in where the remote asks for it, and prints the result for humans or
+//! as JSON (ADR-018).
+//!
+//! Exit codes (chapter 12): 0 when the check holds or the hub confirmed the anchor; 5 for what
+//! the commands are there to find, a log that the hub confirmed further or otherwise than it
+//! stands (a cut or rewritten tail, also an anchor that the hub holds as contradicting), and a
+//! record of the hub that is cut, rewritten, or does not hold; 6 for a lock that is held and a
+//! hub that is busy or limits the requests; 1 for every other failure, among them a refusal of
+//! the hub and a hub that gives no answer of the protocol. None of them writes an entry of the
+//! log; `op anchor` keeps the confirmation (`anchors/<remote>`, ADR-009), so a failure after the
+//! hub confirmed is 1 or 5 and never 3: the hub holds the anchor, and the next anchor or push
+//! sends its own.
+
+use std::io::Write;
+use std::path::PathBuf;
+
+use clap::Args;
+
+use stemma_core::failure::{Classify, FailureKind};
+use stemma_core::protocol::anchor::{AnchorRefusal, HeldAnchor};
+use stemma_core::protocol::ErrorMessage;
+use stemma_core::remote::RemoteName;
+use stemma_core::repository::{AnchorCheck, AnchorFailure, HubCheckError, RecordCheck, Repository};
+use stemma_core::signature::SshKeygen;
+use stemma_remote::HttpTransport;
+
+use super::network::{connect, count, hub_address, key_hint, parse_remote_name, with_status};
+use super::network::{write_out, NetworkError};
+use super::{open, CliError};
+use crate::op_log::{quote, utc, JSON_SCHEMA};
+
+/// The name of the remote that the commands take when none is given.
+const ORIGIN: &str = "origin";
+
+#[derive(Debug, Args)]
+pub(super) struct OpAnchorArgs {
+    /// A directory of the repository: the one that contains `.stemma`, or one below it
+    #[arg(
+        short = 'C',
+        long = "repository",
+        value_name = "DIR",
+        default_value = "."
+    )]
+    repository: PathBuf,
+
+    /// The key file of the actor, for `ssh-keygen -Y sign`: the private key, or the public key
+    /// if `ssh-agent` holds it. It signs the anchor and the sign-in of a remote that asks for one
+    #[arg(long, value_name = "KEY_FILE")]
+    key: PathBuf,
+
+    /// Write the result as JSON (ADR-018)
+    #[arg(long)]
+    json: bool,
+
+    /// The name of the remote
+    #[arg(value_name = "REMOTE", default_value = ORIGIN, value_parser = parse_remote_name)]
+    remote: RemoteName,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct RemoteVerifyArgs {
+    /// A directory of the repository: the one that contains `.stemma`, or one below it
+    #[arg(
+        short = 'C',
+        long = "repository",
+        value_name = "DIR",
+        default_value = "."
+    )]
+    repository: PathBuf,
+
+    /// The key file of the actor for the sign-in of a remote that asks for one, for `ssh-keygen
+    /// -Y sign`: the private key, whose public key is KEY_FILE.pub, or the public key if
+    /// `ssh-agent` holds the private one
+    #[arg(long, value_name = "KEY_FILE")]
+    key: Option<PathBuf>,
+
+    /// Write the result as JSON (ADR-018)
+    #[arg(long)]
+    json: bool,
+
+    /// The name of the remote
+    #[arg(value_name = "REMOTE", default_value = ORIGIN, value_parser = parse_remote_name)]
+    remote: RemoteName,
+}
+
+// `op anchor`.
+
+/// Sends the anchor of the tip of the log to the hub of a remote and keeps the confirmation
+/// (ADR-026), without a push.
+pub(super) fn op_anchor(args: OpAnchorArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let repository = open(&args.repository)?;
+    let config = super::statements::named_remote(&repository, &args.remote)?;
+    let hub = hub_address(&config)?;
+    let mut transport = connect(&config, Some(&args.key))?;
+    let signer = SshKeygen::new(&args.key);
+    let held = repository
+        .send_anchor_to(&args.remote, &hub, &mut transport, &signer)
+        .map_err(|failure| anchor_failure(&failure, &args.remote, &transport))?;
+    let text = if args.json {
+        anchor_json(&args.remote, &held)
+    } else {
+        anchor_text(&args.remote, &held)
+    };
+    write_out(out, &text, None)
+}
+
+fn anchor_text(remote: &RemoteName, held: &HeldAnchor) -> String {
+    let tip = held.tip();
+    format!(
+        "The hub of `{remote}` confirmed entry {} of the log as anchor {} of the log {}, after \
+         record entry {}, at {}.\nanchor {}:{}\n",
+        tip.number,
+        held.number(),
+        held.log(),
+        held.record(),
+        utc(held.time()),
+        tip.number,
+        tip.hash
+    )
+}
+
+fn anchor_json(remote: &RemoteName, held: &HeldAnchor) -> String {
+    let tip = held.tip();
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"log\":{},\"entry\":{},\"hash\":{},\
+         \"anchor\":{},\"record\":{},\"time\":{}}}\n",
+        quote(remote.as_str()),
+        quote(&held.log().to_string()),
+        tip.number,
+        quote(&tip.hash.to_string()),
+        held.number(),
+        held.record(),
+        quote(&utc(held.time()))
+    )
+}
+
+/// The exit code and the words of an anchor that the hub did not confirm, or whose
+/// confirmation was not kept.
+fn anchor_failure(
+    failure: &AnchorFailure,
+    remote: &RemoteName,
+    transport: &HttpTransport,
+) -> NetworkError {
+    let check = format!("`stemma op verify --hub {remote}` checks the log against its anchors");
+    match failure {
+        // The hub holds this log further or otherwise than it stands here: the signal that
+        // anchors exist for. The hub keeps the contradicting anchor as evidence.
+        AnchorFailure::Refused(ErrorMessage::AnchorRefused(AnchorRefusal::Contradicts {
+            held,
+        })) => NetworkError::of_kind(
+            format!(
+                "the hub of `{remote}` holds the anchor as contradicting: it confirmed entry {} \
+                 of this log with the hash {}, and the log does not continue it; {check}",
+                held.number, held.hash
+            ),
+            FailureKind::Damaged,
+        ),
+        AnchorFailure::Refused(ErrorMessage::AnchorRefused(AnchorRefusal::Key { .. })) => {
+            NetworkError::refused(format!(
+                "{failure}; the register at the tip of `main` on the hub holds no active key of \
+                 this signature"
+            ))
+        }
+        AnchorFailure::Log(error) | AnchorFailure::NotKept(error) => {
+            let hint = match &**error {
+                stemma_core::repository::LogAnchorError::HubKey(inner) => key_hint(inner, remote),
+                _ if error.kind() == FailureKind::Damaged => format!("; {check}"),
+                _ => String::new(),
+            };
+            NetworkError::of_kind(format!("{failure}{hint}"), error.kind())
+        }
+        _ => with_status(failure.to_string(), FailureKind::Other, transport),
+    }
+}
+
+// `remote verify`.
+
+/// The full check of the record of the hub of a remote (ADR-025, ADR-026): from the first
+/// receipt of the log, the chain, the signatures of the hub, and every receipt of the log.
+pub(super) fn remote_verify(args: RemoteVerifyArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let repository = open(&args.repository)?;
+    let config = super::statements::named_remote(&repository, &args.remote)?;
+    let mut transport = connect(&config, args.key.as_deref())?;
+    let check = repository
+        .verify_record(&args.remote, &mut transport)
+        .map_err(|error| check_failure(&error, &args.remote, &transport))?;
+    let text = if args.json {
+        record_json(&args.remote, &check)
+    } else {
+        record_text(&args.remote, &check)
+    };
+    write_out(out, &text, None)
+}
+
+fn record_text(remote: &RemoteName, check: &RecordCheck) -> String {
+    let mut text = if check.entries == 0 {
+        format!(
+            "The record of `{remote}` holds no entry from entry {}.\n",
+            check.first
+        )
+    } else {
+        format!(
+            "Checked {} of `{remote}`, from entry {} to {}: the chains and the signatures of \
+             the hub hold.\n",
+            entries(check.entries, "record entry", "record entries"),
+            check.first,
+            check.last
+        )
+    };
+    text.push_str(&format!(
+        "{} of this log {} in the record with {}.\n",
+        receipts(check.receipts),
+        if check.receipts == 1 { "is" } else { "are" },
+        if check.receipts == 1 {
+            "its hash"
+        } else {
+            "their hashes"
+        }
+    ));
+    if !check.unchecked.is_empty() {
+        let one = check.unchecked.len() == 1;
+        text.push_str(&format!(
+            "{} {} a register commit that this clone does not hold, so {} not \
+             checked: {}.\n",
+            entries(check.unchecked.len(), "entry", "entries"),
+            if one { "names" } else { "name" },
+            if one {
+                "its actor is"
+            } else {
+                "their actors are"
+            },
+            numbers(&check.unchecked)
+        ));
+    }
+    text
+}
+
+/// `1 entry`, `2 entries`.
+fn entries(number: usize, one: &str, more: &str) -> String {
+    format!("{number} {}", if number == 1 { one } else { more })
+}
+
+/// `1 receipt`, `2 receipts`, `No receipt`.
+fn receipts(number: usize) -> String {
+    if number == 0 {
+        "No receipt".to_owned()
+    } else {
+        count(number, "receipt")
+    }
+}
+
+fn numbers(list: &[u64]) -> String {
+    list.iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn record_json(remote: &RemoteName, check: &RecordCheck) -> String {
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"first\":{},\"last\":{},\"entries\":{},\
+         \"receipts\":{},\"unchecked\":[{}]}}\n",
+        quote(remote.as_str()),
+        check.first,
+        check.last,
+        check.entries,
+        check.receipts,
+        check
+            .unchecked
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+/// The exit code and the words of a check against a hub that failed or found something.
+fn check_failure(
+    error: &HubCheckError,
+    remote: &RemoteName,
+    transport: &HttpTransport,
+) -> NetworkError {
+    match error {
+        HubCheckError::HubKey(inner) => {
+            NetworkError::refused(format!("{error}{}", key_hint(inner, remote)))
+        }
+        HubCheckError::NoSuchRemote(_) => {
+            NetworkError::refused(format!("{error}; add it with `remote add`"))
+        }
+        _ if error.kind() == FailureKind::Damaged => NetworkError::of_kind(
+            format!("{error}; do not trust the hub of `{remote}` until it is cleared up"),
+            FailureKind::Damaged,
+        ),
+        _ => with_status(error.to_string(), error.kind(), transport),
+    }
+}
+
+// `op verify --hub`.
+
+/// The lines of `op verify --hub REMOTE`: the log against the anchors that the hub of `remote`
+/// holds for it (ADR-026). `key` signs in where the remote asks for it.
+pub(super) fn verify_hub(
+    repository: &Repository,
+    remote: &RemoteName,
+    key: Option<&std::path::Path>,
+) -> Result<String, CliError> {
+    let config = super::statements::named_remote(repository, remote)?;
+    let mut transport = connect(&config, key)?;
+    let check = repository
+        .verify_anchors_at(remote, &mut transport)
+        .map_err(|error| check_failure(&error, remote, &transport))?;
+    Ok(hub_text(remote, &check))
+}
+
+fn hub_text(remote: &RemoteName, check: &AnchorCheck) -> String {
+    let mut text = match check.last {
+        None => format!("The hub of `{remote}` holds no confirmed anchor of this log.\n"),
+        Some(last) => format!(
+            "The hub of `{remote}` confirmed {} of this log, the last one of entry {}, and the \
+             log holds every entry of them with its hash.\n",
+            count(check.confirmed, "anchor"),
+            last.number
+        ),
+    };
+    if !check.contradictions.is_empty() {
+        text.push_str(&format!(
+            "It holds {} of this log as contradicting; they block nothing:\n",
+            count(check.contradictions.len(), "anchor")
+        ));
+        for held in &check.contradictions {
+            let tip = held.tip();
+            text.push_str(&format!(
+                "  anchor {}: entry {} with the hash {}, at {}\n",
+                held.number(),
+                tip.number,
+                tip.hash,
+                utc(held.time())
+            ));
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::ExitCode;
+
+    use stemma_core::oplog::Receipt;
+    use stemma_core::remote::RemoteAddress;
+    use stemma_core::repository::RemoteSetup;
+    use stemma_remote::Timeouts;
+
+    use super::*;
+
+    fn transport() -> HttpTransport {
+        let address = RemoteAddress::try_new("https://hub.example/ns/project").unwrap();
+        HttpTransport::new(&RemoteSetup::new(address).provisional(), Timeouts::DEFAULT).unwrap()
+    }
+
+    fn origin() -> RemoteName {
+        RemoteName::try_new("origin").unwrap()
+    }
+
+    #[test]
+    fn a_record_that_the_hub_cut_is_exit_code_5_and_a_missing_remote_1() {
+        let receipt = Receipt {
+            number: 4,
+            hash: format!("b3:{}", "07".repeat(32)).parse().unwrap(),
+        };
+        let error = HubCheckError::ReceiptMissing { receipt, last: 3 };
+        let failure = check_failure(&error, &origin(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(5));
+        assert!(
+            failure.to_string().contains("do not trust the hub"),
+            "{failure}"
+        );
+        let error = HubCheckError::NoSuchRemote(origin());
+        let failure = check_failure(&error, &origin(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(1));
+        assert!(failure.to_string().contains("remote add"), "{failure}");
+    }
+}

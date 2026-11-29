@@ -397,6 +397,29 @@ impl OtherSide for Hub {
                 answer_of(error, message)
             })
     }
+
+    // The reading of the record and of the anchors of a log (STEMMA-313).
+
+    fn record(&self, range: &crate::protocol::held::Range) -> Result<Vec<RecordEntry>, Refusal> {
+        let mut record = self.record.borrow_mut();
+        crate::repository::record_in(&mut *record, range, crate::repository::ReadAccess::Granted)
+            .map_err(refused)
+    }
+
+    fn anchors(
+        &self,
+        request: &crate::protocol::anchor::AnchorsRequest,
+    ) -> Result<Vec<HeldAnchor>, Refusal> {
+        let mut anchors = self.anchors.borrow_mut();
+        crate::repository::anchors_in(
+            &mut *anchors,
+            request.log(),
+            repository_id(),
+            crate::repository::ReadAccess::Granted,
+        )
+        .map(Option::unwrap_or_default)
+        .map_err(refused)
+    }
 }
 
 type Wire = MemoryTransport<Hub>;
@@ -1947,3 +1970,6 @@ fn a_push_whose_entry_the_log_cannot_hold_sends_nothing() {
 
 // The purge of `main` on a hub (STEMMA-310).
 mod purge;
+
+// The checks of a clone against its hub (STEMMA-313).
+mod hub_check;
