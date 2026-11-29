@@ -2,9 +2,10 @@
 //!
 //! A statement says one thing about a repository: a pull request is opened
 //! ([`Opening`]), its head is approved ([`Approval`]), a check ran with a result ([`Checked`]),
-//! a pull request is closed ([`Closing`]), or an owner overrides the write ownership of a branch
-//! ([`OwnerOverride`]). It binds the repository, the pull request, and the commits, and no
-//! number, chain, or time of a clone, so a clone and a hub read the same text.
+//! a pull request is closed ([`Closing`]), an owner overrides the write ownership of a branch
+//! ([`OwnerOverride`]), or a human owner rewinds `main` on a hub ([`Purge`], STEMMA-310). It
+//! binds the repository, the pull request, and the commits, and no number, chain, or time of a
+//! clone, so a clone and a hub read the same text.
 //!
 //! A statement is a message of the protocol. Its lines from `repository` to `key` are the
 //! payload that its key signs ([`Statement::payload`]), as a proof whose type tag is the one of
@@ -19,7 +20,7 @@
 //! signature <SSHSIG signature on one line>         or `signature -`
 //! ```
 //!
-//! The lines of the five kinds:
+//! The lines of the six kinds:
 //!
 //! ```text
 //! pr-opening       branch <name>
@@ -35,6 +36,9 @@
 //! owner-override   branch <name>
 //!                  holder <human or agent> <id>
 //!                  commit <commit, or `-`>
+//!                  reason <one line>
+//! purge            old <commit>
+//!                  new <commit>
 //!                  reason <one line>
 //! ```
 //!
@@ -65,9 +69,8 @@
 //! a register ([`Register::verify_statement`](crate::register::Register::verify_statement)):
 //! a statement names no actor, the actor follows from the key and the register.
 //!
-//! Not part of this module: the purge statement of ADR-025, which comes with the slice that
-//! builds it, and the lines that a hub adds to a statement it keeps, which are the module
-//! [`held`](super::held).
+//! Not part of this module: the lines that a hub adds to a statement it keeps, which are the
+//! module [`held`](super::held).
 
 use std::error::Error;
 use std::fmt;
@@ -117,16 +120,20 @@ pub enum StatementKind {
     Closing,
     /// An owner overrides the write ownership of a branch ([`OwnerOverride`]).
     Override,
+    // The purge of `main` on a hub (STEMMA-310).
+    /// A human owner rewinds `main` on a hub ([`Purge`]).
+    Purge,
 }
 
 impl StatementKind {
     /// Every kind.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Opening,
         Self::Approval,
         Self::Check,
         Self::Closing,
         Self::Override,
+        Self::Purge,
     ];
 
     /// The type tag of the proof that signs a statement of this kind.
@@ -137,6 +144,7 @@ impl StatementKind {
             Self::Check => PayloadKind::CheckResult,
             Self::Closing => PayloadKind::PullClosing,
             Self::Override => PayloadKind::OwnerOverride,
+            Self::Purge => PayloadKind::Purge,
         }
     }
 
@@ -178,9 +186,12 @@ pub enum StatementProblem {
     BaseIsCommit,
     /// The result of a check is not `pass` or `fail`.
     Result,
-    /// The reason of an override is empty, longer than [`MAX_REASON_LEN`] bytes, has a control
-    /// character or a line or paragraph separator, or begins or ends with a space.
+    /// The reason of an override or a purge is empty, longer than [`MAX_REASON_LEN`] bytes, has a
+    /// control character or a line or paragraph separator, or begins or ends with a space.
     Reason,
+    // The purge of `main` on a hub (STEMMA-310).
+    /// The old and the new tip of a purge are the same commit: such a purge moves nothing.
+    Tips,
     /// A signature is not `-` or an SSHSIG signature of an Ed25519 key for the namespace of the
     /// proofs, written on one line.
     SignatureForm,
@@ -217,6 +228,7 @@ impl fmt::Display for StatementProblem {
                 "the reason is one line of 1 to {MAX_REASON_LEN} bytes, without a control \
                  character or a line separator and without a space at its ends"
             ),
+            Self::Tips => f.write_str("the old and the new tip of a purge are the same commit"),
             Self::SignatureForm => {
                 f.write_str("the signature is not `-` or an SSHSIG signature on one line")
             }
@@ -468,6 +480,65 @@ impl OwnerOverride {
     }
 }
 
+// The purge of `main` on a hub (STEMMA-310).
+
+/// The purge of `main` on a hub (ADR-014, ADR-025): a human owner by the register of the old tip
+/// rewinds `main` from `old` to `new`, for a reason that every reader of the repository sees. It
+/// is the one way in which `main` leaves the history of its tip after the first push. The ref
+/// update that makes the move names the hash of the statement in its evidence line, and the hub
+/// applies no gate to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Purge {
+    repository: Option<RepositoryId>,
+    old: CommitId,
+    new: CommitId,
+    reason: String,
+}
+
+impl Purge {
+    /// A purge of `main` from `old` to `new`.
+    ///
+    /// # Errors
+    ///
+    /// [`StatementProblem::Tips`] if `old` is `new`, and [`StatementProblem::Reason`] unless the
+    /// reason is one line of the rule of an override.
+    pub fn try_new(
+        repository: Option<RepositoryId>,
+        old: CommitId,
+        new: CommitId,
+        reason: impl Into<String>,
+    ) -> Result<Self, StatementProblem> {
+        if old == new {
+            return Err(StatementProblem::Tips);
+        }
+        let reason = reason.into();
+        if !is_reason(&reason) {
+            return Err(StatementProblem::Reason);
+        }
+        Ok(Self {
+            repository,
+            old,
+            new,
+            reason,
+        })
+    }
+
+    /// The tip of `main` before the purge.
+    pub fn old_tip(&self) -> CommitId {
+        self.old
+    }
+
+    /// The tip of `main` after the purge.
+    pub fn new_tip(&self) -> CommitId {
+        self.new
+    }
+
+    /// The reason.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
 /// Whether `text` is the reason of an override: the rule of the entry `lease-override`
 /// (ADR-011), and no separator of lines or paragraphs either, as the text travels.
 fn is_reason(text: &str) -> bool {
@@ -495,6 +566,8 @@ pub enum Body {
     Closing(Closing),
     /// An owner overrides the write ownership of a branch.
     Override(OwnerOverride),
+    /// A human owner rewinds `main` on a hub (STEMMA-310).
+    Purge(Purge),
 }
 
 impl Body {
@@ -506,6 +579,7 @@ impl Body {
             Self::Check(_) => StatementKind::Check,
             Self::Closing(_) => StatementKind::Closing,
             Self::Override(_) => StatementKind::Override,
+            Self::Purge(_) => StatementKind::Purge,
         }
     }
 
@@ -518,6 +592,7 @@ impl Body {
             Self::Check(body) => body.repository,
             Self::Closing(body) => body.repository,
             Self::Override(body) => body.repository,
+            Self::Purge(body) => body.repository,
         }
     }
 
@@ -529,6 +604,7 @@ impl Body {
             Self::Check(body) => std::iter::once(body.commit).chain(body.base).collect(),
             Self::Closing(_) => Vec::new(),
             Self::Override(body) => body.commit.into_iter().collect(),
+            Self::Purge(body) => vec![body.old, body.new],
         }
     }
 
@@ -557,6 +633,10 @@ impl Body {
                 body.holder,
                 or_none(&body.commit),
                 body.reason
+            ),
+            Self::Purge(body) => format!(
+                "old {}\nnew {}\nreason {}\n",
+                body.old, body.new, body.reason
             ),
         }
     }
@@ -840,6 +920,19 @@ fn read(bytes: &[u8]) -> Result<(Statement, usize), ParseError> {
             OwnerOverride::try_new(repository, branch, holder, commit, value)
                 .map(Body::Override)
                 .map_err(|reason| problem(line, reason))?
+        }
+        StatementKind::Purge => {
+            let (line, value) = lines.require("old")?;
+            let old = parse_commit(line, value)?;
+            let (new_line, value) = lines.require("new")?;
+            let new = parse_commit(new_line, value)?;
+            let (line, value) = lines.require("reason")?;
+            Purge::try_new(repository, old, new, value)
+                .map(Body::Purge)
+                .map_err(|reason| match reason {
+                    StatementProblem::Tips => problem(new_line, reason),
+                    _ => problem(line, reason),
+                })?
         }
     };
     let (line, value) = lines.require("key")?;

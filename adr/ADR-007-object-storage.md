@@ -176,7 +176,9 @@ server will later keep objects elsewhere (API-first). The implementation is
       The implementation adds these points (STEMMA-292). The last entry of the record is the one
       exception to the roots: an update whose entry was written and whose references did not
       move yet is completed by the next accepting call (ADR-025), so the new commits of that
-      entry and its register are kept; the caller passes the record for that reason. The age is
+      entry and its register are kept while one of its references is not at its new commit; the
+      caller passes the record for that reason. Once the moves are made they are not kept, as the
+      register of the entry of a purge is the old tip of `main` (STEMMA-310). The age is
       the time of modification of the file, and a time after the clock counts as young. An
       upload that stores an object that the store has already does not touch its file, so a
       young commit may stand on an old unnamed parent. What a young commit or tree reaches is

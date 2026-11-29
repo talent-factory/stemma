@@ -7,13 +7,13 @@
 //! that names the pull request: `M` has the single parent `T`, its tree is the clean merge of the
 //! head onto `T`, and the level, the checks, the approvals, and the bounds are counted over the
 //! held statements in the order of the hub. The hub merges nothing and creates no commit
-//! (ADR-015): the tree merge writes blobs and trees only, which a purge treats as every object
-//! that no reference reaches (requirement 4 of STEMMA-278).
+//! (ADR-015): the tree merge writes blobs and trees only, which the removal of unreachable
+//! objects treats as every object that no reference reaches (requirement 4 of STEMMA-278).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
-use super::statement::{placed_in_order, Actors};
+use super::statement::{gone, placed_in_order, voided_by_purges, Actors};
 use super::{AcceptError, Record};
 use crate::conflict::AnyCommit;
 use crate::evidence;
@@ -49,6 +49,9 @@ struct HubProofs<'a> {
     /// ended there, and the hub then fails instead of answering with the verdict: the refusal
     /// would read as final, though a repeat may find the store whole.
     unreadable: RefCell<Option<ModeError>>,
+    /// What the references reach after a purge ([`Repository::live`]): an entry whose commit a
+    /// purge removed ends the key, as an unknown register does, and is no damage.
+    live: Option<&'a std::collections::HashSet<CommitId>>,
 }
 
 impl HubProofs<'_> {
@@ -56,9 +59,10 @@ impl HubProofs<'_> {
     /// longer holds `key` of `identity` as active, after one that held it so, or `None`. A
     /// register before the key was added does not hold it and ends nothing. After that, every
     /// entry ends the key whose register does not hold it as active: one that retired or
-    /// revoked it, one that removed the key or its identity, one without a register, and one
-    /// whose register cannot be read. A store that fails must not widen the window in which a
-    /// key counts, so the reading fails closed.
+    /// revoked it, one that removed the key or its identity, one without a register, one whose
+    /// register cannot be read, and one whose commit a purge removed, which is no failure of the
+    /// hub. A store that fails must not widen the window in which a key counts, so the reading
+    /// fails closed.
     fn ended_at(&self, identity: &Identity, key: &PublicKey) -> Option<u64> {
         let main = super::main_reference();
         let mut registers = self.registers.borrow_mut();
@@ -71,6 +75,12 @@ impl HubProofs<'_> {
                 .iter()
                 .find(|moved| moved.name() == &main)
                 .and_then(Move::new_commit)?;
+            // The register of a commit that a purge removed is gone. It ends the key, as a
+            // register that is not known does, so the key never counts longer than the remaining
+            // entries allow; it is no damage, so the hub does not fail for it.
+            if gone(self.store, self.live, commit) {
+                return Some(entry.number());
+            }
             let register = registers.entry(commit).or_insert_with(|| {
                 Register::at_commit(self.store, &commit)
                     .map_err(|error| {
@@ -169,8 +179,23 @@ impl Repository {
         let Some(opening) = moved.evidence() else {
             return refuse(GateRefusal::NoPull);
         };
-        let actors = Actors::new(state.register, self.objects());
-        let (placed, merges, order) = placed_in_order(state.held, &state.record.entries, &actors);
+        // A statement about a commit that a purge removed no longer counts (STEMMA-310).
+        let live = match self.live(state.held, &state.record.entries) {
+            Ok(live) => live,
+            Err(super::StatementError::History(error)) => return Err(AcceptError::History(error)),
+            Err(super::StatementError::Hub(error)) => return Err(*error),
+            Err(other) => return Err(AcceptError::Statements(Box::new(other))),
+        };
+        let actors = Actors::new(state.register, self.objects()).with_live(live.as_ref());
+        let void = voided_by_purges(
+            state.held,
+            &state.record.entries,
+            self.objects(),
+            live.as_ref(),
+        )
+        .map_err(|error| AcceptError::History(Box::new(error)))?;
+        let (placed, merges, order) =
+            placed_in_order(state.held, &state.record.entries, &actors, &void);
         let evidence = evidence::fold(&placed, &merges);
         let Some(pull) = evidence.pulls.iter().find(|pull| pull.id() == opening) else {
             return refuse(GateRefusal::NoPull);
@@ -209,6 +234,7 @@ impl Repository {
             order: &order,
             registers: RefCell::default(),
             unreadable: RefCell::default(),
+            live: live.as_ref(),
         };
         let case = Case {
             tip,
@@ -227,7 +253,10 @@ impl Repository {
         }
         let refusal = match judged {
             Ok(Verdict::Merge(merge)) if merge.tree == merge_tree => {
-                return self.usable(&merged);
+                return Ok(self
+                    .usable(&merged, "the merge")?
+                    .map(|_| ())
+                    .map_err(|reason| RefusalReason::Verdict(GateRefusal::Unusable(reason))));
             }
             Ok(Verdict::Merge(_)) => return refuse(GateRefusal::NotTheMerge),
             // The head is on `main` already: an `M` that changes nothing is no change, and one that
@@ -298,31 +327,32 @@ impl Repository {
         refuse(verdict)
     }
 
-    /// Whether the register and the policy of the merge `M` can be used. Every later update
-    /// reads the register of the tip of `main`, and every later move of `main` its policy, so a
-    /// merge that the gate allows but that removes or breaks one of them would end the use of
-    /// the repository on the hub: nothing could move `main` to repair it.
-    fn usable(&self, merged: &CommitId) -> Result<Result<(), RefusalReason>, AcceptError> {
-        let refuse = |error: &dyn std::fmt::Display| {
-            Ok(Err(RefusalReason::Verdict(GateRefusal::Unusable(
-                Reason::from_message(error),
-            ))))
-        };
-        match Register::at_commit(self.objects(), merged) {
-            Ok(Some(_)) => {}
-            Ok(None) => return refuse(&"the merge holds no register"),
+    /// Whether the register and the policy of a new tip of `main` can be used: of the merge `M`,
+    /// or of the new tip of a purge, which `what` names in the reason. Every later update reads
+    /// the register of the tip of `main`, and every later move of `main` its policy, so a new
+    /// tip that removes or breaks one of them would end the use of the repository on the hub:
+    /// nothing could move `main` to repair it. Returns the register of the tip.
+    pub(super) fn usable(
+        &self,
+        tip: &CommitId,
+        what: &str,
+    ) -> Result<Result<Register, Reason>, AcceptError> {
+        let refuse = |error: &dyn std::fmt::Display| Ok(Err(Reason::from_message(error)));
+        let register = match Register::at_commit(self.objects(), tip) {
+            Ok(Some(register)) => register,
+            Ok(None) => return refuse(&format!("{what} holds no register")),
             Err(error @ (ModeError::Parse(_) | ModeError::NotRegisterFile)) => {
                 return refuse(&error);
             }
             Err(error) => return Err(AcceptError::Register(Box::new(error))),
-        }
-        match self.policy_at(merged, true) {
-            Ok(_) => Ok(Ok(())),
+        };
+        match self.policy_at(tip, true) {
+            Ok(_) => Ok(Ok(register)),
             Err(
                 error @ (PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)),
             ) => refuse(&error),
             Err(error) => Err(AcceptError::Policy {
-                damaged: self.policy_is_damaged(merged),
+                damaged: self.policy_is_damaged(tip),
                 source: Box::new(error),
             }),
         }

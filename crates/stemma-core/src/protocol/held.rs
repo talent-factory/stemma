@@ -523,9 +523,9 @@ pub enum StatementRefusal {
     Denied(OperationName),
     /// The opener is not the write owner of the branch, or the lease has ended.
     NotWriteOwner,
-    /// The branch of the opening is not at its head on the hub, or the head of the pull request
-    /// that an approval names is not the approved one. Carries the tip of the branch on the
-    /// hub, or `None` if the branch does not exist.
+    /// The branch of the opening is not at its head on the hub, the head of the pull request
+    /// that an approval names is not the approved one, or `main` is not at the old tip of a
+    /// purge. Carries the tip of the branch on the hub, or `None` if the branch does not exist.
     Head(Option<CommitId>),
     /// The branch has an open pull request already. Carries its name, the hash of its opening.
     AlreadyOpen(StatementHash),
@@ -542,6 +542,9 @@ pub enum StatementRefusal {
     SelfApproval,
     /// The closer is neither the opener nor an owner.
     NotCloser,
+    // The purge of `main` on a hub (STEMMA-310).
+    /// The signer of a purge is not a human owner by the register at the tip of `main`.
+    NotOwner,
     /// A commit that the statement names is reached by no branch and no tag of the hub. Carries
     /// the first such commit.
     Unreachable(CommitId),
@@ -572,6 +575,7 @@ impl StatementRefusal {
             Self::NotOpen => format!("not-open {NONE}"),
             Self::SelfApproval => format!("self-approval {NONE}"),
             Self::NotCloser => format!("not-closer {NONE}"),
+            Self::NotOwner => format!("not-owner {NONE}"),
             Self::Unreachable(commit) => format!("unreachable {commit}"),
             Self::Policy(reason) => format!("policy {reason}"),
         }
@@ -621,6 +625,7 @@ impl StatementRefusal {
             "not-open" => none(Self::NotOpen),
             "self-approval" => none(Self::SelfApproval),
             "not-closer" => none(Self::NotCloser),
+            "not-owner" => none(Self::NotOwner),
             "unreachable" => Ok(Self::Unreachable(parse_commit(line, facts)?)),
             "policy" if is_reason(facts) => Ok(Self::Policy(Reason(facts.to_owned()))),
             "policy" => Err(malformed(line, Malformed::Reason)),
@@ -659,6 +664,7 @@ impl fmt::Display for StatementRefusal {
                 f.write_str("the approver opened the pull request or wrote a commit that it brings")
             }
             Self::NotCloser => f.write_str("the closer is neither the opener nor an owner"),
+            Self::NotOwner => f.write_str("the signer of the purge is not a human owner"),
             Self::Unreachable(commit) => {
                 write!(f, "no branch and no tag of the hub reaches {commit}")
             }

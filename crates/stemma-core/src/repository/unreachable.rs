@@ -52,9 +52,12 @@ impl Repository {
     /// The roots are the current branches and tags alone. The record of ref updates is no root,
     /// so a history that a reference left by a rewrite or a deletion goes (ADR-025). The one
     /// exception is the last entry of the record: an update whose entry was written and whose
-    /// references did not move yet is completed by the next accepting call (ADR-025), so its new
-    /// commits and its register count as roots. `record` is the record of this repository, the
-    /// one that the hub passes to [`accept_ref_update`](Self::accept_ref_update).
+    /// references did not move yet is completed by the next accepting call (ADR-025), so while
+    /// one of its references is not at its new commit, or a name in the way leaves its state
+    /// unknown, its new commits and its register count as roots. Once its moves are made they do
+    /// not: the register of the entry of a purge is the old tip of `main`, whose history the purge
+    /// removes (STEMMA-310). `record` is the record of this repository, the one that the hub
+    /// passes to [`accept_ref_update`](Self::accept_ref_update).
     ///
     /// The walk reads every commit and every tree that the roots reach, with the strict readers
     /// (ADR-005), and no blob: a blob that a tree names is kept by its ID. An object that the walk
@@ -123,15 +126,35 @@ impl Repository {
         let bytes = record.read().map_err(UnreachableError::RecordIo)?;
         let entries =
             read_record(&bytes).map_err(|error| UnreachableError::Record(Box::new(error)))?;
+        // Only an entry whose moves are not all made needs its commits and its register for the
+        // completion. A complete entry keeps nothing beyond the references: the register of a
+        // purge is the old tip, whose history the purge removes (STEMMA-310).
         if let Some(last) = entries.last() {
-            roots.extend(
-                last.update()
-                    .payload()
-                    .moves()
-                    .iter()
-                    .filter_map(|moved| moved.new_commit()),
-            );
-            roots.push(last.register());
+            let mut stopped = false;
+            for moved in last.update().payload().moves() {
+                let name = moved.name();
+                let found = match self.refs_store().recorded(name.kind(), name.name()) {
+                    Ok(found) => found,
+                    // Something holds the name in the way: the state of the move is not known,
+                    // so its roots are kept; the next accepting call reports it.
+                    Err(RefError::Conflict { .. }) => {
+                        stopped = true;
+                        continue;
+                    }
+                    Err(error) => return Err(refs(error)),
+                };
+                stopped |= found != moved.new_commit();
+            }
+            if stopped {
+                roots.extend(
+                    last.update()
+                        .payload()
+                        .moves()
+                        .iter()
+                        .filter_map(|moved| moved.new_commit()),
+                );
+                roots.push(last.register());
+            }
         }
 
         let mut kept = HashSet::new();

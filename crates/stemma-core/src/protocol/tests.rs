@@ -272,6 +272,8 @@ fn written(example_name: &str) -> Vec<u8> {
         "error-refused-namespace-owner" => {
             refusal::tests::example_refused_namespace_owner().encode()
         }
+        // The purge of `main` on a hub (STEMMA-310).
+        "error-refused-purge" => refusal::tests::example_refused_purge().encode(),
         // The statements of a namespace (ADR-027, STEMMA-298).
         "held-namespace-reservation" => namespace::tests::example_held_reservation().encode(),
         "held-namespace-statement" => namespace::tests::example_held().encode(),

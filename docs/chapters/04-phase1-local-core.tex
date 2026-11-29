@@ -1899,6 +1899,18 @@ In der Ausgabe stehen die umbrochenen Meldungen auf einer Zeile.
 Eine dauerhafte Liste der entfernten Blobs, die \type{track} prüft, folgt später (ADR-014).
 Ein mit \type{--resume} beendeter Purge nennt keine Pfade, denn das Journal hält sie nicht fest.
 
+\startwarnbox
+{\bf Ein Geheimnis, das schon gepusht ist.}
+Der Purge im Klon erreicht den Hub nicht, und jeder andere Klon behält die alten Objekte.
+Ein gepushtes Geheimnis gilt deshalb als bekannt und wird ersetzt, was auch immer ein Purge tut.
+Auf dem Hub gibt es einen eigenen Weg zurück: Ein menschlicher Owner reicht eine signierte
+Purge-Erklärung mit alter Spitze, neuer Spitze und Begründung ein und bewegt \type{main} mit
+einem Ref-Update, das sie als Beleg nennt.
+Der Hub wendet dann kein Gate an, und das Entfernen unerreichbarer Objekte nimmt die alte
+Geschichte aus seinem Speicher (\in{Abschnitt}[sec:hub-purge], ADR-014, ADR-025).
+Wie ein Klon einem so umgeschriebenen \type{main} folgt, ist noch offen.
+\stopwarnbox
+
 Damit ist die Sitzung zu Ende.
 \in{Abbildung}[fig:session-timeline] fasst sie als Zeitachse zusammen:
 Jede Zeile ist ein Eintrag des Logs, mit dem Befehl, der ihn schrieb,

@@ -668,7 +668,8 @@ fn protocol_record(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::ParseE
 /// an unsigned statement, and it refuses everything else for the reason of the form.
 fn protocol_statement(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::ParseError)) {
     use crate::protocol::statement::{
-        Approval, Body, Checked, Closing, Opening, OwnerOverride, Statement, StatementProblem,
+        Approval, Body, Checked, Closing, Opening, OwnerOverride, Purge, Statement,
+        StatementProblem,
     };
     use crate::protocol::ParseError;
     let statement = match Statement::parse_unverified(input) {
@@ -707,6 +708,10 @@ fn protocol_statement(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::Par
             body.reason(),
         )
         .map(Body::Override),
+        Body::Purge(body) => {
+            Purge::try_new(repository, body.old_tip(), body.new_tip(), body.reason())
+                .map(Body::Purge)
+        }
     };
     assert_eq!(
         rebuilt.as_ref(),

@@ -4,7 +4,8 @@
 the log (STEMMA-47), the purge itself with the journal, resume, abort, and format 4
 (STEMMA-48), and the lock that a writer takes before its first object (STEMMA-49, agreed with
 the author on 2026-10-22). The hash that a stub keeps came with the hash chain of the log
-(STEMMA-41, ADR-011, agreed on 2026-10-22). The decisions marked *(confirmed)* were
+(STEMMA-41, ADR-011, agreed on 2026-10-22). The purge of `main` on a hub came with STEMMA-310
+(see "A synchronized repository stays open"). The decisions marked *(confirmed)* were
 agreed with the author on 2026-10-21 (STEMMA-26), and the author confirmed the whole ADR on the
 same day, including the steps, the journal, the lock, resume, and abort. The slices are listed at
 the end. The open items at the end are questions for the slices and for later; none of them
@@ -191,12 +192,16 @@ Facts that bound the design:
 - **A synchronized repository stays open** *(confirmed)*. A secret that was pushed (phase 5) is
   also on the hub, and a purge here does not reach it. The rule for users is that a pushed secret
   counts as compromised and has to be replaced, whatever a purge does. The hub needs a removal of
-  its own, which belongs to phase 5. Its acceptance rule is decided (STEMMA-273, ADR-025; not
-  implemented yet): `main` on a hub rewinds only for a purge, when a human owner by the register
-  of the old tip presents a signed purge statement (the old tip, the new tip, a reason) with the
-  ref update, and the new history carries a register that holds this owner. The hub applies no
-  gate, the record entry is visible to all readers, and statements about removed commits no
-  longer count. A tag that holds the old history is deleted by the rule of `untag`. The old
+  its own, which belongs to phase 5. Its acceptance rule was decided in STEMMA-273 (ADR-025) and
+  is built in STEMMA-310: `main` on a hub rewinds only for a purge, when a human owner by the
+  register of the old tip presents a signed purge statement (the old tip, the new tip, a reason)
+  with the ref update, and the new history carries a register that holds this owner. The owner
+  submits the statement first, so the hub holds it for every reader, and the ref update names
+  its hash as its evidence. The hub applies no gate, the record entry is visible to all readers,
+  and a statement that lies before the entry and names a commit that the purge removed no longer
+  counts. A tag that holds the old history is deleted by the rule of `untag` first or in the same
+  update; a branch that holds it is not asked for and keeps the old objects on the hub, which
+  ADR-025 lists with the questions of clones. The old
   objects leave the hub with the removal of unreachable objects, whose roots are the references
   alone (ADR-007). The purge itself stays a local operation without a network, and an anchor that
   a hub confirmed stays valid (ADR-026).
@@ -469,9 +474,11 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       the human who runs the purge may let it move the tag to the new commit (`--move-tags`),
       and the `purge` entry counts the tags that moved (STEMMA-185).
 - [ ] The removal on a hub and the rule for a repository that was synchronized (phase 5). The
-      acceptance rule and the mechanism are decided (see the decision above). Open stay how
+      acceptance rule is built on the hub (STEMMA-310, see the decision above). Open stay how
       clones follow a `main` that was purged on the hub, that every clone keeps the old objects,
-      and what becomes of the statements of a clone about removed commits.
+      what becomes of the statements of a clone about removed commits, and whether a branch that
+      reaches a removed commit must be deleted with the purge, as a tag must. ADR-025 ("The
+      purge on a hub as built") holds what the slice found and proposes the next step.
 - [ ] A secret blob whose file is damaged cannot be purged: the plan does not know that it is a
       blob. Deleting it needs no knowledge of its content, so a later version may allow it.
 
@@ -483,4 +490,5 @@ first purge, which is format 4 since the hash chain (STEMMA-48:
 `Repository::apply_purge`, `resume_purge`, and `abort_purge`). The apply
 waited for the other two, as a pointer moves only with an entry and a purge without stubs and
 removal would leave the secret in place. The lock of a writer from its first object, with the
-removal of the lock on Ctrl-C, closed the window of an early writer (STEMMA-49).
+removal of the lock on Ctrl-C, closed the window of an early writer (STEMMA-49). The purge of
+`main` on a hub, with the purge statement and its acceptance rule, came in phase 5 (STEMMA-310).

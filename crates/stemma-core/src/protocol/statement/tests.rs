@@ -90,6 +90,19 @@ fn example_body(kind: StatementKind) -> (Body, Seeded) {
             ),
             daniel(),
         ),
+        // The purge of `main` on a hub (STEMMA-310).
+        StatementKind::Purge => (
+            Body::Purge(
+                Purge::try_new(
+                    repository(),
+                    commit(0x44),
+                    commit(0x11),
+                    "a key of the payment provider was committed",
+                )
+                .unwrap(),
+            ),
+            daniel(),
+        ),
     }
 }
 
@@ -223,7 +236,8 @@ fn the_kinds_have_these_names_and_a_type_tag_of_their_own() {
             "pr-approval",
             "check-result",
             "pr-closing",
-            "owner-override"
+            "owner-override",
+            "purge"
         ]
     );
     // No tag of a statement is the tag of a proof from before the statements, so a signature

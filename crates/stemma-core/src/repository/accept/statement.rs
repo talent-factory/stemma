@@ -8,7 +8,7 @@
 //! of `main` on the hub; they stand in the documentation of the method, which is the public one.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::io;
@@ -20,7 +20,7 @@ use crate::evidence::{self, Evidence, Merge, Placed};
 use crate::history::{self, HistoryError, Parents};
 use crate::lease;
 use crate::object::CommitId;
-use crate::oplog::{OperationName, CHECK, PR_APPROVE, PR_CLOSE, PR_OPEN};
+use crate::oplog::{OperationName, CHECK, PR_APPROVE, PR_CLOSE, PR_OPEN, PURGE};
 use crate::protocol::held::{
     read_held, HeldParseError, HeldStatement, HubLines, Range, StatementRefusal,
 };
@@ -349,10 +349,14 @@ fn branch_reference(branch: &BranchName) -> QualifiedName {
 ///
 /// The third part maps the number of every placed statement to the `record` line of its held
 /// statement, which the gate on a hub needs to judge a key that was retired or revoked.
+///
+/// A held statement in `void` is left out: it is about a commit that a purge removed
+/// ([`voided_by_purges`]).
 pub(super) fn placed_in_order(
     held: &[HeldStatement],
     entries: &[RecordEntry],
     actors: &Actors<'_>,
+    void: &HashSet<StatementHash>,
 ) -> (Vec<Placed>, Vec<Merge>, BTreeMap<u64, u64>) {
     enum Step<'a> {
         Entry(&'a RecordEntry),
@@ -381,6 +385,7 @@ pub(super) fn placed_in_order(
     let mut order = BTreeMap::new();
     for (number, (_, step)) in (1..).zip(steps) {
         match step {
+            Step::Held(held) if void.contains(&held.hash()) => {}
             Step::Held(held) => {
                 let actor = actors.of(held.actor(), held.register());
                 let statement = held.statement().clone();
@@ -398,8 +403,11 @@ pub(super) fn placed_in_order(
                 let Some(pull) = merged else {
                     continue;
                 };
-                // An opening that the hub does not hold names no pull request that the fold
-                // knows, and the fold skips its merge.
+                // An opening that the hub does not hold, or that a purge voided, names no pull
+                // request that the fold knows, and the fold skips its merge.
+                if void.contains(&pull) {
+                    continue;
+                }
                 if let Some(commit) = head_of(pull) {
                     merges.push(Merge {
                         pull,
@@ -415,6 +423,171 @@ pub(super) fn placed_in_order(
     (placed, merges, order)
 }
 
+// The purge of `main` on a hub (STEMMA-310).
+
+/// A purge that the record holds: an entry that moves `main` with a held purge statement as its
+/// evidence.
+struct Cut {
+    /// The number of the entry.
+    entry: u64,
+    /// The tip of `main` before the purge.
+    old: CommitId,
+    /// The tip of `main` after the purge.
+    new: CommitId,
+}
+
+/// The purges of the record, in its order.
+fn cuts(held: &[HeldStatement], entries: &[RecordEntry]) -> Vec<Cut> {
+    let main = branch_reference(&BranchName::try_new(TARGET).expect("`main` is a branch name"));
+    let purges: HashSet<StatementHash> = held
+        .iter()
+        .filter(|held| matches!(held.statement().body(), Body::Purge(_)))
+        .map(HeldStatement::hash)
+        .collect();
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let moved = entry
+                .update()
+                .payload()
+                .moves()
+                .iter()
+                .find(|moved| moved.name() == &main)?;
+            let evidence = moved.evidence()?;
+            if !purges.contains(&evidence) {
+                return None;
+            }
+            Some(Cut {
+                entry: entry.number(),
+                old: moved.old_commit()?,
+                new: moved.new_commit()?,
+            })
+        })
+        .collect()
+}
+
+/// The commits that `tip` reaches, `tip` included, as far as the store holds them: none if it
+/// does not hold `tip`, which a purge and the removal of unreachable objects leave so. A missing
+/// parent of a commit that is there is damage of the history.
+pub(super) fn reached_from(
+    store: &dyn ObjectStore,
+    tip: CommitId,
+) -> Result<HashSet<CommitId>, HistoryError> {
+    let mut reached = HashSet::new();
+    let mut stack = vec![(tip, None)];
+    while let Some((id, child)) = stack.pop() {
+        if reached.contains(&id) {
+            continue;
+        }
+        match history::read_commit(store, id, child) {
+            Ok(commit) => {
+                reached.insert(id);
+                stack.extend(commit.parents().iter().map(|&parent| (parent, Some(id))));
+            }
+            Err(HistoryError::Missing { child: None, .. }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(reached)
+}
+
+/// The held statements that no longer count because a purge removed a commit that they name
+/// (ADR-014, ADR-025): a statement that lies before the entry of a purge and names a commit that
+/// the new tip does not reach and that the old tip reaches. A statement that the hub accepted
+/// after the purge was judged by the new history and keeps counting.
+///
+/// The removal of unreachable objects takes the old history from the store, and the old tip
+/// with it. `live` is what the branches and the tags reach in a store that holds all of it, the
+/// store of a hub ([`Repository::live`]): a commit that it no longer holds and that no reference
+/// reaches counts as removed as well, as nothing names it. Without `live`, a store that may lack
+/// commits, such as that of a clone, counts an absent commit as kept, because absence proves
+/// nothing there.
+///
+/// # Errors
+///
+/// The error of the history if the store fails, a parent of a commit is missing, or a commit
+/// that a statement names is absent while a tip reaches it, which is damage.
+pub(super) fn voided_by_purges(
+    held: &[HeldStatement],
+    entries: &[RecordEntry],
+    store: &dyn ObjectStore,
+    live: Option<&HashSet<CommitId>>,
+) -> Result<HashSet<StatementHash>, HistoryError> {
+    let mut void = HashSet::new();
+    for cut in cuts(held, entries) {
+        let before: Vec<&HeldStatement> = held
+            .iter()
+            .filter(|one| one.lies_before(cut.entry) && !void.contains(&one.hash()))
+            .filter(|one| !one.statement().body().commits().is_empty())
+            .collect();
+        if before.is_empty() {
+            continue;
+        }
+        let kept = reached_from(store, cut.new)?;
+        let old = reached_from(store, cut.old)?;
+        // The verdict for every commit that was asked, so a commit is judged once per cut.
+        let mut removed_by_cut: HashMap<CommitId, bool> = HashMap::new();
+        for one in before {
+            let mut removed = false;
+            for commit in one.statement().body().commits() {
+                if kept.contains(&commit) {
+                    continue;
+                }
+                let gone = if old.contains(&commit) {
+                    true
+                } else if let Some(known) = removed_by_cut.get(&commit) {
+                    *known
+                } else {
+                    let there = match history::read_commit(store, commit, None) {
+                        Ok(_) => true,
+                        Err(HistoryError::Missing { .. }) => false,
+                        Err(error) => return Err(error),
+                    };
+                    let verdict = match (there, live) {
+                        (true, _) | (false, None) => false,
+                        // A reference that reaches an absent commit has a damaged history.
+                        (false, Some(live)) if live.contains(&commit) => {
+                            return Err(HistoryError::Missing {
+                                id: commit,
+                                child: None,
+                            });
+                        }
+                        (false, Some(_)) => true,
+                    };
+                    removed_by_cut.insert(commit, verdict);
+                    verdict
+                };
+                if gone {
+                    removed = true;
+                    break;
+                }
+            }
+            if removed {
+                void.insert(one.hash());
+            }
+        }
+    }
+    Ok(void)
+}
+
+/// [`voided_by_purges`] for the store of a clone, without tips: an absent commit counts as kept.
+/// A failure of the store must not let a statement count, so every statement that lies before a
+/// purge and names a commit is void then; the selection has no way to report the error.
+fn voided_or_all(
+    held: &[HeldStatement],
+    entries: &[RecordEntry],
+    store: &dyn ObjectStore,
+) -> HashSet<StatementHash> {
+    voided_by_purges(held, entries, store, None).unwrap_or_else(|_| {
+        let cuts = cuts(held, entries);
+        held.iter()
+            .filter(|one| !one.statement().body().commits().is_empty())
+            .filter(|one| cuts.iter().any(|cut| one.lies_before(cut.entry)))
+            .map(HeldStatement::hash)
+            .collect()
+    })
+}
+
 /// Where the fold takes the actors of the identities in the lines of the hub from.
 pub(super) struct Actors<'a> {
     /// The register at the tip of `main`.
@@ -427,6 +600,10 @@ pub(super) struct Actors<'a> {
     /// The actor of such an identity has no sponsor of its time, so the gate on a hub fails
     /// instead of judging with it.
     pub(super) unreadable: RefCell<Option<ModeError>>,
+    /// What the references of a hub reach after a purge ([`Repository::live`]). A register
+    /// commit that a purge removed is no damage: the actor of its identity is then the identity
+    /// alone.
+    pub(super) live: Option<&'a HashSet<CommitId>>,
 }
 
 impl<'a> Actors<'a> {
@@ -436,7 +613,14 @@ impl<'a> Actors<'a> {
             register,
             store,
             unreadable: RefCell::default(),
+            live: None,
         }
+    }
+
+    /// The actors with what the references reach after a purge.
+    pub(super) fn with_live(mut self, live: Option<&'a HashSet<CommitId>>) -> Self {
+        self.live = live;
+        self
     }
 
     /// The actor of `identity`, from the lines of a held statement or an entry that name the
@@ -447,13 +631,16 @@ impl<'a> Actors<'a> {
     /// the identity alone, an agent with its own ID in the place of the sponsor: the rules of
     /// the fold and of the writers compare identities, but the independence of a check
     /// ([`crate::check::is_independent`]) reads the sponsor. A register at `at` that cannot be
-    /// read is kept in [`Actors::unreadable`], which the gate on a hub asks.
+    /// read is kept in [`Actors::unreadable`], which the gate on a hub asks, except a register
+    /// commit that a purge removed ([`gone`]): that is no damage, and the actor is the identity
+    /// alone.
     pub(super) fn of(&self, identity: &Identity, at: CommitId) -> Actor {
         self.register
             .actor_of(identity)
             .or_else(|| match Register::at_commit(self.store, &at) {
                 Ok(Some(register)) => register.actor_of(identity),
                 Ok(None) => self.unread(ModeError::RegisterMissing),
+                Err(ModeError::Missing) if gone(self.store, self.live, at) => None,
                 Err(error) => self.unread(error),
             })
             .unwrap_or_else(|| {
@@ -473,9 +660,15 @@ impl<'a> Actors<'a> {
     }
 }
 
-/// What the held statements of a hub and its record add up to (see [`placed_in_order`]).
-fn evidence_of(held: &[HeldStatement], entries: &[RecordEntry], actors: &Actors<'_>) -> Evidence {
-    let (placed, merges, _) = placed_in_order(held, entries, actors);
+/// What the held statements of a hub and its record add up to (see [`placed_in_order`]),
+/// without the statements in `void`.
+fn evidence_of(
+    held: &[HeldStatement],
+    entries: &[RecordEntry],
+    actors: &Actors<'_>,
+    void: &HashSet<StatementHash>,
+) -> Evidence {
+    let (placed, merges, _) = placed_in_order(held, entries, actors, void);
     evidence::fold(&placed, &merges)
 }
 
@@ -484,7 +677,9 @@ fn evidence_of(held: &[HeldStatement], entries: &[RecordEntry], actors: &Actors<
 /// them, and the checks of their heads) and every closing. A closing ends a pull request that
 /// a clone may hold from an earlier fetch, and the set of a clone only grows, so without it the
 /// clone would keep the pull request open. The rest is history that the clone does not need for
-/// a verdict.
+/// a verdict. A statement that lies before the entry of a purge and names a commit that the
+/// purge removed is not selected; where the store of the clone fails, none that lies before a
+/// purge and names a commit is.
 ///
 /// `held` and `record` are what the hub answered to the two reading requests from number 1 on,
 /// `register` is the one at the tip of `main`, and `store` the store of the clone; both name
@@ -495,19 +690,21 @@ pub fn statements_of_open_pulls(
     register: &Register,
     store: &dyn ObjectStore,
 ) -> Vec<HeldStatement> {
-    let evidence = evidence_of(held, record, &Actors::new(register, store));
+    let void = voided_or_all(held, record, store);
+    let evidence = evidence_of(held, record, &Actors::new(register, store), &void);
     let open: Vec<_> = evidence
         .pulls
         .iter()
         .filter(|pull| pull.is_open())
         .collect();
     held.iter()
+        .filter(|held| !void.contains(&held.hash()))
         .filter(|held| match held.statement().body() {
             Body::Opening(_) => open.iter().any(|pull| pull.id() == held.hash()),
             Body::Approval(approval) => open.iter().any(|pull| pull.id() == approval.pull()),
             Body::Closing(_) => true,
             Body::Check(checked) => open.iter().any(|pull| *pull.head() == checked.commit()),
-            Body::Override(_) => false,
+            Body::Override(_) | Body::Purge(_) => false,
         })
         .cloned()
         .collect()
@@ -521,6 +718,8 @@ fn operation_of(statement: &Statement) -> Option<(&'static str, String)> {
         Body::Closing(closing) => Some((PR_CLOSE, format!("pull {}", closing.pull()))),
         Body::Check(checked) => Some((CHECK, checked.commit().to_string())),
         Body::Override(_) => None,
+        // The purge of `main` on a hub (STEMMA-310).
+        Body::Purge(_) => Some((PURGE, TARGET.to_owned())),
     }
 }
 
@@ -554,7 +753,7 @@ impl Repository {
     /// that the references agree with the record, reads the held statements, and then checks:
     ///
     /// - the signature and an active key of the register at the tip of `main`, and the
-    ///   authorizer for `pr-open`, `pr-approve`, `pr-close`, or `check`;
+    ///   authorizer for `pr-open`, `pr-approve`, `pr-close`, `check`, or `purge`;
     /// - **an opening**: the opener is none of the reviewers, the branch is at the head of the
     ///   opening on the hub, the opener is the write owner of the branch where a lease applies
     ///   (the actor of the last record entry of the branch, before the end of the lease that
@@ -566,7 +765,12 @@ impl Repository {
     ///   brought it under a reference);
     /// - **a check result**: the commit and the base are reached by a branch or a tag;
     /// - **a closing**: the pull request is known and open, and the closer is the opener or an
-    ///   owner.
+    ///   owner;
+    /// - **a purge** (STEMMA-310): the signer is a human owner, and `main` is at the old tip. The
+    ///   authorizer is asked for `purge`. The ref update that names the purge asks the rest.
+    ///
+    /// A statement that lies before the entry of a purge and names a commit that the purge
+    /// removed no longer counts.
     ///
     /// A check that would not count for a change is still accepted: the verdict at the merge
     /// counts everything again. An owner override is refused as a kind that this version does
@@ -641,8 +845,10 @@ impl Repository {
         let register = Register::at_commit(self.objects(), &tip)
             .map_err(unreadable)?
             .ok_or_else(|| unreadable(ModeError::RegisterMissing))?;
-        let actors = Actors::new(&register, self.objects());
-        let evidence = evidence_of(&held, &record.entries, &actors);
+        let live = self.live(&held, &record.entries)?;
+        let actors = Actors::new(&register, self.objects()).with_live(live.as_ref());
+        let void = voided_by_purges(&held, &record.entries, self.objects(), live.as_ref())?;
+        let evidence = evidence_of(&held, &record.entries, &actors, &void);
         let hash = statement.hash();
         if let Some(same) = held.iter().find(|held| held.hash() == hash) {
             // An opening whose pull request ended is final: the same opening submitted again
@@ -781,6 +987,17 @@ impl Repository {
             }
             // Refused before the lock.
             Body::Override(_) => Err(StatementRefusal::Kind(statement.kind()).into()),
+            // The purge of `main` on a hub (STEMMA-310): a human owner by the register at the
+            // tip, and `main` at the old tip. The ref update that names it asks the rest.
+            Body::Purge(purge) => {
+                if !state.register.is_owner(state.verified.actor()) {
+                    return Err(StatementRefusal::NotOwner.into());
+                }
+                if purge.old_tip() != state.tip {
+                    return Err(StatementRefusal::Head(Some(state.tip)).into());
+                }
+                Ok(())
+            }
         }
     }
 
@@ -954,6 +1171,53 @@ pub(crate) enum ReceivedError {
     },
     /// The set of statements cannot be written.
     Set(SetError),
+}
+
+impl Repository {
+    /// What the branches and the tags of a hub reach, or `None` if the record holds no purge.
+    /// After a purge and the removal of unreachable objects, a commit that the store does not
+    /// hold and that is not in this set was removed, and is no damage: the voiding of statements
+    /// ([`voided_by_purges`]), the actors of old lines ([`Actors`]), and the keys of old entries
+    /// ask it.
+    ///
+    /// # Errors
+    ///
+    /// [`StatementError::Hub`] if the references cannot be read, and
+    /// [`StatementError::History`] for an error of the history.
+    pub(super) fn live(
+        &self,
+        held: &[HeldStatement],
+        entries: &[RecordEntry],
+    ) -> Result<Option<HashSet<CommitId>>, StatementError> {
+        if cuts(held, entries).is_empty() {
+            return Ok(None);
+        }
+        let refs = self.refs();
+        let tips = refs
+            .branches()
+            .map_err(AcceptError::from)?
+            .into_iter()
+            .chain(refs.tags().map_err(AcceptError::from)?);
+        let mut live = HashSet::new();
+        for (_, tip) in tips {
+            // A reference whose commit is missing is damage, never a purge: `reached_from`
+            // gives no commit for an absent start, which would count its history as removed.
+            history::read_commit(self.objects(), tip, None)?;
+            live.extend(reached_from(self.objects(), tip)?);
+        }
+        Ok(Some(live))
+    }
+}
+
+/// Whether `commit` was removed by a purge and the removal of unreachable objects: `live` is
+/// known, does not hold it, and the store does not hold it.
+pub(super) fn gone(
+    store: &dyn ObjectStore,
+    live: Option<&HashSet<CommitId>>,
+    commit: CommitId,
+) -> bool {
+    live.is_some_and(|live| !live.contains(&commit))
+        && matches!(store.get_commit(&commit), Ok(None))
 }
 
 /// The held statements of the destination, checked for their numbers.
