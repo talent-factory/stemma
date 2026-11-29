@@ -335,8 +335,12 @@ fn hub_error(
         SubmitError::HubKey(inner) => key_hint(inner, remote),
         _ => String::new(),
     };
-    // The rename of a repository (STEMMA-329).
-    let answer = match error {
+    // The rename of a repository (STEMMA-329), also when it answers a later statement.
+    let mut refused = error;
+    while let SubmitError::After { source, .. } = refused {
+        refused = source;
+    }
+    let answer = match refused {
         SubmitError::Refused(answer) => Some(answer),
         SubmitError::List(inner) => match inner.as_ref() {
             FetchError::Refused(answer) => Some(answer),

@@ -442,7 +442,8 @@ name <namespace>/<repository>
   on a hub as built"). The old name of a renamed repository answers every request of a reader
   with `renamed` and one line `name <namespace>/<repository>`, the new name (ADR-027,
   STEMMA-329); the reader refuses a line without the slash and a part that is no valid name.
-  The client reports the new name and its address and changes no configuration on its own.
+  The client reports the new name, where the command knows the address of the remote also the
+  new address, and changes no configuration on its own.
   The refusals of the bounds add their kinds with their slice.
 - **Statements and ranges.** The held statement that answers a submission, and the range by
   which the statements and the record are read, are messages of number 1 as well; their lines

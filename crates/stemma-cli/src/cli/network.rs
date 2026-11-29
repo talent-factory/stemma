@@ -504,7 +504,7 @@ pub(super) fn with_answer(
         return renamed(
             message,
             "the remote keeps its address; to follow the rename, run `stemma remote remove` and \
-             add the remote again with the new name",
+             add the remote again with an address that ends in the new name",
         );
     }
     // The message of the transport names the status, the wait, and the new address already.

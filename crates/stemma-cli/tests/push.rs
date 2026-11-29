@@ -645,6 +645,7 @@ fn a_push_to_a_renamed_repository_names_the_new_name_and_writes_nothing() {
     let copy = &world.copy;
     ok(copy, &["tag", "--actor", ACTOR, "v1"]);
     let before = operations(copy).len();
+    let remotes = ok(copy, &["remote", "list"]).stdout;
     world.hub.set(Mode::Renamed);
     let refused = world.push(copy, &["v1"]);
     assert_eq!(refused.code, 1, "{}", refused.stderr);
@@ -656,6 +657,7 @@ fn a_push_to_a_renamed_repository_names_the_new_name_and_writes_nothing() {
         refused.stderr
     );
     assert_eq!(operations(copy).len(), before);
+    assert_eq!(ok(copy, &["remote", "list"]).stdout, remotes);
 }
 
 #[test]
@@ -891,7 +893,7 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
     );
     assert_eq!(world.hub.entries(), entries);
     assert_eq!(branch_commit(copy, "main"), main);
-    assert_eq!(world.hub.branch("main"), Some(main));
+    assert_eq!(world.hub.branch("main"), Some(main.clone()));
     // A busy hub is code 6 for the merge too.
     world.hub.set(Mode::Busy);
     let busy = run(
@@ -899,6 +901,22 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
         &["pr", "merge", "--actor", ACTOR, "--key", &world.key, number],
     );
     assert_eq!(busy.code, 6, "{}", busy.stderr);
+    // The old name of a renamed repository: the fetch before the merge names the new name, and
+    // main stays where it was (STEMMA-329).
+    world.hub.set(Mode::Renamed);
+    let renamed = run(
+        copy,
+        &["pr", "merge", "--actor", ACTOR, "--key", &world.key, number],
+    );
+    assert_eq!(renamed.code, 1, "{}", renamed.stderr);
+    assert!(
+        renamed.stderr.contains("its new name is ns/project-2")
+            && renamed.stderr.contains("the remote keeps its address")
+            && !renamed.stderr.contains("does not exist"),
+        "{}",
+        renamed.stderr
+    );
+    assert_eq!(branch_commit(copy, "main"), main);
 }
 
 #[test]

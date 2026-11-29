@@ -1122,6 +1122,25 @@ fn an_opening_for_a_hub_counts_in_the_clone_when_it_cannot_be_submitted() {
     );
     assert_eq!(submitted.code, 1, "{}", submitted.stderr);
     assert_eq!(operations(&copy).len(), before);
+    // The old name of a renamed repository: the submission names the new name and writes
+    // nothing (STEMMA-329).
+    hub.set(KEY, Mode::Renamed);
+    let renamed = run(
+        &copy,
+        &["pr", "submit", "--actor", ACTOR, "--key", &daniel, &prefix],
+    );
+    assert_eq!(renamed.code, 1, "{}", renamed.stderr);
+    assert!(
+        renamed
+            .stderr
+            .contains(&format!("its new name is {RENAMED_TO}"))
+            && renamed.stderr.contains("the remote keeps its address")
+            && !renamed.stderr.contains("does not exist"),
+        "{}",
+        renamed.stderr
+    );
+    assert_eq!(operations(&copy).len(), before);
+    hub.set(KEY, Mode::Serve);
     // An approval follows the opening to the hub, and counts here all the same.
     let approved = run(
         &copy,

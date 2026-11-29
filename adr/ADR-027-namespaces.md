@@ -310,7 +310,8 @@ form in which a hub holds them, and their fold.
 - **The error of a renamed repository.** The protocol carries it as `error renamed` with the line
   `name <namespace>/<repository>`, answered with 404 (ADR-023, STEMMA-329). `remote add`,
   `remote pin`, `fetch` and `clone` report the new name and its address with exit code 1 and
-  change no configuration. When the hub sends it is data of the hub (STEMMA-321).
+  change no configuration; `push`, `pr merge` over the hub and the submission of a statement
+  report the new name alone. When the hub sends it is data of the hub (STEMMA-321).
 
 ## Consequences
 
