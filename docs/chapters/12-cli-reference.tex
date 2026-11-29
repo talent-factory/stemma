@@ -4237,7 +4237,8 @@ Liste der Referenzen, prüft die Repository-ID und den festgehaltenen Schlüssel
 Strom der Objekte und prüft jeden Commit der Liste. Dann liest er die Erklärungen und die
 Aufzeichnung des Hubs und prüft ihre Signaturen gegen die Schlüssel des Hubs.
 Erst dann legt er unter der Sperre die Erklärungen offener Pull Requests und jedes Schliessen,
-die noch kein Eintrag nennt, in die Menge, schreibt den Eintrag \type{fetch} und bewegt die
+die noch kein Eintrag nennt oder deren Datei fehlt oder beschädigt ist, in die Menge,
+schreibt den Eintrag \type{fetch} und bewegt die
 Remote-Referenzen; eine Referenz, die der Hub nicht mehr führt, entfernt er im selben Eintrag.
 Der Eintrag nennt auch die geholten Erklärungen und die Merges des Hubs, die einen im Klon
 offenen Pull Request beenden (\in{Kapitel}[chap:phase5]).
@@ -4259,8 +4260,9 @@ anderen Schlüssel als den festgehaltenen nennt (die Meldung nennt beide Fingera
 Aufruf \type{remote pin}), eine Konfiguration ohne festgehaltenen Schlüssel (die Meldung nennt
 \type{remote pin}), eine Liste eines anderen Repositorys, ein Strom, der abbricht oder nicht
 vollständig ist, Erklärungen oder eine Aufzeichnung des Hubs, die mitten in einem Eintrag enden,
-ein anderes Repository nennen oder nicht vom Schlüssel des Hubs ihrer Zeit signiert sind, und
-die Fehler des Hubs wie bei \type{remote add}. Was ganz ankam, bleibt
+ein anderes Repository nennen oder nicht vom Schlüssel des Hubs ihrer Zeit signiert sind,
+eine Liste, die Erklärungen hält, aber kein \type{main} mit Register nennt,
+und die Fehler des Hubs wie bei \type{remote add}. Was ganz ankam, bleibt
 im Speicher und im Journal \type{fetch-pending}, und der nächste \type{fetch} setzt dort fort.
 Exit-Code 6: eine gehaltene Sperre, ein beschäftigter Hub oder ein Remote, der während des
 Empfangs entfernt oder geändert wurde (etwa neu festgehalten); die Remote-Referenzen bewegen sich

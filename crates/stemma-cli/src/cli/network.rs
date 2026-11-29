@@ -1122,6 +1122,42 @@ mod tests {
     }
 
     #[test]
+    fn a_fetch_that_brought_statements_alone_names_them_in_both_forms() {
+        use stemma_core::protocol::statement::StatementHash;
+        let hash =
+            |byte: &str| -> StatementHash { format!("b3:{}", byte.repeat(32)).parse().unwrap() };
+        let remote = RemoteName::try_new("origin").unwrap();
+        let mut fetched = Fetched::default();
+        assert_eq!(
+            fetched_text(&remote, &fetched),
+            "Nothing new from `origin`.\n"
+        );
+        let json = fetched_json(&remote, &fetched);
+        assert!(json.contains("\"statements\":[],\"merges\":[]"), "{json}");
+
+        // A closing on the hub moves no reference, and it is new all the same.
+        fetched.statements = vec![hash("51"), hash("52")];
+        fetched.merges = vec![hash("51")];
+        let text = fetched_text(&remote, &fetched);
+        assert!(
+            text.starts_with("Fetched from `origin`: 0 remote references"),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("  2 statements and 1 merge of pull requests\n"),
+            "{text}"
+        );
+        let json = fetched_json(&remote, &fetched);
+        let (first, second) = (hash("51").to_string(), hash("52").to_string());
+        assert!(
+            json.contains(&format!(
+                "\"statements\":[\"{first}\",\"{second}\"],\"merges\":[\"{first}\"]"
+            )),
+            "{json}"
+        );
+    }
+
+    #[test]
     fn the_default_directory_is_the_last_component_of_the_address() {
         let address = RemoteAddress::try_new("https://hub.example/ns/stemma").unwrap();
         assert_eq!(default_directory(&address), PathBuf::from("stemma"));

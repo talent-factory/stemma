@@ -1162,9 +1162,14 @@ impl Repository {
         let set = self.statement_set();
         held.iter()
             .map(|held| match set.put(held.statement()) {
-                // A file under the name of the statement that is no such statement is replaced
-                // by the statement of the hub, which was checked (STEMMA-325).
-                Err(SetError::Malformed { .. } | SetError::WrongName { .. }) => {
+                // A file under the name of the statement that is no such statement, or too long
+                // to be one, is replaced by the statement of the hub, which was checked
+                // (STEMMA-325).
+                Err(
+                    SetError::TooLarge { .. }
+                    | SetError::Malformed { .. }
+                    | SetError::WrongName { .. },
+                ) => {
                     let path = set.path_of(&held.hash());
                     std::fs::remove_file(&path).map_err(|source| {
                         ReceivedError::Set(SetError::Io {

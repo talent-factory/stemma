@@ -31,9 +31,9 @@
 //! stopped before its entries, or lost the answer) is recorded as merged without an update
 //! ([`RemoteMerge::repaired`]): its fetch brought the remote reference along, and the local
 //! `main` moves to the tip of the hub with an entry `gate-merge`, as the local gate moves it.
-//! Where the fetch of the attempt already named the merge of the record for a pull request that
-//! a fetch brought (STEMMA-325, ADR-011), that entry `fetch` records the merge, and the local
-//! `main` follows without a second `pr-merge`.
+//! Where a fetch after the receipt, of the attempt or of another process of the clone, already
+//! named the merge of the record for the pull request (STEMMA-325, ADR-011), that entry `fetch`
+//! records the merge, and the local `main` follows without a `pr-merge`.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -241,7 +241,10 @@ impl Repository {
             Ok(pull) => pull,
             // The fetch of this attempt named the merge that an earlier call got the receipt
             // for and stopped before its entries (STEMMA-325): the entry `fetch` records it.
-            Err(PullError::NotOpen { .. }) => match self.merged_by_fetch(&evidence, number)? {
+            Err(PullError::NotOpen { .. }) => match self
+                .merged_by_fetch(&evidence, number)
+                .map_err(|error| gate(GateError::Pull(error)))?
+            {
                 Some((recorded, head)) => {
                     return self
                         .record_remote_landed(
@@ -405,9 +408,11 @@ impl Repository {
         match self.record_pull_merge_locked(lock, number, actor, head, register) {
             Err(PullError::NotOpen { number }) => {
                 let evidence = self.evidence(register).map_err(PullError::from)?;
-                match self.merged_by_fetch(&evidence, number) {
-                    Ok(Some((entry, merged))) if merged == head => Ok(entry),
-                    _ => Err(PullError::NotOpen { number }),
+                // A merge of the record of another head than the pushed one is no record of
+                // this merge: the pull request is not open for it.
+                match self.merged_by_fetch(&evidence, number)? {
+                    Some((entry, merged)) if merged == head => Ok(entry),
+                    Some(_) | None => Err(PullError::NotOpen { number }),
                 }
             }
             other => other,
@@ -420,8 +425,7 @@ impl Repository {
         &self,
         evidence: &crate::evidence::Evidence,
         number: u64,
-    ) -> Result<Option<(Entry, CommitId)>, RemoteMergeError> {
-        let gate = |error: GateError| RemoteMergeError::Gate(Box::new(error));
+    ) -> Result<Option<(Entry, CommitId)>, PullError> {
         let Some(PullState::Merged { entry, commit, .. }) = evidence
             .pulls
             .iter()
@@ -430,10 +434,7 @@ impl Repository {
         else {
             return Ok(None);
         };
-        let read = self
-            .oplog()
-            .read(*entry)
-            .map_err(|error| gate(GateError::Pull(PullError::Log(error))))?;
+        let read = self.oplog().read(*entry).map_err(PullError::Log)?;
         let fetched = read
             .change()
             .is_some_and(|change| change.operation().as_str() == crate::oplog::FETCH);

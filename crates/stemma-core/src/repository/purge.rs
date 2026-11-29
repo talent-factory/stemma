@@ -30,6 +30,7 @@ use crate::conflict::{AnyCommit, FromSumError, Merge};
 use crate::object::{BlobId, CommitId, FileMode, Kind, ObjectId, Tree, TreeEntry, TreeId};
 use crate::oplog::{Entry, Moved, OpLogError, OperationName};
 use crate::oplog::{PullEntry, PullKind};
+use crate::protocol::statement::StatementHash;
 use crate::refs::{BranchName, Head, RefError};
 use crate::remote::{RemoteRef, RemoteRefName};
 use crate::statements::SetError;
@@ -366,9 +367,22 @@ impl Repository {
             .filter(|pull| pull.kind() == PullKind::Merge)
             .filter_map(|pull| pull.pull())
             .collect();
-        let (openings, rest): (Vec<&Entry>, Vec<&Entry>) = kept
-            .into_iter()
-            .partition(|entry| merged.contains(&entry.number()));
+        // A merge that an entry `fetch` names names its opening by the hash, and the entry
+        // `fetch` that received the opening is replaced with it (STEMMA-325).
+        let merged_received: HashSet<StatementHash> = replaced
+            .iter()
+            .filter_map(|entry| entry.change())
+            .flat_map(|change| change.merges().iter().map(|merge| merge.pull))
+            .collect();
+        let (openings, rest): (Vec<&Entry>, Vec<&Entry>) = kept.into_iter().partition(|entry| {
+            merged.contains(&entry.number())
+                || entry.change().is_some_and(|change| {
+                    change
+                        .received()
+                        .iter()
+                        .any(|received| merged_received.contains(&received.hash))
+                })
+        });
         kept = rest;
         replaced.extend(openings);
         replaced.sort_by_key(|entry| entry.number());
@@ -1751,6 +1765,44 @@ mod tests {
             "{:?}",
             plan.entries()
         );
+    }
+
+    #[test]
+    fn a_purge_that_replaces_a_merge_that_a_fetch_named_replaces_the_fetch_of_its_opening() {
+        use crate::oplog::{Change, Received, ReceivedMerge};
+        use crate::protocol::statement::{Body, Opening, Statement};
+        use crate::register::Identity;
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        let [first, second, _] = history(&dir, &repository);
+        // A fetch brought the opening of a commit before the secret, a later one the merge of
+        // the record, of a commit after it (STEMMA-325).
+        let branch = BranchName::try_new("feature").unwrap();
+        let opening = Opening::try_new(None, branch, first, Vec::new(), None).unwrap();
+        let hash = repository
+            .statement_set()
+            .put(&Statement::unsigned(Body::Opening(opening)))
+            .unwrap();
+        let mia = Identity::human("mia").unwrap();
+        let received = Received {
+            hash,
+            actor: mia.clone(),
+        };
+        let opened = Change::try_new_fetch(1, actor(), vec![], vec![received], vec![]).unwrap();
+        let opened = repository.oplog().append(&opened).unwrap().number();
+        assert!(repository.evidence(None).unwrap().pulls[0].is_open());
+        let merge = ReceivedMerge {
+            pull: hash,
+            commit: second,
+            actor: mia,
+        };
+        let merged = Change::try_new_fetch(2, actor(), vec![], vec![], vec![merge]).unwrap();
+        let merged = repository.oplog().append(&merged).unwrap().number();
+        let plan = repository
+            .plan_purge(secret(), &actor(), &AllowAll)
+            .expect("a merged pull request does not stand in the way");
+        assert!(plan.entries().contains(&opened), "{:?}", plan.entries());
+        assert!(plan.entries().contains(&merged), "{:?}", plan.entries());
     }
 
     #[test]

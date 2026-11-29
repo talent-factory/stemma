@@ -151,7 +151,7 @@ impl Repository {
                     }
                 }
                 None => {
-                    if let Some(statement) = held_back(entry, &openings) {
+                    if let Some(statement) = held_back(entry, &openings, &placed) {
                         placed.push(Placed::stand_in(number, time, actor, statement));
                     }
                 }
@@ -357,20 +357,23 @@ fn merge_of(entry: &Entry, openings: &HashMap<u64, Opened>) -> Option<MergeOf> {
 /// nothing; the writers refuse such a number (`PullError::SharedNumber`).
 fn received_merge(entry: &Entry, number: u64, placed: &[Placed]) -> Option<Merge> {
     let pull = entry.pull()?;
-    let mut openings = placed.iter().filter(|placed| {
-        placed.number() == number && matches!(placed.statement().body(), Body::Opening(_))
-    });
-    let opening = openings.next()?;
-    if openings.next().is_some() {
-        return None;
-    }
     Some(Merge {
-        pull: opening.hash(),
+        pull: placed_opening(number, placed)?,
         number: entry.number(),
         time: entry.time(),
         by: entry.actor().clone(),
         commit: *pull.commit()?,
     })
+}
+
+/// The one opening placed at the number `number` of an entry `fetch`, or `None` if it placed
+/// none or several (STEMMA-325): several openings share the number and are not told apart.
+fn placed_opening(number: u64, placed: &[Placed]) -> Option<StatementHash> {
+    let mut openings = placed.iter().filter(|placed| {
+        placed.number() == number && matches!(placed.statement().body(), Body::Opening(_))
+    });
+    let opening = openings.next()?;
+    openings.next().is_none().then(|| opening.hash())
 }
 
 /// The actor of an identity that a hub named (ADR-025): the one that `register` names for it,
@@ -456,17 +459,20 @@ pub(crate) fn disagreement(
 ///   can be made by anyone who writes the log, under any actor. In the open mode, where every
 ///   run is a claim, it counts as any failure does. Whether a lost statement was signed
 ///   cannot be told any more, and keeping the red tip is the safe side.
-fn held_back(entry: &Entry, openings: &HashMap<u64, Opened>) -> Option<Statement> {
+fn held_back(
+    entry: &Entry,
+    openings: &HashMap<u64, Opened>,
+    placed: &[Placed],
+) -> Option<Statement> {
     let body = match entry.record() {
         Record::Pull(pull) if pull.kind() == PullKind::Close => {
             match openings.get(&pull.pull()?)? {
                 Opened::Named(opening) => Body::Closing(Closing::new(None, *opening)),
-                // A closing of a pull request that a fetch brought stands in only where that
-                // entry received one statement, its opening (STEMMA-325).
-                Opened::Received(received) => match received.as_slice() {
-                    [opening] => Body::Closing(Closing::new(None, *opening)),
-                    _ => return None,
-                },
+                // A closing of a pull request that a fetch brought stands in for the one opening
+                // that the entry placed (STEMMA-325); without it there is no pull request.
+                Opened::Received(_) => {
+                    Body::Closing(Closing::new(None, placed_opening(pull.pull()?, placed)?))
+                }
                 Opened::Purged => return None,
             }
         }

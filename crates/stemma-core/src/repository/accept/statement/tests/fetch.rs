@@ -452,3 +452,33 @@ fn a_pull_request_that_a_fetch_brought_alone_is_closed_in_the_clone_by_its_numbe
     let entries = clone.oplog().verify().unwrap();
     clone.verify_statements(&entries, None).unwrap();
 }
+
+#[test]
+fn a_lost_closing_of_a_fetched_pull_request_with_its_approval_keeps_it_closed() {
+    let (mut started, held) = opened();
+    let feature = started.feature;
+    submit(
+        &mut started.wire,
+        &approval(held.hash(), feature, &daniel()),
+    )
+    .unwrap();
+    let dir = TempDir::new();
+    let (clone, fetched) = clone_of(&dir, &mut started.wire);
+    let number = fetched.entry.as_ref().unwrap().number();
+    assert_eq!(named(&fetched).len(), 2);
+
+    // The opener closes it in the clone.
+    let closed = clone
+        .close_pull(number, &Actor::human("mia").unwrap(), None, None, &AllowAll)
+        .unwrap();
+    let entries = clone.oplog().verify().unwrap();
+    clone.verify_statements(&entries, None).unwrap();
+
+    // The closing stands in for its lost statement, for the one opening that the entry `fetch`
+    // placed among its two statements: the pull request stays closed.
+    let path = clone.statement_set().path_of(&closed.statement().unwrap());
+    fs::remove_file(&path).unwrap();
+    let pulls = clone.pull_requests(None).unwrap();
+    assert_eq!(pulls[0].id(), held.hash());
+    assert!(!pulls[0].is_open());
+}

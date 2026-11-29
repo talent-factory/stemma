@@ -37,9 +37,10 @@
 //! the end of an answer is damage. Nothing moves otherwise. The selection
 //! ([`statements_of_open_pulls`](crate::repository::statements_of_open_pulls)) gives the
 //! statements of the open pull requests and every closing. Under the lock of step 6 those that
-//! no entry names yet go into the set, and the entry `fetch` names them after its remote
-//! references, with the merges of the record that end a pull request which the clone holds
-//! open (ADR-011, "The statements of the entry `fetch`").
+//! no entry names yet go into the set, and so do those whose file is missing or damaged; the
+//! entry `fetch` names the new ones after its remote references, with the merges of the record
+//! that end a pull request which the clone holds open (ADR-011, "The statements of the entry
+//! `fetch`").
 //!
 //! A fetch that stops before step 6 leaves the journal, and the next fetch resumes from it. A
 //! fetch whose remote references have their values already, and that receives no statement and
@@ -105,7 +106,7 @@ pub const MAX_REF_LIST: u64 = 64 << 20;
 const MAX_ERROR_MESSAGE: u64 = 64 << 10;
 
 /// What a fetch did.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct Fetched {
     /// The entry `fetch`, or `None` if every remote reference of the remote had its value

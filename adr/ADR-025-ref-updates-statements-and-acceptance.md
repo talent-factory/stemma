@@ -720,9 +720,9 @@ error not-readable                                             may not read
   time, as for a submission, and the record must hold its chains and the signatures of the keys
   of the hub (`Chain::verify`); the register for the selection is the one at the `main` of the
   list. Under the lock the clone puts the selected statements that no entry names yet into its
-  set (`Repository::keep_received_statements`) and writes them, with the merges of the record
-  that end a pull request it holds open, into the entry `fetch` (ADR-011, "The statements of the
-  entry `fetch`"). The lines of the hub are not kept in the clone: the entry places the
+  set (`Repository::keep_received_statements`), and again those whose file is missing or
+  damaged, and writes the new ones, with the merges of the record that end a pull request it
+  holds open, into the entry `fetch` (ADR-011, "The statements of the entry `fetch`"). The lines of the hub are not kept in the clone: the entry places the
   statements by its own number, and in the order of the hub inside it. A side that is served
   without a hub (`serve::Answering`) answers both reading requests with nothing.
 
