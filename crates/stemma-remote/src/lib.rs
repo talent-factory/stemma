@@ -16,7 +16,9 @@
 //! statements of a range, and `POST <repo>/record/range` to read the record of a range, each
 //! reading request with the range as its body (STEMMA-326). The upload of a push goes to
 //! `POST <repo>/objects`, which answers 204 once its objects are durable, and the anchor of a
-//! log to `POST <repo>/anchors` (STEMMA-317). A body is streamed in both directions through
+//! log to `POST <repo>/anchors` (STEMMA-317). The anchors that the hub holds for one log are
+//! read with `POST <repo>/anchors/log`, with the request that names the log as its body
+//! (STEMMA-313). A body is streamed in both directions through
 //! `Read`; the one body that the transport reads into memory
 //! is the token answer of a sign-in, up to its bound. The token of a sign-in travels as
 //! `Authorization: Bearer <token>` with every request but the two of the sign-in.

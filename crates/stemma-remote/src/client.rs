@@ -501,6 +501,13 @@ impl Transport for HttpTransport {
     fn anchor(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
         self.request(Endpoint::Anchors, Method::Post(request))
     }
+
+    // The anchors of a log (STEMMA-313): the request names the log in its body, as
+    // `AnchorsRequest::encode` writes it, so the transport reads no message here either.
+
+    fn anchors(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::AnchorsOfLog, Method::Post(request))
+    }
 }
 
 /// The value of a header as text, if it is there once or more (the first one) and is text.

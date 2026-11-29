@@ -97,7 +97,13 @@ pub(super) fn activity(args: ActivityArgs, out: &mut dyn Write) -> Result<(), Cl
                 damaged if damaged.is_hub_damage() => {
                     with_status(message, FailureKind::Damaged, &transport)
                 }
-                ActivityError::Read(inner) => hub_error(&inner, &args.remote, &transport),
+                ActivityError::Read(inner) => hub_error(
+                    &inner,
+                    &args.remote,
+                    &config.address,
+                    &transport,
+                    "nothing was read",
+                ),
                 ActivityError::Store(inner) => NetworkError::of_kind(message, inner.kind()),
                 _ => with_status(message, FailureKind::Other, &transport),
             }

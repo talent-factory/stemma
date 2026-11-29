@@ -142,6 +142,8 @@ feature `rustls`) and the four exceptions of `deny.toml`.
   (STEMMA-299) are mapped to HTTP since STEMMA-326 (ADR-023, "Mapping to HTTP").
 - **Push.** `upload` and `anchor` are mapped to `POST <repo>/objects` and `POST <repo>/anchors`
   since STEMMA-317 (ADR-023, "Mapping to HTTP").
+- **Anchors of a log.** `anchors` is mapped to `POST <repo>/anchors/log` since STEMMA-313
+  (ADR-023, "Mapping to HTTP").
 
 How the client is tested without a server: the tests of `stemma-remote` run a scripted responder
 on a loopback socket, written with the standard library, that answers each request with bytes
