@@ -167,6 +167,8 @@ pub fn protocol(input: &[u8]) {
         ErrorMessage, FetchRequest, FormerKey, FormerKeys, ObjectStreamReader, ObjectStreamWriter,
         ParseError, Reason, RefList, Spoken, StreamError,
     };
+    // The rename of a repository (STEMMA-329).
+    use crate::protocol::{namespace, RepositoryPath};
     // A refusal is answered with a message that the reader of the error accepts.
     let check_refusal = |error: &ParseError| {
         check_rejection(error);
@@ -259,6 +261,14 @@ pub fn protocol(input: &[u8]) {
                 ErrorMessage::AnchorRefused(refusal) => {
                     Ok(ErrorMessage::AnchorRefused(refusal.clone()))
                 }
+                // The rename of a repository (STEMMA-329): the two names are built again from
+                // their text.
+                ErrorMessage::Renamed(path) => Ok(ErrorMessage::Renamed(RepositoryPath::new(
+                    namespace::Name::try_new(path.namespace().as_str())
+                        .expect("the reader took a name that the writer refuses"),
+                    namespace::Name::try_new(path.repository().as_str())
+                        .expect("the reader took a name that the writer refuses"),
+                ))),
             };
             assert_eq!(
                 rebuilt.as_ref(),

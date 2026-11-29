@@ -284,8 +284,8 @@ Ein anderes Exit-Code 3, etwa bei einem \type{commit}, der nur einen Zeiger bewe
 schreibt kein Objekt, denn es gibt noch kein Ergebnis.
 Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass der Befehl
 gelang; es entscheidet der Exit-Code.
-Die Befehle \type{remote}, \type{clone}, \type{fetch} und \type{push} schreiben mit
-\type{--json} ebenfalls JSON; ihre Abschnitte nennen die Felder.
+Die Befehle \type{remote}, \type{clone}, \type{fetch}, \type{push}, \type{op anchor}
+und \type{activity} schreiben mit \type{--json} ebenfalls JSON; ihre Abschnitte nennen die Felder.
 Die übrigen Befehle haben keine JSON-Form; sie folgt mit den Schnittstellen der Phase 6.
 
 {\bf Exit-Codes.} Ein Skript kann sich auf diese Werte verlassen.
@@ -314,6 +314,7 @@ und Einzelheiten nennt der Abschnitt des Befehls.
 Eine Ausgabe, die sich nicht schreiben liess, führt nur dann zu Code 3,
 wenn der Befehl etwas angelegt hat, das sonst nur die Ausgabe nennt.
 Bei \type{diff}, \type{status}, \type{log}, \type{op log}, \type{op verify},
+\type{op anchor}, \type{remote verify},
 \type{--dry-run} und dem Plan von \type{purge} ist sie Code 1.
 Code 3 hat Vorrang vor 5 und 6, wenn ein Ergebnis besteht, aber unvollständig oder nicht
 gesichert ist: Ein Zeiger bewegte sich nur zum Teil, ein Sichern auf den Datenträger scheiterte
@@ -2850,6 +2851,7 @@ und den Hash des letzten Eintrags, sofern dieser in der Kette steht.
 
 \starttyping
 stemma op verify [-C VERZEICHNIS] [--anchor NUMMER:HASH]
+                 [--hub REMOTE [--key SCHLÜSSELDATEI]]
 \stoptyping
 
 \startitemize
@@ -2859,6 +2861,10 @@ das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktu
 ausgab und den jemand ausserhalb des Repositories aufbewahrt hat. Der Eintrag mit der Nummer
 muss noch denselben Hash haben. Ein Anker in anderer Form, etwa mit einer führenden Null, mit
 der Nummer 0 oder mit Grossbuchstaben im Hash, ist ein Aufruffehler (Exit-Code 2).
+\item {\bf \type{--hub} REMOTE:} Prüft das Log zuletzt auch gegen die Anker, die der Hub dieses
+Remote für die Log-ID hält (ADR-026, \in{Abschnitt}[sec:anchor-commands]).
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel für die Anmeldung eines Remote, der eine
+verlangt, wie bei \type{fetch}; nur mit \type{--hub}, sonst ein Aufruffehler (Exit-Code 2).
 \stopitemize
 
 Der Befehl liest nur und braucht keinen Akteur. Er liest jeden Eintrag, prüft die Lücken,
@@ -2935,6 +2941,27 @@ einer Signatur, die das Register für den Akteur des Eintrags nicht annimmt.
 Einträge aus einer Format-Version bis 15 nennen keine Erklärung; ihre Beweisdateien prüft der
 Befehl wie zuvor.
 
+Mit \type{--hub} liest der Befehl danach die Liste der Anker, die der Hub für die Log-ID hält.
+Jeder Anker muss vom festgehaltenen Schlüssel des Hubs signiert sein oder von einem früheren
+Schlüssel, den die Referenzliste für seine Zeit nennt (\in{Abschnitt}[sec:anchor-commands]),
+dieses Log und dieses Repository nennen und die Nummer seiner Stelle tragen; die Liste muss die
+Bestätigung enthalten, die der Klon in \type{.stemma/anchors/REMOTE} festhält.
+Nur wenn ein Anker nicht vom festgehaltenen Schlüssel ist, liest der Befehl dafür auch die
+Referenzliste.
+Jeder bestätigte Anker muss einen Eintrag nennen, den das Log mit diesem Hash hat.
+Vor der Zeile \type{anchor} steht dann eine Zeile über die bestätigten Anker und, falls der Hub
+widersprechende hält, eine Zeile mit ihrer Zahl und je eine mit Nummer, Eintrag, Hash und Zeit;
+ein widersprechender Anker ist kein Fehler.
+
+\starttyping
+The hub of `origin` confirmed 4 anchors of this log, the last one of
+  entry 41, and the log holds every entry of them with its hash.
+\stoptyping
+
+(Der Befehl schreibt die Zeile ohne Umbruch.)
+Hält der Hub keinen bestätigten Anker, lautet sie
+\type{The hub of `origin` holds no confirmed anchor of this log.}
+
 {\bf Fehler.} Mit Exit-Code 5 endet der Befehl, wenn die Kette bricht: Die Meldung nennt den
 ersten Eintrag, der nicht den Hash seines Vorgängers nennt
 (\type{entry 3 does not name the hash of the entry before it}). Ein geänderter, gelöschter,
@@ -2949,9 +2976,17 @@ das hin, denn ein Abbruch direkt nach einem Eintrag oder ein fehlgeschlagenes Sc
 Datei hinterlässt es; der nächste Eintrag schreibt sie neu. Eine Datei \type{oplog-tip} der
 Version 1, die einen Eintrag der Kette nennt, ist nicht kanonisch. Mit \type{--anchor} endet
 der Befehl mit Exit-Code 5, wenn der Eintrag des Ankers fehlt, aus der Zeit vor der Kette
-stammt oder einen anderen Hash hat. Die Ausgabe erscheint nur, wenn alles hält. Lässt sie
-sich nicht schreiben, ist das Exit-Code 1; eine Pipe, die der Leser früh schliesst, ist kein
-Fehler.
+stammt oder einen anderen Hash hat.
+Mit \type{--hub} endet er mit Exit-Code 5, wenn ein bestätigter Anker hinter dem letzten Eintrag
+liegt (\type{its tail was cut}) oder einen Eintrag mit anderem Hash nennt
+(\type{the log was rewritten}).
+Mit Exit-Code 1 endet er für ein unbekanntes Remote, ein Remote ohne festgehaltenen Schlüssel,
+eine Anmeldung, die scheitert, eine Antwort, die sich nicht lesen lässt, und eine Liste, die ein
+anderer Schlüssel signiert hat, ein anderes Log nennt, eine Stelle überspringt oder die
+festgehaltene Bestätigung nicht enthält; mit Exit-Code 6 für einen beschäftigten Hub.
+Die Ausgabe erscheint nur, wenn alles hält.
+Lässt sie sich nicht schreiben, ist das Exit-Code 1; eine Pipe, die der Leser früh schliesst,
+ist kein Fehler.
 
 {\bf Grenzen.} Die Kette zeigt, dass die Einträge zueinander passen, nicht wer sie schrieb.
 Wer \type{.stemma} schreiben kann, kann alle späteren Hashes und die Datei \type{oplog-tip}
@@ -2968,7 +3003,75 @@ Der Anker hängt allein an der Kette.
 stemma op verify
 stemma op verify -C projekt --anchor 12:b3:5c0e...7a41
 stemma op verify | sed -n 's/^anchor //p' >> ~/stemma-anker.txt
+stemma op verify --hub origin
 \stoptyping
+
+\section{op anchor}
+
+Sendet den Anker des letzten Eintrags des Operation Log an den Hub eines Remote, ohne Push, und
+hält die Bestätigung fest (ADR-026, \in{Abschnitt}[sec:anchor-commands]).
+
+\starttyping
+stemma op anchor [-C VERZEICHNIS] --key SCHLÜSSELDATEI [--json] [REMOTE]
+\stoptyping
+
+\startitemize
+\item {\bf REMOTE:} Der Name des Remote, Standard \type{origin}.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel des Akteurs für
+\type{ssh-keygen -Y sign}, wie bei \type{push}; Pflicht.
+Er signiert den Anker und die Anmeldung eines Remote, der eine verlangt.
+\item {\bf \type{--json}:} Schreibt das Ergebnis als ein JSON-Objekt.
+\stopitemize
+
+{\bf Vorbedingungen.}
+Ein Remote mit festgehaltenem Schlüssel des Hubs, ein letzter Eintrag in der Hash-Kette und ein
+Schlüssel, den das Register an der Spitze von \type{main} auf dem Hub als aktiv führt.
+Der Befehl braucht keinen Akteur und schreibt keinen Eintrag.
+
+{\bf Verhalten.}
+Der Kern prüft das Log gegen die Bestätigung in \type{.stemma/anchors/REMOTE}, baut den Anker
+mit Spitze und letzter Bestätigung, signiert und sendet ihn.
+Trägt die festgehaltene Bestätigung die Signatur eines früheren Schlüssels des Hubs, liest er
+zuvor die Referenzliste und prüft sie gegen den Schlüssel, den die Liste für ihre Zeit nennt.
+Die Bestätigung des Hubs prüft er gegen den festgehaltenen Schlüssel, die Log-ID, das
+Repository und das Log und hält sie unter der Sperre der Referenzen fest; ihre Nummer wächst
+nur.
+Nennt eine frühere Bestätigung dieselbe Spitze, antwortet der Hub mit ihr.
+
+{\bf Textform.}
+Eine Zeile mit dem Eintrag, der Nummer des Ankers in der Liste des Logs, der Log-ID, der Nummer
+des letzten Eintrags der Aufzeichnung und der Zeit des Hubs, danach \type{anchor NUMMER:HASH}
+wie bei \type{op verify}.
+{\bf JSON-Form.}
+\type{schema}, \type{remote}, \type{log}, \type{entry}, \type{hash}, \type{anchor} (die
+Nummer in der Liste), \type{record} und \type{time}.
+
+{\bf Fehler.}
+Exit-Code 5: Das Log enthält den Eintrag der festgehaltenen Bestätigung nicht mehr mit seinem
+Hash, und der Befehl sendet nichts; oder der Hub hält den Anker als widersprechend, und die
+Meldung nennt den Eintrag und den Hash, den er bestätigt hat, und \type{op verify --hub}.
+Den widersprechenden Anker behält der Hub als Beleg.
+Exit-Code 5 auch für eine beschädigte Datei \type{log-id} oder \type{anchors/REMOTE}.
+Exit-Code 1: ein unbekanntes Remote, ein Remote ohne festgehaltenen Schlüssel (die Meldung nennt
+\type{remote pin}), ein Log ohne Eintrag in der Kette, eine Anmeldung, die scheitert, eine
+Ablehnung des Hubs, etwa ein Schlüssel, den das Register nicht als aktiv führt, und eine
+Bestätigung, die nicht hält.
+Exit-Code 6: ein beschäftigter Hub oder eine gehaltene Sperre.
+Code 3 gibt es nicht: Hält der Hub den Anker und der Klon die Bestätigung nicht fest, sendet
+der nächste Anker oder Push den seiner eigenen Spitze.
+
+{\bf Wiederholen.}
+Der Befehl lässt sich nach Erfolg und nach jedem Fehler wiederholen; dieselbe Spitze bekommt
+dieselbe Bestätigung.
+
+\starttyping
+$ stemma op anchor --key ~/.ssh/mia origin
+The hub of `origin` confirmed entry 42 of the log as anchor 7 of the log
+  0f1e2d3c4b5a69788796a5b4c3d2e1f0, after record entry 12, at 2026-11-29T10:12:03Z.
+anchor 42:b3:4242...4242
+\stoptyping
+
+(Der Befehl schreibt die erste Zeile ohne Umbruch und den Hash vollständig.)
 
 \section{op restore}
 
@@ -4060,9 +4163,12 @@ ihn bestätigt hat) und \type{entry}, die Nummer des Eintrags.
 {\bf Fehler.} Exit-Code 1, ohne Eintrag: ein Name, den es gibt (\type{exists already}), ein
 Schlüssel, der nicht den erwarteten Fingerabdruck hat (die Meldung nennt beide), ein Hub, der
 ablehnt, keine Antwort des Protokolls gibt, umleitet (die Meldung nennt die neue Adresse; der
-Client folgt nie) oder das Repository nicht liefert (es fehlt, darf nicht gelesen werden oder
-wurde umbenannt), eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
+Client folgt nie) oder das Repository nicht liefert (es fehlt oder darf nicht gelesen werden),
+ein Repository, das auf dem Hub umbenannt wurde (der Hub antwortet mit dem Fehler
+\type{renamed}; die Meldung nennt den neuen Namen und die neue Adresse),
+eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
 sich nicht lesen lässt, und eine Namespace-Policy, die sich nicht festhalten lässt.
+Der Client ändert bei einer Umbenennung keine Konfiguration von sich aus (ADR-027).
 Exit-Code 6: Die Sperre der Referenzen ist gehalten, oder der Hub ist beschäftigt (503) oder
 begrenzt die Anfragen (429); ein späterer Aufruf kann gelingen.
 Exit-Code 3: Der Eintrag steht im Log, aber die Konfiguration liess sich nicht schreiben, oder
@@ -4167,6 +4273,70 @@ vielleicht noch den alten Schlüssel; ein zweiter Aufruf schreibt einen zweiten 
 \starttyping
 stemma remote pin origin --expect-key SHA256:duPj+IawbJ7y... --actor "human daniel"
 \stoptyping
+
+\section{remote verify}
+
+Prüft die Aufzeichnung der Ref-Updates des Hubs eines Remote ganz: ihre Ketten, die Signaturen
+des Hubs und jede Quittung dieses Logs (ADR-025, ADR-026, \in{Abschnitt}[sec:anchor-commands]).
+
+\starttyping
+stemma remote verify [-C VERZEICHNIS] [--key SCHLÜSSELDATEI] [--json] [REMOTE]
+\stoptyping
+
+\startitemize
+\item {\bf REMOTE:} Der Name des Remote, Standard \type{origin}.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} wie bei \type{fetch}, für einen Remote mit
+Anmeldung.
+\item {\bf \type{--json}:} Schreibt das Ergebnis als ein JSON-Objekt.
+\stopitemize
+
+Der Befehl liest nur, braucht keinen Akteur und schreibt keinen Eintrag.
+Er sammelt die Quittungen der Einträge \type{push} für das Remote seit dem letzten
+\type{remote-add} oder \type{remote-remove}, liest die Liste der Referenzen für die Schlüssel
+des Hubs und liest die Aufzeichnung ab der kleinsten Quittung, ohne Quittung ab Eintrag 1.
+Jede Quittung muss mit ihrem Hash darin stehen.
+Danach prüft er die Kette des Repositorys und jedes Namens, die Signatur des Hubs für jede
+Nummer, den Akteur jedes Eintrags gegen das Register des genannten Commits, soweit der Klon ihn
+hat, und dass jede Referenz der Liste dort einen Eintrag ihres Namens hat, den letzten oder,
+nach einem Push zwischen den beiden Anfragen, einen früheren.
+Ab Eintrag 1 gelesen, muss die Aufzeichnung jede Referenz der Liste nennen.
+
+{\bf Textform.}
+Eine Zeile mit der Zahl der geprüften Einträge, dem ersten und dem letzten, eine Zeile mit der
+Zahl der Quittungen und, falls es sie gibt, eine Zeile mit den Einträgen, deren Register-Commit
+der Klon nicht hat und deren Akteur er darum nicht prüfen kann.
+Ohne Eintrag lautet die erste Zeile \type{The record of `REMOTE` holds no entry from entry 1.}
+{\bf JSON-Form.}
+\type{schema}, \type{remote}, \type{first}, \type{last} (0 für eine leere Aufzeichnung),
+\type{entries}, \type{receipts} und \type{unchecked}, die Liste dieser Einträge.
+
+{\bf Fehler.}
+Exit-Code 5, mit der Meldung \type{do not trust the hub of `REMOTE` until it is cleared up}:
+Die Aufzeichnung endet vor einer Quittung (\type{the record was cut}), der Hub hält unter der
+Nummer einer Quittung einen anderen Eintrag, den sein Schlüssel signiert hat
+(\type{the hub rewrote its record}), ein Eintrag setzt die Kette nicht fort, ist nicht vom
+Schlüssel für seine Nummer signiert oder nennt einen Akteur, der im Register nicht aktiv war,
+oder die Liste nennt für eine Referenz einen Eintrag, den die Aufzeichnung für diesen Namen
+nicht hat.
+Kann der Speicher des Klons den Register-Commit eines Eintrags nicht lesen, liegt der Fehler beim
+Klon: Die Meldung nennt \type{the clone failed, not the hub}, mit Exit-Code 5 für ein
+beschädigtes Objekt und 1 für einen Lesefehler.
+Exit-Code 1: ein unbekanntes Remote, ein Remote ohne festgehaltenen oder mit geändertem
+Schlüssel (die Meldung nennt \type{remote pin}), eine Liste eines anderen Repositorys, eine
+Anmeldung, die scheitert, und eine Antwort, die sich nicht lesen lässt.
+Exit-Code 6: ein beschäftigter Hub.
+
+{\bf Wiederholen.}
+Der Befehl lässt sich jederzeit wiederholen.
+
+\starttyping
+$ stemma remote verify origin
+Checked 12 record entries of `origin`, from entry 1 to 12: the chains and
+  the signatures of the hub hold.
+3 receipts of this log are in the record with their hashes.
+\stoptyping
+
+(Der Befehl schreibt die erste Zeile ohne Umbruch.)
 
 \section{clone}
 
@@ -4276,6 +4446,9 @@ im Speicher und im Journal \type{fetch-pending}, und der nächste \type{fetch} s
 Exit-Code 6: eine gehaltene Sperre, ein beschäftigter Hub oder ein Remote, der während des
 Empfangs entfernt oder geändert wurde (etwa neu festgehalten); die Remote-Referenzen bewegen sich
 dann nicht, und ein späterer Aufruf geht von der neuen Konfiguration aus.
+Wurde das Repository auf dem Hub umbenannt, endet \type{fetch} mit Exit-Code 1, und der Remote
+behält seine Adresse; die Meldung nennt die neue Adresse und die Aufrufe
+\type{remote remove} und \type{remote add}, mit denen ein Mensch der Umbenennung folgt.
 Exit-Code 3: Der Eintrag steht im Log, und nicht alle Remote-Referenzen bewegten sich, oder das
 Journal blieb liegen; ein zweiter Aufruf beendet es. Exit-Code 5: ein Schaden im Repository.
 
@@ -4375,6 +4548,11 @@ Schreibeigner, und weder Hub noch Klon bewegten sich.
 Exit-Code 1 für eine veraltete Aktualisierung (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.
+Exit-Code 1 für ein Repository, das auf dem Hub umbenannt wurde (\type{renamed}):
+Die Meldung nennt den neuen Namen und die neue Adresse, der Remote behält seine Adresse,
+nichts bewegte sich, und die Meldung nennt die Aufrufe \type{remote remove} und
+\type{remote add}, mit denen ein Mensch der Umbenennung folgt;
+ebenso bei \type{pr merge} über den Hub und beim Einreichen einer Erklärung.
 Exit-Code 6 für einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429),
 und eine gehaltene Sperre.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
@@ -4399,6 +4577,112 @@ Pushed to `origin` as record entry 12: 2 references, 3 commits uploaded.
 $ stemma push --actor "human mia" --key ~/.ssh/mia origin --delete feat
 Pushed to `origin` as record entry 13: 1 reference, 0 commits uploaded.
   heads/feat  deleted (was 7c41e0a9d2b3)
+\stoptyping
+
+\section{activity}
+
+Listet, was ein Schlüssel auf dem Hub eines Remote in einem Bereich von Nummern der Aufzeichnung
+getan hat (ADR-003, ADR-025): die Einträge der Aufzeichnung, die er signiert hat, seine
+Erklärungen und die Bewegungen von \type{main}, die auf ihnen beruhten.
+Der Befehl ist das Werkzeug nach dem Diebstahl eines Schlüssels.
+Er ändert nichts und schlägt nichts vor; das Aufräumen mit einem Revert oder einem Purge bleibt
+bei den Menschen.
+
+\starttyping
+stemma activity [-C VERZEICHNIS] [--actor AKTEUR] [--key SCHLÜSSELDATEI] [--json]
+                [--remote NAME] [--from N] [--to N] PUBLIC_KEY_FILE
+\stoptyping
+
+\startitemize
+\item {\bf PUBLIC\_KEY\_FILE:} Die Datei des öffentlichen Ed25519-Schlüssels, um den es geht
+(eine \type{.pub}-Datei).
+\item {\bf \type{--remote} NAME:} Der Remote, dessen Hub die Aufzeichnung führt, Standard
+\type{origin}.
+\item {\bf \type{--from} N, \type{--to} N:} Der Bereich der Nummern, beide eingeschlossen.
+Ohne \type{--from} beginnt er beim ersten Eintrag, ohne \type{--to} reicht er bis zum Ende der
+Aufzeichnung.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} wie bei \type{fetch}, für einen Remote mit Anmeldung.
+\item {\bf \type{--json}:} Schreibt den Bericht als ein JSON-Objekt.
+\stopitemize
+
+{\bf Vorbedingungen.}
+Ein Remote mit festgehaltenem Schlüssel des Hubs.
+Ein Register braucht der Bericht nicht: Jeder Eintrag und jede Erklärung trägt den Schlüssel, der
+sie signiert hat, also kann jeder Leser des Repositorys den Bericht machen.
+
+{\bf Verhalten.}
+Der Kern fragt den Autorisierer nach \type{fetch} mit dem Ziel \type{remote NAME}, wie
+\type{pr show --remote}.
+Er liest die Erklärungen des Hubs, die Liste der Referenzen und die ganze Aufzeichnung.
+Er prüft, was jeder Leser prüft: die Repository-ID und den festgehaltenen Schlüssel, die
+Signatur des Hubs an jedem Eintrag und jeder Erklärung, die Kette der Aufzeichnung ab ihrem
+ersten Eintrag und die Ordnung der Erklärungen: Ihre Nummern steigen, die Einträge, die sie
+nennen, fallen nicht, und keine nennt einen Eintrag nach dem letzten.
+Jede Bewegung von \type{main} mit Beleg findet ihn unter den Erklärungen vor ihrem Eintrag.
+Ein Eintrag liegt im Bereich nach seiner Nummer.
+Eine Erklärung liegt im Bereich, wenn der erste Eintrag nach ihr dort liegt; ein Bereich bis zum
+Ende nimmt auch die Erklärungen nach dem letzten Eintrag.
+Eine Bewegung von \type{main} beruht auf einer Erklärung des Schlüssels, wenn die Erklärung vor
+ihrem Eintrag liegt und ihr Beleg ist (die Eröffnung des Pull Requests eines Merge oder die
+Erklärung eines Purge), eine Freigabe dieser Eröffnung und ihres Kopfes oder ein bestandenes
+Prüfergebnis dieses Kopfes mit einer Basis, das einzige, das das Gate für eine Änderung zählt.
+Ein gescheitertes Prüfergebnis und ein Lauf ohne Basis tragen keinen Merge.
+Solche Bewegungen sucht der Befehl vom ersten Eintrag des Bereichs bis zum Ende der Aufzeichnung,
+denn ein Merge nach dem Bereich kann auf einer Freigabe in ihm beruhen.
+Einen Eintrag, dessen Commits dieser Klon nicht hat, nennt der Bericht mit diesen Commits als
+nicht mehr prüfbar und nicht als Schaden: Ein Purge kann sie vom Hub entfernt haben, oder kein
+\type{fetch} hat sie gebracht.
+Der Befehl schreibt keinen Eintrag ins Log.
+
+{\bf Textform.}
+Eine Zeile mit dem Fingerabdruck des Schlüssels, dem Bereich und dem letzten Eintrag der
+Aufzeichnung.
+Darauf folgen drei Teile, jeder mit \type{none}, wenn er leer ist:
+die Einträge, die der Schlüssel signiert hat, je mit Nummer, Zeit, Akteur und den Referenzen mit
+altem und neuem Commit; seine Erklärungen mit Art, Hash und den Zeilen des Hubs;
+die Bewegungen von \type{main}, die auf ihnen beruhten, mit ihrem Beleg und den Erklärungen.
+Ein nicht mehr prüfbarer Eintrag endet mit \type{no longer checkable here} und den fehlenden
+Commits.
+{\bf JSON-Form.}
+\type{schema}, \type{remote}, \type{key}, \type{fingerprint}, \type{from}, \type{to} (oder
+\type{null}), \type{last}, \type{moves}, \type{statements} und \type{rested}.
+Ein Eintrag hat \type{number}, \type{hash}, \type{time}, \type{actor}, \type{refs} (eine Liste
+mit \type{name}, \type{old}, \type{new} und \type{evidence}), \type{checkable} und \type{gone}.
+Eine Erklärung hat \type{hash}, \type{kind} und \type{held} wie bei \type{pr show}.
+Eine Bewegung in \type{rested} hat \type{entry}, \type{evidence} und \type{statements}.
+
+{\bf Fehler.}
+Exit-Code 0 auch für einen leeren Bericht.
+Exit-Code 1: ein Bereich, der keiner ist (\type{--from 0} oder \type{--to} vor
+\type{--from}), eine Schlüsseldatei, die sich nicht lesen lässt, ein unbekanntes Remote, ein
+Remote ohne festgehaltenen Schlüssel oder mit einem anderen Schlüssel des Hubs (die Meldung nennt
+\type{remote pin}), ein Hub, der nicht erreichbar ist oder ablehnt, eine Liste der Referenzen,
+die sich nicht lesen lässt, und eine Antwort, die zu lang ist.
+Ebenso ein Merge, den der Hub nahm, nachdem der Befehl die Erklärungen las: Ihnen fehlt sein
+Beleg noch, und ein neuer Aufruf kann gelingen.
+Exit-Code 5: ein Schaden im Klon oder in der Aufzeichnung oder den Erklärungen, die der Hub
+schickte: eine Antwort, die sich nicht lesen lässt, ein Bruch der Kette, ein Eintrag oder eine
+Erklärung eines anderen Repositorys oder ohne Signatur des Hubs, Erklärungen ausserhalb der
+Ordnung des Hubs und eine Bewegung von \type{main}, deren Beleg der Hub vor ihr nicht hielt,
+obwohl die Erklärungen über sie hinaus reichen.
+Exit-Code 6: ein beschäftigter Hub oder einer, der Anfragen begrenzt.
+
+{\bf Wiederholen.}
+\type{activity} liest nur und lässt sich nach Erfolg, Fehler und Absturz wiederholen.
+Er nimmt keine Sperre des Klons und läuft auch, während ein anderer Schreiber sie hält.
+
+\starttyping
+$ stemma activity --actor "human daniel" --from 40 ~/.ssh/bot.pub
+The key SHA256:Xq3v... in the record entries from 40 on of `origin`; the last entry of the
+record is 47.
+Record entries that the key signed:
+  41 at 1800000041 by agent bot: heads/fix f5d52b9e7a81 -> 7c41e0a9d2b3
+Statements that the key signed:
+  pr-approval 3a9e01c4d2f7: held as 18 at 1800000043 (record 42, agent bot)
+Moves of `main` that rested on them:
+  44 at 1800000044 by human mia: heads/main e6d3b2bcdb12 -> 0b7d55e1a2c9, evidence
+  5c20f1d9e8a3, on 3a9e01c4d2f7
+Nothing was changed; a revert or a purge is for the humans to decide.
 \stoptyping
 
 \stopappendices

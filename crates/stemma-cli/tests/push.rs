@@ -17,6 +17,7 @@ use common::{ok, operations, run, track_ok, write, Dir, ACTOR};
 use stemma_core::protocol::anchor::Anchor;
 use stemma_core::protocol::held::Range;
 use stemma_core::protocol::record::{read_record, Chain, HubAddress, HubKeys, RefUpdate};
+use stemma_core::protocol::statement::Statement;
 use stemma_core::protocol::{ErrorMessage, FetchRequest, FormerKeys, RepositoryId};
 use stemma_core::receive::Bounds;
 use stemma_core::refs::BranchName;
@@ -42,6 +43,10 @@ enum Mode {
     NoAnchors,
     /// The answers of the accepting side, but the receipt of an accepted update is cut.
     CutReceipt,
+    // The rename of a repository (ADR-027, STEMMA-329).
+    /// The sign-in is answered, and every other request with 404 and the error `renamed`, which
+    /// names `ns/project-2`. The sign-in does not look at the repository (ADR-023).
+    Renamed,
 }
 
 /// A file of the hub in memory: its record, its statements, or its anchors.
@@ -224,12 +229,20 @@ fn answer(stream: TcpStream, side: &Side<'_>, state: &mut State) -> io::Result<(
         body.resize(length, 0);
         reader.read_exact(&mut body)?;
     }
+    let signing_in = path.ends_with("/challenge") || path.ends_with("/token");
     let (status, extra, kind, bytes) = if state.mode == Mode::Busy {
         (
             "503 Service Unavailable",
             "Retry-After: 7\r\n".to_owned(),
             "",
             Vec::new(),
+        )
+    } else if state.mode == Mode::Renamed && !signing_in {
+        (
+            "404 Not Found",
+            String::new(),
+            ERROR,
+            b"stemma-protocol 1\nerror renamed\nname ns/project-2\n".to_vec(),
         )
     } else {
         serve(side, state, &method, &path, &body)
@@ -254,6 +267,13 @@ fn error_reply(status: &'static str, message: ErrorMessage) -> Reply {
 
 fn failure() -> Reply {
     ("500 Internal Server Error", String::new(), "", Vec::new())
+}
+
+/// A failure of the fixture itself: the hub answers 500, and the reason goes to the output of
+/// the test, so that a broken fixture does not look like a connection that broke off.
+fn fixture_failure(what: &str, error: &dyn std::fmt::Display) -> Reply {
+    eprintln!("the fixture could not {what}: {error}");
+    failure()
 }
 
 /// The answer of the accepting side to `GET refs`, `POST fetch`, `POST objects`, `POST refs`,
@@ -356,6 +376,43 @@ fn serve(side: &Side<'_>, state: &mut State, method: &str, path: &str, body: &[u
                 },
             }
         }
+        // The statements of a pull request, which the merge over the hub and the report on what
+        // a key did read (STEMMA-314).
+        ("POST", "statements") => {
+            let Ok(statement) = Statement::parse(body) else {
+                return failure();
+            };
+            let State {
+                record, statements, ..
+            } = state;
+            let context = AcceptContext::new(side.hub, repository_id(), record, time, side.signer);
+            match repository.accept_statement(&statement, context, statements) {
+                Ok(held) => message(held.encode()),
+                Err(error) => match error.answer() {
+                    Some(answer) => error_reply("403 Forbidden", answer),
+                    None => fixture_failure("accept the statement", &error),
+                },
+            }
+        }
+        ("POST", "range") => {
+            let Ok(range) = Range::parse(body) else {
+                return failure();
+            };
+            let bytes: Vec<u8> = if path.ends_with("/record/range") {
+                match record_in(&mut state.record, &range, ReadAccess::Granted) {
+                    Ok(entries) => entries.iter().flat_map(|entry| entry.encode()).collect(),
+                    Err(error) => return fixture_failure("read the record", &error),
+                }
+            } else if path.ends_with("/statements/range") {
+                match held_in(&mut state.statements, &range, ReadAccess::Granted) {
+                    Ok(held) => held.iter().flat_map(|one| one.encode()).collect(),
+                    Err(error) => return fixture_failure("read the statements", &error),
+                }
+            } else {
+                return ("404 Not Found", String::new(), "", Vec::new());
+            };
+            message(bytes)
+        }
         _ => ("404 Not Found", String::new(), "", Vec::new()),
     }
 }
@@ -396,6 +453,13 @@ impl World {
     /// A hub and a clone of it with the remote `origin`, whose first push made `main` on the
     /// hub. `None` without `ssh-keygen`.
     fn new() -> Option<Self> {
+        Self::with(|_, _, _| Some(()))
+    }
+
+    /// [`new`](Self::new), where `setup` changes the clone before its first commit, with the
+    /// directory of the keys and the key of Daniel: the hub refuses a later move of `main`
+    /// without a pull request. `None` if `setup` says so.
+    fn with(setup: impl FnOnce(&Path, &Path, &str) -> Option<()>) -> Option<Self> {
         let keys = Dir::new();
         let hub = Hub::start(&keys)?;
         let key = generate_key(keys.path(), "daniel")?;
@@ -413,6 +477,7 @@ impl World {
                 &format!("{key}.pub"),
             ],
         );
+        setup(&copy, keys.path(), &key)?;
         track_ok(&copy, ".stemma-actors/register");
         write(&copy, "file.txt", "hello\n");
         track_ok(&copy, "file.txt");
@@ -643,6 +708,34 @@ fn a_busy_hub_is_code_6_and_a_later_push_succeeds() {
     assert_eq!(later.code, 0, "{}", later.stderr);
 }
 
+// The rename of a repository (ADR-027, STEMMA-329).
+/// A push to the old name of a renamed repository names the new name, ends with the code of a
+/// refusal, and writes nothing; the text of a missing repository does not follow it.
+#[test]
+fn a_push_to_a_renamed_repository_names_the_new_name_and_writes_nothing() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    ok(copy, &["tag", "--actor", ACTOR, "v1"]);
+    let before = operations(copy).len();
+    let remotes = ok(copy, &["remote", "list"]).stdout;
+    world.hub.set(Mode::Renamed);
+    let refused = world.push(copy, &["v1"]);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("its new name is ns/project-2")
+            && refused
+                .stderr
+                .contains("nothing was pushed, and the remote `origin`")
+            && refused.stderr.contains("stemma remote remove origin")
+            && refused.stderr.contains("/ns/project-2")
+            && !refused.stderr.contains("does not exist"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(operations(copy).len(), before);
+    assert_eq!(ok(copy, &["remote", "list"]).stdout, remotes);
+}
+
 #[test]
 fn an_anchor_that_fails_is_a_warning_and_the_push_stands() {
     let Some(world) = World::new() else { return };
@@ -860,9 +953,9 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
     );
     assert_eq!(elsewhere.code, 1, "{}", elsewhere.stderr);
     // The local verdict judges on the tip of the hub first, and refuses before anything is
-    // sent: the policy asks for the approval of an agent. (The merge that lands, and its
-    // repetition on `Stale`, are tested against the transport in memory in the core; this
-    // fixture accepts no submitted statement.)
+    // sent: the policy asks for the approval of an agent. (A merge that lands is in the test
+    // of `activity` below; its repetition on `Stale` is tested against the transport in memory
+    // in the core.)
     let entries = world.hub.entries();
     let merged = run(
         copy,
@@ -876,7 +969,7 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
     );
     assert_eq!(world.hub.entries(), entries);
     assert_eq!(branch_commit(copy, "main"), main);
-    assert_eq!(world.hub.branch("main"), Some(main));
+    assert_eq!(world.hub.branch("main"), Some(main.clone()));
     // A busy hub is code 6 for the merge too.
     world.hub.set(Mode::Busy);
     let busy = run(
@@ -884,6 +977,23 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
         &["pr", "merge", "--actor", ACTOR, "--key", &world.key, number],
     );
     assert_eq!(busy.code, 6, "{}", busy.stderr);
+    // The old name of a renamed repository: the fetch before the merge names the new name, and
+    // main stays where it was (STEMMA-329).
+    world.hub.set(Mode::Renamed);
+    let renamed = run(
+        copy,
+        &["pr", "merge", "--actor", ACTOR, "--key", &world.key, number],
+    );
+    assert_eq!(renamed.code, 1, "{}", renamed.stderr);
+    assert!(
+        renamed.stderr.contains("its new name is ns/project-2")
+            && renamed.stderr.contains("stemma remote remove origin")
+            && renamed.stderr.contains("/ns/project-2")
+            && !renamed.stderr.contains("does not exist"),
+        "{}",
+        renamed.stderr
+    );
+    assert_eq!(branch_commit(copy, "main"), main);
 }
 
 #[test]
@@ -987,4 +1097,252 @@ fn a_damaged_tag_does_not_stop_the_push_of_the_branch_of_the_same_name() {
     let bare = world.push(copy, &["feat"]);
     assert_ne!(bare.code, 0, "{}", bare.stdout);
     assert_eq!(world.hub.entries(), entries);
+}
+
+// The report on what a key did on a hub (STEMMA-314). The rules of the report are tested against
+// the transport in memory in the core; here the command runs against the hub over HTTP.
+
+#[test]
+fn activity_lists_the_entries_that_a_key_signed_in_a_range_and_changes_nothing() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "topic"]);
+    let pushed = world.push(copy, &["topic"]);
+    assert_eq!(pushed.code, 0, "{}", pushed.stderr);
+    let public = format!("{}.pub", world.key);
+    let before = operations(copy);
+
+    let all = ok(copy, &["activity", "--actor", ACTOR, "--json", &public]).stdout;
+    let late = ok(
+        copy,
+        &[
+            "activity", "--actor", ACTOR, "--from", "2", "--to", "2", &public,
+        ],
+    )
+    .stdout;
+
+    assert!(all.contains("\"from\":1,\"to\":null,\"last\":2"), "{all}");
+    assert!(all.contains("\"number\":1,"), "{all}");
+    assert!(all.contains("\"number\":2,"), "{all}");
+    assert!(all.contains("\"name\":\"heads/topic\""), "{all}");
+    assert!(all.contains("\"checkable\":true,\"gone\":[]"), "{all}");
+    assert!(all.contains("\"statements\":[],\"rested\":[]"), "{all}");
+    assert!(late.contains("in the record entry 2 of `origin`"), "{late}");
+    assert!(late.contains("  2 at "), "{late}");
+    assert!(!late.contains("  1 at "), "{late}");
+    assert!(late.contains("heads/topic - -> "), "{late}");
+    // The report writes nothing.
+    assert_eq!(operations(copy), before);
+}
+
+#[test]
+fn activity_of_a_key_without_entries_is_empty_and_its_failures_keep_their_codes() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    let keys = Dir::new();
+    let Some(other) = generate_key(keys.path(), "other") else {
+        return;
+    };
+    let other = format!("{other}.pub");
+
+    let empty = ok(copy, &["activity", "--actor", ACTOR, &other]).stdout;
+    let no_range = run(copy, &["activity", "--actor", ACTOR, "--from", "0", &other]);
+    let backwards = run(
+        copy,
+        &[
+            "activity", "--actor", ACTOR, "--from", "3", "--to", "2", &other,
+        ],
+    );
+    let no_file = run(copy, &["activity", "--actor", ACTOR, "missing.pub"]);
+    let no_remote = run(
+        copy,
+        &["activity", "--actor", ACTOR, "--remote", "nowhere", &other],
+    );
+    world.hub.set(Mode::Busy);
+    let busy = run(copy, &["activity", "--actor", ACTOR, &other]);
+
+    assert_eq!(empty.matches("  none\n").count(), 3, "{empty}");
+    assert!(
+        empty.contains("the last entry of the record is 1"),
+        "{empty}"
+    );
+    for failed in [&no_range, &backwards, &no_file, &no_remote] {
+        assert_eq!(failed.code, 1, "{}", failed.stderr);
+    }
+    assert!(
+        no_range.stderr.contains("is no range"),
+        "{}",
+        no_range.stderr
+    );
+    assert!(no_file.stderr.contains("missing.pub"), "{}", no_file.stderr);
+    assert!(no_remote.stderr.contains("nowhere"), "{}", no_remote.stderr);
+    assert_eq!(busy.code, 6, "{}", busy.stderr);
+}
+
+/// The agent of the report, sponsored by Daniel.
+const AGENT: &str = "agent bot model=m session=s sponsor=daniel";
+
+#[test]
+fn activity_names_the_approval_of_an_agent_and_the_merge_that_rested_on_it() {
+    // The bot is in the register of the first commit, as Daniel sponsors it.
+    let mut bot = None;
+    let Some(world) = World::with(|copy, keys, owner| {
+        let key = generate_key(keys, "bot")?;
+        let cosigned = ok(
+            copy,
+            &[
+                "register", "cosign", owner, "--agent", "bot", "--actor", ACTOR,
+            ],
+        );
+        let signature = keys.join("bot.sig");
+        std::fs::write(&signature, &cosigned.stdout).unwrap();
+        ok(
+            copy,
+            &[
+                "register",
+                "add-agent",
+                &format!("{key}.pub"),
+                "--agent",
+                "bot",
+                "--sponsor",
+                "daniel",
+                "--cosign",
+                signature.to_str().unwrap(),
+                "--actor",
+                ACTOR,
+            ],
+        );
+        bot = Some(key);
+        Some(())
+    }) else {
+        return;
+    };
+    let bot = bot.unwrap();
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    ok(copy, &["switch", "--actor", ACTOR, "feat"]);
+    std::fs::create_dir(copy.join("docs")).unwrap();
+    write(copy, "docs/feature.md", "feature\n");
+    track_ok(copy, "docs/feature.md");
+    ok(copy, &["commit", "--actor", ACTOR, "-m", "feature"]);
+    let pushed = world.push(copy, &["feat"]);
+    assert_eq!(pushed.code, 0, "{}", pushed.stderr);
+    ok(copy, &["lease", "take", "feat", "--actor", ACTOR]);
+    let opened = run(
+        copy,
+        &[
+            "pr", "open", "--actor", ACTOR, "--key", &world.key, "feat", "--remote", "origin",
+        ],
+    );
+    assert_eq!(opened.code, 0, "{}", opened.stderr);
+    let main = branch_commit(copy, "main");
+    let checked = run(
+        copy,
+        &[
+            "check", "record", "--actor", ACTOR, "--key", &world.key, "--result", "pass", "--base",
+            &main, "feat", "--remote", "origin",
+        ],
+    );
+    assert_eq!(checked.code, 0, "{}", checked.stderr);
+    let listed = ok(copy, &["pr", "list"]).stdout;
+    let number = listed.split_whitespace().next().unwrap().to_owned();
+    let approved = run(
+        copy,
+        &["pr", "approve", "--actor", AGENT, "--key", &bot, &number],
+    );
+    assert_eq!(approved.code, 0, "{}", approved.stderr);
+    let merged = run(
+        copy,
+        &[
+            "pr", "merge", "--actor", ACTOR, "--key", &world.key, &number,
+        ],
+    );
+    assert_eq!(merged.code, 0, "{}", merged.stderr);
+    let public = format!("{bot}.pub");
+
+    let before = operations(copy);
+
+    let json = ok(copy, &["activity", "--actor", ACTOR, "--json", &public]).stdout;
+    let text = ok(copy, &["activity", "--actor", ACTOR, &public]).stdout;
+    let owner = ok(
+        copy,
+        &[
+            "activity",
+            "--actor",
+            ACTOR,
+            "--json",
+            &format!("{}.pub", world.key),
+        ],
+    )
+    .stdout;
+    let written = operations(copy);
+    // The report takes no lock: it runs while another writer holds the one of the clone.
+    common::hold_the_lock(copy);
+    let locked = run(copy, &["activity", "--actor", ACTOR, &public]);
+
+    // The bot signed no entry and one approval, and the merge, entry 3, rested on it.
+    let approval = value_after(&json, "\"statements\":[{\"hash\":");
+    let opening = value_after(&json, "\"evidence\":");
+    assert!(json.contains("\"last\":3,\"moves\":[],"), "{json}");
+    assert!(
+        json.contains("\"kind\":\"pr-approval\",\"held\":{\"number\":3,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"record\":2,\"actor\":\"agent bot\"}}]"),
+        "{json}"
+    );
+    assert!(
+        json.contains(&format!(
+            "\"checkable\":true,\"gone\":[]}},\"evidence\":\"{opening}\",\
+             \"statements\":[\"{approval}\"]}}]}}"
+        )),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"rested\":[{\"entry\":{\"number\":3,"),
+        "{json}"
+    );
+    assert!(
+        text.contains(&format!("  pr-approval {}: held as 3 ", &approval[3..15])),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "heads/main {} -> ",
+            &value_after(&json, "\"old\":")[3..15]
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            ", evidence {}, on {}\n",
+            &opening[3..15],
+            &approval[3..15]
+        )),
+        "{text}"
+    );
+    // Daniel opened, checked, and merged: the merge rests on his opening and his check.
+    assert!(owner.contains("\"kind\":\"pr-opening\""), "{owner}");
+    assert!(owner.contains("\"kind\":\"check-result\""), "{owner}");
+    assert_eq!(
+        value_after(&owner, "\"rested\":[{\"entry\":{\"number\":"),
+        "3"
+    );
+    // The report writes nothing, and a held lock does not stop it.
+    assert_eq!(written, before);
+    assert_eq!(locked.code, 0, "{}", locked.stderr);
+    assert_eq!(locked.stdout, text);
+}
+
+/// The value after the first `key` in `json`: a string without its quotes, or a number.
+fn value_after(json: &str, key: &str) -> String {
+    let rest = &json[json
+        .find(key)
+        .unwrap_or_else(|| panic!("no {key} in {json}"))
+        + key.len()..];
+    let rest = rest.strip_prefix('"').unwrap_or(rest);
+    rest.chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == ':')
+        .collect()
 }

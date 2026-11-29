@@ -532,9 +532,25 @@ impl Repository {
         transport: &mut dyn Transport,
         signer: &dyn Signer,
     ) -> Result<HeldAnchor, AnchorFailure> {
+        let log = |error: LogAnchorError| AnchorFailure::Log(Box::new(error));
+        // A confirmation kept before the hub changed its key is checked against the former keys
+        // of its list (ADR-026). Only then is the list asked for, so a push keeps its number of
+        // requests.
+        let kept = self.last_confirmation(remote).map_err(log)?;
+        let pinned = self
+            .remote(remote)
+            .map_err(|error| log(LogAnchorError::from(error)))?
+            .and_then(|config| config.pinned_key().ok().cloned());
+        let list = match (kept, pinned) {
+            (Some(kept), Some(pinned)) if kept.hub_key() != pinned => Some(
+                fetch::read_ref_list(transport)
+                    .map_err(|error| AnchorFailure::Answer(Box::new(error)))?,
+            ),
+            _ => None,
+        };
         let anchor = self
-            .anchor(remote, hub.clone(), signer)
-            .map_err(|error| AnchorFailure::Log(Box::new(error)))?;
+            .anchor(remote, hub.clone(), signer, list.as_ref())
+            .map_err(log)?;
         let answer = transport
             .anchor(&mut anchor.encode().as_slice())
             .map_err(AnchorFailure::Transport)?;

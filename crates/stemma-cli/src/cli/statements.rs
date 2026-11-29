@@ -44,12 +44,13 @@ use stemma_core::protocol::statement::{Body, Statement, StatementHash, Statement
 use stemma_core::protocol::{ErrorMessage, RepositoryId};
 use stemma_core::pull::{PullRequest, PullState};
 use stemma_core::register::Register;
-use stemma_core::remote::{RemoteConfig, RemoteName};
-use stemma_core::repository::{Outcome, Repository, Submission, SubmitError};
+use stemma_core::remote::{RemoteAddress, RemoteConfig, RemoteName};
+use stemma_core::repository::{FetchError, Outcome, Repository, Submission, SubmitError};
 use stemma_core::{Actor, AllowAll};
 
 use super::network::{
-    connect, connect_noting, key_hint, parse_remote_name, with_status, NetworkError,
+    connect, connect_noting, key_hint, parse_remote_name, renamed, renamed_to, unchanged,
+    with_status, NetworkError,
 };
 use super::review::{pull_error, pull_kind, register_of};
 use super::{actor, mask_controls, open, short_id, CliError, ACTOR_ENV};
@@ -202,7 +203,7 @@ fn refusal_line(outcome: &Outcome) -> Option<(String, String)> {
     Some((word.to_owned(), facts.to_owned()))
 }
 
-fn kind_name(kind: StatementKind) -> String {
+pub(super) fn kind_name(kind: StatementKind) -> String {
     kind.to_string()
 }
 
@@ -237,7 +238,7 @@ fn submissions_text(submitted: &[Submission]) -> String {
     text
 }
 
-fn held_json(held: &HeldStatement) -> String {
+pub(super) fn held_json(held: &HeldStatement) -> String {
     format!(
         "{{\"number\":{},\"time\":{},\"register\":{},\"record\":{},\"actor\":{}}}",
         held.number(),
@@ -320,22 +321,55 @@ fn send(
         .map_err(|error| Unfinished {
             submitted: error.submitted().to_vec(),
             unreachable: error.is_unreachable(),
-            error: hub_error(&error, remote, &transport),
+            error: hub_error(
+                &error,
+                remote,
+                &config.address,
+                &transport,
+                "nothing was submitted",
+            ),
         })
 }
 
-/// The error of a request to the hub of `remote`, with what the status of the last answer adds
-/// and, for a key of the hub that is not pinned or changed, the command that pins it.
-fn hub_error(
+/// The error of a request to the hub of `remote` at `address`, with what the status of the last
+/// answer adds, for a key of the hub that is not pinned or changed the command that pins it, and
+/// for a renamed repository its new address with `nothing`, what the command left undone.
+pub(super) fn hub_error(
     error: &SubmitError,
     remote: &RemoteName,
+    address: &RemoteAddress,
     transport: &stemma_remote::HttpTransport,
+    nothing: &str,
 ) -> NetworkError {
     let hint = match error {
         SubmitError::HubKey(inner) => key_hint(inner, remote),
         _ => String::new(),
     };
-    with_status(format!("{error}{hint}"), submit_kind(error), transport)
+    // The rename of a repository (STEMMA-329), also when it answers a later statement.
+    let mut refused = error;
+    while let SubmitError::After { source, .. } = refused {
+        refused = source;
+    }
+    let answer = match refused {
+        SubmitError::Refused(answer) => Some(answer),
+        SubmitError::List(inner) => match inner.as_ref() {
+            FetchError::Refused(answer) => Some(answer),
+            _ => None,
+        },
+        _ => None,
+    };
+    let message = format!("{error}{hint}");
+    match answer.and_then(|answer| renamed_to(answer, address)) {
+        Some(new) => {
+            let nothing = if error.submitted().is_empty() {
+                nothing
+            } else {
+                "the statements after the answered ones were not submitted"
+            };
+            renamed(message, unchanged(remote, &new, nothing))
+        }
+        None => with_status(message, submit_kind(error), transport),
+    }
 }
 
 /// The kind of a failure of a submission: damage of the log, the set, or the configuration of
@@ -595,7 +629,7 @@ pub(super) struct PrShowArgs {
     remote: Option<RemoteName>,
 }
 
-fn write_out(out: &mut dyn Write, text: &str) -> Result<(), CliError> {
+pub(super) fn write_out(out: &mut dyn Write, text: &str) -> Result<(), CliError> {
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         Err(error) => {
@@ -724,7 +758,15 @@ pub(super) fn pr_show(args: PrShowArgs, out: &mut dyn Write) -> Result<(), CliEr
             let mut transport = connect(&config, args.hub.key.as_deref())?;
             let all = repository
                 .held_statements(name, &mut transport, &who, &AllowAll)
-                .map_err(|error| hub_error(&error, name, &transport))?;
+                .map_err(|error| {
+                    hub_error(
+                        &error,
+                        name,
+                        &config.address,
+                        &transport,
+                        "nothing was read",
+                    )
+                })?;
             Some(
                 all.into_iter()
                     .filter(|h| of_pull(h, &pull, &heads))

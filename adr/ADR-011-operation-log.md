@@ -835,7 +835,8 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
 - **The log and a hub** *(decided for phase 5 in STEMMA-56, STEMMA-273 and STEMMA-274; the
   entries that name a statement are implemented, see above, and so are the ID of the log, the
   anchor, its confirmation, `op verify` against the anchors and the bound of the register in its
-  log (STEMMA-300); the rest is not yet)*.
+  log (STEMMA-300), and the commands `op anchor` and `op verify --hub` (STEMMA-313); the rest is
+  not yet)*.
   - **A hub never sees an entry of the log.** The log can hold a secret until it is purged
     (ADR-014), and a purge would not reach a copy. What reaches a hub is the anchor of the tip
     alone: the number and the hash of the last entry, signed by the actor, which the hub confirms
@@ -844,7 +845,10 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     must be signed by the pinned key and name this log and the repository, and every confirmed
     one must name an entry that the log holds with that hash. A confirmed entry past the end of
     the log is a cut tail, one with another hash or outside the chain a rewrite. The
-    contradicting anchors are returned, not refused. The command comes with its slice.
+    contradicting anchors are returned, not refused. The command is `op verify --hub REMOTE`
+    *(STEMMA-313)*, which reads the list of the log from the hub
+    (`Repository::verify_anchors_at`) after the local checks; `op anchor REMOTE` sends the
+    anchor of the tip without a push.
   - **A log has an ID.** A random ID in `.stemma` names the log (ADR-009), because one actor can
     have two clones with the same key and several actors write into one log. The hub keeps
     anchors per repository and log ID. It is the file `log-id` *(STEMMA-300)*, which `init` and

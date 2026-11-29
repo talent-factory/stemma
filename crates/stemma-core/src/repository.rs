@@ -61,6 +61,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod accept;
+// The report on what a key did on a hub (STEMMA-314).
+mod activity;
 // The anchors of a log in a clone (ADR-026, STEMMA-300).
 mod anchor;
 mod bounds;
@@ -72,6 +74,8 @@ mod difference;
 mod fetch;
 mod follow;
 mod gate;
+// The checks of a clone against the hub of a remote (STEMMA-313).
+mod hub_check;
 mod lease;
 mod merge_branch;
 // The namespace policy (ADR-027, STEMMA-311).
@@ -103,6 +107,8 @@ mod verdict;
 mod worktree;
 
 pub use accept::{AcceptContext, AcceptError, RecordDestination, RecordStep};
+// The report on what a key did on a hub (STEMMA-314).
+pub use activity::{ActivityError, KeyActivity, KeyMove, RestedMove, MAX_RECORD};
 // The second entry of the accepting operation (STEMMA-299).
 pub use accept::{
     held_in, record_in, statements_of_open_pulls, RangeError, ReadAccess, StatementDestination,
@@ -123,6 +129,8 @@ pub use fetch::{
 };
 pub use follow::{Behind, Followed};
 pub use gate::{Dropped, DroppedReason, GateError, GateMerge, Retry, MAX_ATTEMPTS};
+// The checks of a clone against the hub of a remote (STEMMA-313).
+pub use hub_check::{HubCheckError, RecordCheck, MAX_HUB_LIST};
 pub use lease::{Claimed, LeaseError};
 pub use merge_branch::{MergeBranchError, MergeKind, MergeResult, Merged};
 // The namespace policy (ADR-027, STEMMA-311).

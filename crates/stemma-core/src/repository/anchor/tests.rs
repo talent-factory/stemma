@@ -98,7 +98,9 @@ fn held_by(
 
 /// Anchors the log and keeps the confirmation, as a client does with the answer of the hub.
 fn confirm(repository: &Repository, number: u64) -> HeldAnchor {
-    let anchor = repository.anchor(&origin(), address(), &signer()).unwrap();
+    let anchor = repository
+        .anchor(&origin(), address(), &signer(), None)
+        .unwrap();
     let held = held_by(&hub(), anchor, number, number, AnchorState::Confirmed);
     repository.keep_confirmation(&origin(), &held).unwrap();
     held
@@ -176,7 +178,9 @@ fn an_anchor_names_the_tip_and_the_last_confirmation_and_the_confirmation_is_kep
     commit(&dir, &repository, "a.txt", "one\n");
     let entries = repository.oplog().entries().unwrap();
     let last = entries.last().unwrap();
-    let first = repository.anchor(&origin(), address(), &signer()).unwrap();
+    let first = repository
+        .anchor(&origin(), address(), &signer(), None)
+        .unwrap();
     let payload = first.payload();
     assert_eq!(payload.log(), repository.log_id().unwrap());
     assert_eq!(payload.repository(), repository_id());
@@ -193,7 +197,9 @@ fn an_anchor_names_the_tip_and_the_last_confirmation_and_the_confirmation_is_kep
     );
 
     commit(&dir, &repository, "a.txt", "two\n");
-    let second = repository.anchor(&origin(), address(), &signer()).unwrap();
+    let second = repository
+        .anchor(&origin(), address(), &signer(), None)
+        .unwrap();
     assert_eq!(second.payload().confirmed(), Some(held.tip()));
     assert!(second.payload().tip().number > held.tip().number);
 }
@@ -203,7 +209,9 @@ fn a_confirmation_that_does_not_hold_is_not_kept() {
     let dir = TempDir::new();
     let repository = repository(&dir);
     commit(&dir, &repository, "a.txt", "one\n");
-    let anchor = repository.anchor(&origin(), address(), &signer()).unwrap();
+    let anchor = repository
+        .anchor(&origin(), address(), &signer(), None)
+        .unwrap();
     let contradicts = held_by(&hub(), anchor.clone(), 1, 1, AnchorState::Contradicts);
     assert!(matches!(
         repository.keep_confirmation(&origin(), &contradicts),
@@ -226,7 +234,9 @@ fn a_confirmation_that_does_not_hold_is_not_kept() {
     let other = TempDir::new();
     let elsewhere = self::repository(&other);
     commit(&other, &elsewhere, "a.txt", "one\n");
-    let theirs = elsewhere.anchor(&origin(), address(), &signer()).unwrap();
+    let theirs = elsewhere
+        .anchor(&origin(), address(), &signer(), None)
+        .unwrap();
     let theirs = held_by(&hub(), theirs, 1, 1, AnchorState::Confirmed);
     assert!(matches!(
         repository.keep_confirmation(&origin(), &theirs),
@@ -313,11 +323,13 @@ fn an_anchor_after_a_purge_still_checks() {
     );
     // The stub keeps the hash, so the anchor holds and the next one names it.
     let check = repository
-        .verify_anchors(&origin(), std::slice::from_ref(&confirmed))
+        .verify_anchors(&origin(), std::slice::from_ref(&confirmed), None)
         .unwrap();
     assert_eq!(check.confirmed, 1);
     assert_eq!(check.last, Some(confirmed.tip()));
-    let next = repository.anchor(&origin(), address(), &signer()).unwrap();
+    let next = repository
+        .anchor(&origin(), address(), &signer(), None)
+        .unwrap();
     assert_eq!(next.payload().confirmed(), Some(confirmed.tip()));
 }
 
@@ -351,7 +363,7 @@ fn a_cut_log_is_found() {
     cut(&repository, first);
     assert!(repository.oplog().verify().is_ok(), "the chain still holds");
     let error = repository
-        .verify_anchors(&origin(), std::slice::from_ref(&confirmed))
+        .verify_anchors(&origin(), std::slice::from_ref(&confirmed), None)
         .unwrap_err();
     assert!(
         matches!(
@@ -364,7 +376,7 @@ fn a_cut_log_is_found() {
     assert!(error.to_string().contains("its tail was cut"), "{error}");
     // The client finds it before it signs the next anchor.
     assert!(matches!(
-        repository.anchor(&origin(), address(), &signer()),
+        repository.anchor(&origin(), address(), &signer(), None),
         Err(LogAnchorError::Diverged(AnchorFinding::Cut { .. }))
     ));
 }
@@ -382,7 +394,7 @@ fn a_rewritten_entry_and_the_contradictions_of_the_hub_are_found() {
     commit(&dir, &repository, "a.txt", "three\n");
     commit(&dir, &repository, "a.txt", "four\n");
     let error = repository
-        .verify_anchors(&origin(), std::slice::from_ref(&confirmed))
+        .verify_anchors(&origin(), std::slice::from_ref(&confirmed), None)
         .unwrap_err();
     assert!(
         matches!(
@@ -415,7 +427,7 @@ fn a_rewritten_entry_and_the_contradictions_of_the_hub_are_found() {
         tip,
         held_by(&hub(), contradicting, 2, 1, AnchorState::Contradicts),
     ];
-    let check = fresh.verify_anchors(&origin(), &held).unwrap();
+    let check = fresh.verify_anchors(&origin(), &held, None).unwrap();
     assert_eq!(check.confirmed, 1);
     assert_eq!(check.contradictions.len(), 1);
 }
@@ -559,7 +571,7 @@ fn a_kept_confirmation_that_was_changed_is_damage() {
         );
         assert_eq!(error.kind(), crate::failure::FailureKind::Damaged);
         assert!(matches!(
-            repository.anchor(&origin(), address(), &signer()),
+            repository.anchor(&origin(), address(), &signer(), None),
             Err(LogAnchorError::ConfirmationDamaged { .. })
         ));
     }
@@ -577,7 +589,7 @@ fn a_kept_confirmation_of_another_hub_key_confirms_nothing() {
     config.hub_key = Some(Seeded::new(9).public());
     remote::write_config(&metadata, &metadata.join("tmp"), &origin(), &config).unwrap();
     assert!(matches!(
-        repository.anchor(&origin(), address(), &signer()),
+        repository.anchor(&origin(), address(), &signer(), None),
         Err(LogAnchorError::Confirmation(AnchorFinding::HubKey {
             position: 1
         }))
@@ -643,7 +655,7 @@ fn a_list_out_of_order_or_without_the_kept_confirmation_is_found() {
     let both = [first.clone(), second.clone()];
     assert_eq!(
         repository
-            .verify_anchors(&origin(), &both)
+            .verify_anchors(&origin(), &both, None)
             .unwrap()
             .confirmed,
         2
@@ -655,13 +667,15 @@ fn a_list_out_of_order_or_without_the_kept_confirmation_is_found() {
         vec![second.clone(), first.clone()],
     ] {
         assert!(matches!(
-            repository.verify_anchors(&origin(), &list),
+            repository.verify_anchors(&origin(), &list, None),
             Err(LogAnchorError::Confirmation(AnchorFinding::Order { .. }))
         ));
     }
     // A list without the confirmation that the clone keeps, the last one in it.
     for list in [vec![], vec![first]] {
-        let error = repository.verify_anchors(&origin(), &list).unwrap_err();
+        let error = repository
+            .verify_anchors(&origin(), &list, None)
+            .unwrap_err();
         assert!(
             matches!(
                 &error,

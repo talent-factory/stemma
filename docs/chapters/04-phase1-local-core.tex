@@ -1466,7 +1466,10 @@ Für die Arbeit mit Agenten zählt das besonders:
 Ein Agent, der im Repository arbeitet, kann \type{.stemma} schreiben,
 und erst ein Anker beim Sponsor zeigt, ob das Log nach der Sitzung noch dasselbe ist.
 Ein Hub, der den letzten Eintrag bestätigt, ist ein Anker, den der Akteur selbst nicht ändern
-kann; er ist für Phase 5 entschieden und noch nicht gebaut (ADR-026, \in{Kapitel}[chap:phase5]).
+kann (ADR-026, \in{Kapitel}[chap:phase5]).
+Jeder Push sendet ihn, \type{stemma op anchor} sendet ihn ohne Push,
+und \type{stemma op verify --hub REMOTE} prüft das Log gegen alle Anker,
+die der Hub für dieses Log hält.
 Signaturen der Akteure stoppen das Abschneiden des Log-Endes nicht.
 
 \startinfobox

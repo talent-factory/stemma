@@ -25,8 +25,8 @@ use crate::register::{self, Identity, Mode, Register, Role};
 use crate::remote::RemoteAddress;
 use crate::repository::statements::by_hand;
 use crate::repository::{
-    held_in, record_in, AcceptContext, AnchorDestination, GateError, InitOptions, ReadAccess,
-    RecordDestination, RemoteSetup, StatementDestination,
+    AcceptContext, AnchorDestination, GateError, InitOptions, RecordDestination, RemoteSetup,
+    StatementDestination,
 };
 use crate::serve::ListFacts;
 use crate::signature::{self, PayloadKind};
@@ -192,6 +192,10 @@ struct Hub {
     no_anchors: Cell<bool>,
     /// The namespace of the repository on the hub, whose policy the list names (ADR-027).
     namespace: RefCell<Option<crate::namespace::Namespace>>,
+    /// The seed of the current key of the hub, and its former keys with their ranges
+    /// (STEMMA-313): [`Hub::rotate`] changes the key.
+    seed: Cell<u8>,
+    former: RefCell<Vec<crate::protocol::FormerKey>>,
 }
 
 impl Hub {
@@ -215,7 +219,26 @@ impl Hub {
             before_update: RefCell::new(None),
             no_anchors: Cell::new(false),
             namespace: RefCell::new(None),
+            seed: Cell::new(2),
+            former: RefCell::default(),
         }
+    }
+
+    /// The current key of the hub, [`hub_key`] until it changes.
+    fn signer(&self) -> Seeded {
+        Seeded::new(self.seed.get())
+    }
+
+    /// Changes the key of the hub to the one of `seed`, as an operator does (ADR-026): the old
+    /// key becomes a former key for the record entries that it signed since the last change, at
+    /// least one.
+    fn rotate(&self, seed: u8) {
+        let last = self.entries().last().map_or(0, RecordEntry::number);
+        let mut former = self.former.borrow_mut();
+        let first = former.last().map_or(1, |key| key.last() + 1);
+        let key = crate::protocol::FormerKey::try_new(first, last, self.signer().public());
+        former.push(key.unwrap());
+        self.seed.set(seed);
     }
 
     /// The clock of the hub, one second further for every call.
@@ -246,7 +269,7 @@ impl Hub {
         let signer = if self.rogue.get() {
             stranger()
         } else {
-            hub_key()
+            self.signer()
         };
         let mut record = self.record.borrow_mut();
         let mut statements = self.statements.borrow_mut();
@@ -263,7 +286,7 @@ impl Hub {
     /// Submits a statement as the hub accepts it.
     fn submit(&self, statement: &Statement) {
         let hub = address();
-        let signer = hub_key();
+        let signer = self.signer();
         let mut record = self.record.borrow_mut();
         let mut statements = self.statements.borrow_mut();
         let context = AcceptContext::new(&hub, repository_id(), &mut *record, self.tick(), &signer);
@@ -303,7 +326,14 @@ fn answer_of<E: std::fmt::Display>(error: E, message: Option<ErrorMessage>) -> R
 impl OtherSide for Hub {
     fn refs(&self) -> Result<RefList, Refusal> {
         let chain = self.chain();
-        let keys = HubKeys::try_new(hub_key().public(), FormerKeys::none()).unwrap();
+        let signer = self.signer();
+        let former = self.former.borrow();
+        let former = if former.is_empty() {
+            FormerKeys::none()
+        } else {
+            FormerKeys::sign(repository_id(), &signer.public(), former.clone(), &signer).unwrap()
+        };
+        let keys = HubKeys::try_new(signer.public(), former).unwrap();
         let namespace = self.namespace.borrow();
         let mut facts = ListFacts::of_chain(&chain, &keys);
         if let Some(namespace) = namespace.as_ref() {
@@ -369,7 +399,7 @@ impl OtherSide for Hub {
 
     fn submit_statement(&self, statement: &Statement) -> Result<HeldStatement, Refusal> {
         let hub = address();
-        let signer = hub_key();
+        let signer = self.signer();
         let mut record = self.record.borrow_mut();
         let mut statements = self.statements.borrow_mut();
         let context = AcceptContext::new(&hub, repository_id(), &mut *record, self.tick(), &signer);
@@ -381,22 +411,25 @@ impl OtherSide for Hub {
             })
     }
 
-    // The reading requests of a fetch (STEMMA-325).
-
+    // The report on what a key did reads the statements and the record (STEMMA-314), the check
+    // of the anchors the record (STEMMA-313).
     fn statements(
         &self,
         range: &crate::protocol::held::Range,
     ) -> Result<Vec<HeldStatement>, Refusal> {
-        held_in(
-            &mut *self.statements.borrow_mut(),
+        let mut statements = self.statements.borrow_mut();
+        crate::repository::held_in(
+            &mut *statements,
             range,
-            ReadAccess::Granted,
+            crate::repository::ReadAccess::Granted,
         )
         .map_err(refused)
     }
 
     fn record(&self, range: &crate::protocol::held::Range) -> Result<Vec<RecordEntry>, Refusal> {
-        record_in(&mut *self.record.borrow_mut(), range, ReadAccess::Granted).map_err(refused)
+        let mut record = self.record.borrow_mut();
+        crate::repository::record_in(&mut *record, range, crate::repository::ReadAccess::Granted)
+            .map_err(refused)
     }
 
     fn anchor(&self, anchor: &Anchor) -> Result<HeldAnchor, Refusal> {
@@ -404,7 +437,7 @@ impl OtherSide for Hub {
             return Err(Refusal::Failed("the anchors are down".to_owned()));
         }
         let hub = address();
-        let signer = hub_key();
+        let signer = self.signer();
         let mut record = self.record.borrow_mut();
         let mut anchors = self.anchors.borrow_mut();
         let context = AcceptContext::new(&hub, repository_id(), &mut *record, self.tick(), &signer);
@@ -414,6 +447,22 @@ impl OtherSide for Hub {
                 let message = error.answer();
                 answer_of(error, message)
             })
+    }
+
+    // The reading of the anchors of a log (STEMMA-313); the record above serves it as well.
+    fn anchors(
+        &self,
+        request: &crate::protocol::anchor::AnchorsRequest,
+    ) -> Result<Vec<HeldAnchor>, Refusal> {
+        let mut anchors = self.anchors.borrow_mut();
+        crate::repository::anchors_in(
+            &mut *anchors,
+            request.log(),
+            repository_id(),
+            crate::repository::ReadAccess::Granted,
+        )
+        .map(Option::unwrap_or_default)
+        .map_err(refused)
     }
 }
 
@@ -2103,4 +2152,9 @@ fn a_push_whose_entry_the_log_cannot_hold_sends_nothing() {
 }
 
 // The purge of `main` on a hub (STEMMA-310).
+// The report on what a key did on a hub (STEMMA-314).
+mod activity;
 mod purge;
+
+// The checks of a clone against its hub (STEMMA-313).
+mod hub_check;

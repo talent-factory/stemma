@@ -83,6 +83,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 
+// The report on what a key did on a hub (STEMMA-314).
+mod activity;
+// The commands of the anchors (STEMMA-313).
+mod anchors;
 mod network;
 mod push;
 mod review;
@@ -204,6 +208,11 @@ enum Command {
     /// Create, move, or delete branches, and create or delete tags, on the hub of a remote,
     /// under one signature; moves the remote references after the receipt of the hub
     Push(push::PushArgs),
+    // The report on what a key did on a hub (STEMMA-314).
+    /// List what a key did on the hub of a remote in a range of record numbers: the record
+    /// entries and the statements that it signed, and the moves of `main` that rested on them;
+    /// changes nothing
+    Activity(activity::ActivityArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -569,6 +578,10 @@ enum OpCommand {
     /// Check the hash chain of the whole log, and print the anchor of its last entry if that is in
     /// the chain
     Verify(OpVerifyArgs),
+    // The anchors (STEMMA-313).
+    /// Send the anchor of the last entry of the log to the hub of a remote, without a push, and
+    /// keep its confirmation
+    Anchor(anchors::OpAnchorArgs),
 }
 
 #[derive(Debug, Args)]
@@ -586,6 +599,15 @@ struct OpVerifyArgs {
     /// repository: the entry with the number must still have the hash
     #[arg(long, value_name = "NUMBER:HASH")]
     anchor: Option<Anchor>,
+
+    // The anchors of a hub (STEMMA-313).
+    /// Check the log also against the anchors that the hub of this remote holds for it
+    #[arg(long, value_name = "REMOTE", value_parser = network::parse_remote_name)]
+    hub: Option<stemma_core::remote::RemoteName>,
+
+    /// The key file of the actor for the sign-in of a remote that asks for one, with `--hub`
+    #[arg(long, value_name = "KEY_FILE", requires = "hub")]
+    key: Option<PathBuf>,
 }
 
 /// An entry and the hash that it had when `op verify` printed it (ADR-011). Its text is
@@ -1910,6 +1932,9 @@ fn run(cli: Cli, out: &mut dyn Write) -> Result<ExitCode, CliError> {
         Command::Op {
             command: OpCommand::Verify(args),
         } => verify_op_log(args, out).map(|()| ExitCode::SUCCESS),
+        Command::Op {
+            command: OpCommand::Anchor(args),
+        } => anchors::op_anchor(args, out).map(|()| ExitCode::SUCCESS),
         Command::Tag(args) => tag(args, out).map(|()| ExitCode::SUCCESS),
         Command::Branch(args) => branch(args, out).map(|()| ExitCode::SUCCESS),
         Command::Register { command } => register_command(command, out).map(|()| ExitCode::SUCCESS),
@@ -1921,6 +1946,7 @@ fn run(cli: Cli, out: &mut dyn Write) -> Result<ExitCode, CliError> {
         Command::Clone(args) => network::clone(args, out).map(|()| ExitCode::SUCCESS),
         Command::Fetch(args) => network::fetch(args, out).map(|()| ExitCode::SUCCESS),
         Command::Push(args) => push::push(args, out).map(|()| ExitCode::SUCCESS),
+        Command::Activity(args) => activity::activity(args, out).map(|()| ExitCode::SUCCESS),
         Command::Worktree {
             command: WorktreeCommand::Add(args),
         } => worktree_add(args, out).map(|()| ExitCode::SUCCESS),
@@ -3320,6 +3346,14 @@ fn verify_op_log(args: OpVerifyArgs, out: &mut dyn Write) -> Result<(), CliError
         .map_err(|error| CliError::RegisterDamaged(error.to_string()))?;
     if verified.statements > 0 {
         text.push_str(&statements_text(verified, register.is_some()));
+    }
+    // The anchors that the hub holds for this log (ADR-026, STEMMA-313).
+    if let Some(remote) = &args.hub {
+        text.push_str(&anchors::verify_hub(
+            &repository,
+            remote,
+            args.key.as_deref(),
+        )?);
     }
     if let Some(hash) = last.hash() {
         let anchor = Anchor {

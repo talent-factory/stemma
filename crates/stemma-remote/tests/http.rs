@@ -261,6 +261,36 @@ fn upload_and_anchor_are_posts_to_objects_and_anchors() {
 }
 
 #[test]
+fn the_anchors_of_a_log_are_read_with_a_post_to_anchors_log() {
+    // STEMMA-313: the request names the log in its body, and the answer is the held anchors;
+    // a repository that may not be read keeps its class.
+    let request = example("anchors");
+    let held = b"the held anchors of the log\n";
+    let error = example("error-malformed");
+    let responder = Responder::start(vec![
+        Action::Respond(message(held)),
+        Action::Respond(response(404, &[("Content-Type", ERROR_MEDIA_TYPE)], error)),
+    ]);
+    let mut transport = transport(&responder);
+    let (is_message, body) = read_all(transport.anchors(&mut &request[..]).unwrap());
+    assert!(is_message);
+    assert_eq!(body, held);
+    let (is_message, body) = read_all(transport.anchors(&mut &request[..]).unwrap());
+    assert!(!is_message);
+    assert_eq!(body, error);
+    assert_eq!(transport.last_status(), Some(&Status::NotFound));
+    for request_seen in responder.requests() {
+        assert_eq!(request_seen.method, "POST");
+        assert_eq!(request_seen.path, format!("{REPOSITORY_PATH}/anchors/log"));
+        assert_eq!(
+            request_seen.header("content-type"),
+            Some(MESSAGE_MEDIA_TYPE)
+        );
+        assert_eq!(request_seen.body, request);
+    }
+}
+
+#[test]
 fn a_large_body_streams_in_both_directions() {
     // Eight MiB each way: more than any buffer of the client or of the responder.
     let large: Vec<u8> = (0..8 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
@@ -318,6 +348,41 @@ fn every_status_of_the_table_hands_its_error_over_with_its_class() {
         // The typed error stands in the body, for the reader of the core.
         assert!(ErrorMessage::parse(&body).is_ok(), "{code}");
         assert_eq!(transport.last_status(), Some(&class), "{code}");
+    }
+}
+
+// The rename of a repository (ADR-027, STEMMA-329).
+/// The old name of a renamed repository answers 404 with the error `renamed`, which the client
+/// hands over to the reader of the core, so that a command names the new name.
+#[test]
+fn the_error_of_a_renamed_repository_is_a_404_whose_body_names_the_new_name() {
+    let renamed = example("error-renamed");
+    let fetch = example("fetch");
+    let answer = || {
+        Action::Respond(response(
+            404,
+            &[("Content-Type", ERROR_MEDIA_TYPE)],
+            renamed,
+        ))
+    };
+    let responder = Responder::start(vec![answer(), answer()]);
+    let mut transport = transport(&responder);
+    for request in ["refs", "fetch"] {
+        let answer = match request {
+            "refs" => transport.refs(),
+            _ => transport.fetch(&mut &fetch[..]),
+        };
+        let (is_message, body) = read_all(answer.unwrap());
+        assert!(!is_message, "{request}");
+        let ErrorMessage::Renamed(path) = ErrorMessage::parse(&body).unwrap() else {
+            panic!("{request}: not the error of a rename");
+        };
+        assert_eq!(path.to_string(), "course-2026/exercise-2", "{request}");
+        assert_eq!(
+            transport.last_status(),
+            Some(&Status::NotFound),
+            "{request}"
+        );
     }
 }
 

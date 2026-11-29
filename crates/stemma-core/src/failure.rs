@@ -518,6 +518,50 @@ impl Classify for crate::repository::LogAnchorError {
     }
 }
 
+// The checks of a clone against its hub (STEMMA-313).
+impl Classify for crate::repository::HubCheckError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            Self::Refs(error) => error.kind(),
+            Self::Remote(error) => error.kind(),
+            Self::OpLog(error) => error.kind(),
+            Self::List(error) | Self::Answer(error) => error.kind(),
+            // A log that no longer holds what the hub confirmed, as in `LogAnchorError`.
+            Self::Log(error) => error.kind(),
+            // The store of this clone failed while it read the register of an entry: a failure
+            // here, as in `LogAnchorError::Register`, and no finding about the hub.
+            Self::Chain(crate::protocol::record::RecordError::Standing {
+                source:
+                    crate::protocol::record::StandingError::Unreadable(
+                        crate::register::ModeError::Store(error),
+                    ),
+                ..
+            }) => error
+                .store_error()
+                .map_or(FailureKind::Damaged, Classify::kind),
+            Self::Chain(crate::protocol::record::RecordError::Standing {
+                source:
+                    crate::protocol::record::StandingError::Unreadable(crate::register::ModeError::Io(
+                        _,
+                    )),
+                ..
+            }) => FailureKind::Other,
+            // A record of the hub that is cut, rewritten, or does not hold, and a list that
+            // disagrees with it: the damage that the check is there to find.
+            Self::Chain(_)
+            | Self::ReceiptMissing { .. }
+            | Self::ReceiptRewritten { .. }
+            | Self::ListDisagrees { .. } => FailureKind::Damaged,
+            Self::NoSuchRemote(_)
+            | Self::HubKey(_)
+            | Self::Transport(_)
+            | Self::Refused(_)
+            | Self::Anchors(_)
+            | Self::Record(_) => FailureKind::Other,
+        }
+    }
+}
+
 impl Classify for crate::receive::FetchJournalError {
     fn kind(&self) -> FailureKind {
         match self {

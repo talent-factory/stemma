@@ -277,6 +277,8 @@ fn written(example_name: &str) -> Vec<u8> {
         // The statements of a namespace (ADR-027, STEMMA-298).
         "held-namespace-reservation" => namespace::tests::example_held_reservation().encode(),
         "held-namespace-statement" => namespace::tests::example_held().encode(),
+        // The rename of a repository (ADR-027, STEMMA-329).
+        "error-renamed" => ErrorMessage::Renamed(example_new_name()).encode(),
         other if other.starts_with("namespace-statement-") => {
             let kind = namespace::NamespaceKind::ALL
                 .into_iter()
@@ -2135,4 +2137,74 @@ fn a_reader_stays_failed_after_a_failure_of_the_carrier() {
     let mut reader = ObjectStreamReader::new(carrier, 8).unwrap();
     assert!(reader.next_object().unwrap_err().io_error().is_some());
     assert!(matches!(reader.next_object(), Err(StreamError::Failed)));
+}
+
+// The rename of a repository (ADR-027, STEMMA-329).
+
+/// The new name of the example `error-renamed`.
+fn example_new_name() -> RepositoryPath {
+    RepositoryPath::new(
+        namespace::Name::try_new("course-2026").unwrap(),
+        namespace::Name::try_new("exercise-2").unwrap(),
+    )
+}
+
+#[test]
+fn the_error_of_a_renamed_repository_names_the_new_name() {
+    let renamed = ErrorMessage::Renamed(example_new_name());
+    assert_eq!(
+        renamed.encode(),
+        b"stemma-protocol 1\nerror renamed\nname course-2026/exercise-2\n"
+    );
+    assert_eq!(ErrorMessage::parse(&renamed.encode()).unwrap(), renamed);
+    assert_eq!(
+        renamed.to_string(),
+        "the repository was renamed on the hub; its new name is course-2026/exercise-2"
+    );
+    let ErrorMessage::Renamed(path) = renamed else {
+        unreachable!()
+    };
+    assert_eq!(path.namespace().as_str(), "course-2026");
+    assert_eq!(path.repository().as_str(), "exercise-2");
+}
+
+#[test]
+fn the_error_of_a_renamed_repository_refuses_a_malformed_name() {
+    let refused = |rest: &str| {
+        ErrorMessage::parse(format!("stemma-protocol 1\nerror renamed\n{rest}").as_bytes())
+            .unwrap_err()
+    };
+    let at = |line, reason| ParseError::Malformed { line, reason };
+    assert_eq!(refused(""), at(3, Malformed::Expected("name")));
+    assert_eq!(refused("reason x\n"), at(3, Malformed::Expected("name")));
+    assert_eq!(refused("name a/b"), at(3, Malformed::CutOff));
+    assert_eq!(
+        refused("name a/b\nname a/c\n"),
+        at(4, Malformed::Unexpected)
+    );
+    // No slash: the line has one name where it needs two.
+    assert_eq!(refused("name exercise-2\n"), at(3, Malformed::Fields));
+    for name in [
+        "/b",
+        "a/",
+        "a/b/c",
+        "A/b",
+        "a/B",
+        "-a/b",
+        "a/b-",
+        "a b/c",
+        "a//b",
+        &format!("{}/b", "a".repeat(namespace::MAX_NAME_LEN + 1)),
+    ] {
+        assert!(
+            matches!(
+                refused(&format!("name {name}\n")),
+                ParseError::Namespace {
+                    line: 3,
+                    reason: namespace::NamespaceProblem::Name(_)
+                }
+            ),
+            "{name:?}"
+        );
+    }
 }

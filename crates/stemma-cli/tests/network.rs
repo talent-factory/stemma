@@ -40,7 +40,13 @@ enum Mode {
     Redirect,
     /// 404 with the error `not-readable`.
     NotReadable,
+    // The rename of a repository (ADR-027, STEMMA-329).
+    /// 404 with the error `renamed`, which names `ns/project-2` ([`RENAMED_TO`]).
+    Renamed,
 }
+
+/// The new name that the fixture answers in [`Mode::Renamed`].
+const RENAMED_TO: &str = "ns/project-2";
 
 struct State {
     key: &'static str,
@@ -180,6 +186,13 @@ fn answer(stream: TcpStream, served: &Path, key: &str, mode: Mode) -> std::io::R
             String::new(),
             ERROR,
             ErrorMessage::NotReadable.encode(),
+        ),
+        // The rename of a repository (STEMMA-329).
+        Mode::Renamed => (
+            "404 Not Found",
+            String::new(),
+            ERROR,
+            format!("stemma-protocol 1\nerror renamed\nname {RENAMED_TO}\n").into_bytes(),
         ),
         Mode::Serve => serve(served, key, &method, &path, &body),
     };
@@ -536,13 +549,100 @@ fn a_busy_hub_is_code_6_and_a_redirect_and_a_missing_repository_are_named() {
     );
     assert_eq!(missing.code, 1, "{}", missing.stderr);
     assert!(
-        missing.stderr.contains("or was renamed"),
+        missing
+            .stderr
+            .contains("the repository does not exist or may not be read with this sign-in"),
         "{}",
         missing.stderr
     );
     // Nothing was written by any of them.
     assert_eq!(ok(local.path(), &["remote", "list"]).stdout, "");
     assert_eq!(operations(local.path()).len(), 1);
+}
+
+// The rename of a repository (ADR-027, STEMMA-329).
+/// The old name of a renamed repository: `remote add`, `fetch`, `remote pin` and `clone` name the
+/// new address, end with the code of a refusal, and change no configuration.
+#[test]
+fn a_renamed_repository_is_named_with_its_new_address_and_nothing_changes() {
+    let hub = Hub::start();
+    let local = repository();
+    let new = hub.address.replace("ns/project", RENAMED_TO);
+    let names_new = |stderr: &str| {
+        assert!(
+            stderr.contains(&format!("its new name is {RENAMED_TO}")) && stderr.contains(&new),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("does not exist"), "{stderr}");
+    };
+
+    hub.set(KEY, Mode::Renamed);
+    let added = run(
+        local.path(),
+        &["remote", "add", "--actor", ACTOR, "origin", &hub.address],
+    );
+    assert_eq!(added.code, 1, "{}", added.stderr);
+    names_new(&added.stderr);
+    assert!(
+        added.stderr.contains("nothing was written"),
+        "{}",
+        added.stderr
+    );
+    assert_eq!(ok(local.path(), &["remote", "list"]).stdout, "");
+    assert_eq!(operations(local.path()).len(), 1);
+
+    // A remote added before the rename keeps its address after a fetch and a pinning.
+    hub.set(KEY, Mode::Serve);
+    ok(
+        local.path(),
+        &["remote", "add", "--actor", ACTOR, "origin", &hub.address],
+    );
+    let listed = ok(local.path(), &["remote", "list"]).stdout;
+    let entries = operations(local.path()).len();
+    hub.set(KEY, Mode::Renamed);
+    let fetched = run(local.path(), &["fetch", "--actor", ACTOR]);
+    assert_eq!(fetched.code, 1, "{}", fetched.stderr);
+    names_new(&fetched.stderr);
+    assert!(
+        fetched.stderr.contains("stemma remote remove origin"),
+        "{}",
+        fetched.stderr
+    );
+    let pinned = run(
+        local.path(),
+        &[
+            "remote",
+            "pin",
+            "--actor",
+            ACTOR,
+            "--expect-key",
+            &fingerprint(KEY),
+            "origin",
+        ],
+    );
+    assert_eq!(pinned.code, 1, "{}", pinned.stderr);
+    names_new(&pinned.stderr);
+    assert!(
+        pinned.stderr.contains("nothing was pinned"),
+        "{}",
+        pinned.stderr
+    );
+    assert_eq!(ok(local.path(), &["remote", "list"]).stdout, listed);
+    assert_eq!(operations(local.path()).len(), entries);
+
+    let place = Dir::new();
+    let cloned = run(
+        place.path(),
+        &["clone", "--actor", ACTOR, &hub.address, "copy"],
+    );
+    assert_eq!(cloned.code, 1, "{}", cloned.stderr);
+    names_new(&cloned.stderr);
+    assert!(
+        cloned.stderr.contains("nothing was made"),
+        "{}",
+        cloned.stderr
+    );
+    assert!(!place.path().join("copy").exists());
 }
 
 #[test]
@@ -1020,6 +1120,45 @@ fn an_opening_for_a_hub_counts_in_the_clone_when_it_cannot_be_submitted() {
     );
     assert_eq!(submitted.code, 1, "{}", submitted.stderr);
     assert_eq!(operations(&copy).len(), before);
+    // The old name of a renamed repository: the submission names the new name and writes
+    // nothing (STEMMA-329).
+    hub.set(KEY, Mode::Renamed);
+    let renamed = run(
+        &copy,
+        &["pr", "submit", "--actor", ACTOR, "--key", &daniel, &prefix],
+    );
+    assert_eq!(renamed.code, 1, "{}", renamed.stderr);
+    assert!(
+        renamed
+            .stderr
+            .contains(&format!("its new name is {RENAMED_TO}"))
+            && renamed.stderr.contains("/ns/project-2")
+            && renamed
+                .stderr
+                .contains("nothing was submitted, and the remote `origin`")
+            && renamed.stderr.contains("stemma remote remove origin")
+            && !renamed.stderr.contains("does not exist"),
+        "{}",
+        renamed.stderr
+    );
+    assert_eq!(operations(&copy).len(), before);
+    // `pr show --remote` only reads the statements of the hub.
+    let shown = run(
+        &copy,
+        &[
+            "pr", "show", "--actor", ACTOR, "--key", &daniel, "--remote", "origin", &prefix,
+        ],
+    );
+    assert_eq!(shown.code, 1, "{}", shown.stderr);
+    assert!(
+        shown
+            .stderr
+            .contains("nothing was read, and the remote `origin`")
+            && shown.stderr.contains("/ns/project-2"),
+        "{}",
+        shown.stderr
+    );
+    hub.set(KEY, Mode::Serve);
     // An approval follows the opening to the hub, and counts here all the same.
     let approved = run(
         &copy,

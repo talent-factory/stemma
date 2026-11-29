@@ -10,10 +10,10 @@
 //!
 //! The trait has one method per request of the protocol (ADR-023). This version has the list of
 //! references, the fetch, the two requests of the sign-in (ADR-024), the upload, the ref update,
-//! which is answered with its receipt ([`record`](crate::protocol::record), ADR-025), and the
-//! anchor of a log (ADR-026); the slices that add a request add its method. The sign-in is the
-//! one place where a transport reads a message: the token answer holds the token, which stays
-//! inside the transport
+//! which is answered with its receipt ([`record`](crate::protocol::record), ADR-025), the
+//! anchor of a log, and the request that reads the anchors of a log (ADR-026, STEMMA-313); the
+//! slices that add a request add its method. The sign-in is the one place where a transport
+//! reads a message: the token answer holds the token, which stays inside the transport
 //! ([`Transport::answer_challenge`]). The procedure of the client is [`sign_in`]. The upload of
 //! the objects that a ref update names and the sending of an anchor came with the slice of
 //! `push` (STEMMA-309). The submission of a
@@ -43,6 +43,8 @@ use crate::protocol::statement::Statement;
 use crate::protocol::{ErrorMessage, FetchRequest, RefList};
 // The upload and the anchor of a push (STEMMA-309).
 use crate::protocol::anchor::{Anchor, HeldAnchor};
+// The anchors of a log (STEMMA-313).
+use crate::protocol::anchor::AnchorsRequest;
 
 mod sign_in;
 
@@ -234,6 +236,23 @@ pub trait Transport {
     fn anchor(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
         let _ = request;
         Err(not_carried("send an anchor"))
+    }
+
+    // The anchors of a log (ADR-026, STEMMA-313). The method has a body that fails with
+    // `TransportError::Carrier` of the kind `Unsupported`, as the statements do.
+
+    /// Asks for the anchors that the other side holds for one log, which `request` holds as
+    /// [`AnchorsRequest::encode`] writes it. The message of the answer is the held anchors of
+    /// the log one after the other, for the reader
+    /// [`read_held_anchors`](crate::protocol::anchor::read_held_anchors). A repository that the
+    /// requester may not read is answered with [`ErrorMessage::NotReadable`].
+    ///
+    /// # Errors
+    ///
+    /// As [`submit_statement`](Self::submit_statement).
+    fn anchors(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let _ = request;
+        Err(not_carried("read the anchors of a log"))
     }
 }
 
@@ -444,6 +463,20 @@ pub trait OtherSide {
     fn anchor(&self, anchor: &Anchor) -> Result<HeldAnchor, Refusal> {
         let _ = anchor;
         Err(Refusal::Failed("this side accepts no anchor".to_owned()))
+    }
+
+    // The anchors of a log (STEMMA-313). A side answers them by calling the reader of the list
+    // ([`anchors_in`](crate::repository::anchors_in)) with its destination.
+
+    /// Answers the held anchors of one log, in the order of their numbers.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`]: the error message that this side answers ([`ErrorMessage::NotReadable`]),
+    /// or the failure that kept it from answering.
+    fn anchors(&self, request: &AnchorsRequest) -> Result<Vec<HeldAnchor>, Refusal> {
+        let _ = request;
+        Err(Refusal::Failed("this side holds no anchor".to_owned()))
     }
 }
 
@@ -679,6 +712,21 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
             Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
         };
         answer(self.side.anchor(&anchor).map(|held| held.encode()))
+    }
+
+    // The anchors of a log (STEMMA-313).
+
+    fn anchors(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let bytes = read_request(request)?;
+        let request = match AnchorsRequest::parse(&bytes) {
+            Ok(request) => request,
+            Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
+        };
+        answer(
+            self.side
+                .anchors(&request)
+                .map(|held| held.iter().flat_map(HeldAnchor::encode).collect()),
+        )
     }
 }
 
