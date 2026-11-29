@@ -21,7 +21,8 @@ pub enum Status {
     SignInNeeded,
     /// 403: an action that is refused, or a count of a namespace exceeded.
     Forbidden,
-    /// 404: a repository that is missing or that the sender may not read.
+    /// 404: a repository that is missing or that the sender may not read, and the old name of a
+    /// renamed repository, whose body is the error `renamed` with the new name (ADR-023).
     NotFound,
     /// 409: a ref update that is stale.
     Stale,

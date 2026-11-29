@@ -4154,9 +4154,12 @@ ihn bestätigt hat) und \type{entry}, die Nummer des Eintrags.
 {\bf Fehler.} Exit-Code 1, ohne Eintrag: ein Name, den es gibt (\type{exists already}), ein
 Schlüssel, der nicht den erwarteten Fingerabdruck hat (die Meldung nennt beide), ein Hub, der
 ablehnt, keine Antwort des Protokolls gibt, umleitet (die Meldung nennt die neue Adresse; der
-Client folgt nie) oder das Repository nicht liefert (es fehlt, darf nicht gelesen werden oder
-wurde umbenannt), eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
+Client folgt nie) oder das Repository nicht liefert (es fehlt oder darf nicht gelesen werden),
+ein Repository, das auf dem Hub umbenannt wurde (der Hub antwortet mit dem Fehler
+\type{renamed}; die Meldung nennt den neuen Namen und die neue Adresse),
+eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
 sich nicht lesen lässt, und eine Namespace-Policy, die sich nicht festhalten lässt.
+Der Client ändert bei einer Umbenennung keine Konfiguration von sich aus (ADR-027).
 Exit-Code 6: Die Sperre der Referenzen ist gehalten, oder der Hub ist beschäftigt (503) oder
 begrenzt die Anfragen (429); ein späterer Aufruf kann gelingen.
 Exit-Code 3: Der Eintrag steht im Log, aber die Konfiguration liess sich nicht schreiben, oder
@@ -4423,6 +4426,9 @@ im Speicher und im Journal \type{fetch-pending}, und der nächste \type{fetch} s
 Exit-Code 6: eine gehaltene Sperre, ein beschäftigter Hub oder ein Remote, der während des
 Empfangs entfernt oder geändert wurde (etwa neu festgehalten); die Remote-Referenzen bewegen sich
 dann nicht, und ein späterer Aufruf geht von der neuen Konfiguration aus.
+Wurde das Repository auf dem Hub umbenannt, endet \type{fetch} mit Exit-Code 1, und der Remote
+behält seine Adresse; die Meldung nennt die neue Adresse und die Aufrufe
+\type{remote remove} und \type{remote add}, mit denen ein Mensch der Umbenennung folgt.
 Exit-Code 3: Der Eintrag steht im Log, und nicht alle Remote-Referenzen bewegten sich, oder das
 Journal blieb liegen; ein zweiter Aufruf beendet es. Exit-Code 5: ein Schaden im Repository.
 
@@ -4521,6 +4527,11 @@ Schreibeigner, und weder Hub noch Klon bewegten sich.
 Exit-Code 1 für eine veraltete Aktualisierung (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.
+Exit-Code 1 für ein Repository, das auf dem Hub umbenannt wurde (\type{renamed}):
+Die Meldung nennt den neuen Namen und die neue Adresse, der Remote behält seine Adresse,
+nichts bewegte sich, und die Meldung nennt die Aufrufe \type{remote remove} und
+\type{remote add}, mit denen ein Mensch der Umbenennung folgt;
+ebenso bei \type{pr merge} über den Hub und beim Einreichen einer Erklärung.
 Exit-Code 6 für einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429),
 und eine gehaltene Sperre.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht

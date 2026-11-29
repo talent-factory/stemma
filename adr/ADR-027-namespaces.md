@@ -305,9 +305,13 @@ form in which a hub holds them, and their fold.
 - **Not in the list.** The accounts and their keys, the repositories and their names at
   creation, the lapse of a reservation, the grace period of a deletion, the release of an old
   name, the uniqueness of a name among the namespaces of a hub, and the deletion of a namespace
-  are data of the hub. The error that names the new name of a renamed repository, the refusal of
-  a namespace statement as an error message, and the endpoint that reads the list come with the
-  slice that builds the hub side.
+  are data of the hub. The refusal of a namespace statement as an error message and the endpoint
+  that reads the list come with the slice that builds the hub side.
+- **The error of a renamed repository.** The protocol carries it as `error renamed` with the line
+  `name <namespace>/<repository>`, answered with 404 (ADR-023, STEMMA-329). `remote add`,
+  `remote pin`, `fetch`, `clone`, `push`, `pr merge` over the hub and the submission of a
+  statement report the new name and its address with exit code 1 and change no configuration.
+  When the hub sends it is data of the hub (STEMMA-321).
 
 ## Consequences
 

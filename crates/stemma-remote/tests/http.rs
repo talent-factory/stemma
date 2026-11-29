@@ -351,6 +351,41 @@ fn every_status_of_the_table_hands_its_error_over_with_its_class() {
     }
 }
 
+// The rename of a repository (ADR-027, STEMMA-329).
+/// The old name of a renamed repository answers 404 with the error `renamed`, which the client
+/// hands over to the reader of the core, so that a command names the new name.
+#[test]
+fn the_error_of_a_renamed_repository_is_a_404_whose_body_names_the_new_name() {
+    let renamed = example("error-renamed");
+    let fetch = example("fetch");
+    let answer = || {
+        Action::Respond(response(
+            404,
+            &[("Content-Type", ERROR_MEDIA_TYPE)],
+            renamed,
+        ))
+    };
+    let responder = Responder::start(vec![answer(), answer()]);
+    let mut transport = transport(&responder);
+    for request in ["refs", "fetch"] {
+        let answer = match request {
+            "refs" => transport.refs(),
+            _ => transport.fetch(&mut &fetch[..]),
+        };
+        let (is_message, body) = read_all(answer.unwrap());
+        assert!(!is_message, "{request}");
+        let ErrorMessage::Renamed(path) = ErrorMessage::parse(&body).unwrap() else {
+            panic!("{request}: not the error of a rename");
+        };
+        assert_eq!(path.to_string(), "course-2026/exercise-2", "{request}");
+        assert_eq!(
+            transport.last_status(),
+            Some(&Status::NotFound),
+            "{request}"
+        );
+    }
+}
+
 #[test]
 fn every_status_without_a_readable_message_is_no_answer_with_its_status() {
     let page: &[u8] = b"<html><body>Bad gateway</body></html>";

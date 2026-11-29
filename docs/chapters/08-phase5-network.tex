@@ -46,7 +46,8 @@ die Befehle \type{remote}, \type{clone} und \type{fetch},
 der Push im Kern mit dem Merge eines Pull Requests über einen Remote,
 die Befehle, die die Erklärungen eines Pull Requests einreichen und lesen,
 der Befehl \type{push} mit dem Merge über den Hub an der Kommandozeile,
-der Purge von \type{main} auf dem Hub mit seiner Erklärung
+der Purge von \type{main} auf dem Hub mit seiner Erklärung,
+der Fehler, der den neuen Namen eines umbenannten Repositorys nennt,
 und die Befehle der Anker, \type{op anchor}, \type{op verify --hub} und \type{remote verify}.
 Dieses Kapitel beschreibt den entschiedenen Entwurf; jeder Abschnitt wächst mit dem Teil, der
 gebaut wird, und die Befehle kommen mit ihrer Umsetzung in \in{Kapitel}[chap:cli].
@@ -526,8 +527,11 @@ Ein Fehler nennt in der zweiten Zeile seine Art, zum Beispiel \type{error unsupp
 und darunter die Angaben dazu, hier die Zeile \type{spoken} mit den gesprochenen Versionen.
 Diese eine Nachricht hat unter jeder Protokollversion dieselbe Form, damit auch ein Klon einer
 anderen Version sie lesen kann.
-Die weiteren Arten sind \type{malformed} für eine Nachricht, die der Leser ablehnt, und
-\type{unknown-want} für die abgelehnte Fetch-Anfrage (\in{Abschnitt}[sec:fetch-answer]).
+Die weiteren Arten sind \type{malformed} für eine Nachricht, die der Leser ablehnt,
+\type{unknown-want} für die abgelehnte Fetch-Anfrage (\in{Abschnitt}[sec:fetch-answer])
+und \type{renamed} mit einer Zeile \type{name <Namespace>/<Repository>}, mit der der alte Name
+eines umbenannten Repositorys antwortet (ADR-027).
+Der Leser lehnt einen Namen ab, der nicht aus zwei gültigen Namen mit einem Schrägstrich besteht.
 
 Für jede Nachricht gilt die Regel der strengen Leser (\in{Abschnitt}[sec:strict-readers]):
 Der Leser nimmt nur an, was der Schreiber schreibt.
@@ -602,6 +606,8 @@ die Anfrage nicht selbst liest und der Bereich auf der Leitung nur eine Form hat
 Ebenso nennt \type{POST anchors/log} die Log-ID im Rumpf, als Nachricht des Kerns.
 Der Statuscode nennt nur die grobe Klasse eines Fehlers, der genaue Grund steht als Nachricht im
 Rumpf der Antwort.
+So antwortet der alte Name eines umbenannten Repositorys mit 404 und dem Fehler \type{renamed}
+im Rumpf.
 Der Klon folgt keiner Weiterleitung, damit ein Token nie an einen anderen Host geht.
 Ein Fetch oder Klon eines öffentlichen Repositorys kostet 2 Anfragen, der eines privaten 4, ein
 Push 5: die Anmeldung mit zwei Anfragen, der Upload, das Ref-Update und der Anker.
@@ -1106,8 +1112,12 @@ Nennt der Hub einen anderen Schlüssel als den festgehaltenen, endet \type{fetch
 und nennt beide Fingerabdrücke und den Aufruf \type{remote pin}, den ein Mensch nach dem
 Vergleich macht.
 Eine Umleitung (3xx) folgt der Client nie; die Meldung nennt die neue Adresse.
-Liefert der Hub das Repository nicht (404), sagt die Meldung, dass es fehlt, nicht gelesen
-werden darf oder umbenannt wurde.
+Liefert der Hub das Repository nicht (404), sagt die Meldung, dass es fehlt oder nicht gelesen
+werden darf.
+Wurde es umbenannt, antwortet der alte Name ebenfalls mit 404, aber mit dem Fehler
+\type{renamed}, der den neuen Namen nennt (ADR-023, ADR-027).
+Die Meldung nennt die neue Adresse; der Klon ändert seine Konfiguration nicht von sich aus, und
+ein Mensch folgt der Umbenennung mit \type{remote remove} und \type{remote add}.
 Ist der Hub beschäftigt (503) oder begrenzt er die Anfragen (429), endet der Befehl mit
 Exit-Code 6: Ein späterer Aufruf kann gelingen.
 In jedem dieser Fälle schreibt der Befehl nichts.
@@ -2425,9 +2435,6 @@ Geht ein Hub verloren, geht die Aufzeichnung verloren und kein Objekt.
 \item Die Befehle: Namen, Optionen und Exit-Codes von \type{push}, der Befehle für Erklärungen
 und Anker und der Befehle eines Namespace.
 \type{remote}, \type{clone} und \type{fetch} sind gebaut (\in{Abschnitt}[sec:network-commands]).
-\item Ein umbenanntes Repository: Der Hub soll mit einem eigenen Fehler antworten, der den neuen
-Namen nennt (ADR-027). Das Protokoll hat ihn noch nicht; bis dahin meldet der Klon nur, dass der
-Hub das Repository nicht liefert, und ändert seine Konfiguration nicht.
 \item Ein beschäftigter Hub (503) endet mit Exit-Code 6; die begrenzte Zahl von Wiederholungen,
 die ADR-023 dem Client gibt, ist nicht gebaut, und ein Skript wiederholt selbst.
 Jeder Teil entsteht mit seiner Umsetzung (\in{Kapitel}[chap:cli]).
