@@ -817,7 +817,53 @@ impl Classify for crate::repository::FetchError {
             | Self::OtherRepository { .. }
             | Self::HubKey(_) => FailureKind::Other,
             Self::RemoteChanged(_) => FailureKind::Locked,
+            // The statements of the hub (STEMMA-325): what the hub answered says nothing about
+            // this repository; a file of the set that is no statement does.
+            Self::Statements(error) => {
+                use crate::repository::FetchStatementsError as E;
+                use crate::statements::SetError;
+                match &**error {
+                    E::Set(SetError::Io { .. }) => FailureKind::Other,
+                    E::Set(
+                        SetError::TooLarge { .. }
+                        | SetError::Malformed { .. }
+                        | SetError::WrongName { .. }
+                        | SetError::UnexpectedFile(_),
+                    ) => FailureKind::Damaged,
+                    // The register and the record are read from the store of this clone, after
+                    // the objects arrived: a failure of the store is one of this repository.
+                    E::Register(error)
+                    | E::Chain(crate::protocol::record::RecordError::Standing {
+                        source: crate::protocol::record::StandingError::Unreadable(error),
+                        ..
+                    }) => fetched_register_kind(error),
+                    E::Held(_)
+                    | E::Record(_)
+                    | E::Chain(_)
+                    | E::NotOfRemote { .. }
+                    | E::OtherKey { .. }
+                    | E::NoRegister => FailureKind::Other,
+                }
+            }
         }
+    }
+}
+
+/// The kind of a failure to read a register that a fetch brought (STEMMA-325): the store of this
+/// clone failed or lacks a commit that the connectivity check saw, or the hub sent a register
+/// that is not valid, which says nothing about this repository.
+fn fetched_register_kind(error: &crate::register::ModeError) -> FailureKind {
+    use crate::register::ModeError;
+    match error {
+        ModeError::Store(error) => error
+            .store_error()
+            .map_or(FailureKind::Damaged, Classify::kind),
+        ModeError::Missing => FailureKind::Damaged,
+        ModeError::Io(_) => FailureKind::Other,
+        ModeError::RegisterMissing
+        | ModeError::Parse(_)
+        | ModeError::NotRegisterFile
+        | ModeError::Head(_) => FailureKind::Other,
     }
 }
 

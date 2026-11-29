@@ -161,14 +161,11 @@ fn answer(stream: TcpStream, served: &Path, key: &str, mode: Mode) -> std::io::R
         body.resize(length, 0);
         reader.read_exact(&mut body)?;
     }
-    // The fixture answers no request of the statements (STEMMA-326 maps them to HTTP): it
-    // closes the connection without an answer, a failure of the carrier, so that a submission
-    // does not finish.
-    if matches!(mode, Mode::Serve)
-        && ["/statements", "/statements/range", "/record/range"]
-            .iter()
-            .any(|endpoint| path.ends_with(endpoint))
-    {
+    // The fixture accepts no statement (STEMMA-326 maps the requests to HTTP): it closes the
+    // connection without an answer, a failure of the carrier, so that a submission does not
+    // finish. It holds no statement and no record, so it answers the two reading requests of a
+    // fetch with nothing (STEMMA-325).
+    if matches!(mode, Mode::Serve) && path.ends_with("/statements") {
         return Ok(());
     }
     let (status, extra, kind, bytes): (&str, String, &str, Vec<u8>) = match mode {
@@ -234,6 +231,7 @@ fn serve(
             let mut stream = Vec::new();
             side.fetch(&request, &mut stream).map(|()| stream)
         }
+        ("POST", Some("range")) => Ok(Vec::new()),
         _ => return ("404 Not Found", String::new(), "", Vec::new()),
     };
     match result {
@@ -956,10 +954,10 @@ fn a_configuration_that_cannot_be_written_after_its_entry_is_code_3_and_a_repeat
     ok(local.path(), &["op", "verify"]);
 }
 
-// The statements of a pull request on a hub (STEMMA-312). The fixture answers no request for
-// statements: it closes the connection without an answer, so a submission here does not
-// finish, and the tests of the submission itself run against the transport in memory
-// in the core.
+// The statements of a pull request on a hub (STEMMA-312). The fixture accepts no statement: it
+// closes the connection without an answer, so a submission here does not finish, and the tests
+// of the submission itself run against the transport in memory in the core. It answers the
+// reading requests with nothing (STEMMA-325).
 
 /// A clone of the hub with the branch `feat` one commit ahead of `main`.
 fn clone_with_feature(hub: &Hub, place: &Dir) -> PathBuf {

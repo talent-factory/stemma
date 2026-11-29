@@ -30,8 +30,21 @@
 //! [`Repository::kept_namespace`]); the gate by policy evaluates it beside the policy of `main`
 //! (a gate at a fixed level reads neither).
 //!
+//! Between steps 5 and 6 the fetch reads the statements of the hub (ADR-025, STEMMA-325): the
+//! held statements and the record from number 1 on. Every held statement must name the
+//! repository of the remote and carry the signature of the key of the hub at its time, and the
+//! record must hold its chains and the signatures of the keys of the hub; a part of an entry at
+//! the end of an answer is damage. Nothing moves otherwise. The selection
+//! ([`statements_of_open_pulls`](crate::repository::statements_of_open_pulls)) gives the
+//! statements of the open pull requests and every closing. Under the lock of step 6 those that
+//! no entry names yet go into the set, and so do those whose file is missing or damaged; the
+//! entry `fetch` names the new ones after its remote references, with the merges of the record
+//! that end a pull request which the clone holds open (ADR-011, "The statements of the entry
+//! `fetch`").
+//!
 //! A fetch that stops before step 6 leaves the journal, and the next fetch resumes from it. A
-//! fetch whose remote references have their values already writes no entry.
+//! fetch whose remote references have their values already, and that receives no statement and
+//! no merge, writes no entry.
 //!
 //! A clone is the same fetch without `have` into a new repository: it reads the list, makes the
 //! repository with [`Repository::init`], writes the configuration of the remote with the address
@@ -45,28 +58,44 @@
 //! The level of this code is 2 by ADR-004 (network, references, and the operation log); the
 //! command asks the authorizer for `fetch` at run time, as `restore` asks for `restore`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::{now, InitError, InitOptions, KeepNamespaceError, Repository, UpdateError};
+use super::accept::{merges_of_record, ReceivedError};
+use super::submit::{signed_by_hub, MAX_HELD_LIST};
+use super::{
+    now, statements_of_open_pulls, InitError, InitOptions, KeepNamespaceError, Repository,
+    UpdateError,
+};
 use crate::object::CommitId;
-use crate::oplog::{Change, Entry, Moved, OpLogError, OperationName, Record};
-use crate::protocol::{ErrorMessage, FetchRequest, ParseError, RefList, RepositoryId};
+use crate::oplog::{
+    Change, Entry, Moved, OpLogError, OperationName, Received as ReceivedLine, ReceivedMerge,
+    Record,
+};
+use crate::protocol::held::{read_held, HeldParseError, HeldStatement, Range};
+use crate::protocol::record::{read_record, Chain, HubKeys, RecordError, RecordParseError};
+use crate::protocol::statement::StatementHash;
+use crate::protocol::{
+    ErrorMessage, FetchRequest, ParseError, QualifiedName, RefList, RepositoryId,
+};
 use crate::receive::{Bounds, ConnectivityError, FetchJournalError, ReceiveError, Received};
+use crate::refs::{BranchName, RefKind};
 use crate::refs::{RefError, RefStore, PURGE_JOURNAL};
+use crate::register::{Identity, ModeError, Register};
 use crate::remote::{
     self, HubKeyError, RemoteConfig, RemoteError, RemoteName, RemoteRef, RemoteRefName,
 };
+use crate::statements::SetError;
 // The setup of a remote on the first contact (STEMMA-305).
 use super::remote_config::RemoteSetup;
 use crate::transport::{Answer, Body, Transport, TransportError};
 use crate::{Actor, Allowed, Authorizer};
 
 /// The operation that the log records for a fetch, and that the authorizer is asked for.
-pub const FETCH: &str = "fetch";
+pub use crate::oplog::FETCH;
 
 /// The longest list of references that a fetch reads: 64 MiB. A reference takes a line of about
 /// 160 bytes, so the bound holds more references than a repository at the target scale has
@@ -77,7 +106,7 @@ pub const MAX_REF_LIST: u64 = 64 << 20;
 const MAX_ERROR_MESSAGE: u64 = 64 << 10;
 
 /// What a fetch did.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct Fetched {
     /// The entry `fetch`, or `None` if every remote reference of the remote had its value
@@ -88,6 +117,12 @@ pub struct Fetched {
     /// The commits that an interrupted fetch had recorded in the journal and that this fetch
     /// found complete and sent as `have` (see [`Fetch::resumed`](crate::receive::Fetch::resumed)).
     pub resumed: Vec<CommitId>,
+    /// The statements that the fetch put into the set and its entry names, in the order of the
+    /// hub (STEMMA-325).
+    pub statements: Vec<StatementHash>,
+    /// The pull requests, by the hash of their opening, that the entry records as merged on the
+    /// hub (STEMMA-325).
+    pub merges: Vec<StatementHash>,
 }
 
 impl Repository {
@@ -270,6 +305,9 @@ impl Repository {
             }
         }
         fetch.check(&listed).map_err(FetchError::Connectivity)?;
+        // The statements of the hub, read and checked before the lock (STEMMA-325).
+        let keys = config.hub_keys(list).map_err(FetchError::HubKey)?;
+        let hub = self.read_statements(config, list, &keys, transport)?;
 
         // The state that the list gives the remote references of this remote: every listed
         // reference, and no other.
@@ -289,7 +327,6 @@ impl Repository {
                 (name, Some(value))
             })
             .collect();
-        let operation = OperationName::try_new(FETCH).expect("`fetch` is a valid operation name");
         let lock = self
             .refs_store()
             .lock_writer(allowed)
@@ -318,6 +355,26 @@ impl Repository {
             self.check_connectivity(&tips)
                 .map_err(FetchError::Connectivity)?;
         }
+        // The statements and the merges to name, decided under the lock, and the statements
+        // put into the set before the entry names them (ADR-011).
+        let ToName {
+            put,
+            statements,
+            merges,
+        } = self.to_name(&hub)?;
+        self.keep_received_statements(&lock, &put, &keys)
+            .map_err(|error| FetchError::Statements(Box::new(error.into())))?;
+        let lines: Vec<ReceivedLine> = statements
+            .iter()
+            .map(|held| ReceivedLine {
+                hash: held.hash(),
+                actor: held.actor().clone(),
+            })
+            .collect();
+        let entry_of = |remotes| {
+            Change::try_new_fetch(now(), actor.clone(), remotes, lines.clone(), merges.clone())
+                .map_err(OpLogError::Entry)
+        };
         let logged = self
             .refs_store()
             .move_remotes_after(&lock, &targets, self.objects(), |moves| {
@@ -325,18 +382,23 @@ impl Repository {
                     .iter()
                     .map(|(name, old, new)| (name.clone(), Moved::from_to(*old, *new)))
                     .collect();
-                let change =
-                    Change::try_new_with_remotes(now(), actor.clone(), operation.clone(), remotes)
-                        .map_err(OpLogError::Entry)?;
-                self.append(&lock, &change)
+                self.append(&lock, &entry_of(remotes)?)
             })
             .map_err(|error| FetchError::Update(UpdateError::Refs(error)))?;
-        let entry = logged.into_result().map_err(FetchError::Update)?;
+        let mut entry = logged.into_result().map_err(FetchError::Update)?;
+        // No remote reference moved, and the fetch received statements or merges: the entry
+        // names them alone, as a closing on the hub moves no reference.
+        if entry.is_none() && !(lines.is_empty() && merges.is_empty()) {
+            let change = entry_of(Vec::new()).map_err(log_error)?;
+            entry = Some(self.append(&lock, &change).map_err(log_error)?);
+        }
         drop(lock);
         let fetched = Fetched {
             entry,
             received,
             resumed,
+            statements: lines.iter().map(|line| line.hash).collect(),
+            merges: merges.iter().map(|merge| merge.pull).collect(),
         };
         match fetch.finish() {
             Ok(()) => Ok(fetched),
@@ -345,6 +407,142 @@ impl Repository {
                 source,
             }),
         }
+    }
+
+    /// Reads the held statements and the record of the hub from number 1 on and checks them
+    /// (STEMMA-325): every held statement names the repository of the remote and carries the
+    /// signature of the key of the hub at its time, and the record holds its chains and the
+    /// signatures of the keys of the hub. A part of an entry at the end of an answer is damage.
+    /// Returns what the selection gives and the merges of the record, for the lock.
+    fn read_statements(
+        &self,
+        config: &RemoteConfig,
+        list: &RefList,
+        keys: &HubKeys,
+        transport: &mut dyn Transport,
+    ) -> Result<FromHub, FetchError> {
+        let failed = |error: FetchStatementsError| FetchError::Statements(Box::new(error));
+        let range = Range::all().encode();
+        let held = match transport
+            .statements(&mut range.as_slice())
+            .map_err(FetchError::Transport)?
+        {
+            Answer::Message(body) => read_bounded(body, MAX_HELD_LIST)?,
+            Answer::Error(body) => return Err(refused(body)),
+        };
+        let held = read_held(&held).map_err(|error| failed(FetchStatementsError::Held(error)))?;
+        let record = match transport
+            .record(&mut range.as_slice())
+            .map_err(FetchError::Transport)?
+        {
+            Answer::Message(body) => read_bounded(body, MAX_HELD_LIST)?,
+            Answer::Error(body) => return Err(refused(body)),
+        };
+        let record =
+            read_record(&record).map_err(|error| failed(FetchStatementsError::Record(error)))?;
+        for one in &held {
+            if one.statement().body().repository() != Some(config.repository) {
+                return Err(failed(FetchStatementsError::NotOfRemote {
+                    number: one.number(),
+                }));
+            }
+            if !signed_by_hub(one, keys) {
+                return Err(failed(FetchStatementsError::OtherKey {
+                    number: one.number(),
+                }));
+            }
+        }
+        Chain::new(config.repository)
+            .verify(&record, keys, self.objects())
+            .map_err(|error| failed(FetchStatementsError::Chain(error)))?;
+        if held.is_empty() {
+            return Ok(FromHub::default());
+        }
+        // The register at the tip of `main` of the list names the actors of the selection. A
+        // hub accepts a statement only where `main` has a register (ADR-025).
+        let main = QualifiedName::new(
+            RefKind::Branch,
+            BranchName::try_new("main").expect("`main` is a branch name"),
+        );
+        let tip = list
+            .references()
+            .iter()
+            .find(|reference| *reference.name() == main)
+            .map(|reference| reference.commit())
+            .ok_or_else(|| failed(FetchStatementsError::NoRegister))?;
+        let register = Register::at_commit(self.objects(), &tip)
+            .map_err(|error| failed(FetchStatementsError::Register(error)))?
+            .ok_or_else(|| failed(FetchStatementsError::NoRegister))?;
+        let selected = statements_of_open_pulls(&held, &record, &register, self.objects());
+        let merges = merges_of_record(&held, &record, &register, self.objects());
+        Ok(FromHub { selected, merges })
+    }
+
+    /// What of `hub` the entry `fetch` names, read under the lock (ADR-011): the selected
+    /// statements that no entry of the log names, and the merges of
+    /// the pull requests that the clone holds open, read without a register so that every
+    /// opening the log places counts. A selected statement whose file the set lacks, or holds
+    /// damaged, goes into the set again without a new line: the entry that names it places it
+    /// once the file is back.
+    fn to_name(&self, hub: &FromHub) -> Result<ToName, FetchError> {
+        if hub.selected.is_empty() && hub.merges.is_empty() {
+            return Ok(ToName::default());
+        }
+        let entries = self.oplog().entries().map_err(log_error)?;
+        let mut named: HashSet<StatementHash> = HashSet::new();
+        for entry in &entries {
+            named.extend(entry.statement());
+            if let Some(change) = entry.change() {
+                named.extend(change.received().iter().map(|line| line.hash));
+            }
+        }
+        let set = self.statement_set();
+        let failed = |error| FetchError::Statements(Box::new(FetchStatementsError::Set(error)));
+        let mut put = Vec::new();
+        let mut statements = Vec::new();
+        for held in &hub.selected {
+            // A file that is missing or damaged is put back from the answer of the hub, which
+            // was checked; a statement that an entry names already is not named again.
+            let whole = match set.get(&held.hash()) {
+                Ok(found) => found.is_some(),
+                Err(error @ SetError::Io { .. }) => return Err(failed(error)),
+                Err(_) => false,
+            };
+            if !whole {
+                put.push(held.clone());
+            }
+            if !named.contains(&held.hash()) {
+                if whole {
+                    put.push(held.clone());
+                }
+                statements.push(held.clone());
+            }
+        }
+        // The merge gate of this clone takes an entry `fetch` that named the merge as its record
+        // (ADR-011), so every open pull request learns its merge from the record.
+        let open: HashSet<StatementHash> = self
+            .evidence_of(&entries, None)
+            .map_err(failed)?
+            .pulls
+            .iter()
+            .filter(|pull| pull.is_open())
+            .map(|pull| pull.id())
+            .collect();
+        let merges = hub
+            .merges
+            .iter()
+            .filter(|merge| open.contains(&merge.pull))
+            .map(|merge| ReceivedMerge {
+                pull: merge.pull,
+                commit: merge.commit,
+                actor: Identity::of(&merge.by),
+            })
+            .collect();
+        Ok(ToName {
+            put,
+            statements,
+            merges,
+        })
     }
 
     /// The number of the last entry of the log, or 0 for a log without one.
@@ -371,6 +569,27 @@ impl Repository {
         }
         Ok(false)
     }
+}
+
+/// What the entry `fetch` names, and what goes into the set before it (STEMMA-325).
+#[derive(Default)]
+struct ToName {
+    /// The statements to put into the set: those to name, and those whose file is missing or
+    /// damaged, in the order of the hub.
+    put: Vec<HeldStatement>,
+    /// The statements that no entry names yet, in the order of the hub.
+    statements: Vec<HeldStatement>,
+    /// The merges of pull requests that the clone holds open.
+    merges: Vec<ReceivedMerge>,
+}
+
+/// What a fetch read from the hub for the entry `fetch` (STEMMA-325).
+#[derive(Default)]
+struct FromHub {
+    /// What [`statements_of_open_pulls`] selected, in the order of the hub.
+    selected: Vec<HeldStatement>,
+    /// The merges of the record, in its order.
+    merges: Vec<crate::evidence::Merge>,
 }
 
 /// Asks the authorizer for `fetch` from the remote `remote`, with the target `remote <name>`.
@@ -505,7 +724,81 @@ pub enum FetchError {
     /// The namespace policy that the list names could not be kept. Nothing moved; what arrived
     /// stays in the store and in the journal.
     Namespace(KeepNamespaceError),
+    // The statements of the hub (STEMMA-325).
+    /// The statements or the record of the hub were refused, or the received statements could
+    /// not be put into the set. No remote reference moved; what arrived stays in the store and
+    /// in the journal. Boxed, as the unboxed error is too large for clippy's `result_large_err`
+    /// lint.
+    Statements(Box<FetchStatementsError>),
 }
+
+/// Why the statements of a hub did not come into the clone ([`FetchError::Statements`]).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum FetchStatementsError {
+    /// The held statements of the answer are damaged, which includes a part of one at its end.
+    Held(HeldParseError),
+    /// The record of the answer is damaged, which includes a part of an entry at its end.
+    Record(RecordParseError),
+    /// The record does not hold its chains or the signatures of the keys of the hub, or the actor
+    /// of an entry did not stand in its register.
+    Chain(RecordError),
+    /// The held statement with this number names another repository than the remote, or none.
+    NotOfRemote {
+        /// Its number on the hub.
+        number: u64,
+    },
+    /// The held statement with this number is signed by another key than the key of the hub at
+    /// its time: the pinned key, or a former key of the list for its range.
+    OtherKey {
+        /// Its number on the hub.
+        number: u64,
+    },
+    /// The hub holds statements, and its list names no `main`, or no register at its tip.
+    NoRegister,
+    /// The register at the tip of `main` of the list cannot be read from the store.
+    Register(ModeError),
+    /// The set of statements cannot be read or written.
+    Set(SetError),
+}
+
+impl From<ReceivedError> for FetchStatementsError {
+    fn from(error: ReceivedError) -> Self {
+        match error {
+            ReceivedError::OtherKey { number } => Self::OtherKey { number },
+            ReceivedError::Set(error) => Self::Set(error),
+        }
+    }
+}
+
+impl fmt::Display for FetchStatementsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Held(error) => write!(f, "the statements of the hub are damaged: {error}"),
+            Self::Record(error) => write!(f, "the record of the hub is damaged: {error}"),
+            Self::Chain(error) => write!(f, "the record of the hub is refused: {error}"),
+            Self::NotOfRemote { number } => write!(
+                f,
+                "the held statement {number} of the hub names another repository than the remote"
+            ),
+            Self::OtherKey { number } => write!(
+                f,
+                "the held statement {number} is not signed by the key of the hub for its time"
+            ),
+            Self::NoRegister => f.write_str(
+                "the hub holds statements, but its list names no `main` with a register that \
+                 names their actors",
+            ),
+            Self::Register(error) => write!(
+                f,
+                "the register at `main` of the hub cannot be read for its statements: {error}"
+            ),
+            Self::Set(error) => write!(f, "the received statements cannot be kept: {error}"),
+        }
+    }
+}
+
+impl Error for FetchStatementsError {}
 
 impl FetchError {
     /// The entry `fetch`, if it was written.
@@ -530,6 +823,11 @@ impl FetchError {
             Self::JournalLeft { source, .. } => source.io_error(),
             Self::Namespace(KeepNamespaceError::Io { source, .. }) => Some(source),
             Self::Namespace(KeepNamespaceError::Format(error)) => error.io_error(),
+            Self::Statements(error) => match &**error {
+                FetchStatementsError::Set(error) => error.io_error(),
+                FetchStatementsError::Register(ModeError::Io(error)) => Some(error),
+                _ => None,
+            },
             Self::NoSuchRemote(_)
             | Self::TooLarge
             | Self::List(_)
@@ -586,6 +884,7 @@ impl fmt::Display for FetchError {
                 "the namespace policy of the hub could not be kept: {error}; no remote reference \
                  moved"
             ),
+            Self::Statements(error) => write!(f, "{error}; no remote reference moved"),
         }
     }
 }
@@ -605,6 +904,7 @@ impl Error for FetchError {
             Self::Connectivity(error) => error.source(),
             Self::JournalLeft { source, .. } => source.source(),
             Self::Namespace(error) => error.source(),
+            Self::Statements(_) => None,
             Self::NoSuchRemote(_)
             | Self::TooLarge
             | Self::Refused(_)

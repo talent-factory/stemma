@@ -1273,6 +1273,8 @@ pub use statement::{
     held_in, record_in, statements_of_open_pulls, RangeError, ReadAccess, StatementDestination,
     StatementError,
 };
+// The fetch of the statements of a hub (STEMMA-325).
+pub(super) use statement::{merges_of_record, ReceivedError};
 
 // The anchors of a log (ADR-026, STEMMA-300).
 mod anchor;

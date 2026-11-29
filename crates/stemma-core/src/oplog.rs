@@ -65,6 +65,18 @@
 //! Only a `push` entry has the line, and every one has it. It came with version 21 of the
 //! repository format.
 //!
+//! The entry `fetch` (STEMMA-325, ADR-011) names, after its remote references, the statements
+//! that it put into the set, in the order of the hub, and then the merges of the record that end
+//! a pull request which the clone held open. Each names the identity that the hub gave it:
+//!
+//! ```text
+//! statement b3:5e0d… human ana
+//! merge b3:5e0d… b3:8cb4… human daniel
+//! ```
+//!
+//! Only an entry `fetch` has the lines, and it may have them without a remote reference. They
+//! came with version 23 of the repository format.
+//!
 //! # Stubs and purges (version 2)
 //!
 //! A purge (ADR-014) replaces every entry that names a commit it rewrote by a *stub* with the same
@@ -310,6 +322,35 @@ pub struct Receipt {
     pub number: u64,
     /// The hash of the record entry.
     pub hash: RecordHash,
+}
+
+// The statements of the entry `fetch` (STEMMA-325).
+
+/// The operation of the entry that a fetch writes (ADR-008, ADR-011). Only its entry names the
+/// statements and the merges that it received ([`Received`], [`ReceivedMerge`]).
+pub const FETCH: &str = "fetch";
+
+/// A statement that an entry `fetch` put into the set (ADR-011): its hash and the identity that
+/// the hub named for it, the line `statement <hash> <identity>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Received {
+    /// The hash of the statement.
+    pub hash: StatementHash,
+    /// The identity in the `actor` line of the held statement.
+    pub actor: Identity,
+}
+
+/// A merge of the record of a hub that an entry `fetch` names (ADR-011): the pull request by the
+/// hash of its opening, its head, and the identity of the record entry, the line
+/// `merge <opening> <commit> <identity>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceivedMerge {
+    /// The hash of the opening of the pull request.
+    pub pull: StatementHash,
+    /// The head that was merged.
+    pub commit: CommitId,
+    /// The identity in the `actor` line of the record entry.
+    pub actor: Identity,
 }
 
 /// The most reviewers that the entry of an opening names.
@@ -595,6 +636,10 @@ pub enum EntryError {
     /// A change has the operation `push` and no receipt, a receipt with another operation, or a
     /// receipt with the number 0.
     PushReceipt,
+    // The statements of the entry `fetch` (STEMMA-325).
+    /// A change that is no entry `fetch` names a received statement or merge, or the entry
+    /// names one statement or the merge of one pull request twice.
+    Received,
 }
 
 impl fmt::Display for EntryError {
@@ -735,6 +780,10 @@ impl fmt::Display for EntryError {
                 "an entry `push` names the receipt of the hub, with a number above 0, and no \
                  other entry names a receipt",
             ),
+            Self::Received => f.write_str(
+                "only an entry `fetch` names received statements and merges, each statement and \
+                 the merge of each pull request once",
+            ),
             Self::BadReason => write!(
                 f,
                 "the reason of an override is one line of 1 to {MAX_REASON_LEN} bytes, without a \
@@ -761,6 +810,10 @@ pub struct Change {
     remotes: Vec<(RemoteRefName, Moved<RemoteRef>)>,
     /// The receipt of the hub, which the entry `push` names and no other (STEMMA-309).
     receipt: Option<Receipt>,
+    /// The statements and the merges that an entry `fetch` received (STEMMA-325).
+    received: Vec<Received>,
+    /// The merges of the record that an entry `fetch` names (STEMMA-325).
+    merges: Vec<ReceivedMerge>,
     /// The linked worktree of the entry, boxed so that the common entry stays small.
     worktree: Option<Box<WorktreeTag>>,
 }
@@ -776,6 +829,10 @@ pub(crate) struct Pointers {
     pub(crate) remotes: Vec<(RemoteRefName, Moved<RemoteRef>)>,
     /// The receipt of the hub: no pointer, but a line of the entry `push` (STEMMA-309).
     pub(crate) receipt: Option<Receipt>,
+    /// The received statements of an entry `fetch`, in the order of the hub (STEMMA-325).
+    pub(crate) received: Vec<Received>,
+    /// The received merges of an entry `fetch`, in the order of the record (STEMMA-325).
+    pub(crate) merges: Vec<ReceivedMerge>,
 }
 
 /// The worktree that an entry names and the directory of it, if the entry makes or removes one.
@@ -847,8 +904,7 @@ impl Change {
                 working_copy,
                 branches,
                 tags,
-                remotes: Vec::new(),
-                receipt: None,
+                ..Pointers::default()
             },
         )
     }
@@ -874,6 +930,36 @@ impl Change {
             operation,
             Pointers {
                 remotes,
+                ..Pointers::default()
+            },
+        )
+    }
+
+    /// Builds the entry `fetch` (ADR-008, ADR-011, STEMMA-325): the remote references that it
+    /// moved, created, or removed, the statements that it put into the set in the order of the
+    /// hub, and the merges of the record that end a pull request which the clone holds open. It
+    /// may name statements or merges without a remote reference.
+    ///
+    /// # Errors
+    ///
+    /// As [`try_new_with_remotes`](Self::try_new_with_remotes), [`EntryError::NoChange`] if it
+    /// names nothing, and [`EntryError::Received`] for a statement or the merge of a pull request
+    /// that is named twice.
+    pub fn try_new_fetch(
+        time: i64,
+        actor: Actor,
+        remotes: Vec<(RemoteRefName, Moved<RemoteRef>)>,
+        received: Vec<Received>,
+        merges: Vec<ReceivedMerge>,
+    ) -> Result<Self, EntryError> {
+        Self::build(
+            time,
+            actor,
+            OperationName::try_new(FETCH).expect("`fetch` is a valid operation name"),
+            Pointers {
+                remotes,
+                received,
+                merges,
                 ..Pointers::default()
             },
         )
@@ -922,6 +1008,8 @@ impl Change {
             mut tags,
             mut remotes,
             receipt,
+            received,
+            merges,
         } = pointers;
         // The entry `push` names what it moved on the hub and the receipt; no other names one.
         let push = operation.as_str() == PUSH;
@@ -938,11 +1026,23 @@ impl Change {
         {
             return Err(EntryError::ReservedOperation);
         }
+        // The received statements and merges belong to the entry `fetch` alone, each once
+        // (STEMMA-325); they count as a change of it, as a closing on the hub moves no reference.
+        let fetched = !received.is_empty() || !merges.is_empty();
+        if fetched && operation.as_str() != FETCH {
+            return Err(EntryError::Received);
+        }
+        let statements: HashSet<StatementHash> = received.iter().map(|one| one.hash).collect();
+        let pulls: HashSet<StatementHash> = merges.iter().map(|merge| merge.pull).collect();
+        if statements.len() != received.len() || pulls.len() != merges.len() {
+            return Err(EntryError::Received);
+        }
         let no_pointer = head.is_none()
             && working_copy.is_none()
             && branches.is_empty()
             && tags.is_empty()
-            && remotes.is_empty();
+            && remotes.is_empty()
+            && !fetched;
         match (operation.as_str() == TAKE_OVER, no_pointer) {
             (false, true) => return Err(EntryError::NoChange),
             (true, false) => return Err(EntryError::TakeOverWithPointer),
@@ -991,6 +1091,8 @@ impl Change {
             tags,
             remotes,
             receipt,
+            received,
+            merges,
             worktree: None,
         })
     }
@@ -1042,6 +1144,18 @@ impl Change {
     /// (STEMMA-309).
     pub fn receipt(&self) -> Option<&Receipt> {
         self.receipt.as_ref()
+    }
+
+    /// The statements that the entry `fetch` put into the set, in the order of the hub; none for
+    /// every other change (STEMMA-325).
+    pub fn received(&self) -> &[Received] {
+        &self.received
+    }
+
+    /// The merges of the record that the entry `fetch` names, in the order of the record; none
+    /// for every other change (STEMMA-325).
+    pub fn merges(&self) -> &[ReceivedMerge] {
+        &self.merges
     }
 
     /// The linked worktree that the entry belongs to, or `None` for the main worktree, whose name
@@ -1154,6 +1268,7 @@ impl Change {
                     .map(|reference| reference.commit),
             );
         }
+        commits.extend(self.merges.iter().map(|merge| merge.commit));
         commits
     }
 }
@@ -2622,6 +2737,15 @@ impl Entry {
                         remote_value(moved.new.as_ref())
                     ));
                 }
+                for received in &change.received {
+                    out.push_str(&format!("statement {} {}\n", received.hash, received.actor));
+                }
+                for merge in &change.merges {
+                    out.push_str(&format!(
+                        "merge {} {} {}\n",
+                        merge.pull, merge.commit, merge.actor
+                    ));
+                }
                 if let Some(receipt) = &change.receipt {
                     out.push_str(&format!("receipt {} {}\n", receipt.number, receipt.hash));
                 }
@@ -3012,6 +3136,8 @@ impl Entry {
         let mut tags: Vec<(BranchName, Moved<CommitId>)> = Vec::new();
         let mut remotes: Vec<(RemoteRefName, Moved<RemoteRef>)> = Vec::new();
         let mut receipt: Option<Receipt> = None;
+        let mut received: Vec<Received> = Vec::new();
+        let mut merges: Vec<ReceivedMerge> = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(first) {
             let number = index + 1;
             let tokens: Vec<&str> = line.split(' ').collect();
@@ -3019,8 +3145,19 @@ impl Entry {
             if receipt.is_some() {
                 return Err(malformed(number, EntryMalformed::TrailingLine));
             }
-            let after_branches = !branches.is_empty() || !tags.is_empty() || !remotes.is_empty();
-            let after_tags = !remotes.is_empty();
+            // The received statements and merges come after every pointer (STEMMA-325).
+            let after_remotes = !received.is_empty() || !merges.is_empty();
+            let after_branches =
+                !branches.is_empty() || !tags.is_empty() || !remotes.is_empty() || after_remotes;
+            let after_tags = !remotes.is_empty() || after_remotes;
+            if after_remotes
+                && matches!(
+                    tokens.first(),
+                    Some(&("head" | "working-copy" | "branch" | "tag" | "remote"))
+                )
+            {
+                return Err(malformed(number, EntryMalformed::PointerOutOfOrder));
+            }
             match tokens.as_slice() {
                 ["head", old, new] => {
                     if head.is_some() || working_copy.is_some() || after_branches {
@@ -3143,6 +3280,27 @@ impl Entry {
                     });
                 }
                 ["receipt", ..] => return Err(malformed(number, EntryMalformed::BadReceipt)),
+                ["statement", hash, kind, id] => {
+                    if !merges.is_empty() {
+                        return Err(malformed(number, EntryMalformed::PointerOutOfOrder));
+                    }
+                    received.push(Received {
+                        hash: parse_statement_hash(hash, number)?,
+                        actor: parse_identity(kind, id, number)?,
+                    });
+                }
+                ["merge", pull, commit, kind, id] => {
+                    let commit = parse_commit_value(commit, number)?
+                        .ok_or_else(|| malformed(number, EntryMalformed::BadReceived))?;
+                    merges.push(ReceivedMerge {
+                        pull: parse_statement_hash(pull, number)?,
+                        commit,
+                        actor: parse_identity(kind, id, number)?,
+                    });
+                }
+                ["statement" | "merge", ..] => {
+                    return Err(malformed(number, EntryMalformed::BadReceived));
+                }
                 ["head" | "working-copy" | "branch" | "tag" | "remote", ..] => {
                     return Err(malformed(number, EntryMalformed::WrongValueCount));
                 }
@@ -3154,6 +3312,8 @@ impl Entry {
             && branches.is_empty()
             && tags.is_empty()
             && remotes.is_empty()
+            && received.is_empty()
+            && merges.is_empty()
             && operation.as_str() != TAKE_OVER
         {
             return Err(malformed(lines.len() + 1, EntryMalformed::ExpectedPointer));
@@ -3168,6 +3328,8 @@ impl Entry {
             tags,
             remotes,
             receipt,
+            received,
+            merges,
         };
         Change::build(time, actor, operation, pointers)
             .and_then(|change| change.in_worktree(worktree, location))
@@ -3404,6 +3566,23 @@ fn parse_remote_config(
     RemoteConfigEntry::try_new(time, actor, kind, remote, config, refs)
         .and_then(|entry| Entry::linked(number, chain, Record::RemoteConfig(entry)))
         .map_err(EntryParseError::Entry)
+}
+
+/// The hash of a received statement or of an opening in a line of an entry `fetch`
+/// (STEMMA-325), in canonical form.
+fn parse_statement_hash(text: &str, line: usize) -> Result<StatementHash, EntryParseError> {
+    text.parse()
+        .map_err(|source| EntryParseError::InvalidObjectId { line, source })
+}
+
+/// The identity `<kind> <id>` at the end of a line of an entry `fetch` (STEMMA-325).
+fn parse_identity(kind: &str, id: &str, line: usize) -> Result<Identity, EntryParseError> {
+    format!("{kind} {id}")
+        .parse()
+        .map_err(|_| EntryParseError::Malformed {
+            line,
+            reason: EntryMalformed::BadReceived,
+        })
 }
 
 /// Reads the line `statement <hash>` at the index `index`: the hash of a signed statement in
@@ -3871,6 +4050,10 @@ pub enum EntryMalformed {
     // The entry of a push (STEMMA-309).
     /// The line `receipt` does not hold a number above 0 and the hash of a record entry.
     BadReceipt,
+    // The statements of the entry `fetch` (STEMMA-325).
+    /// A line `statement` is not `statement <hash> <identity>`, or a line `merge` is not
+    /// `merge <opening> <commit> <identity>`.
+    BadReceived,
 }
 
 impl fmt::Display for EntryMalformed {
@@ -3948,6 +4131,10 @@ impl fmt::Display for EntryMalformed {
                  of the names"
             }
             Self::BadReceipt => "expected the line `receipt <number> <hash of the record entry>`",
+            Self::BadReceived => {
+                "expected the line `statement <hash> <identity>` or \
+                 `merge <opening> <commit> <identity>`"
+            }
         })
     }
 }
@@ -10786,5 +10973,132 @@ mod tests {
             written.remote_config()
         );
         log.verify().expect("the whole log is in the chain");
+    }
+
+    // The statements of the entry `fetch` (STEMMA-325).
+
+    fn received_hash(byte: u8) -> StatementHash {
+        format!("b3:{}", format!("{byte:02x}").repeat(32))
+            .parse()
+            .unwrap()
+    }
+
+    fn fetch_with(
+        received: Vec<Received>,
+        merges: Vec<ReceivedMerge>,
+    ) -> Result<Change, EntryError> {
+        let remotes = vec![(
+            origin_ref("main"),
+            Moved::from_to(None, Some(origin_value(A))),
+        )];
+        Change::try_new_fetch(TIME, human(), remotes, received, merges)
+    }
+
+    fn received(byte: u8, id: &str) -> Received {
+        Received {
+            hash: received_hash(byte),
+            actor: Identity::human(id).unwrap(),
+        }
+    }
+
+    #[test]
+    fn an_entry_fetch_names_its_statements_and_merges_as_it_is_read() {
+        let merge = ReceivedMerge {
+            pull: received_hash(0x51),
+            commit: commit(B),
+            actor: Identity::human("daniel").unwrap(),
+        };
+        let change = fetch_with(
+            vec![received(0x52, "ana"), received(0x51, "mia")],
+            vec![merge],
+        )
+        .unwrap();
+        let entry = Entry::linked(3, Chain::Start, Record::Change(change)).unwrap();
+        let text = String::from_utf8(entry.encode()).unwrap();
+        // The statements keep the order of the hub, and the merges come after them.
+        let lines = format!(
+            "statement {} human ana\nstatement {} human mia\nmerge {} {B} human daniel\n",
+            received_hash(0x52),
+            received_hash(0x51),
+            received_hash(0x51)
+        );
+        assert!(text.ends_with(&lines), "{text}");
+        let read = Entry::parse(text.as_bytes()).unwrap();
+        assert_eq!(read, entry);
+        let change = read.change().unwrap();
+        assert_eq!(change.received().len(), 2);
+        assert_eq!(change.merges().len(), 1);
+        // The commit of the merge is a root, beside the one of the remote reference.
+        assert_eq!(read.commits(), [commit(A), commit(B)]);
+        // Without a remote reference the entry still names what it received.
+        let alone =
+            Change::try_new_fetch(TIME, human(), vec![], vec![received(0x52, "ana")], vec![])
+                .unwrap();
+        let entry = Entry::linked(4, Chain::Start, Record::Change(alone)).unwrap();
+        assert_eq!(Entry::parse(&entry.encode()).unwrap(), entry);
+        assert!(matches!(
+            Change::try_new_fetch(TIME, human(), vec![], vec![], vec![]),
+            Err(EntryError::NoChange)
+        ));
+    }
+
+    #[test]
+    fn only_an_entry_fetch_names_received_statements_each_once() {
+        assert!(matches!(
+            fetch_with(vec![received(0x52, "ana"), received(0x52, "mia")], vec![]),
+            Err(EntryError::Received)
+        ));
+        let other = Change::build(
+            TIME,
+            human(),
+            OperationName::try_new("restore").unwrap(),
+            Pointers {
+                remotes: vec![(
+                    origin_ref("main"),
+                    Moved::from_to(None, Some(origin_value(A))),
+                )],
+                received: vec![received(0x52, "ana")],
+                ..Pointers::default()
+            },
+        );
+        assert!(matches!(other, Err(EntryError::Received)));
+
+        let change = fetch_with(vec![received(0x52, "ana")], vec![]).unwrap();
+        let good = String::from_utf8(
+            Entry::linked(3, Chain::Start, Record::Change(change))
+                .unwrap()
+                .encode(),
+        )
+        .unwrap();
+        let line = format!("statement {} human ana\n", received_hash(0x52));
+        let remote = good
+            .lines()
+            .find(|line| line.starts_with("remote "))
+            .unwrap()
+            .to_owned()
+            + "\n";
+        let cases = [
+            // A statement before a remote reference.
+            good.replace(&remote, "")
+                .replace(&line, &format!("{line}{remote}")),
+            // A statement without an identity, or with one that is no identity.
+            good.replace(" human ana\n", "\n"),
+            good.replace(" human ana\n", " robot ana\n"),
+            // A merge without a commit, and a statement after a merge.
+            good.replace(
+                &line,
+                &format!("merge {} - human ana\n", received_hash(0x51)),
+            ),
+            good.replace(
+                &line,
+                &format!("merge {} {B} human ana\n{line}", received_hash(0x51)),
+            ),
+            // The same statement twice, and a statement in an entry of another operation.
+            good.replace(&line, &format!("{line}{line}")),
+            good.replace("operation fetch", "operation branch"),
+        ];
+        for text in cases {
+            assert!(Entry::parse(text.as_bytes()).is_err(), "{text}");
+        }
     }
 }

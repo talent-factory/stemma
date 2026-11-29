@@ -583,6 +583,16 @@ impl Transport for After<'_> {
     fn anchor(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
         self.wire.anchor(request)
     }
+
+    // The reading requests of a fetch (STEMMA-325).
+
+    fn statements(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
+        self.wire.statements(request)
+    }
+
+    fn record(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
+        self.wire.record(request)
+    }
 }
 
 /// A hub without a reference, and a clone of it with the remote `origin`.
@@ -791,7 +801,7 @@ fn a_first_push_moves_the_remote_reference_after_the_receipt_and_writes_one_entr
     assert_eq!(f.clone.oplog().read(entry.number()).unwrap(), entry);
     assert_eq!(
         std::fs::read_to_string(f.clone.metadata_dir().join("format")).unwrap(),
-        "stemma-repository 22\n"
+        "stemma-repository 23\n"
     );
     // The upload was one piece, and the anchor of the entry is confirmed and kept.
     assert_eq!(pushed.uploaded.passes, 1);
@@ -1234,6 +1244,23 @@ impl Merging {
         )
     }
 
+    /// The entries that record the merge of the pull request: `pr-merge`, or an entry `fetch`
+    /// that named the merge of the record first (STEMMA-325).
+    fn merge_records(&self) -> usize {
+        let fetched = self
+            .f
+            .clone
+            .oplog()
+            .entries()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry.change().map(|change| change.merges().to_vec()))
+            .flatten()
+            .filter(|merge| merge.pull == self.opening)
+            .count();
+        self.pr_merges() + fetched
+    }
+
     fn pr_merges(&self) -> usize {
         self.f
             .clone
@@ -1295,6 +1322,65 @@ fn a_merge_that_the_hub_accepts_moves_main_only_after_the_receipt() {
             .unwrap()
             .unwrap();
     assert_eq!(commit.parents(), [m.root]);
+}
+
+#[test]
+fn another_clone_learns_the_merge_from_the_record_with_its_next_fetch() {
+    // A second clone fetches while the pull request is open, and once more after the merge
+    // (STEMMA-325): its entry `fetch` names the merge of the record, which ends the pull request
+    // there as well.
+    let mut m = Merging::new();
+    m.approve(true);
+    let dir = TempDir::new();
+    let address = RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    let (other, fetched) = Repository::clone_remote(
+        dir.path().join("other"),
+        &InitOptions::default(),
+        &origin(),
+        &RemoteSetup::new(address),
+        &mut m.f.wire,
+        &human("ana"),
+        &AllowAll,
+    )
+    .unwrap();
+    // The opening, the check of its head, and the approval, in the order of the hub.
+    assert_eq!(fetched.statements.len(), 3);
+    assert_eq!(fetched.statements[0], m.opening);
+    let register = register_of();
+    let pulls = other.pull_requests(Some(&register)).unwrap();
+    assert_eq!(pulls.len(), 1);
+    assert!(pulls[0].is_open());
+
+    m.merge().unwrap();
+    let fetched = other
+        .fetch(&origin(), &mut m.f.wire, &human("ana"), &AllowAll)
+        .unwrap();
+    assert_eq!(fetched.merges, [m.opening]);
+    let change = fetched.entry.as_ref().unwrap().change().unwrap();
+    let [merge] = change.merges() else {
+        panic!("one merge");
+    };
+    assert_eq!((merge.pull, merge.commit), (m.opening, m.head));
+    assert_eq!(merge.actor, Identity::human("daniel").unwrap());
+    let pulls = other.pull_requests(Some(&register)).unwrap();
+    assert!(
+        matches!(pulls[0].state(), crate::pull::PullState::Merged { commit, .. } if *commit == m.head),
+        "{:?}",
+        pulls[0].state()
+    );
+    // The merging clone recorded the merge itself and names none.
+    let own =
+        m.f.clone
+            .fetch(&origin(), &mut m.f.wire, &human("daniel"), &AllowAll)
+            .unwrap();
+    assert!(own.merges.is_empty());
+    // A merge is named once.
+    let again = other
+        .fetch(&origin(), &mut m.f.wire, &human("ana"), &AllowAll)
+        .unwrap();
+    assert!(again.entry.is_none());
+    let entries = other.oplog().verify().unwrap();
+    other.verify_statements(&entries, Some(&register)).unwrap();
 }
 
 #[test]
@@ -1489,7 +1575,7 @@ fn a_merge_whose_receipt_was_not_recorded_is_recorded_by_the_next_call() {
         [(branch("main"), Moved::from_to(Some(m.root), Some(landed)))]
     );
     assert!(merged.anchor.is_none());
-    assert_eq!(m.pr_merges(), 1);
+    assert_eq!(m.merge_records(), 1);
 }
 
 #[test]
@@ -1590,7 +1676,60 @@ fn a_merge_moves_the_local_main_even_when_a_fetch_moved_its_remote_reference() {
             Moved::from_to(Some(m.root), Some(merged.commit))
         )]
     );
-    assert_eq!(m.pr_merges(), 1);
+    assert_eq!(m.merge_records(), 1);
+}
+
+#[test]
+fn a_fetch_that_named_a_merge_of_another_commit_is_no_record_of_this_merge() {
+    use crate::oplog::{Change, ReceivedMerge};
+    let mut m = Merging::new();
+    m.approve(true);
+    let mode = Mode::Enforcing(register_of());
+    let (clone, opening, other) = (&m.f.clone, m.opening, m.root);
+    // Between the receipt and `pr-merge`, an entry `fetch` names a merge of the record of the
+    // pull request with another commit than the pushed head (STEMMA-325).
+    let mut after = After::new(&mut m.f.wire, move |_: &mut Wire| {
+        let merge = ReceivedMerge {
+            pull: opening,
+            commit: other,
+            actor: Identity::human("daniel").unwrap(),
+        };
+        let change =
+            Change::try_new_fetch(now(), human("daniel"), vec![], vec![], vec![merge]).unwrap();
+        clone.oplog().append(&change).unwrap();
+    });
+
+    let error = clone
+        .merge_gate_remote(
+            m.number,
+            &mode,
+            &origin(),
+            &address(),
+            &mut after,
+            &daniel(),
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap_err();
+    drop(after);
+
+    let RemoteMergeError::PullNotRecorded { source, .. } = &error else {
+        panic!("expected the merge not recorded, got {error:?}");
+    };
+    assert!(
+        matches!(
+            **source,
+            crate::repository::PullError::MergedOtherHead { number, merged, head }
+                if number == m.number && merged == m.root && head == m.head
+        ),
+        "{source:?}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("the receipt and the record of the hub disagree"),
+        "{message}"
+    );
+    assert_eq!(m.pr_merges(), 0);
 }
 
 #[test]
@@ -1958,7 +2097,7 @@ fn a_merge_whose_receipt_is_cut_is_not_known_and_the_next_call_records_it() {
     assert!(repaired.main_followed);
     assert_eq!(repaired.commit, landed);
     assert_eq!(m.f.local("main"), Some(landed));
-    assert_eq!(m.pr_merges(), 1);
+    assert_eq!(m.merge_records(), 1);
 }
 
 #[test]

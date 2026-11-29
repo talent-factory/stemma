@@ -51,6 +51,12 @@ fn stranger() -> Seeded {
     Seeded::new(5)
 }
 
+/// The keys of a hub whose key is that of `signer`, without a former key.
+fn keys_of(signer: &Seeded) -> crate::protocol::record::HubKeys {
+    crate::protocol::record::HubKeys::try_new(signer.public(), crate::protocol::FormerKeys::none())
+        .unwrap()
+}
+
 fn human(id: &str) -> Identity {
     Identity::human(id).unwrap()
 }
@@ -144,6 +150,8 @@ struct Hub {
     time: Cell<i64>,
     access: Cell<ReadAccess>,
     also: Cell<Option<&'static str>>,
+    /// The keys that the list of references names (STEMMA-325).
+    keys: crate::protocol::record::HubKeys,
 }
 
 impl Hub {
@@ -159,7 +167,24 @@ impl Hub {
             time: Cell::new(START),
             access: Cell::new(ReadAccess::Granted),
             also: Cell::new(None),
+            keys: keys_of(&hub_key()),
         }
+    }
+
+    /// The answering side of the bare repository, for the list of references and a fetch
+    /// (STEMMA-325): the list names the key of the hub and the last record entry of each name.
+    fn answering(&self) -> crate::serve::Answering<'_> {
+        let record = read_record(&self.record.borrow().bytes).unwrap();
+        let mut last: HashMap<QualifiedName, crate::protocol::RecordHash> = HashMap::new();
+        for entry in &record {
+            for moved in entry.update().payload().moves() {
+                last.insert(moved.name().clone(), entry.hash());
+            }
+        }
+        let facts = crate::serve::ListFacts::new(repository_id(), &self.keys, move |name| {
+            last.get(name).copied()
+        });
+        crate::serve::Answering::new(&self.repository, facts)
     }
 
     fn accept(&self, statement: &Statement) -> Result<HeldStatement, StatementError> {
@@ -259,15 +284,15 @@ impl Hub {
 
 impl OtherSide for Hub {
     fn refs(&self) -> Result<crate::protocol::RefList, Refusal> {
-        Err(Refusal::Failed("these tests list no references".to_owned()))
+        self.answering().refs()
     }
 
     fn fetch(
         &self,
-        _request: &crate::protocol::FetchRequest,
-        _stream: &mut dyn std::io::Write,
+        request: &crate::protocol::FetchRequest,
+        stream: &mut dyn std::io::Write,
     ) -> Result<(), Refusal> {
-        Err(Refusal::Failed("these tests fetch nothing".to_owned()))
+        self.answering().fetch(request, stream)
     }
 
     fn submit_statement(&self, statement: &Statement) -> Result<HeldStatement, Refusal> {
@@ -948,11 +973,11 @@ fn a_fetch_brings_the_statements_of_the_open_pull_requests() {
     let allowed = Allowed::ask(&AllowAll, &actor, &operation, "hub").unwrap();
     let lock = clone.refs_store().lock_writer(&allowed).unwrap();
     assert!(matches!(
-        clone.keep_received_statements(&lock, &selected, &stranger().public()),
+        clone.keep_received_statements(&lock, &selected, &keys_of(&stranger())),
         Err(ReceivedError::OtherKey { number: 1 })
     ));
     let hashes = clone
-        .keep_received_statements(&lock, &selected, &hub_key().public())
+        .keep_received_statements(&lock, &selected, &keys_of(&hub_key()))
         .unwrap();
     let set = clone.statement_set();
     for (hash, held) in hashes.iter().zip(&selected) {
@@ -1237,3 +1262,6 @@ fn held_statements_out_of_the_order_of_the_hub_are_damage() {
     ));
     hub.statements.borrow_mut().bytes = saved;
 }
+
+// The fetch that brings the statements of the hub into a clone (STEMMA-325).
+mod fetch;

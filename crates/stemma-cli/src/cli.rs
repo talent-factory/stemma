@@ -3394,6 +3394,14 @@ fn statements_text(verified: StatementsVerified, enforcing: bool) -> String {
             verified.unsigned
         ));
     }
+    if verified.unproven > 0 {
+        text.push_str(&format!(
+            "{} statements that a fetch brought do not hold against the actor register of this \
+             clone; an opening among them makes no pull request here, and an approval or a \
+             check result does not count. The register of the hub may be newer.\n",
+            verified.unproven
+        ));
+    }
     text
 }
 
@@ -5091,6 +5099,29 @@ mod tests {
         (dir, entry)
     }
 
+    #[test]
+    fn op_verify_names_the_fetched_statements_that_do_not_hold_here() {
+        let verified = StatementsVerified {
+            statements: 3,
+            unnamed: 0,
+            unsigned: 0,
+            unproven: 2,
+        };
+        let text = statements_text(verified, true);
+        assert!(
+            text.ends_with(
+                "2 statements that a fetch brought do not hold against the actor register of \
+                 this clone; an opening among them makes no pull request here, and an approval \
+                 or a check result does not count. The register of the hub may be newer.\n"
+            ),
+            "{text}"
+        );
+        let verified = StatementsVerified {
+            unproven: 0,
+            ..verified
+        };
+        assert!(!statements_text(verified, true).contains("fetch"));
+    }
     #[test]
     fn a_branch_change_that_moved_a_pointer_ends_with_code_3_and_any_other_failure_with_code_1() {
         let (dir, entry) = repository_with_entry("branch-codes");

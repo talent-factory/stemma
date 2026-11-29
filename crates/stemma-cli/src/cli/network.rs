@@ -885,7 +885,9 @@ fn moved_refs(fetched: &Fetched) -> Vec<(RemoteRefName, Option<RemoteRef>, Optio
 
 fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
     let moved = moved_refs(fetched);
-    if moved.is_empty() {
+    // A closing on the hub moves no reference, and its statement is new all the same.
+    let (statements, merges) = (fetched.statements.len(), fetched.merges.len());
+    if moved.is_empty() && statements == 0 && merges == 0 {
         return format!("Nothing new from `{remote}`.\n");
     }
     let mut text = format!(
@@ -904,6 +906,13 @@ fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
         };
         text.push_str(&line);
     }
+    if statements > 0 || merges > 0 {
+        text.push_str(&format!(
+            "  {} and {} of pull requests\n",
+            count(statements, "statement"),
+            count(merges, "merge")
+        ));
+    }
     text
 }
 
@@ -920,9 +929,16 @@ fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
             )
         })
         .collect();
+    let hashes = |hashes: &[stemma_core::protocol::statement::StatementHash]| {
+        hashes
+            .iter()
+            .map(|hash| quote(&hash.to_string()))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     format!(
         "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"entry\":{},\"commits\":{},\"objects\":{},\
-         \"references\":[{}]}}\n",
+         \"references\":[{}],\"statements\":[{}],\"merges\":[{}]}}\n",
         quote(remote.as_str()),
         fetched
             .entry
@@ -930,7 +946,9 @@ fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
             .map_or_else(|| "null".to_owned(), |entry| entry.number().to_string()),
         fetched.received.commits,
         fetched.received.objects,
-        references.join(",")
+        references.join(","),
+        hashes(&fetched.statements),
+        hashes(&fetched.merges)
     )
 }
 
@@ -1166,6 +1184,42 @@ mod tests {
         let error = read_public_key(&private).unwrap_err().to_string();
         assert!(error.contains("id.pub"), "{error}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_fetch_that_brought_statements_alone_names_them_in_both_forms() {
+        use stemma_core::protocol::statement::StatementHash;
+        let hash =
+            |byte: &str| -> StatementHash { format!("b3:{}", byte.repeat(32)).parse().unwrap() };
+        let remote = RemoteName::try_new("origin").unwrap();
+        let mut fetched = Fetched::default();
+        assert_eq!(
+            fetched_text(&remote, &fetched),
+            "Nothing new from `origin`.\n"
+        );
+        let json = fetched_json(&remote, &fetched);
+        assert!(json.contains("\"statements\":[],\"merges\":[]"), "{json}");
+
+        // A closing on the hub moves no reference, and it is new all the same.
+        fetched.statements = vec![hash("51"), hash("52")];
+        fetched.merges = vec![hash("51")];
+        let text = fetched_text(&remote, &fetched);
+        assert!(
+            text.starts_with("Fetched from `origin`: 0 remote references"),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("  2 statements and 1 merge of pull requests\n"),
+            "{text}"
+        );
+        let json = fetched_json(&remote, &fetched);
+        let (first, second) = (hash("51").to_string(), hash("52").to_string());
+        assert!(
+            json.contains(&format!(
+                "\"statements\":[\"{first}\",\"{second}\"],\"merges\":[\"{first}\"]"
+            )),
+            "{json}"
+        );
     }
 
     #[test]

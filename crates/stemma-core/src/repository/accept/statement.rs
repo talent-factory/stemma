@@ -24,17 +24,16 @@ use crate::oplog::{OperationName, CHECK, PR_APPROVE, PR_CLOSE, PR_OPEN, PURGE};
 use crate::protocol::held::{
     read_held, HeldParseError, HeldStatement, HubLines, Range, StatementRefusal,
 };
-use crate::protocol::record::{read_record, RecordEntry, RecordParseError, SealError};
+use crate::protocol::record::{read_record, HubKeys, RecordEntry, RecordParseError, SealError};
 use crate::protocol::statement::{Body, Statement, StatementHash};
 use crate::protocol::{ErrorMessage, QualifiedName, Reason};
 use crate::pull::{self, TARGET};
 use crate::refs::{BranchName, RefKind, WriteLock};
-use crate::register::{
-    Identity, IdentityKind, Mode, ModeError, Register, RegisterAuthorizer, Verified,
-};
+use crate::register::{Identity, Mode, ModeError, Register, RegisterAuthorizer, Verified};
+use crate::repository::statements::actor_of_identity;
+use crate::repository::submit::signed_by_hub;
 use crate::repository::{PolicyError, Repository};
-use crate::signature::PublicKey;
-use crate::statements::SetError;
+use crate::statements::{SetError, MAX_STATEMENT_LEN};
 use crate::store::ObjectStore;
 use crate::{Actor, AllowAll, Authorizer};
 
@@ -643,14 +642,7 @@ impl<'a> Actors<'a> {
                 Err(ModeError::Missing) if gone(self.store, self.live, at) => None,
                 Err(error) => self.unread(error),
             })
-            .unwrap_or_else(|| {
-                let id = identity.id();
-                match identity.kind() {
-                    IdentityKind::Human => Actor::human(id),
-                    IdentityKind::Agent => Actor::agent(id, "-", "-", id),
-                }
-                .expect("an identity of the lines of the hub is a valid actor")
-            })
+            .unwrap_or_else(|| actor_of_identity(None, identity))
     }
 
     /// Keeps the first register that could not be read; the actor is then not found there.
@@ -708,6 +700,21 @@ pub fn statements_of_open_pulls(
         })
         .cloned()
         .collect()
+}
+
+/// The merges of the record, in its order (ADR-025, STEMMA-325): every entry that moved `main`
+/// with the opening of a pull request as its evidence, which the fold of the hub counts. A fetch
+/// names those that end a pull request which the clone holds open. The arguments are those of
+/// [`statements_of_open_pulls`], and an opening that a purge voided names no merge, as there.
+pub(crate) fn merges_of_record(
+    held: &[HeldStatement],
+    record: &[RecordEntry],
+    register: &Register,
+    store: &dyn ObjectStore,
+) -> Vec<Merge> {
+    let void = voided_or_all(held, record, store);
+    let (_, merges, _) = placed_in_order(held, record, &Actors::new(register, store), &void);
+    merges
 }
 
 /// The operation that the authorizer is asked for a statement, and its target.
@@ -1129,32 +1136,58 @@ impl Repository {
 
     /// Puts the statements that a fetch received into the set of the clone (ADR-025), for the
     /// entry `fetch` that names them (ADR-011). `held` is what [`statements_of_open_pulls`]
-    /// selected from the answer of the hub; every held statement must be signed by `hub`, the
-    /// key of the hub that the clone pinned (ADR-026). The caller holds the lock of the
-    /// references, under which the set is written (ADR-009), and writes the entry after this
-    /// call; a statement that no entry names counts for nothing. Returns the hashes in the
-    /// order of `held`.
+    /// selected from the answer of the hub; every held statement must be signed by the key of
+    /// the hub at its time (ADR-026): the key that the clone pinned, or a former key of the list
+    /// for its range, as for a submission. The caller holds the lock of the references, under
+    /// which the set is written (ADR-009), and writes the entry after this call; a statement
+    /// that no entry names counts for nothing. A file under the name of a statement that holds
+    /// something else is replaced. Returns the hashes in the order of `held`.
     ///
     /// # Errors
     ///
     /// [`ReceivedError::OtherKey`] with the number of the first held statement that another key
     /// signed, before anything is written, and [`ReceivedError::Set`] if the set cannot be
     /// written.
-    #[allow(dead_code)] // The fetch that calls it comes with its own slice (STEMMA-295).
     pub(crate) fn keep_received_statements(
         &self,
         _lock: &WriteLock,
         held: &[HeldStatement],
-        hub: &PublicKey,
+        hub: &HubKeys,
     ) -> Result<Vec<StatementHash>, ReceivedError> {
-        if let Some(other) = held.iter().find(|held| &held.hub_key() != hub) {
+        if let Some(other) = held.iter().find(|held| !signed_by_hub(held, hub)) {
             return Err(ReceivedError::OtherKey {
                 number: other.number(),
             });
         }
         let set = self.statement_set();
         held.iter()
-            .map(|held| set.put(held.statement()).map_err(ReceivedError::Set))
+            .map(|held| match set.put(held.statement()) {
+                // A file under the name of the statement that is no such statement, or too long
+                // to be one, is replaced by the statement of the hub, which was checked
+                // (STEMMA-325). A statement of the hub that is too long itself is refused by
+                // `put` before it reads the file, and that error stays.
+                Err(SetError::TooLarge { .. })
+                    if held.statement().encode().len() > MAX_STATEMENT_LEN =>
+                {
+                    Err(ReceivedError::Set(SetError::TooLarge { hash: held.hash() }))
+                }
+                Err(
+                    SetError::TooLarge { .. }
+                    | SetError::Malformed { .. }
+                    | SetError::WrongName { .. },
+                ) => {
+                    let path = set.path_of(&held.hash());
+                    std::fs::remove_file(&path).map_err(|source| {
+                        ReceivedError::Set(SetError::Io {
+                            operation: "remove the damaged statement",
+                            path,
+                            source,
+                        })
+                    })?;
+                    set.put(held.statement()).map_err(ReceivedError::Set)
+                }
+                other => other.map_err(ReceivedError::Set),
+            })
             .collect()
     }
 }
@@ -1162,7 +1195,6 @@ impl Repository {
 /// Why the statements that a fetch received were not kept
 /// ([`Repository::keep_received_statements`]).
 #[derive(Debug)]
-#[allow(dead_code)] // The fetch that reports it comes with its own slice (STEMMA-295).
 pub(crate) enum ReceivedError {
     /// A held statement is signed by another key than the pinned key of the hub.
     OtherKey {

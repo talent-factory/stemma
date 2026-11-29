@@ -283,6 +283,23 @@ fn serve(side: &Side<'_>, state: &mut State, method: &str, path: &str, body: &[u
     state.time += 1;
     let time = state.time;
     let message = |bytes: Vec<u8>| ("200 OK", String::new(), MESSAGE, bytes);
+    // The two reading requests of a fetch (STEMMA-325): the held statements and the record.
+    if method == "POST" && path.ends_with("/range") {
+        let Ok(range) = Range::parse(body) else {
+            return failure();
+        };
+        let read = if path.ends_with("/statements/range") {
+            held_in(&mut state.statements, &range, ReadAccess::Granted)
+                .map(|held| held.iter().flat_map(|one| one.encode()).collect())
+        } else {
+            record_in(&mut state.record, &range, ReadAccess::Granted)
+                .map(|entries| entries.iter().flat_map(|one| one.encode()).collect())
+        };
+        return match read {
+            Ok(bytes) => message(bytes),
+            Err(_) => failure(),
+        };
+    }
     match (method, path.rsplit('/').next().unwrap_or("")) {
         ("GET", "refs") => {
             let mut chain = Chain::new(repository_id());

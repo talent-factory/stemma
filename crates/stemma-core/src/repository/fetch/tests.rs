@@ -217,7 +217,7 @@ fn a_clone_holds_every_reference_of_the_hub_as_a_remote_reference() {
     repository.check_connectivity(&main).unwrap();
     assert_eq!(
         fs::read_to_string(repository.metadata_dir().join("format")).unwrap(),
-        "stemma-repository 22\n"
+        "stemma-repository 23\n"
     );
 }
 
@@ -440,6 +440,22 @@ impl OtherSide for Cutting<'_> {
         stream.write_all(&whole[..end]).unwrap();
         Ok(())
     }
+
+    // The reading requests of a fetch (STEMMA-325).
+
+    fn statements(
+        &self,
+        range: &crate::protocol::held::Range,
+    ) -> Result<Vec<crate::protocol::held::HeldStatement>, crate::transport::Refusal> {
+        self.hub.statements(range)
+    }
+
+    fn record(
+        &self,
+        range: &crate::protocol::held::Range,
+    ) -> Result<Vec<crate::protocol::record::RecordEntry>, crate::transport::Refusal> {
+        self.hub.record(range)
+    }
 }
 
 #[test]
@@ -509,6 +525,22 @@ impl OtherSide for Short<'_> {
     fn fetch(&self, request: &FetchRequest, stream: &mut dyn Write) -> Result<(), Refusal> {
         let short = FetchRequest::try_new([self.1], request.have().iter().copied()).unwrap();
         self.0.fetch(&short, stream)
+    }
+
+    // The reading requests of a fetch (STEMMA-325).
+
+    fn statements(
+        &self,
+        range: &crate::protocol::held::Range,
+    ) -> Result<Vec<crate::protocol::held::HeldStatement>, crate::transport::Refusal> {
+        self.0.statements(range)
+    }
+
+    fn record(
+        &self,
+        range: &crate::protocol::held::Range,
+    ) -> Result<Vec<crate::protocol::record::RecordEntry>, crate::transport::Refusal> {
+        self.0.record(range)
     }
 }
 

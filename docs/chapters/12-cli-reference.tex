@@ -2929,6 +2929,13 @@ Beides ist kein Fehler: Die erste hinterlässt ein Abbruch zwischen Erklärung u
 ein Purge, die zweite ein Repository, das vom offenen in den durchsetzenden Modus wechselte.
 Eine Genehmigung, deren Schlüssel seither ausgemustert oder widerrufen wurde, ist ungültig und
 kein Fehler.
+In einem durchsetzenden Repository prüft der Befehl eine Erklärung, die ein \type{fetch} brachte,
+gegen das Register des Klons für die Identität, die der Hub nannte.
+Hält sie dort nicht, zählt eine weitere Zeile sie
+(\type{N statements that a fetch brought do not hold against the actor register of this clone;}
+\type{...}): Eine Eröffnung unter ihnen ergibt hier keinen Pull Request, eine Genehmigung und ein
+Ergebnis einer Prüfung zählen nicht. Auch das ist kein Fehler, denn das Register des Hubs kann
+neuer sein als das des Klons.
 Mit Exit-Code 5 endet der Befehl bei einer Datei, die keine Erklärung ist oder einen anderen
 Hash hat als ihr Name, bei einem Eintrag, dessen Erklärung fehlt oder ihm widerspricht, und bei
 einer Signatur, die das Register für den Akteur des Eintrags nicht annimmt.
@@ -3670,6 +3677,9 @@ Die Meldung nennt dann den Eintrag, den der Befehl schon schrieb, oder sagt, das
 \type{main} bewegte;
 nur wenn das lokale \type{main} dem Hub sicher folgte, bringt \type{switch main} einen Worktree
 mit \type{main} nach.
+Hat ein \type{fetch} nach der Quittung schon einen Merge aus der Aufzeichnung des Hubs genannt,
+gilt dieser Eintrag als Aufzeichnung; nennt er einen anderen Commit als den gesendeten Kopf,
+widersprechen Quittung und Aufzeichnung einander, und die Meldung nennt beide Commits.
 {\bf Wiederholung.} Nach jedem Fehler ist ein erneuter Aufruf sicher:
 Er holt zuerst und findet eine Änderung, die der Hub schon hält.
 
@@ -4404,24 +4414,35 @@ Anmeldung.
 
 Der Kern fragt den Autorisierer nach \type{fetch} mit dem Ziel \type{remote REMOTE}, liest die
 Liste der Referenzen, prüft die Repository-ID und den festgehaltenen Schlüssel, empfängt den
-Strom der Objekte und prüft jeden Commit der Liste. Erst dann schreibt er unter der Sperre den
-Eintrag \type{fetch} und bewegt die Remote-Referenzen; eine Referenz, die der Hub nicht mehr
-führt, entfernt er im selben Eintrag (\in{Kapitel}[chap:phase5]). Haben alle Remote-Referenzen
-ihren Stand schon, schreibt er keinen Eintrag. Einen lokalen Branch bringt
-\type{rebase remotes/REMOTE/heads/main} nach.
+Strom der Objekte und prüft jeden Commit der Liste. Dann liest er die Erklärungen und die
+Aufzeichnung des Hubs und prüft ihre Signaturen gegen die Schlüssel des Hubs.
+Erst dann legt er unter der Sperre die Erklärungen offener Pull Requests und jedes Schliessen,
+die noch kein Eintrag nennt oder deren Datei fehlt oder beschädigt ist, in die Menge,
+schreibt den Eintrag \type{fetch} und bewegt die
+Remote-Referenzen; eine Referenz, die der Hub nicht mehr führt, entfernt er im selben Eintrag.
+Der Eintrag nennt auch die geholten Erklärungen und die Merges des Hubs, die einen im Klon
+offenen Pull Request beenden (\in{Kapitel}[chap:phase5]).
+Haben alle Remote-Referenzen ihren Stand schon und kommt nichts Neues, schreibt er keinen
+Eintrag. Einen lokalen Branch bringt \type{rebase remotes/REMOTE/heads/main} nach.
 
 {\bf Textform.} \type{Nothing new from `REMOTE`.} oder eine Zeile mit der Zahl der
 Remote-Referenzen und der empfangenen Commits, danach je Referenz eine Zeile mit altem und
-neuem Commit, \type{new at} für eine neue und \type{deleted} für eine entfernte.
+neuem Commit, \type{new at} für eine neue und \type{deleted} für eine entfernte, und zuletzt,
+wenn der Eintrag welche nennt, die Zahl der geholten Erklärungen und Merges.
 {\bf JSON-Form.} \type{schema}, \type{remote}, \type{entry} (oder \type{null}), \type{commits},
-\type{objects} und \type{references}, eine Liste mit \type{name}, \type{old} und \type{new}
-(\type{null} für eine Referenz, die es nicht gab oder nicht mehr gibt).
+\type{objects}, \type{references}, eine Liste mit \type{name}, \type{old} und \type{new}
+(\type{null} für eine Referenz, die es nicht gab oder nicht mehr gibt), \type{statements}, die
+Hashes der geholten Erklärungen in der Ordnung des Hubs, und \type{merges}, die Hashes der
+Eröffnungen, deren Merge der Eintrag nennt.
 
 {\bf Fehler.} Exit-Code 1, ohne Eintrag: ein Remote, den es nicht gibt, ein Hub, der einen
 anderen Schlüssel als den festgehaltenen nennt (die Meldung nennt beide Fingerabdrücke und den
 Aufruf \type{remote pin}), eine Konfiguration ohne festgehaltenen Schlüssel (die Meldung nennt
 \type{remote pin}), eine Liste eines anderen Repositorys, ein Strom, der abbricht oder nicht
-vollständig ist, und die Fehler des Hubs wie bei \type{remote add}. Was ganz ankam, bleibt
+vollständig ist, Erklärungen oder eine Aufzeichnung des Hubs, die mitten in einem Eintrag enden,
+ein anderes Repository nennen oder nicht vom Schlüssel des Hubs ihrer Zeit signiert sind,
+eine Liste, die Erklärungen hält, aber kein \type{main} mit Register nennt,
+und die Fehler des Hubs wie bei \type{remote add}. Was ganz ankam, bleibt
 im Speicher und im Journal \type{fetch-pending}, und der nächste \type{fetch} setzt dort fort.
 Exit-Code 6: eine gehaltene Sperre, ein beschäftigter Hub oder ein Remote, der während des
 Empfangs entfernt oder geändert wurde (etwa neu festgehalten); die Remote-Referenzen bewegen sich
@@ -4438,6 +4459,7 @@ Journal blieb liegen; ein zweiter Aufruf beendet es. Exit-Code 5: ein Schaden im
 $ stemma fetch --actor "human mia"
 Fetched from `origin`: 1 remote reference, 1 commit received.
   remotes/origin/heads/main  f5d52b9e7a81 -> e6d3b2bcdb12
+  3 statements and 0 merges of pull requests
 \stoptyping
 
 \section{push}

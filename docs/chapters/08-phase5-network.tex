@@ -49,7 +49,8 @@ der Befehl \type{push} mit dem Merge über den Hub an der Kommandozeile,
 der Purge von \type{main} auf dem Hub mit seiner Erklärung,
 der Fehler, der den neuen Namen eines umbenannten Repositorys nennt,
 die Befehle der Anker, \type{op anchor}, \type{op verify --hub} und \type{remote verify},
-und der Bericht \type{activity} über das, was ein Schlüssel auf dem Hub getan hat.
+der Bericht \type{activity} über das, was ein Schlüssel auf dem Hub getan hat,
+und der Fetch, der die Erklärungen des Hubs mit seinem Eintrag in den Klon bringt.
 Dieses Kapitel beschreibt den entschiedenen Entwurf; jeder Abschnitt wächst mit dem Teil, der
 gebaut wird, und die Befehle kommen mit ihrer Umsetzung in \in{Kapitel}[chap:cli].
 Der Hub selbst gehört zum getrennten Projekt stemma-hub (ADR-003).
@@ -204,8 +205,9 @@ Ein Klon ist dieselbe Anfrage ohne \type{have}.
 Eine zweite Runde gibt es nicht.
 Ein \type{have}, das der Hub nicht kennt, übergeht er; er sendet dann zu viel, nie zu wenig, und
 ein doppeltes Objekt schadet nicht, weil sein Hash es adressiert.
-Fetch und Klon eines öffentlichen Repositorys kosten damit zwei Anfragen, unabhängig von der
-Grösse des Verlaufs.
+Fetch und Klon eines öffentlichen Repositorys kosten damit zwei Anfragen für die Objekte,
+unabhängig von der Grösse des Verlaufs; zwei weitere lesen die Erklärungen und die Aufzeichnung
+des Hubs (\in{Abschnitt}[sec:fetch-statements]).
 
 Gebaut sind beide im Kern, als \type{Repository::fetch} und \type{Repository::clone_remote},
 die über die Schnittstelle des Transports sprechen; die Befehle beschreibt
@@ -612,7 +614,8 @@ im Rumpf.
 Der Klon folgt keiner Weiterleitung, damit ein Token nie an einen anderen Host geht.
 Ein Fetch oder Klon eines öffentlichen Repositorys kostet 2 Anfragen, der eines privaten 4, ein
 Push 5: die Anmeldung mit zwei Anfragen, der Upload, das Ref-Update und der Anker.
-Ein Fetch liest ausserdem die Erklärungen offener Pull Requests, was eine Anfrage hinzufügen kann;
+Ein Fetch liest ausserdem die Erklärungen des Hubs und seine Aufzeichnung, was zwei Anfragen
+hinzufügt (\in{Abschnitt}[sec:fetch-statements]);
 die Namespace-Policy steht in der Liste der Referenzen und kostet keine.
 
 \startinfobox
@@ -1153,7 +1156,7 @@ seinen Zeilen: der laufenden Nummer, der Zeit, dem letzten Eintrag der Aufzeichn
 Identität aus dem Register. Der Befehl prüft, dass der festgehaltene Schlüssel des Hubs sie
 signiert hat.
 \item Ana holt in \type{b} mit \type{fetch} den Branch und die Erklärungen offener Pull Requests
-(sobald STEMMA-325 sie in die Menge bringt; bis dahin kennt \type{b} den Pull Request nicht)
+(\in{Abschnitt}[sec:fetch-statements])
 und gibt mit \type{pr approve 4ab85376} frei, den ersten Stellen des Hashes, die Daniel ihr
 nennt. Die Freigabe nennt dasselbe Repository wie die Eröffnung, und der Befehl reicht sie beim
 Remote mit diesem Repository ein.
@@ -1185,11 +1188,95 @@ des Protokolls, 6 für einen besetzten Hub, und 3, wenn der Hub nicht erreichbar
 Antwort abbricht.
 \type{pr submit}, das nichts schreibt, endet bei einem nicht erreichbaren Hub mit Exit-Code 1,
 bei einem besetzten mit 6.
-Die Schritte 2 und 4 im zweiten Klon setzen zudem STEMMA-325 voraus. Dass \type{fetch} die
-Erklärungen anderer Klone in die Menge bringt, kommt mit STEMMA-325; den Merge über den Hub
-beschreibt \in{Abschnitt}[sec:push-command]. Die Befehle dieses Abschnitts
+Wie \type{fetch} die Erklärungen anderer Klone in die Menge bringt, beschreibt
+\in{Abschnitt}[sec:fetch-statements], den Merge über den Hub
+\in{Abschnitt}[sec:push-command]. Die Befehle dieses Abschnitts
 prüfen die Tests gegen den Transport im Speicher des Kerns. Einen Owner-Override reicht noch
 kein Befehl ein; der Hub nimmt ihn noch nicht an.
+\stopinfobox
+
+\section[sec:fetch-statements]{Die Erklärungen anderer Klone mit dem Fetch}
+
+Ein Klon zählt eine Erklärung nur, wenn ein Eintrag seines Log sie platziert: Der Eintrag gibt
+ihr Nummer, Zeit und Akteur (\in{Kapitel}[chap:phase4], \quotation{Erklärungen und Einträge}).
+Die Erklärungen eines anderen Klons hat kein eigener Eintrag gemacht.
+Ein Fetch holt sie deshalb vom Hub und nennt sie in seinem einen Eintrag \type{fetch}, zusammen
+mit den Merges, die der Hub aufgezeichnet hat (ADR-011, ADR-025).
+
+{\bf Der Ablauf.}
+Die Schritte kommen zwischen dem Empfang der Objekte und der Bewegung der Remote-Referenzen
+(\in{Abschnitt}[sec:transfer]).
+
+\startitemize[n]
+\item Ohne Sperre liest der Fetch mit zwei Anfragen alle gehaltenen Erklärungen des Hubs und
+seine ganze Aufzeichnung, je ab der Nummer 1.
+\item Er prüft beide: Jede gehaltene Erklärung nennt das Repository des Remotes und trägt die
+Signatur des Hub-Schlüssels ihrer Zeit, des festgehaltenen oder eines früheren, den die
+Referenzliste für ihren Bereich nennt. Die Aufzeichnung hält ihre Ketten und die Signaturen der
+Schlüssel des Hubs.
+\item Er wählt aus, was der Klon für ein Urteil braucht: die Eröffnungen der offenen Pull
+Requests, ihre Freigaben, die Prüfergebnisse ihrer Köpfe und jedes Schliessen, dazu die Merges
+der Aufzeichnung. Die Akteure nennt das Register an der Spitze von \type{main} der Liste.
+\item Unter der Sperre der Referenzen legt er jede ausgewählte Erklärung, die noch kein Eintrag
+nennt, in die Menge und schreibt den Eintrag \type{fetch}. Er nennt nach den Remote-Referenzen
+diese Erklärungen in der Ordnung des Hubs und danach jeden Merge eines Pull Requests, den der
+Klon offen hält. Fehlt die Datei einer ausgewählten Erklärung oder ist sie beschädigt, legt er
+sie aus der geprüften Antwort neu ab, ohne sie ein zweites Mal zu nennen.
+\stopitemize
+
+\starttyping
+statement b3:4ab8… human daniel
+statement b3:91c2… human ana
+merge b3:77d0… b3:8cb4… human daniel
+\stoptyping
+
+Eine Zeile \type{statement} nennt den Hash der Erklärung und die Identität, die der Hub ihr in
+seinen Zeilen gab. Eine Zeile \type{merge} nennt die Eröffnung, den Kopf und die Identität des
+Eintrags der Aufzeichnung. Bewegt der Fetch keine Referenz, etwa nach einem Schliessen auf dem
+Hub, nennt der Eintrag nur diese Zeilen; bringt er nichts Neues, schreibt er keinen.
+
+{\bf Die Platzierung.}
+Jede Erklärung und jeder Merge des Eintrags bekommt seine Nummer und seine Zeit, und als Akteur
+den, den das Register für die Identität nennt, sonst die Identität allein.
+Die Faltung sortiert stabil nach der Nummer, also gilt im Eintrag die Ordnung seiner Zeilen: eine
+Eröffnung vor ihren Freigaben, ein Schliessen danach und ein Merge nach allem.
+Die Nummern des Hubs lassen sich nicht unter die Nummern des Log mischen, die die eine Ordnung
+eines Klons sind; ein Eintrag je Erklärung liesse das Log mit jeder Tätigkeit auf dem Hub wachsen.
+Ein Pull Request, den ein Fetch brachte, hat im Klon die Nummer dieses Eintrags und seinen Hash
+als Namen; eine Freigabe im Klon nennt diese Nummer wie die eines Eintrags \type{pr-open}.
+Eine Eröffnung zählt wie im Klon selbst nur mit einer Signatur, die das Register annimmt.
+
+{\bf Garantien.}
+Lehnt der Fetch eine Erklärung oder die Aufzeichnung ab, bricht eine Antwort mitten in einem
+Eintrag ab oder fehlt eine, bewegt sich keine Remote-Referenz und nichts kommt in die Menge; was
+an Objekten ankam, bleibt für den nächsten Fetch.
+Ein Absturz zwischen der Menge und dem Eintrag hinterlässt Erklärungen, die kein Eintrag nennt;
+sie zählen nichts, und der nächste Fetch nennt sie.
+Eine verlorene oder beschädigte Datei legt der nächste Fetch zurück, der sie auswählt, und der
+Eintrag, der sie nennt, platziert sie wieder.
+Läuft zwischen der Quittung eines Merge über den Hub und dem Eintrag \type{pr-merge} ein Fetch,
+nennt er den Merge zuerst; das Merge-Gate nimmt dann diesen Eintrag als Aufzeichnung und schreibt
+keinen zweiten. Nennt der Eintrag einen anderen Commit als den gesendeten Kopf, widersprechen
+Quittung und Aufzeichnung des Hubs einander; das Gate schreibt dann kein \type{pr-merge} und
+meldet beide Commits.
+
+\startinfobox
+{\bf Grenzen.}
+Bringt ein Fetch mehrere Eröffnungen, teilen sie die Nummer seines Eintrags. Die Befehle, die
+eine Nummer nehmen, lehnen eine geteilte Nummer ab, auch wenn das Präfix des Hashes den Pull
+Request findet; Befehle, die den Hash nehmen, heben diese Grenze später auf (STEMMA-331).
+Eine Zeile \type{statement} ohne Datei platziert nichts: Sie nennt keinen Pull Request, für den
+ein Ersatz das Schliessen festhalten könnte, und \type{op verify} meldet sie.
+Eine geholte Erklärung, die das Register des Klons nicht annimmt, etwa weil es älter ist als das
+des Hubs, zählt im Klon nicht; \type{op verify} zählt sie, ohne einen Schaden zu melden.
+\type{op restore} eines Eintrags \type{fetch} setzt nur die Remote-Referenzen zurück; die Menge
+wächst nur.
+Ein lokaler Purge kennt die Commits der geholten Erklärungen nicht, weil der Eintrag sie nur mit
+ihrem Hash nennt (\in{Abschnitt}[sec:phase5-open]). Ersetzt er einen Merge, den ein Fetch nannte,
+ersetzt er den Eintrag \type{fetch} der Eröffnung mit; einen Eintrag \type{fetch} mit der
+Eröffnung eines offenen Pull Requests ersetzt er nicht.
+Mit den Zeilen \type{statement} und \type{merge} steigt das Repository-Format auf Version 23
+(ADR-009).
 \stopinfobox
 
 \section[sec:push-command]{Push und Merge über den Hub an der Kommandozeile}
@@ -2451,8 +2538,12 @@ Jeder Teil entsteht mit seiner Umsetzung (\in{Kapitel}[chap:cli]).
 Offen ist, wie Klone einem \type{main} folgen, das ein Purge auf dem Hub umgeschrieben hat,
 wie ein Purge Remote-Referenzen behandelt (bis dahin lehnt er ab, wenn eine auf einen Commit
 zeigt, den er umschreiben würde),
-was aus den Erklärungen eines Klons über entfernte Commits wird und ob ein Branch, der einen
-entfernten Commit erreicht, mit dem Purge gelöscht werden muss wie ein Tag (ADR-014, ADR-025).
+was aus den Erklärungen eines Klons über entfernte Commits wird, auch aus den geholten, und ob
+ein Branch, der einen entfernten Commit erreicht, mit dem Purge gelöscht werden muss wie ein Tag
+(ADR-014, ADR-025).
+\item Pull Requests, die ein Fetch zusammen brachte, teilen eine Nummer, und die Befehle, die
+eine Nummer nehmen, lehnen sie ab; Befehle mit dem Hash der Eröffnung heben das auf
+(STEMMA-331, \in{Abschnitt}[sec:fetch-statements]).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind nicht gemessen
 (ADR-015, ADR-023).
