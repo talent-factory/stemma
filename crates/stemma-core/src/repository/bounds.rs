@@ -29,6 +29,7 @@ use crate::history::{self, Parents};
 use crate::merge::merge_commits;
 use crate::object::{CommitId, EntryMode, ObjectId, TreeId};
 use crate::policy::{Combined, Policy, RiskLevel, DEFAULT_MAX_UNVERIFIED};
+use crate::protocol::statement::StatementHash;
 use crate::pull::{PullRequest, TARGET};
 use crate::refs::BranchName;
 use crate::register::Register;
@@ -59,6 +60,9 @@ pub enum Pause {
     Reserved {
         /// The number of the pull request that holds it.
         holder: u64,
+        /// The hash of its opening, which tells it apart from the openings that share its
+        /// number (STEMMA-331).
+        opening: StatementHash,
         /// When the reservation ends, in seconds since the Unix epoch (UTC).
         until: i64,
     },
@@ -77,10 +81,15 @@ impl fmt::Display for Pause {
                 "{count} commits of `{TARGET}` lie after the latest verified tip (the bound is \
                  {max}); only a repair lands until a run covers a newer commit"
             ),
-            Self::Reserved { holder, until } => write!(
+            Self::Reserved {
+                holder,
+                opening,
+                until,
+            } => write!(
                 f,
-                "pull request {holder} holds the reservation until {until} (seconds since the \
-                 Unix epoch); only a repair of a red tip lands before"
+                "pull request {holder} ({}) holds the reservation until {until} (seconds since \
+                 the Unix epoch); only a repair of a red tip lands before",
+                opening.hex().get(..12).unwrap_or_default()
             ),
         }
     }
@@ -224,6 +233,7 @@ impl Repository {
         Ok(
             (ids[first] != subject.pull.id()).then_some(Pause::Reserved {
                 holder: holder.number,
+                opening: ids[first],
                 until: holder.window.until,
             }),
         )

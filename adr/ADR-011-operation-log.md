@@ -870,7 +870,8 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     and a line that names another opening than the statement as an entry whose lines disagree.
     The stand-in of a closing whose statement is lost or disagrees ends the opening of the
     entry `pr-open` whatever the line says; among the openings of a fetch it ends the one that
-    the signed statement closes, else the one of the line. So a line never ends another pull
+    the signed statement closes, else the one of the line, else the one opening that the entry
+    `fetch` placed. So a line never ends another pull
     request than the signed statement, and the stand-in stays the stricter side.
   - **The reservation of the gate** tells the pull requests apart by the hash of the opening as
     well: two openings of one fetch share a number and the time of the entry, and the first of

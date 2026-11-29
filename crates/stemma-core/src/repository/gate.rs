@@ -2757,7 +2757,7 @@ mod tests {
             .merge_gate_by_policy(other, &Mode::Open, &human("daniel"), &AllowAll)
             .unwrap_err();
 
-        let Pause::Reserved { holder, until } = paused(error) else {
+        let Pause::Reserved { holder, until, .. } = paused(error) else {
             panic!("expected the reservation");
         };
         assert_eq!(holder, f.number);
