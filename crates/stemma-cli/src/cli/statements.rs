@@ -321,18 +321,25 @@ fn send(
         .map_err(|error| Unfinished {
             submitted: error.submitted().to_vec(),
             unreachable: error.is_unreachable(),
-            error: hub_error(&error, remote, &config.address, &transport),
+            error: hub_error(
+                &error,
+                remote,
+                &config.address,
+                &transport,
+                "nothing was submitted",
+            ),
         })
 }
 
 /// The error of a request to the hub of `remote` at `address`, with what the status of the last
 /// answer adds, for a key of the hub that is not pinned or changed the command that pins it, and
-/// for a renamed repository its new address.
+/// for a renamed repository its new address with `nothing`, what the command left undone.
 fn hub_error(
     error: &SubmitError,
     remote: &RemoteName,
     address: &RemoteAddress,
     transport: &stemma_remote::HttpTransport,
+    nothing: &str,
 ) -> NetworkError {
     let hint = match error {
         SubmitError::HubKey(inner) => key_hint(inner, remote),
@@ -355,7 +362,7 @@ fn hub_error(
     match answer.and_then(|answer| renamed_to(answer, address)) {
         Some(new) => {
             let nothing = if error.submitted().is_empty() {
-                "nothing was submitted"
+                nothing
             } else {
                 "the statements after the answered ones were not submitted"
             };
@@ -751,7 +758,15 @@ pub(super) fn pr_show(args: PrShowArgs, out: &mut dyn Write) -> Result<(), CliEr
             let mut transport = connect(&config, args.hub.key.as_deref())?;
             let all = repository
                 .held_statements(name, &mut transport, &who, &AllowAll)
-                .map_err(|error| hub_error(&error, name, &config.address, &transport))?;
+                .map_err(|error| {
+                    hub_error(
+                        &error,
+                        name,
+                        &config.address,
+                        &transport,
+                        "nothing was read",
+                    )
+                })?;
             Some(
                 all.into_iter()
                     .filter(|h| of_pull(h, &pull, &heads))

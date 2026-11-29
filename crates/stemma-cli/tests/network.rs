@@ -1144,6 +1144,22 @@ fn an_opening_for_a_hub_counts_in_the_clone_when_it_cannot_be_submitted() {
         renamed.stderr
     );
     assert_eq!(operations(&copy).len(), before);
+    // `pr show --remote` only reads the statements of the hub.
+    let shown = run(
+        &copy,
+        &[
+            "pr", "show", "--actor", ACTOR, "--key", &daniel, "--remote", "origin", &prefix,
+        ],
+    );
+    assert_eq!(shown.code, 1, "{}", shown.stderr);
+    assert!(
+        shown
+            .stderr
+            .contains("nothing was read, and the remote `origin`")
+            && shown.stderr.contains("/ns/project-2"),
+        "{}",
+        shown.stderr
+    );
     hub.set(KEY, Mode::Serve);
     // An approval follows the opening to the hub, and counts here all the same.
     let approved = run(
