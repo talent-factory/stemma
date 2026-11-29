@@ -439,6 +439,44 @@ fn the_receipts_count_from_the_last_addition_of_the_remote_and_the_check_starts_
 }
 
 #[test]
+fn the_receipts_of_another_remote_are_not_checked_against_this_hub() {
+    let mut f = Fixture::new();
+    f.two_pushes();
+    // A second remote on a hub of its own, with a push and its receipt in the same log.
+    let backup = RemoteName::try_new("backup").unwrap();
+    let mut other: Wire = MemoryTransport::new(Hub::new());
+    let address_of = RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    f.clone
+        .add_remote(
+            &backup,
+            &RemoteSetup::new(address_of),
+            &mut other,
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap();
+    let root = f.hub().branch("main").unwrap();
+    let target = PushTarget::new(name("heads/main"), Some(root));
+    f.clone
+        .push_with(
+            &backup,
+            &address(),
+            &[target],
+            &mut other,
+            &daniel(),
+            &human("daniel"),
+            &AllowAll,
+            PIECE_BYTES,
+        )
+        .unwrap()
+        .unwrap();
+    let check = f.verify_record().unwrap();
+    assert_eq!((check.receipts, check.entries), (2, 2));
+    let check = f.clone.verify_record(&backup, &mut other).unwrap();
+    assert_eq!((check.receipts, check.entries), (1, 1));
+}
+
+#[test]
 fn a_contradicting_anchor_is_shown_and_the_check_holds() {
     let mut f = Fixture::new();
     let root = f.root();

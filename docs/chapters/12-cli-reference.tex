@@ -4301,6 +4301,9 @@ Nummer einer Quittung einen anderen Eintrag, den sein Schlüssel signiert hat
 Schlüssel für seine Nummer signiert oder nennt einen Akteur, der im Register nicht aktiv war,
 oder die Liste nennt für eine Referenz einen Eintrag, den die Aufzeichnung für diesen Namen
 nicht hat.
+Kann der Speicher des Klons den Register-Commit eines Eintrags nicht lesen, liegt der Fehler beim
+Klon: Die Meldung nennt \type{the clone failed, not the hub}, mit Exit-Code 5 für ein
+beschädigtes Objekt und 1 für einen Lesefehler.
 Exit-Code 1: ein unbekanntes Remote, ein Remote ohne festgehaltenen oder mit geändertem
 Schlüssel (die Meldung nennt \type{remote pin}), eine Liste eines anderen Repositorys, eine
 Anmeldung, die scheitert, und eine Antwort, die sich nicht lesen lässt.

@@ -71,8 +71,8 @@ mod conflicted;
 mod difference;
 mod fetch;
 mod follow;
-// The checks of a clone against the hub of a remote (STEMMA-313).
 mod gate;
+// The checks of a clone against the hub of a remote (STEMMA-313).
 mod hub_check;
 mod lease;
 mod merge_branch;
@@ -122,8 +122,8 @@ pub use conflicted::ConflictedFile;
 pub use difference::{Comparison, Content, Diff, DiffError, FileDiff, Side, TextDiff};
 pub use fetch::{read_ref_list, CloneError, FetchError, Fetched, FETCH, MAX_REF_LIST};
 pub use follow::{Behind, Followed};
-// The checks of a clone against the hub of a remote (STEMMA-313).
 pub use gate::{Dropped, DroppedReason, GateError, GateMerge, Retry, MAX_ATTEMPTS};
+// The checks of a clone against the hub of a remote (STEMMA-313).
 pub use hub_check::{HubCheckError, RecordCheck, MAX_HUB_LIST};
 pub use lease::{Claimed, LeaseError};
 pub use merge_branch::{MergeBranchError, MergeKind, MergeResult, Merged};

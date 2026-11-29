@@ -23,9 +23,13 @@ use clap::Args;
 
 use stemma_core::failure::{Classify, FailureKind};
 use stemma_core::protocol::anchor::{AnchorRefusal, HeldAnchor};
+use stemma_core::protocol::record::{RecordError, StandingError};
 use stemma_core::protocol::ErrorMessage;
+use stemma_core::register::ModeError;
 use stemma_core::remote::RemoteName;
-use stemma_core::repository::{AnchorCheck, AnchorFailure, HubCheckError, RecordCheck, Repository};
+use stemma_core::repository::{
+    AnchorCheck, AnchorFailure, HubCheckError, LogAnchorError, RecordCheck, Repository,
+};
 use stemma_core::signature::SshKeygen;
 use stemma_remote::HttpTransport;
 
@@ -292,8 +296,32 @@ fn check_failure(
         HubCheckError::NoSuchRemote(_) => {
             NetworkError::refused(format!("{error}; add it with `remote add`"))
         }
-        // What the hub served does not hold. A failure of the store of this clone while it
-        // reads a register is no finding (`Classify`), and takes the arms below.
+        // The store of this clone cannot read the register of an entry: no finding about the
+        // hub, whatever its kind (a corrupt object is damage, a failed read is not).
+        HubCheckError::Chain(RecordError::Standing {
+            source: StandingError::Unreadable(ModeError::Store(_) | ModeError::Io(_)),
+            ..
+        }) => NetworkError::of_kind(
+            format!("{error}; the clone failed, not the hub: its store cannot read the register"),
+            error.kind(),
+        ),
+        // The log of this clone no longer holds an entry that the hub confirmed. The local
+        // check of `op verify` passed before, so it is no help here.
+        HubCheckError::Log(inner)
+            if matches!(
+                **inner,
+                LogAnchorError::Confirmation(_) | LogAnchorError::Diverged(_)
+            ) && error.kind() == FailureKind::Damaged =>
+        {
+            NetworkError::of_kind(
+                format!(
+                    "{error}; the log of this clone lost or changed an entry after the hub \
+                     confirmed it"
+                ),
+                FailureKind::Damaged,
+            )
+        }
+        // What the hub served does not hold.
         HubCheckError::Chain(_)
         | HubCheckError::ReceiptMissing { .. }
         | HubCheckError::ReceiptRewritten { .. }
@@ -364,10 +392,13 @@ fn hub_text(remote: &RemoteName, check: &AnchorCheck) -> String {
 mod tests {
     use std::process::ExitCode;
 
+    use stemma_core::object::ObjectId;
     use stemma_core::oplog::Receipt;
+    use stemma_core::protocol::anchor::Point;
     use stemma_core::remote::RemoteAddress;
-    use stemma_core::repository::LogAnchorError;
+    use stemma_core::repository::AnchorFinding;
     use stemma_core::repository::RemoteSetup;
+    use stemma_core::store::{CorruptReason, ReadError, StoreError};
     use stemma_remote::Timeouts;
 
     use super::*;
@@ -409,5 +440,65 @@ mod tests {
         let failure = check_failure(&error, &origin(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(1));
         assert!(failure.to_string().contains("remote add"), "{failure}");
+    }
+
+    #[test]
+    fn a_log_cut_after_the_hub_confirmed_it_does_not_point_back_to_op_verify() {
+        let anchor = Point {
+            number: 9,
+            hash: format!("b3:{}", "07".repeat(32)).parse().unwrap(),
+        };
+        let error =
+            HubCheckError::Log(Box::new(LogAnchorError::Confirmation(AnchorFinding::Cut {
+                anchor,
+                last: Some(7),
+            })));
+        let failure = check_failure(&error, &origin(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(5));
+        let text = failure.to_string();
+        assert!(
+            text.contains("lost or changed an entry after the hub confirmed it")
+                && !text.contains("`stemma op verify`")
+                && !text.contains("do not trust"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_store_of_the_clone_that_cannot_read_a_register_is_not_laid_on_the_hub() {
+        let unreadable = |source: ModeError| {
+            HubCheckError::Chain(RecordError::Standing {
+                number: 3,
+                source: StandingError::Unreadable(source),
+            })
+        };
+        // A failed read is exit code 1, a corrupt object exit code 5; neither blames the hub.
+        let failed = unreadable(ModeError::Io(std::io::Error::other("disk")));
+        let corrupt = unreadable(ModeError::Store(ReadError::Store(Box::new(
+            StoreError::Corrupt {
+                id: format!("b3:{}", "07".repeat(32))
+                    .parse::<ObjectId>()
+                    .unwrap(),
+                path: "objects/07".into(),
+                reason: CorruptReason::NoHeaderEnd,
+            },
+        ))));
+        for (error, code) in [(failed, 1), (corrupt, 5)] {
+            let failure = check_failure(&error, &origin(), &transport());
+            assert_eq!(failure.exit_code(), ExitCode::from(code));
+            let text = failure.to_string();
+            assert!(
+                text.contains("the clone failed, not the hub") && !text.contains("do not trust"),
+                "{text}"
+            );
+        }
+        // A register commit that holds no register is what the hub named: a finding.
+        let error = HubCheckError::Chain(RecordError::Standing {
+            number: 3,
+            source: StandingError::NoRegister,
+        });
+        let failure = check_failure(&error, &origin(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(5));
+        assert!(failure.to_string().contains("do not trust"), "{failure}");
     }
 }
