@@ -487,26 +487,6 @@ pub(super) fn with_status(
     kind: FailureKind,
     transport: &HttpTransport,
 ) -> NetworkError {
-    with_answer(message, kind, transport, None)
-}
-
-/// [`with_status`] for an error whose hub answered `answer`. The old name of a renamed
-/// repository answers 404 with the error `renamed`, whose message names the new name; it gets
-/// the advice of a rename and not the text of a repository that the hub does not serve
-/// (ADR-027, STEMMA-329).
-pub(super) fn with_answer(
-    message: String,
-    kind: FailureKind,
-    transport: &HttpTransport,
-    answer: Option<&ErrorMessage>,
-) -> NetworkError {
-    if let Some(ErrorMessage::Renamed(_)) = answer {
-        return renamed(
-            message,
-            "the remote keeps its address; to follow the rename, run `stemma remote remove` and \
-             add the remote again with an address that ends in the new name",
-        );
-    }
     // The message of the transport names the status, the wait, and the new address already.
     match transport.last_status() {
         Some(Status::Busy(_)) | Some(Status::RateLimited(_)) if kind == FailureKind::Other => {
@@ -530,10 +510,12 @@ pub(super) fn with_answer(
 }
 
 // The rename of a repository (ADR-027, STEMMA-329).
-/// The new address of a repository that the hub answered as renamed (ADR-027), if it did: the
-/// hub of `address` with the new name, or the new name alone if the address names no hub.
-fn renamed_address(error: &FetchError, address: &RemoteAddress) -> Option<String> {
-    let FetchError::Refused(ErrorMessage::Renamed(path)) = error else {
+/// The new address of a repository that the hub answered as renamed (ADR-027), if `answer` says
+/// so: the hub of `address` with the new name, or the new name alone if the address names no hub.
+/// The old name answers 404 with the error `renamed`; the advice of a rename replaces the text of
+/// a repository that the hub does not serve.
+pub(super) fn renamed_to(answer: &ErrorMessage, address: &RemoteAddress) -> Option<String> {
+    let ErrorMessage::Renamed(path) = answer else {
         return None;
     };
     Some(match hub_of(address) {
@@ -542,9 +524,17 @@ fn renamed_address(error: &FetchError, address: &RemoteAddress) -> Option<String
     })
 }
 
+/// [`renamed_to`] for the error of a fetch or of a reading of the reference list.
+fn renamed_address(error: &FetchError, address: &RemoteAddress) -> Option<String> {
+    match error {
+        FetchError::Refused(answer) => renamed_to(answer, address),
+        _ => None,
+    }
+}
+
 /// The refusal of a command whose hub answered that the repository was renamed: the message with
 /// `advice`, which names the new address. The client changes no configuration on its own.
-fn renamed(message: impl fmt::Display, advice: impl fmt::Display) -> NetworkError {
+pub(super) fn renamed(message: impl fmt::Display, advice: impl fmt::Display) -> NetworkError {
     NetworkError::refused(format!("{message}; {advice}"))
 }
 
@@ -832,18 +822,24 @@ fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> 
 
 /// The advice for a remote whose repository was renamed: its configuration stays as it is, and
 /// following the rename is a decision of the user.
-fn unchanged(remote: &RemoteName, new: &str, nothing: &str) -> String {
+pub(super) fn unchanged(remote: &RemoteName, new: &str, nothing: &str) -> String {
     format!(
         "{nothing}, and the remote `{remote}` keeps its address; to follow the rename, run \
          `stemma remote remove {remote}` and add it again with the address {new}"
     )
 }
 
+/// The error of a fetch from `remote` at `address`; a renamed repository is named with its new
+/// address.
 pub(super) fn fetch_error(
     error: FetchError,
     remote: &RemoteName,
+    address: &RemoteAddress,
     transport: &HttpTransport,
 ) -> NetworkError {
+    if let Some(new) = renamed_address(&error, address) {
+        return renamed(&error, unchanged(remote, &new, "nothing was fetched"));
+    }
     let kind = error.kind();
     match &error {
         FetchError::JournalLeft { .. } => {
@@ -855,9 +851,6 @@ pub(super) fn fetch_error(
         FetchError::HubKey(inner) => {
             let hint = key_hint(inner, remote);
             NetworkError::refused(format!("{error}{hint}"))
-        }
-        FetchError::Refused(answer) => {
-            with_answer(error.to_string(), kind, transport, Some(answer))
         }
         _ => with_status(error.to_string(), kind, transport),
     }
@@ -953,10 +946,7 @@ pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError
     let mut transport = connect(&config, args.key.key.as_deref())?;
     let fetched = repository
         .fetch(&args.remote, &mut transport, &who, &AllowAll)
-        .map_err(|error| match renamed_address(&error, &config.address) {
-            Some(new) => renamed(&error, unchanged(&args.remote, &new, "nothing was fetched")),
-            None => fetch_error(error, &args.remote, &transport),
-        })?;
+        .map_err(|error| fetch_error(error, &args.remote, &config.address, &transport))?;
     let text = if args.json {
         fetched_json(&args.remote, &fetched)
     } else {

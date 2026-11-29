@@ -44,12 +44,13 @@ use stemma_core::protocol::statement::{Body, Statement, StatementHash, Statement
 use stemma_core::protocol::{ErrorMessage, RepositoryId};
 use stemma_core::pull::{PullRequest, PullState};
 use stemma_core::register::Register;
-use stemma_core::remote::{RemoteConfig, RemoteName};
+use stemma_core::remote::{RemoteAddress, RemoteConfig, RemoteName};
 use stemma_core::repository::{FetchError, Outcome, Repository, Submission, SubmitError};
 use stemma_core::{Actor, AllowAll};
 
 use super::network::{
-    connect, connect_noting, key_hint, parse_remote_name, with_answer, NetworkError,
+    connect, connect_noting, key_hint, parse_remote_name, renamed, renamed_to, unchanged,
+    with_status, NetworkError,
 };
 use super::review::{pull_error, pull_kind, register_of};
 use super::{actor, mask_controls, open, short_id, CliError, ACTOR_ENV};
@@ -320,15 +321,17 @@ fn send(
         .map_err(|error| Unfinished {
             submitted: error.submitted().to_vec(),
             unreachable: error.is_unreachable(),
-            error: hub_error(&error, remote, &transport),
+            error: hub_error(&error, remote, &config.address, &transport),
         })
 }
 
-/// The error of a request to the hub of `remote`, with what the status of the last answer adds
-/// and, for a key of the hub that is not pinned or changed, the command that pins it.
+/// The error of a request to the hub of `remote` at `address`, with what the status of the last
+/// answer adds, for a key of the hub that is not pinned or changed the command that pins it, and
+/// for a renamed repository its new address.
 fn hub_error(
     error: &SubmitError,
     remote: &RemoteName,
+    address: &RemoteAddress,
     transport: &stemma_remote::HttpTransport,
 ) -> NetworkError {
     let hint = match error {
@@ -348,12 +351,18 @@ fn hub_error(
         },
         _ => None,
     };
-    with_answer(
-        format!("{error}{hint}"),
-        submit_kind(error),
-        transport,
-        answer,
-    )
+    let message = format!("{error}{hint}");
+    match answer.and_then(|answer| renamed_to(answer, address)) {
+        Some(new) => {
+            let nothing = if error.submitted().is_empty() {
+                "nothing was submitted"
+            } else {
+                "the statements after the answered ones were not submitted"
+            };
+            renamed(message, unchanged(remote, &new, nothing))
+        }
+        None => with_status(message, submit_kind(error), transport),
+    }
 }
 
 /// The kind of a failure of a submission: damage of the log, the set, or the configuration of
@@ -742,7 +751,7 @@ pub(super) fn pr_show(args: PrShowArgs, out: &mut dyn Write) -> Result<(), CliEr
             let mut transport = connect(&config, args.hub.key.as_deref())?;
             let all = repository
                 .held_statements(name, &mut transport, &who, &AllowAll)
-                .map_err(|error| hub_error(&error, name, &transport))?;
+                .map_err(|error| hub_error(&error, name, &config.address, &transport))?;
             Some(
                 all.into_iter()
                     .filter(|h| of_pull(h, &pull, &heads))

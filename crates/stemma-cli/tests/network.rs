@@ -1134,7 +1134,11 @@ fn an_opening_for_a_hub_counts_in_the_clone_when_it_cannot_be_submitted() {
         renamed
             .stderr
             .contains(&format!("its new name is {RENAMED_TO}"))
-            && renamed.stderr.contains("the remote keeps its address")
+            && renamed.stderr.contains("/ns/project-2")
+            && renamed
+                .stderr
+                .contains("nothing was submitted, and the remote `origin`")
+            && renamed.stderr.contains("stemma remote remove origin")
             && !renamed.stderr.contains("does not exist"),
         "{}",
         renamed.stderr

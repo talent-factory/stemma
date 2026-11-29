@@ -39,7 +39,7 @@ use stemma_core::protocol::anchor::HeldAnchor;
 use stemma_core::protocol::record::{Move, RecordEntry};
 use stemma_core::protocol::QualifiedName;
 use stemma_core::refs::{BranchName, RefKind};
-use stemma_core::remote::{RemoteName, RemoteRefName};
+use stemma_core::remote::{RemoteAddress, RemoteName, RemoteRefName};
 use stemma_core::repository::{
     AnchorFailure, LogAnchorError, PushError, PushTarget, Pushed, RemoteMerge, RemoteMergeError,
     Repository,
@@ -49,8 +49,8 @@ use stemma_core::AllowAll;
 use stemma_remote::{HttpTransport, Status};
 
 use super::network::{
-    connect, count, fetch_error, hub_address, json_or_null, key_hint, parse_remote_name,
-    with_answer, with_status, write_out, NetworkError,
+    connect, count, fetch_error, hub_address, json_or_null, key_hint, parse_remote_name, renamed,
+    renamed_to, unchanged, with_status, write_out, NetworkError,
 };
 use super::{actor, mask_controls, open, short_id, CliError, ACTOR_ENV};
 use crate::op_log::{quote, JSON_SCHEMA};
@@ -239,6 +239,7 @@ fn push_failure(
     message: String,
     error: &PushError,
     remote: &RemoteName,
+    address: &RemoteAddress,
     transport: &HttpTransport,
 ) -> NetworkError {
     match error {
@@ -266,9 +267,10 @@ fn push_failure(
             NetworkError::refused(format!("{message}; add it with `remote add`"))
         }
         // The rename of a repository (STEMMA-329).
-        PushError::Refused(answer) => {
-            with_answer(message, push_kind(error), transport, Some(answer))
-        }
+        PushError::Refused(answer) => match renamed_to(answer, address) {
+            Some(new) => renamed(message, unchanged(remote, &new, "nothing was pushed")),
+            None => with_status(message, push_kind(error), transport),
+        },
         _ => with_status(message, push_kind(error), transport),
     }
 }
@@ -440,7 +442,15 @@ pub(super) fn push(args: PushArgs, out: &mut dyn Write) -> Result<(), CliError> 
             &who,
             &AllowAll,
         )
-        .map_err(|error| push_failure(error.to_string(), &error, &args.remote, &transport))?;
+        .map_err(|error| {
+            push_failure(
+                error.to_string(),
+                &error,
+                &args.remote,
+                &config.address,
+                &transport,
+            )
+        })?;
     let entry = pushed
         .as_ref()
         .and_then(|pushed| pushed.entry.as_ref())
@@ -506,7 +516,7 @@ pub(super) fn merge_remote(
             who,
             &AllowAll,
         )
-        .map_err(|error| remote_merge_error(error, number, remote, &transport))?;
+        .map_err(|error| remote_merge_error(error, number, remote, &config.address, &transport))?;
     if let Some(anchor) = &merged.anchor {
         warn_anchor(anchor, "the merge");
     }
@@ -551,15 +561,18 @@ fn remote_merge_error(
     error: RemoteMergeError,
     number: u64,
     remote: &RemoteName,
+    address: &RemoteAddress,
     transport: &HttpTransport,
 ) -> CliError {
     let message = error.to_string();
     match error {
         RemoteMergeError::Gate(inner) => super::review::gate_failure(*inner, number),
-        RemoteMergeError::Fetch(inner) => fetch_error(*inner, remote, transport)
+        RemoteMergeError::Fetch(inner) => fetch_error(*inner, remote, address, transport)
             .reworded(|text| format!("the fetch before the merge failed: {text}"))
             .into(),
-        RemoteMergeError::Push(inner) => push_failure(message, &inner, remote, transport).into(),
+        RemoteMergeError::Push(inner) => {
+            push_failure(message, &inner, remote, address, transport).into()
+        }
         RemoteMergeError::Unknown(_) if busy(transport) => NetworkError::of_kind(
             format!(
                 "{message}; the hub is busy, and a later call can succeed and records the merge \
@@ -614,17 +627,24 @@ mod tests {
     use std::process::ExitCode;
 
     use stemma_core::protocol::record::{Stale, StaleReference};
-    use stemma_core::remote::{HubKeyError, RemoteAddress};
+    use stemma_core::remote::HubKeyError;
     use stemma_core::repository::RemoteSetup;
     use stemma_core::transport::TransportError;
     use stemma_remote::Timeouts;
 
     use super::*;
 
+    fn address() -> RemoteAddress {
+        RemoteAddress::try_new("https://hub.example/ns/project").unwrap()
+    }
+
     /// A transport that has sent nothing, so that no status of an answer counts.
     fn transport() -> HttpTransport {
-        let address = RemoteAddress::try_new("https://hub.example/ns/project").unwrap();
-        HttpTransport::new(&RemoteSetup::new(address).provisional(), Timeouts::DEFAULT).unwrap()
+        HttpTransport::new(
+            &RemoteSetup::new(address()).provisional(),
+            Timeouts::DEFAULT,
+        )
+        .unwrap()
     }
 
     fn origin() -> RemoteName {
@@ -640,7 +660,13 @@ mod tests {
     }
 
     fn pushed(error: PushError) -> (ExitCode, String) {
-        let failure = push_failure(error.to_string(), &error, &origin(), &transport());
+        let failure = push_failure(
+            error.to_string(),
+            &error,
+            &origin(),
+            &address(),
+            &transport(),
+        );
         (failure.exit_code(), failure.to_string())
     }
 
@@ -697,7 +723,13 @@ mod tests {
     #[test]
     fn each_failure_of_a_merge_with_a_hub_has_its_exit_code() {
         let merged = |error: RemoteMergeError| {
-            code_and_text(&remote_merge_error(error, 9, &origin(), &transport()))
+            code_and_text(&remote_merge_error(
+                error,
+                9,
+                &origin(),
+                &address(),
+                &transport(),
+            ))
         };
         let (code, _) = merged(RemoteMergeError::Contended {
             number: 9,

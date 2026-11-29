@@ -651,7 +651,11 @@ fn a_push_to_a_renamed_repository_names_the_new_name_and_writes_nothing() {
     assert_eq!(refused.code, 1, "{}", refused.stderr);
     assert!(
         refused.stderr.contains("its new name is ns/project-2")
-            && refused.stderr.contains("the remote keeps its address")
+            && refused
+                .stderr
+                .contains("nothing was pushed, and the remote `origin`")
+            && refused.stderr.contains("stemma remote remove origin")
+            && refused.stderr.contains("/ns/project-2")
             && !refused.stderr.contains("does not exist"),
         "{}",
         refused.stderr
@@ -911,7 +915,8 @@ fn pr_merge_of_a_pull_request_of_a_hub_needs_a_key_takes_no_level_and_never_merg
     assert_eq!(renamed.code, 1, "{}", renamed.stderr);
     assert!(
         renamed.stderr.contains("its new name is ns/project-2")
-            && renamed.stderr.contains("the remote keeps its address")
+            && renamed.stderr.contains("stemma remote remove origin")
+            && renamed.stderr.contains("/ns/project-2")
             && !renamed.stderr.contains("does not exist"),
         "{}",
         renamed.stderr
