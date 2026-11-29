@@ -95,6 +95,12 @@ How it is built (STEMMA-297):
 - **Every receipt and every confirmation** is checked against the pinned key. Old record entries
   are checked through the keys of the hub by record number: the pinned key as the current key and
   the former keys of a list whose `key` line is the pinned key.
+- **An old held anchor** *(STEMMA-313)* is checked the same way. A held anchor names the last
+  record entry when the hub held it, so a former key holds an anchor from just before its first
+  entry to its last one, and the current key any anchor (`HubKeys::held`). A kept confirmation
+  of the old key is checked so before the next anchor is built, and the held anchors of the log
+  by `op verify --hub`. The list is asked for only when such an anchor is not one of the pinned
+  key, so a push keeps its number of requests.
 - **Pinning again** is an operation of a human (an agent is refused), with the fingerprint from
   the second channel and the list that the hub just sent. Under the lock of the references it
   writes the entry `remote-pin` with the old and the new key (ADR-011), then replaces the

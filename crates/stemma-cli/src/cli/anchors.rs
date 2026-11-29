@@ -501,4 +501,114 @@ mod tests {
         assert_eq!(failure.exit_code(), ExitCode::from(5));
         assert!(failure.to_string().contains("do not trust"), "{failure}");
     }
+
+    fn hash(byte: &str) -> stemma_core::oplog::EntryHash {
+        format!("b3:{}", byte.repeat(32)).parse().unwrap()
+    }
+
+    #[test]
+    fn the_entries_that_the_clone_cannot_check_are_named_in_text_and_json() {
+        let check = |unchecked: Vec<u64>| RecordCheck {
+            first: 2,
+            last: 6,
+            entries: 5,
+            receipts: 1,
+            unchecked,
+        };
+        let one = record_text(&origin(), &check(vec![4]));
+        assert!(
+            one.contains("Checked 5 record entries of `origin`, from entry 2 to 6")
+                && one.contains("1 receipt of this log is in the record with its hash.")
+                && one.contains(
+                    "1 entry names a register commit that this clone does not hold, so its \
+                     actor is not checked: 4."
+                ),
+            "{one}"
+        );
+        let two = record_text(&origin(), &check(vec![4, 6]));
+        assert!(
+            two.contains("2 entries name a register commit")
+                && two.contains("their actors are not checked: 4, 6."),
+            "{two}"
+        );
+        assert!(!record_text(&origin(), &check(Vec::new())).contains("register commit"));
+        let json = record_json(&origin(), &check(vec![4, 6]));
+        assert!(
+            json.contains("\"remote\":\"origin\",\"first\":2,\"last\":6,\"entries\":5,")
+                && json.ends_with("\"receipts\":1,\"unchecked\":[4,6]}\n"),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn a_remote_without_a_pinned_key_and_a_refusal_of_the_hub_are_exit_code_1() {
+        let error = HubCheckError::HubKey(stemma_core::remote::HubKeyError::NotPinned);
+        let failure = check_failure(&error, &origin(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(1));
+        assert!(
+            failure
+                .to_string()
+                .contains("run `stemma remote pin origin --expect-key FINGERPRINT`"),
+            "{failure}"
+        );
+        let error = HubCheckError::Refused(ErrorMessage::NotReadable);
+        let failure = check_failure(&error, &origin(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(1));
+        assert!(!failure.to_string().contains("do not trust"), "{failure}");
+    }
+
+    #[test]
+    fn an_anchor_after_the_hub_confirmed_it_fails_with_1_or_5_and_never_3() {
+        let point = |number, byte| Point {
+            number,
+            hash: hash(byte),
+        };
+        // A key that the register on the hub does not hold: a refusal, exit code 1.
+        let message = format!(
+            "stemma-protocol 1\nerror anchor-refused\nrefused key b3:{}\n",
+            "0a".repeat(32)
+        );
+        let message = ErrorMessage::parse(message.as_bytes()).unwrap();
+        assert!(matches!(
+            message,
+            ErrorMessage::AnchorRefused(AnchorRefusal::Key { .. })
+        ));
+        let failure = AnchorFailure::Refused(message);
+        let failure = anchor_failure(&failure, &origin(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(1));
+        assert!(
+            failure
+                .to_string()
+                .contains("holds no active key of this signature"),
+            "{failure}"
+        );
+        // The hub confirmed, and the clone kept a later confirmation: exit code 1.
+        let older = LogAnchorError::Older {
+            kept: point(9, "09"),
+            offered: point(7, "07"),
+        };
+        let failure = AnchorFailure::NotKept(Box::new(older));
+        assert_eq!(
+            anchor_failure(&failure, &origin(), &transport()).exit_code(),
+            ExitCode::from(1)
+        );
+        // The hub confirmed an entry that the log no longer holds: exit code 5, with the check
+        // against the anchors of the hub.
+        let cut = LogAnchorError::Confirmation(AnchorFinding::Cut {
+            anchor: point(9, "09"),
+            last: Some(7),
+        });
+        let failure = anchor_failure(
+            &AnchorFailure::NotKept(Box::new(cut)),
+            &origin(),
+            &transport(),
+        );
+        assert_eq!(failure.exit_code(), ExitCode::from(5));
+        assert!(
+            failure
+                .to_string()
+                .contains("`stemma op verify --hub origin`"),
+            "{failure}"
+        );
+    }
 }

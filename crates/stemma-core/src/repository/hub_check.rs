@@ -51,7 +51,6 @@ pub const MAX_HUB_LIST: u64 = MAX_HELD_LIST;
 
 /// What [`Repository::verify_record`] found: the record holds, from its first number on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct RecordCheck {
     /// The number of the first entry that was read: the first receipt of the log for the
     /// remote, or 1 without one.
@@ -232,7 +231,15 @@ impl Repository {
             .map_err(HubCheckError::Transport)?;
         let bytes = read_list(answer)?;
         let held = read_held_anchors(&bytes).map_err(HubCheckError::Anchors)?;
-        self.verify_anchors(remote, &held)
+        // An anchor that the hub held before it changed its key is checked against the former
+        // keys of its list (ADR-026); only then is the list asked for.
+        let pinned = config.pinned_key().map_err(HubCheckError::HubKey)?;
+        let list = if held.iter().any(|anchor| anchor.hub_key() != *pinned) {
+            Some(read_ref_list(transport).map_err(|error| HubCheckError::List(Box::new(error)))?)
+        } else {
+            None
+        };
+        self.verify_anchors(remote, &held, list.as_ref())
             .map_err(|error| HubCheckError::Log(Box::new(error)))
     }
 

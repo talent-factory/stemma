@@ -2936,9 +2936,12 @@ Einträge aus einer Format-Version bis 15 nennen keine Erklärung; ihre Beweisda
 Befehl wie zuvor.
 
 Mit \type{--hub} liest der Befehl danach die Liste der Anker, die der Hub für die Log-ID hält.
-Jeder Anker muss vom festgehaltenen Schlüssel des Hubs signiert sein, dieses Log und dieses
-Repository nennen und die Nummer seiner Stelle tragen; die Liste muss die Bestätigung enthalten,
-die der Klon in \type{.stemma/anchors/REMOTE} festhält.
+Jeder Anker muss vom festgehaltenen Schlüssel des Hubs signiert sein oder von einem früheren
+Schlüssel, den die Referenzliste für seine Zeit nennt (\in{Abschnitt}[sec:anchor-commands]),
+dieses Log und dieses Repository nennen und die Nummer seiner Stelle tragen; die Liste muss die
+Bestätigung enthalten, die der Klon in \type{.stemma/anchors/REMOTE} festhält.
+Nur wenn ein Anker nicht vom festgehaltenen Schlüssel ist, liest der Befehl dafür auch die
+Referenzliste.
 Jeder bestätigte Anker muss einen Eintrag nennen, den das Log mit diesem Hash hat.
 Vor der Zeile \type{anchor} steht dann eine Zeile über die bestätigten Anker und, falls der Hub
 widersprechende hält, eine Zeile mit ihrer Zahl und je eine mit Nummer, Eintrag, Hash und Zeit;
@@ -3022,6 +3025,8 @@ Der Befehl braucht keinen Akteur und schreibt keinen Eintrag.
 {\bf Verhalten.}
 Der Kern prüft das Log gegen die Bestätigung in \type{.stemma/anchors/REMOTE}, baut den Anker
 mit Spitze und letzter Bestätigung, signiert und sendet ihn.
+Trägt die festgehaltene Bestätigung die Signatur eines früheren Schlüssels des Hubs, liest er
+zuvor die Referenzliste und prüft sie gegen den Schlüssel, den die Liste für ihre Zeit nennt.
 Die Bestätigung des Hubs prüft er gegen den festgehaltenen Schlüssel, die Log-ID, das
 Repository und das Log und hält sie unter der Sperre der Referenzen fest; ihre Nummer wächst
 nur.

@@ -2068,6 +2068,17 @@ Danach liest es die Liste der Anker des Logs und prüft sie, wie
 Die widersprechenden Anker nennt die Ausgabe mit ihrer Nummer, ihrem Eintrag und ihrer Zeit;
 sie sind kein Fehler.
 
+{\bf Nach einem Wechsel des Schlüssels.}
+Ein Anker, den der Hub vor einem Wechsel seines Schlüssels hielt, trägt die Signatur des
+früheren Schlüssels, und der Hub signiert ihn nicht neu.
+Er gilt, wenn die Referenzliste diesen Schlüssel als früheren nennt und der Anker in dessen Zeit
+liegt: Er nennt den letzten Eintrag der Aufzeichnung, als der Hub ihn hielt, und der muss
+zwischen dem Eintrag vor dem ersten und dem letzten des Schlüssels liegen.
+So prüfen \type{op verify --hub} die alten Anker und der nächste Anker die festgehaltene
+Bestätigung, wenn der Mensch den neuen Schlüssel mit \type{remote pin} festgehalten hat.
+Die Liste der Referenzen fragt der Klon dafür nur an, wenn ein Anker nicht vom festgehaltenen
+Schlüssel ist.
+
 {\bf Die volle Prüfung der Aufzeichnung.}
 \startitemize[n]
 \item Der Klon sammelt die Quittungen, die seine Einträge \type{push} für das Remote nennen,

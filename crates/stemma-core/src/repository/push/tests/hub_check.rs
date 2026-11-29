@@ -511,3 +511,157 @@ fn a_contradicting_anchor_is_shown_and_the_check_holds() {
     };
     assert_eq!(held.tip(), tip);
 }
+
+// A change of the key of the hub.
+
+/// The new key of the hub after [`Hub::rotate`].
+fn new_hub_key() -> Seeded {
+    Seeded::new(8)
+}
+
+/// The hub changes its key, and the clone pins the new one again, as a human does after a
+/// comparison on a second channel (ADR-026).
+fn rotate_and_pin(f: &mut Fixture) {
+    f.hub().rotate(8);
+    let list = crate::repository::fetch::read_ref_list(&mut f.wire).unwrap();
+    f.clone
+        .pin_hub_key_again(
+            &origin(),
+            &list,
+            &new_hub_key().public().fingerprint(),
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap();
+}
+
+#[test]
+fn the_anchors_held_before_a_change_of_the_key_of_the_hub_still_hold() {
+    let mut f = Fixture::new();
+    let root = f.root();
+    f.push("heads/main", root).unwrap().unwrap();
+    let old = f.clone.last_confirmation(&origin()).unwrap().unwrap();
+    assert_eq!(old.hub_key(), hub_key().public());
+    rotate_and_pin(&mut f);
+
+    // The anchor of before is checked against the former key that the list names.
+    let check = f.verify_anchors().unwrap();
+    assert_eq!(check.confirmed, 1);
+    // The kept confirmation of the old key does not stop the next anchor, which the new key
+    // confirms.
+    f.set("topic", root);
+    let held = f.send_anchor().unwrap();
+    assert_eq!(held.hub_key(), new_hub_key().public());
+    assert_eq!(held.number(), 2);
+    let check = f.verify_anchors().unwrap();
+    assert_eq!(check.confirmed, 2);
+    assert_eq!(check.last.map(|point| point.number), Some(last_entry(&f)));
+    // The record across the change holds as well.
+    let check = f.verify_record().unwrap();
+    assert_eq!(check.entries, 1);
+}
+
+#[test]
+fn a_former_key_of_the_hub_holds_no_anchor_outside_its_range() {
+    let mut f = Fixture::new();
+    let root = f.root();
+    f.push("heads/main", root).unwrap().unwrap();
+    // Held at record entry 1 by the key of the hub of then.
+    let old = f.clone.last_confirmation(&origin()).unwrap().unwrap();
+    assert_eq!(old.record(), 1);
+    let keys = |first: u64, last: u64| {
+        let former = crate::protocol::FormerKey::try_new(first, last, hub_key().public());
+        let former = FormerKeys::sign(
+            repository_id(),
+            &new_hub_key().public(),
+            vec![former.unwrap()],
+            &new_hub_key(),
+        )
+        .unwrap();
+        HubKeys::try_new(new_hub_key().public(), former).unwrap()
+    };
+    // From just before its first entry to its last one.
+    assert!(keys(1, 1).held(&old));
+    assert!(keys(2, 5).held(&old));
+    assert!(!keys(3, 5).held(&old), "held before the range of the key");
+    // A stolen key is worth nothing after its range.
+    let late = HubKeys::try_new(new_hub_key().public(), FormerKeys::none()).unwrap();
+    assert!(
+        !late.held(&old),
+        "the old key is no former key of this list"
+    );
+}
+
+#[test]
+fn an_anchor_of_a_key_that_the_list_does_not_name_is_refused() {
+    let mut f = Fixture::new();
+    let root = f.root();
+    f.push("heads/main", root).unwrap().unwrap();
+    // The clone pins another key, but the list names no former key: the anchor of the old key
+    // is not one of the hub.
+    f.hub().rotate(8);
+    f.hub().former.borrow_mut().clear();
+    let list = crate::repository::fetch::read_ref_list(&mut f.wire).unwrap();
+    f.clone
+        .pin_hub_key_again(
+            &origin(),
+            &list,
+            &new_hub_key().public().fingerprint(),
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap();
+    let error = f.verify_anchors().unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            HubCheckError::Log(inner) if matches!(
+                **inner,
+                LogAnchorError::Confirmation(AnchorFinding::HubKey { position: 1 })
+            )
+        ),
+        "{error}"
+    );
+    assert_eq!(error.kind(), FailureKind::Other);
+}
+
+#[test]
+fn a_list_that_disagrees_is_found_when_the_record_is_read_from_a_later_receipt() {
+    let mut f = Fixture::new();
+    f.two_pushes();
+    // The remote is added again, so its first receipt is the one of the next push, entry 3.
+    f.clone
+        .remove_remote(&origin(), &human("daniel"), &AllowAll)
+        .unwrap();
+    let remote_address =
+        RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    f.clone
+        .add_remote(
+            &origin(),
+            &RemoteSetup::new(remote_address),
+            &mut f.wire,
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap();
+    let root = f.hub().branch("main").unwrap();
+    f.push("heads/late", root).unwrap().unwrap();
+    // Entry 4 moves `late` again from another clone; the hub serves the record from entry 3
+    // without it, and its list names it.
+    let later = f.hub().branch("feature").unwrap();
+    let moved = f.hub().move_of("heads/late", later, None);
+    let payload =
+        RefUpdatePayload::try_new(address(), repository_id(), vec![moved], daniel().public())
+            .unwrap();
+    f.hub().accept(&payload.sign(&daniel()).unwrap()).unwrap();
+    let mut wire = CutRecord {
+        wire: &mut f.wire,
+        keep: 1,
+    };
+    let error = f.clone.verify_record(&origin(), &mut wire).unwrap_err();
+    assert_eq!(error.kind(), FailureKind::Damaged, "{error}");
+    assert!(
+        matches!(&error, HubCheckError::ListDisagrees { name: listed } if listed == &name("heads/late")),
+        "{error}"
+    );
+}

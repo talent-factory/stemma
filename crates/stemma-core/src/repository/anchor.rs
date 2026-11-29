@@ -26,8 +26,9 @@ use crate::fault;
 use crate::object::CommitId;
 use crate::oplog::{Entry, EntryHash, OpLogError, Record};
 use crate::protocol::anchor::{Anchor, AnchorPayload, HeldAnchor, LogId, Point};
-use crate::protocol::record::{HubAddress, SealError};
+use crate::protocol::record::{HubAddress, HubKeys, SealError};
 use crate::protocol::ParseError;
+use crate::protocol::{FormerKeys, RefList};
 use crate::refs::RefError;
 use crate::register::{Identity, KeyEntry, KeyState, Register};
 use crate::remote::{HubKeyError, RemoteError, RemoteName};
@@ -102,7 +103,8 @@ pub enum AnchorFinding {
         /// The hash of the entry in the log, or `None` for an entry outside the chain.
         found: Option<EntryHash>,
     },
-    /// A held anchor is not signed by the pinned key of the hub. Carries its position, from 1.
+    /// A held anchor is signed neither by the pinned key of the hub nor by a former key of the
+    /// hub while it signed ([`HubKeys::held`]). Carries its position, from 1.
     HubKey {
         /// The position of the held anchor.
         position: usize,
@@ -407,13 +409,13 @@ fn holds(entries: &[Entry], point: Point) -> Result<(), AnchorFinding> {
 }
 
 /// Checks the anchors of the log `log` that a hub holds against `entries` (ADR-026): every held
-/// anchor names the log and the repository and is signed by `hub_key`, and every confirmed one
-/// names an entry that the log holds with that hash.
+/// anchor names the log and the repository and is held by a key of `keys`, and every confirmed
+/// one names an entry that the log holds with that hash.
 fn check_anchors(
     entries: &[Entry],
     log: LogId,
     repository: crate::protocol::RepositoryId,
-    hub_key: &crate::signature::PublicKey,
+    keys: &HubKeys,
     held: &[HeldAnchor],
 ) -> Result<AnchorCheck, AnchorFinding> {
     let mut check = AnchorCheck {
@@ -423,7 +425,7 @@ fn check_anchors(
     };
     for (index, anchor) in held.iter().enumerate() {
         let position = index + 1;
-        if anchor.hub_key() != *hub_key {
+        if !keys.held(anchor) {
             return Err(AnchorFinding::HubKey { position });
         }
         if anchor.log() != log || anchor.anchor().payload().repository() != repository {
@@ -443,6 +445,22 @@ fn check_anchors(
         }
     }
     Ok(check)
+}
+
+/// The keys of the hub of `config` (ADR-026): the pinned key with the former keys of `list`, which
+/// must name the pinned key as its current one, or the pinned key alone without a list.
+fn hub_keys(
+    config: &crate::remote::RemoteConfig,
+    list: Option<&RefList>,
+) -> Result<HubKeys, LogAnchorError> {
+    match list {
+        Some(list) => config.hub_keys(list),
+        None => config.pinned_key().map(|key| {
+            HubKeys::try_new(key.clone(), FormerKeys::none())
+                .expect("no former key needs a signature")
+        }),
+    }
+    .map_err(LogAnchorError::HubKey)
 }
 
 impl Repository {
@@ -548,8 +566,13 @@ impl Repository {
     /// its chain cannot be read, [`LogAnchorError::Unchained`] if its last entry is outside the
     /// chain, [`LogAnchorError::Diverged`] if it does not hold the last confirmation,
     /// [`LogAnchorError::HubKey`] and [`LogAnchorError::Confirmation`] if the kept confirmation
-    /// is not one of the pinned key, this log, and the repository of the remote, and
+    /// is not one of a key of the hub, this log, and the repository of the remote, and
     /// [`LogAnchorError::Seal`] if the signer fails.
+    ///
+    /// `list` is a list of references that the hub just sent, for its former keys
+    /// ([`RemoteConfig::hub_keys`](crate::remote::RemoteConfig::hub_keys)): a confirmation kept
+    /// before the hub changed its key is checked against the key it had then. Without a list
+    /// the kept confirmation must be one of the pinned key.
     ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see
@@ -559,6 +582,7 @@ impl Repository {
         remote: &RemoteName,
         hub: HubAddress,
         signer: &dyn Signer,
+        list: Option<&RefList>,
     ) -> Result<Anchor, LogAnchorError> {
         self.require_oplog("anchor the log")?;
         let config = self
@@ -575,9 +599,9 @@ impl Repository {
             Some(kept) => {
                 // The kept file is checked again as when it was kept: a file of another hub,
                 // log, or repository confirms nothing here.
-                let key = config.pinned_key().map_err(LogAnchorError::HubKey)?;
+                let keys = hub_keys(&config, list)?;
                 let kept_one = std::slice::from_ref(&kept);
-                match check_anchors(&entries, log, config.repository, key, kept_one) {
+                match check_anchors(&entries, log, config.repository, &keys, kept_one) {
                     Ok(_) => {}
                     Err(
                         finding @ (AnchorFinding::Cut { .. } | AnchorFinding::Rewritten { .. }),
@@ -631,14 +655,15 @@ impl Repository {
         let config = self
             .remote(remote)?
             .ok_or_else(|| LogAnchorError::NoRemote(remote.clone()))?;
-        let key = config.pinned_key().map_err(LogAnchorError::HubKey)?;
+        // A confirmation that the hub answers now is one of its current key.
+        let keys = hub_keys(&config, None)?;
         let log = self.log_id()?;
         let entries = self.oplog().verify()?;
         check_anchors(
             &entries,
             log,
             config.repository,
-            key,
+            &keys,
             std::slice::from_ref(held),
         )
         .map_err(LogAnchorError::Confirmation)?;
@@ -662,9 +687,9 @@ impl Repository {
     }
 
     /// `op verify` against the anchors that the hub of `remote` holds for this log (ADR-026):
-    /// `held` is the answer to the request that reads them. Every held anchor must be signed by
-    /// the pinned key and name this log and the repository; every confirmed one must name an
-    /// entry that the log holds with that hash. A stub keeps the hash of the entry that it
+    /// `held` is the answer to the request that reads them. Every held anchor must be held by a
+    /// key of the hub ([`HubKeys::held`]) and name this log and the repository; every confirmed
+    /// one must name an entry that the log holds with that hash. A stub keeps the hash of the entry that it
     /// replaces, so an anchor stays checkable after a purge. The contradicting anchors are
     /// returned, as the hub shows them to every reader.
     ///
@@ -680,6 +705,11 @@ impl Repository {
     /// The errors of the configuration, the pinned key, the log, its ID, and
     /// [`last_confirmation`](Self::last_confirmation) otherwise.
     ///
+    /// `list` is a list of references that the hub just sent, for its former keys, as for
+    /// [`anchor`](Self::anchor): an anchor that the hub held before it changed its key is
+    /// checked against the key it had then. Without a list every anchor must be one of the
+    /// pinned key.
+    ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see
     /// [`is_bare`](crate::repository::Repository::is_bare).
@@ -687,15 +717,16 @@ impl Repository {
         &self,
         remote: &RemoteName,
         held: &[HeldAnchor],
+        list: Option<&RefList>,
     ) -> Result<AnchorCheck, LogAnchorError> {
         self.require_oplog("verify the log against the anchors of a hub")?;
         let config = self
             .remote(remote)?
             .ok_or_else(|| LogAnchorError::NoRemote(remote.clone()))?;
-        let key = config.pinned_key().map_err(LogAnchorError::HubKey)?;
+        let keys = hub_keys(&config, list)?;
         let log = self.log_id()?;
         let entries = self.oplog().verify()?;
-        let check = check_anchors(&entries, log, config.repository, key, held)
+        let check = check_anchors(&entries, log, config.repository, &keys, held)
             .map_err(LogAnchorError::Confirmation)?;
         // The hub refuses a list out of order as damaged (`read_list`); the reader does so too,
         // or a relay could leave out the anchor that shows a cut tail.
