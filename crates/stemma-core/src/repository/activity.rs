@@ -8,8 +8,9 @@
 //! that signed it; the report needs no register and judges no key. It checks what every reader
 //! of a hub checks: the repository and the key of the hub in the list of references, the
 //! signature of the hub on every entry and every statement, the chain of the record from its
-//! first entry ([`Chain::accept`]), and the order of the statements: their numbers rise, and none
-//! names an entry after the last one.
+//! first entry ([`Chain::accept`]), and the order of the statements: their numbers rise, the
+//! entries they name do not fall, and none names an entry after the last one. Every move of
+//! `main` with evidence finds that evidence among the statements held before its entry.
 //!
 //! **The range.** A record entry lies in the range by its number. A held statement lies in it if
 //! the first entry after it does, as it was accepted between the entry before the range and its
@@ -17,9 +18,11 @@
 //!
 //! **What rested on a statement.** A move of `main` rests on a statement of the key if the
 //! statement lies before its entry and is the evidence of the move (the opening of the pull
-//! request of a merge, or a purge statement), or is an approval of the head of that opening or a
-//! check of that head. Such moves are looked for from the first entry of the range to the end of
-//! the record, as a merge after the range can rest on an approval in it.
+//! request of a merge, or a purge statement), or is an approval of that opening and its head, or
+//! a passing check of that head merged onto a tip of `main`, the only check that the gate counts
+//! for a change. A failed check and a run on the head alone carry no merge. Such moves are looked
+//! for from the first entry of the range to the end of the record, as a merge after the range
+//! can rest on an approval in it.
 //!
 //! **Commits that are gone.** An entry whose commits this clone does not hold, because a purge
 //! removed them from the hub or no fetch brought them, is reported with those commits: it is no
@@ -33,6 +36,7 @@ use std::io::Read;
 use super::fetch::read_ref_list;
 use super::{Repository, SubmitError};
 use crate::object::CommitId;
+use crate::oplog::CheckResult;
 use crate::protocol::held::{HeldStatement, Range};
 use crate::protocol::record::{read_record, Chain, ChainError, RecordEntry, RecordParseError};
 use crate::protocol::statement::{Body, StatementHash};
@@ -104,16 +108,22 @@ pub struct RestedMove {
 impl Repository {
     /// Reports what `key` did on the hub of the remote `remote` in the record entries of
     /// `range`, through `transport`: the record entries and the statements that the key signed,
-    /// and the moves of `main` that rested on those statements, by the rules of the module
-    /// `activity`. The held statements are read first, as [`held_statements`](Self::held_statements) reads them (the authorizer is
-    /// asked for `fetch` with the target `remote <name>`), then the list of references once
-    /// more for the keys of the hub, and then the whole record, so that its chain is checked
-    /// from the first entry. Nothing is written.
+    /// and the moves of `main` that rested on those statements. A statement lies in the range if
+    /// the first entry after it does; a move of `main` rests on a statement that lies before its
+    /// entry and is its evidence, an approval of that opening and its head, or a passing check of
+    /// that head against a tip of `main`; such moves are looked for from the first entry of the
+    /// range to the end of the record.
+    ///
+    /// The held statements are read first, as [`held_statements`](Self::held_statements) reads
+    /// them (the authorizer is asked for `fetch` with the target `remote <name>`), then the list
+    /// of references once more for the keys of the hub, and then the whole record, so that its
+    /// chain is checked from the first entry. Nothing is written.
     ///
     /// # Errors
     ///
     /// [`ActivityError::Read`] with the errors of
     /// [`held_statements`](Self::held_statements), and for the reading of the record with
+    /// [`SubmitError::Remote`], [`SubmitError::NoSuchRemote`],
     /// [`SubmitError::List`], [`SubmitError::HubKey`], [`SubmitError::Transport`],
     /// [`SubmitError::Body`], [`SubmitError::TooLarge`], [`SubmitError::Answer`], and
     /// [`SubmitError::Refused`] as there. [`ActivityError::Record`] for a record that the
@@ -121,7 +131,9 @@ impl Repository {
     /// entry of another repository or without a signature of the key of the hub,
     /// [`ActivityError::Chain`] for entries that do not follow one another,
     /// [`ActivityError::StatementOrder`] for statements out of the order of the hub or after
-    /// the last entry, and [`ActivityError::Store`] if the store of the clone fails.
+    /// the last entry, [`ActivityError::Unheld`] for a move of `main` whose evidence the hub did
+    /// not hold before its entry, [`ActivityError::Moved`] for one that the hub took after the
+    /// statements were read, and [`ActivityError::Store`] if the store of the clone fails.
     pub fn key_activity(
         &self,
         remote: &RemoteName,
@@ -139,13 +151,17 @@ impl Repository {
         let entries = self.hub_record(remote, transport)?;
         let last = entries.last().map_or(0, RecordEntry::number);
         // The statements were read before the record, so none of an honest hub names a later
-        // entry, and their numbers rise as the hub held them.
-        let mut number = 0;
+        // entry; their numbers rise as the hub held them, and a statement lies between the entry
+        // it names and the next one, so the entries they name do not fall.
+        let (mut number, mut record) = (0, 0);
         for statement in &held {
-            if statement.number() <= number || statement.record() > last {
+            if statement.number() <= number
+                || statement.record() < record
+                || statement.record() > last
+            {
                 return Err(ActivityError::StatementOrder(statement.hash()));
             }
-            number = statement.number();
+            (number, record) = (statement.number(), statement.record());
         }
         let mut moves = Vec::new();
         for entry in entries
@@ -169,6 +185,18 @@ impl Repository {
             let Some(evidence) = main_evidence(entry) else {
                 continue;
             };
+            let held_before = held
+                .iter()
+                .any(|one| one.hash() == evidence && one.lies_before(entry.number()));
+            if !held_before {
+                // The statements before entry `record` were complete when they were read, so
+                // only an entry after it can be one that the hub took in the meantime.
+                return Err(if entry.number() <= record {
+                    ActivityError::Unheld(entry.number())
+                } else {
+                    ActivityError::Moved(entry.number())
+                });
+            }
             let resting: Vec<StatementHash> = statements
                 .iter()
                 .filter(|statement| {
@@ -286,8 +314,10 @@ fn main_evidence(entry: &RecordEntry) -> Option<StatementHash> {
         .and_then(|moved| moved.evidence())
 }
 
-/// Whether a move of `main` with this evidence rests on `statement`: it is the evidence, or an
-/// approval of the head of the opening that the evidence names, or a check of that head.
+/// Whether a move of `main` with this evidence rests on `statement`: it is the evidence, an
+/// approval of the opening that the evidence is and of its head, or a passing check of that head
+/// merged onto a tip of `main`. A failed check makes the gate only stricter, and a run on the
+/// head alone is no result for a change (`check::applies_at`), so neither carries a merge.
 fn rests(statement: &HeldStatement, evidence: StatementHash, held: &[HeldStatement]) -> bool {
     if statement.hash() == evidence {
         return true;
@@ -304,7 +334,9 @@ fn rests(statement: &HeldStatement, evidence: StatementHash, held: &[HeldStateme
     };
     match statement.statement().body() {
         Body::Approval(approval) => approval.pull() == evidence && approval.head() == head,
-        Body::Check(check) => check.commit() == head,
+        Body::Check(check) => {
+            check.commit() == head && check.base().is_some() && check.result() == CheckResult::Pass
+        }
         _ => false,
     }
 }
@@ -326,8 +358,9 @@ fn bounded(body: crate::transport::Body<'_>, bound: u64) -> Result<Vec<u8>, Acti
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ActivityError {
-    /// The statements, the list of references, or the record could not be read from the hub,
-    /// or the hub refused the request.
+    /// The reading of the statements, the list of references, or the record failed: in the
+    /// clone, on the way, because the hub refused, or because it answered with damaged
+    /// statements ([`is_hub_damage`](Self::is_hub_damage)).
     Read(SubmitError),
     /// The record of the hub is not readable.
     Record(RecordParseError),
@@ -338,23 +371,24 @@ pub enum ActivityError {
     WrongHubKey(u64),
     /// The entries of the record do not follow one another.
     Chain(ChainError),
-    /// The held statement with this hash does not follow the one before it in the numbers of
-    /// the hub, or names a record entry after the last one.
+    /// The held statement with this hash does not have a higher number than the one before it,
+    /// names an earlier record entry than that one, or names a record entry after the last one.
     StatementOrder(StatementHash),
+    /// The entry with this number moves `main` on evidence that the hub did not hold before it,
+    /// although the statements that were read reach past it.
+    Unheld(u64),
+    /// The entry with this number moves `main` on evidence that the statements that were read do
+    /// not hold yet: the hub took the entry after they were read. A later report can succeed.
+    Moved(u64),
     /// The store of the clone could not be read.
     Store(StoreError),
 }
 
 impl ActivityError {
-    /// Whether the hub could not be reached or its answer broke off
-    /// ([`SubmitError::is_unreachable`]).
-    pub fn is_unreachable(&self) -> bool {
-        matches!(self, Self::Read(error) if error.is_unreachable())
-    }
-
     /// Whether the record or the statements that the hub answered with are damaged: unreadable,
     /// of another repository, without a signature of the key of the hub, broken in the chain,
-    /// or out of order. The damage of the clone itself is not meant.
+    /// out of order, or without the evidence of a move of `main`. The damage of the clone itself
+    /// is not meant.
     pub fn is_hub_damage(&self) -> bool {
         matches!(
             self,
@@ -363,6 +397,7 @@ impl ActivityError {
                 | Self::WrongHubKey(_)
                 | Self::Chain(_)
                 | Self::StatementOrder(_)
+                | Self::Unheld(_)
                 | Self::Read(
                     SubmitError::Held(_)
                         | SubmitError::NotOfRemote(_)
@@ -402,6 +437,17 @@ impl fmt::Display for ActivityError {
                 "the held statement {hash} is out of the order of the hub, or names a record \
                  entry after the last one"
             ),
+            Self::Unheld(number) => write!(
+                f,
+                "record entry {number} moves `main` on evidence that the hub did not hold before \
+                 it"
+            ),
+            Self::Moved(number) => write!(
+                f,
+                "record entry {number} moves `main` on evidence that the statements read before \
+                 the record do not hold yet: the hub took it in the meantime; run the report \
+                 again"
+            ),
             Self::Store(error) => write!(f, "the store of the clone: {error}"),
         }
     }
@@ -414,7 +460,11 @@ impl Error for ActivityError {
             Self::Record(error) => Some(error),
             Self::Chain(error) => Some(error),
             Self::Store(error) => Some(error),
-            Self::NotOfRemote(_) | Self::WrongHubKey(_) | Self::StatementOrder(_) => None,
+            Self::NotOfRemote(_)
+            | Self::WrongHubKey(_)
+            | Self::StatementOrder(_)
+            | Self::Unheld(_)
+            | Self::Moved(_) => None,
         }
     }
 }
@@ -429,6 +479,13 @@ mod tests {
             .to_string()
             .contains("entry 4"));
         assert!(ActivityError::NotOfRemote(2).is_hub_damage());
+        assert!(ActivityError::Unheld(3).is_hub_damage());
+        assert!(!ActivityError::Moved(3).is_hub_damage());
+        // Damaged statements are damage of the hub; a refusal or a missing remote is not.
+        let unreadable = crate::protocol::held::read_held(b"no statement").unwrap_err();
+        assert!(ActivityError::Read(SubmitError::Held(unreadable)).is_hub_damage());
+        let remote = RemoteName::try_new("origin").unwrap();
+        assert!(!ActivityError::Read(SubmitError::NoSuchRemote(remote)).is_hub_damage());
         let store = StoreError::Io {
             operation: "read the object file",
             path: std::path::PathBuf::from("objects"),

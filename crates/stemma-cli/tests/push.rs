@@ -1063,5 +1063,7 @@ fn activity_of_a_key_without_entries_is_empty_and_its_failures_keep_their_codes(
         "{}",
         no_range.stderr
     );
+    assert!(no_file.stderr.contains("missing.pub"), "{}", no_file.stderr);
+    assert!(no_remote.stderr.contains("nowhere"), "{}", no_remote.stderr);
     assert_eq!(busy.code, 6, "{}", busy.stderr);
 }

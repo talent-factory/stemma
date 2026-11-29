@@ -4417,14 +4417,17 @@ Der Kern fragt den Autorisierer nach \type{fetch} mit dem Ziel \type{remote NAME
 Er liest die Erklärungen des Hubs, die Liste der Referenzen und die ganze Aufzeichnung.
 Er prüft, was jeder Leser prüft: die Repository-ID und den festgehaltenen Schlüssel, die
 Signatur des Hubs an jedem Eintrag und jeder Erklärung, die Kette der Aufzeichnung ab ihrem
-ersten Eintrag und die Ordnung der Erklärungen: Ihre Nummern steigen, und keine nennt einen
-Eintrag nach dem letzten.
+ersten Eintrag und die Ordnung der Erklärungen: Ihre Nummern steigen, die Einträge, die sie
+nennen, fallen nicht, und keine nennt einen Eintrag nach dem letzten.
+Jede Bewegung von \type{main} mit Beleg findet ihn unter den Erklärungen vor ihrem Eintrag.
 Ein Eintrag liegt im Bereich nach seiner Nummer.
 Eine Erklärung liegt im Bereich, wenn der erste Eintrag nach ihr dort liegt; ein Bereich bis zum
 Ende nimmt auch die Erklärungen nach dem letzten Eintrag.
 Eine Bewegung von \type{main} beruht auf einer Erklärung des Schlüssels, wenn die Erklärung vor
 ihrem Eintrag liegt und ihr Beleg ist (die Eröffnung des Pull Requests eines Merge oder die
-Erklärung eines Purge) oder eine Freigabe oder ein Prüfergebnis des Kopfes dieser Eröffnung.
+Erklärung eines Purge), eine Freigabe dieser Eröffnung und ihres Kopfes oder ein bestandenes
+Prüfergebnis dieses Kopfes mit einer Basis, das einzige, das das Gate für eine Änderung zählt.
+Ein gescheitertes Prüfergebnis und ein Lauf ohne Basis tragen keinen Merge.
 Solche Bewegungen sucht der Befehl vom ersten Eintrag des Bereichs bis zum Ende der Aufzeichnung,
 denn ein Merge nach dem Bereich kann auf einer Freigabe in ihm beruhen.
 Einen Eintrag, dessen Commits dieser Klon nicht hat, nennt der Bericht mit diesen Commits als
@@ -4454,12 +4457,15 @@ Exit-Code 0 auch für einen leeren Bericht.
 Exit-Code 1: ein Bereich, der keiner ist (\type{--from 0} oder \type{--to} vor
 \type{--from}), eine Schlüsseldatei, die sich nicht lesen lässt, ein unbekanntes Remote, ein
 Remote ohne festgehaltenen Schlüssel oder mit einem anderen Schlüssel des Hubs (die Meldung nennt
-\type{remote pin}), ein Hub, der nicht erreichbar ist oder ablehnt, und eine Antwort, die zu lang
-ist.
-Exit-Code 5: ein Schaden im Klon oder in dem, was der Hub schickte, bei der Aufzeichnung wie bei
-den Erklärungen: eine Antwort, die sich nicht lesen lässt, eine Lücke in der Kette, ein Eintrag
-oder eine Erklärung eines anderen Repositorys oder ohne Signatur des Hubs und Erklärungen
-ausserhalb der Ordnung des Hubs.
+\type{remote pin}), ein Hub, der nicht erreichbar ist oder ablehnt, eine Liste der Referenzen,
+die sich nicht lesen lässt, und eine Antwort, die zu lang ist.
+Ebenso ein Merge, den der Hub nahm, nachdem der Befehl die Erklärungen las: Ihnen fehlt sein
+Beleg noch, und ein neuer Aufruf kann gelingen.
+Exit-Code 5: ein Schaden im Klon oder in der Aufzeichnung oder den Erklärungen, die der Hub
+schickte: eine Antwort, die sich nicht lesen lässt, ein Bruch der Kette, ein Eintrag oder eine
+Erklärung eines anderen Repositorys oder ohne Signatur des Hubs, Erklärungen ausserhalb der
+Ordnung des Hubs und eine Bewegung von \type{main}, deren Beleg der Hub vor ihr nicht hielt,
+obwohl die Erklärungen über sie hinaus reichen.
 Exit-Code 6: ein beschäftigter Hub oder einer, der Anfragen begrenzt.
 
 {\bf Wiederholen.}

@@ -183,41 +183,72 @@ fn an_entry_whose_commits_a_purge_removed_is_no_longer_checkable_and_no_damage()
     assert!(!rested.moved.checkable());
 }
 
-/// A transport to the hub that answers the record without the entry of this number.
-struct Gap<'a>(&'a mut Wire, u64);
+/// A transport to the hub that answers the record without the entry `gap`, and the held
+/// statements as `held` leaves them.
+struct Tampered<'a> {
+    wire: &'a mut Wire,
+    gap: Option<u64>,
+    held: fn(&mut Vec<HeldStatement>),
+}
 
-impl Transport for Gap<'_> {
+/// The transport that answers the record without the entry of this number.
+fn gap(wire: &mut Wire, number: u64) -> Tampered<'_> {
+    Tampered {
+        wire,
+        gap: Some(number),
+        held: |_| {},
+    }
+}
+
+/// The transport that answers the held statements as `held` leaves them.
+fn statements_as(wire: &mut Wire, held: fn(&mut Vec<HeldStatement>)) -> Tampered<'_> {
+    Tampered {
+        wire,
+        gap: None,
+        held,
+    }
+}
+
+impl Transport for Tampered<'_> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.0.refs()
+        self.wire.refs()
     }
 
     fn fetch(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
-        self.0.fetch(request)
+        self.wire.fetch(request)
     }
 
     fn ref_update(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
-        self.0.ref_update(request)
+        self.wire.ref_update(request)
     }
 
     fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.0.challenge()
+        self.wire.challenge()
     }
 
     fn answer_challenge(
         &mut self,
         request: &mut dyn io::Read,
     ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
-        self.0.answer_challenge(request)
+        self.wire.answer_challenge(request)
     }
 
     fn statements(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
-        self.0.statements(request)
+        let mut bytes = Vec::new();
+        match self.wire.statements(request)? {
+            Answer::Message(mut body) => body.read_to_end(&mut bytes).unwrap(),
+            error => return Ok(error),
+        };
+        let mut held = crate::protocol::held::read_held(&bytes).unwrap();
+        (self.held)(&mut held);
+        let bytes: Vec<u8> = held.iter().flat_map(HeldStatement::encode).collect();
+        Ok(Answer::Message(Box::new(io::Cursor::new(bytes))))
     }
 
     fn record(&mut self, _: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
         let mut bytes = Vec::new();
-        for entry in self.0.side().entries() {
-            if entry.number() != self.1 {
+        for entry in self.wire.side().entries() {
+            if Some(entry.number()) != self.gap {
                 bytes.extend(entry.encode());
             }
         }
@@ -235,7 +266,7 @@ fn a_record_with_a_gap_is_damage_and_no_report() {
                 &origin(),
                 &mia().public(),
                 Range::all(),
-                &mut Gap(&mut m.f.wire, 2),
+                &mut gap(&mut m.f.wire, 2),
                 &human("daniel"),
                 &AllowAll,
             )
@@ -382,7 +413,7 @@ fn a_statement_that_names_an_entry_after_the_record_is_damage() {
                 &origin(),
                 &bot().public(),
                 Range::all(),
-                &mut Gap(&mut m.f.wire, 3),
+                &mut gap(&mut m.f.wire, 3),
                 &human("daniel"),
                 &AllowAll,
             )
@@ -393,4 +424,140 @@ fn a_statement_that_names_an_entry_after_the_record_is_damage() {
         "{error:?}"
     );
     assert!(error.is_hub_damage());
+}
+
+/// The report of `key` on the held statements as `held` leaves them, as Daniel asks for it.
+fn report_on(
+    f: &mut Fixture,
+    key: &Seeded,
+    held: fn(&mut Vec<HeldStatement>),
+) -> Result<KeyActivity, ActivityError> {
+    f.clone.key_activity(
+        &origin(),
+        &key.public(),
+        Range::all(),
+        &mut statements_as(&mut f.wire, held),
+        &human("daniel"),
+        &AllowAll,
+    )
+}
+
+#[test]
+fn a_failed_check_and_a_run_on_the_head_alone_carry_no_merge() {
+    let mut m = Merging::new();
+    m.approve(true);
+    let failed = Checked::try_new(
+        Some(repository_id()),
+        m.head,
+        Some(m.root),
+        CheckResult::Fail,
+    )
+    .unwrap();
+    let failed = submit(&m, Body::Check(failed), &bot());
+    let alone = Checked::try_new(Some(repository_id()), m.head, None, CheckResult::Pass).unwrap();
+    let alone = submit(&m, Body::Check(alone), &bot());
+    m.merge().unwrap();
+
+    let activity = report(&mut m.f, &bot(), Range::all()).unwrap();
+
+    assert_eq!(activity.statements.len(), 3);
+    let [rested] = activity.rested.as_slice() else {
+        panic!("one move of `main`: {:?}", activity.rested);
+    };
+    assert!(!rested.statements.contains(&failed));
+    assert!(!rested.statements.contains(&alone));
+    assert_eq!(rested.statements.len(), 1, "only the approval");
+}
+
+#[test]
+fn the_kind_of_each_statement_that_a_merge_rested_on_is_kept() {
+    let (mut m, _) = merged();
+
+    let ana = report(&mut m.f, &ana(), Range::all()).unwrap();
+
+    let [check] = ana.statements.as_slice() else {
+        panic!("one statement of Ana: {:?}", ana.statements);
+    };
+    assert!(matches!(check.statement().body(), Body::Check(_)));
+    assert_eq!(ana.rested[0].statements, [check.hash()]);
+    assert_eq!(ana.rested[0].evidence, m.opening);
+}
+
+#[test]
+fn statements_whose_numbers_do_not_rise_are_damage() {
+    let (mut m, _) = merged();
+
+    let error = report_on(&mut m.f, &bot(), |held| held.reverse()).unwrap_err();
+
+    assert!(
+        matches!(error, ActivityError::StatementOrder(_)),
+        "{error:?}"
+    );
+    assert!(error.is_hub_damage());
+}
+
+/// Leaves out the first statement, the opening of the pull request.
+fn without_the_opening(held: &mut Vec<HeldStatement>) {
+    held.remove(0);
+}
+
+#[test]
+fn a_merge_that_the_hub_took_after_the_statements_were_read_asks_for_another_report() {
+    // The statements all lie before the merge, entry 3; without the opening they show no sign
+    // of it, as if the hub took the opening and the merge after they were read.
+    let (mut m, _) = merged();
+
+    let error = report_on(&mut m.f, &bot(), without_the_opening).unwrap_err();
+
+    assert!(matches!(error, ActivityError::Moved(3)), "{error:?}");
+    assert!(!error.is_hub_damage());
+}
+
+#[test]
+fn a_merge_whose_evidence_the_hub_does_not_hold_before_it_is_damage() {
+    // A statement after the merge shows that the statements reach past it, so the opening is
+    // missing from them.
+    let (mut m, merged) = merged();
+    let late = Checked::try_new(Some(repository_id()), merged, None, CheckResult::Pass).unwrap();
+    submit(&m, Body::Check(late), &bot());
+
+    let error = report_on(&mut m.f, &bot(), without_the_opening).unwrap_err();
+
+    assert!(matches!(error, ActivityError::Unheld(3)), "{error:?}");
+    assert!(error.is_hub_damage());
+}
+
+#[test]
+fn an_approval_of_another_pull_request_on_the_same_head_carries_no_merge() {
+    let mut m = Merging::new();
+    // Mia opens a second pull request on the same head from another branch, and the bot
+    // approves both; the merge of the first rests only on its own approval.
+    let head = m.head;
+    m.f.set("twin", head);
+    let target = PushTarget::new(name("heads/twin"), Some(head));
+    m.f.push_by(&mia(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    let twin = Opening::try_new(Some(repository_id()), branch("twin"), head, vec![], None).unwrap();
+    let twin = submit(&m, Body::Opening(twin), &mia());
+    let other = submit(
+        &m,
+        Body::Approval(Approval::new(Some(repository_id()), twin, head)),
+        &bot(),
+    );
+    m.approve(true);
+    m.merge().unwrap();
+
+    let activity = report(&mut m.f, &bot(), Range::all()).unwrap();
+
+    assert_eq!(activity.statements.len(), 2);
+    let [rested] = activity.rested.as_slice() else {
+        panic!("one move of `main`: {:?}", activity.rested);
+    };
+    assert!(!rested.statements.contains(&other));
+    assert_eq!(
+        rested.statements.len(),
+        1,
+        "only the approval of the merged opening"
+    );
 }
