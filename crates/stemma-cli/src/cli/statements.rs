@@ -176,6 +176,16 @@ fn remote_for(
     }
 }
 
+/// The remote that a pull request of the hub repository `id` lands on with `pr merge`
+/// (STEMMA-317): the one that `wanted` names, or the only one that has the repository.
+pub(super) fn remote_of_pull(
+    repository: &Repository,
+    id: RepositoryId,
+    wanted: Option<&RemoteName>,
+) -> Result<RemoteName, NetworkError> {
+    remote_for(repository, id, wanted).map(|(name, _)| name)
+}
+
 /// The word and the facts of a refusal, as the `refused` line of the wire carries them.
 fn refusal_line(outcome: &Outcome) -> Option<(String, String)> {
     let Outcome::Refused(reason) = outcome else {

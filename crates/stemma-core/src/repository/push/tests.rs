@@ -1271,7 +1271,7 @@ fn a_local_refusal_sends_nothing() {
     let error = m.merge().unwrap_err();
 
     assert!(
-        matches!(error, RemoteMergeError::Gate(GateError::NotApproved { .. })),
+        matches!(&error, RemoteMergeError::Gate(gate) if matches!(**gate, GateError::NotApproved { .. })),
         "{error:?}"
     );
     assert_eq!(m.f.hub().updates.get(), updates);
@@ -1684,7 +1684,7 @@ fn a_merge_that_the_authorizer_refuses_sends_nothing() {
                 )
                 .unwrap_err();
         assert!(
-            matches!(&error, RemoteMergeError::Gate(GateError::Denied { operation: denied, .. }) if denied == operation),
+            matches!(&error, RemoteMergeError::Gate(gate) if matches!(&**gate, GateError::Denied { operation: denied, .. } if denied == operation)),
             "{error:?}"
         );
     }

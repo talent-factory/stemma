@@ -140,8 +140,8 @@ feature `rustls`) and the four exceptions of `deny.toml`.
   raised. No crate of the workspace installs a logger today.
 - **Requests.** The requests that submit and read statements and read the record
   (STEMMA-299) are mapped to HTTP since STEMMA-326 (ADR-023, "Mapping to HTTP").
-- **Not yet.** `HttpTransport` keeps the default bodies of `upload` and `anchor`, which fail
-  as not carried, until a slice maps them.
+- **Push.** `upload` and `anchor` are mapped to `POST <repo>/objects` and `POST <repo>/anchors`
+  since STEMMA-317 (ADR-023, "Mapping to HTTP").
 
 How the client is tested without a server: the tests of `stemma-remote` run a scripted responder
 on a loopback socket, written with the standard library, that answers each request with bytes

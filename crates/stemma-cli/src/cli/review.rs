@@ -185,6 +185,22 @@ pub(super) fn pull_error(error: PullError) -> ReviewError {
     ReviewError::of_kind(error.to_string(), pull_kind(&error))
 }
 
+/// [`gate_error`] for the merge with a hub, whose local verdict fails as the local gate does.
+/// In a repair, where the hub holds the change already, the move of the local `main` with its
+/// entry `gate-merge` can fail after that entry: an entry is written and the rest did not finish,
+/// so the code is 3. `pr-merge` is not written, so the next `pr merge` of pull request `number`
+/// records the merge, whatever the message of the move says about repeating it.
+pub(super) fn gate_failure(error: GateError, number: u64) -> CliError {
+    match &error {
+        GateError::Update(inner) if inner.entry().is_some() => ReviewError::incomplete(format!(
+            "{error}; pull request {number} is not recorded as merged yet: `stemma pr merge \
+             {number}` records it, and moves nothing again if `main` holds the change"
+        ))
+        .into(),
+        _ => gate_error(error).into(),
+    }
+}
+
 fn gate_error(error: GateError) -> ReviewError {
     // A lock that is held, or a `main` that moves while the gate works: try again.
     let contended = matches!(&error, GateError::Contended { .. });
@@ -379,11 +395,22 @@ pub(super) struct PrMergeArgs {
     #[command(flatten)]
     pull: PullArg,
 
-    /// The risk level of the change, from 0 to 3. The rule table of the gate asks for the checks
-    /// that this level needs. The policy file does not derive the level yet, so the default is the
-    /// strictest one
-    #[arg(long, value_name = "LEVEL", default_value_t = 3, value_parser = clap::value_parser!(u32).range(0..=3))]
-    level: u32,
+    /// The risk level of the change, from 0 to 3, for a pull request of this clone only. The rule
+    /// table of the gate asks for the checks that this level needs. The policy file does not
+    /// derive the level yet, so the default is the strictest one, 3. A pull request of a hub is
+    /// judged by the policy of the tip of `main` on the hub and takes no level
+    #[arg(long, value_name = "LEVEL", value_parser = clap::value_parser!(u32).range(0..=3))]
+    level: Option<u32>,
+
+    /// The remote whose hub the pull request lands on, to pick among the remotes that have the
+    /// repository that its opening names; a pull request of this clone only takes none
+    #[arg(long, value_name = "NAME", value_parser = parse_remote_name)]
+    remote: Option<RemoteName>,
+
+    /// The key file of the actor, for a pull request of a hub: it signs the ref update that moves
+    /// `main` on the hub, the anchor of the log, and the sign-in of a remote that asks for one
+    #[arg(long, value_name = "KEY_FILE")]
+    key: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -943,35 +970,76 @@ fn pr_approve(args: PrApproveArgs, out: &mut dyn Write) -> Result<(), CliError> 
 /// complete then. If the switch wrote an entry and failed after it, or is made and not known to be
 /// on disk, the result of the merge is written first and the command ends with 3; repeating it
 /// does not help, as the pull request is merged. `switch main` in the worktree brings it along.
+///
+/// A pull request whose opening names the repository of a hub lands on `main` of that hub first
+/// (STEMMA-317): the merge goes through the remote that has the repository, and the local `main`
+/// follows the receipt of the hub. It is never merged by the local gate, which would give the
+/// local `main` a commit that the hub does not have.
 fn pr_merge(args: PrMergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let who = actor(args.common.actor)?;
-    let level = RiskLevel::from_number(args.level).expect("the parser limits the level to 0..=3");
     let repository = open(&args.common.repository)?;
     let register = register_of(&repository)?;
-    let number = resolve_pull(&repository, register.as_ref(), &args.pull.pull)?.number();
-    let merged = repository
-        .merge_gate(number, level, register.as_ref(), &who, &AllowAll)
-        .map_err(gate_error)?;
-    let mut text = if merged.repaired {
-        format!(
-            "Recorded the merge of pull request {}: main held the change already, at {}.\n",
-            number,
-            short_id(merged.commit)
-        )
-    } else {
-        format!(
-            "Merged pull request {} into main: {} on top of {}.\n",
-            number,
-            short_id(merged.commit),
-            short_id(merged.tip)
-        )
+    let pull = resolve_pull(&repository, register.as_ref(), &args.pull.pull)?;
+    let number = pull.number();
+    let (mut text, merged_entry) = match pull.repository() {
+        Some(id) => {
+            if args.level.is_some() {
+                return Err(ReviewError::refused(format!(
+                    "pull request {number} is for the repository {id} of a hub, whose policy at \
+                     the tip of `main` sets the level: leave out `--level`; nothing was sent"
+                ))
+                .into());
+            }
+            let key = args.key.as_deref().ok_or_else(|| {
+                ReviewError::refused(format!(
+                    "pull request {number} lands on `main` of a hub, which takes a ref update \
+                     signed by the actor: pass `--key KEY_FILE`; nothing was sent"
+                ))
+            })?;
+            let remote = statements::remote_of_pull(&repository, id, args.remote.as_ref())?;
+            let mode = match register {
+                Some(register) => Mode::Enforcing(register),
+                None => Mode::Open,
+            };
+            super::push::merge_remote(&repository, number, &mode, &remote, key, &who)?
+        }
+        None => {
+            if args.remote.is_some() || args.key.is_some() {
+                return Err(ReviewError::refused(format!(
+                    "pull request {number} counts in this clone only: its opening names no \
+                     repository of a hub, so it takes neither `--remote` nor `--key`; nothing was \
+                     written"
+                ))
+                .into());
+            }
+            let level = RiskLevel::from_number(args.level.unwrap_or(3))
+                .expect("the parser limits the level to 0..=3");
+            let merged = repository
+                .merge_gate(number, level, register.as_ref(), &who, &AllowAll)
+                .map_err(gate_error)?;
+            let text = if merged.repaired {
+                format!(
+                    "Recorded the merge of pull request {}: main held the change already, at \
+                     {}.\n",
+                    number,
+                    short_id(merged.commit)
+                )
+            } else {
+                format!(
+                    "Merged pull request {} into main: {} on top of {}.\n",
+                    number,
+                    short_id(merged.commit),
+                    short_id(merged.tip)
+                )
+            };
+            (text, merged.merged.number())
+        }
     };
     let stays = "it stays on the old tip, and `stemma switch main` there brings it along";
     let failed = |message: String| {
         ReviewError::incomplete(format!(
             "pull request {} is merged (entry {}), but {message}",
-            number,
-            merged.merged.number()
+            number, merged_entry
         ))
     };
     // `op restore` of the entry of the switch runs in the worktree that moved.
@@ -1071,7 +1139,7 @@ fn pr_merge(args: PrMergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             let _ = out.write_all(text.as_bytes());
             Err(error.into())
         }
-        None => write_out(out, &text, Some(merged.merged.number())),
+        None => write_out(out, &text, Some(merged_entry)),
     }
 }
 

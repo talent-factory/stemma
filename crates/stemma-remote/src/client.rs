@@ -491,6 +491,16 @@ impl Transport for HttpTransport {
     fn record(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
         self.request(Endpoint::RecordRange, Method::Post(request))
     }
+
+    // The push (STEMMA-317): the upload of its objects and the anchor of the log after it.
+
+    fn upload(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Objects, Method::Post(request))
+    }
+
+    fn anchor(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Anchors, Method::Post(request))
+    }
 }
 
 /// The value of a header as text, if it is there once or more (the first one) and is text.
