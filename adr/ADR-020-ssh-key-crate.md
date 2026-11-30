@@ -104,7 +104,21 @@ reopen the decisions on the anchor and on the ref update).
 - [ ] Owners of `ssh-key`, `ed25519-dalek`, and `curve25519-dalek` on crates.io were not looked
       up, and the Windows tree was not built. Both belong to the level 3 review of the change
       that adds the dependency.
-- [ ] Migration to `ssh-key` 0.7 when it is released.
+- [ ] Migration to `ssh-key` 0.7 when it is released (STEMMA-337). Until then `deny.toml` and
+      `.cargo/audit.toml` ignore RUSTSEC-2026-0620 (STEMMA-333), a bug in the AVX-512 backend of
+      `curve25519-dalek` 4.1.3, fixed in 5.1.0. On 2026-11-30 only the stable release
+      `ed25519-dalek` 3.0.0 accepts 5.x, and only `ssh-key` 0.7.0-rc.12 takes `ed25519-dalek` 3;
+      the only newer 4.x, 4.2.0, is yanked and affected as well. Version 4.1.3 compiles that
+      backend only with a nightly compiler. The CI builds on stable (no `rust-toolchain.toml`
+      pins it, so a local build takes the default toolchain), where x86_64 takes the simd
+      backend (AVX2 at runtime, otherwise serial) and other targets the serial one. Only the
+      fuzz job uses nightly; its targets verify signatures, but a fuzz harness is not shipped.
+      A user who builds Stemma with nightly on a CPU with AVX-512 IFMA is the remaining risk.
+      A release candidate is not taken for this: the migration changes the verification code,
+      and a stable build does not compile the affected backend. The advisory says
+      `ed25519-dalek` may be affected; at worst a valid signature under an attacker-chosen key
+      is rejected, which fails closed. The entries go once the root `Cargo.lock` carries
+      `curve25519-dalek` >= 5.1.0.
 - [ ] The key type `sk-ssh-ed25519@openssh.com`: run the verification with `ssh-key` and try
       `ssh-keygen -Y sign` with a hardware token, before the slice builds the check. How
       `register add-key` and `enforce --owner-key` take such a key belongs to the command surface.
