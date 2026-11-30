@@ -120,7 +120,10 @@ doc-lines:
             fence { if (/^```/) fence = 0; next }
             block { if (/^[ \t]*\\stop(typing|xtable)([^a-zA-Z]|$)/) block = 0; next }
             /^```/ { fence = 1; next }
-            /^[ \t]*\\start(typing|xtable)([^a-zA-Z]|$)/ { block = 1; next }
+            # A block that stops on its own start line opens nothing.
+            /^[ \t]*\\start(typing|xtable)([^a-zA-Z]|$)/ {
+                block = !/\\stop(typing|xtable)([^a-zA-Z]|$)/; next
+            }
             /^[ \t]*\|/ { next }
             (FNR in added) && length($0) > 100 {
                 printf "%s:%d: %d characters, at most 100\n", file, FNR, length($0); bad = 1
