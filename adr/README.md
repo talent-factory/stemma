@@ -31,3 +31,6 @@
 | [ADR-027](ADR-027-namespaces.md) | Namespaces | Accepted for phase 5 |
 | [ADR-028](ADR-028-http-client-ureq-rustls.md) | `ureq` with rustls for the HTTP client | Accepted for phase 5 |
 | [ADR-029](ADR-029-zstd-stream-compression.md) | `zstd` for the compression of the object stream | Accepted for phase 5 |
+
+The decisions about the internals of the hub are the HUB-ADRs in `adr/` of the separate project
+stemma-hub; that repository is private.
