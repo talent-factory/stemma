@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use common::{ok, operations, repository, run, run_failing, track_ok, write, Dir, ACTOR};
-use stemma_core::protocol::record::HubKeys;
+use stemma_core::protocol::record::{HubAddress, HubKeys};
+use stemma_core::protocol::sign_in::{Challenge, Nonce};
 use stemma_core::protocol::{ErrorMessage, FetchRequest, FormerKeys, RepositoryId};
 use stemma_core::repository::Repository;
 use stemma_core::serve::{Answering, ListFacts};
@@ -43,6 +44,11 @@ enum Mode {
     // The rename of a repository (ADR-027, STEMMA-329).
     /// 404 with the error `renamed`, which names `ns/project-2` ([`RENAMED_TO`]).
     Renamed,
+    // A refused sign-in (ADR-024).
+    /// A challenge for the request `challenge`, and 401 with `WWW-Authenticate: Bearer` and
+    /// without a body for every other request: the hub refuses the signed challenge, and a
+    /// request without a token needs one.
+    RefuseSignIn,
 }
 
 /// The new name that the fixture answers in [`Mode::Renamed`].
@@ -76,7 +82,8 @@ impl Hub {
         track_ok(dir.path(), "file.txt");
         ok(dir.path(), &["commit", "--actor", ACTOR, "-m", "first"]);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}/ns/project", listener.local_addr().unwrap());
+        let hub = format!("http://{}", listener.local_addr().unwrap());
+        let address = format!("{hub}/ns/project");
         let state = Arc::new(Mutex::new(State {
             key: KEY,
             mode: Mode::Serve,
@@ -90,7 +97,7 @@ impl Hub {
                     let state = shared.lock().unwrap();
                     (state.key, state.mode)
                 };
-                let _ = answer(stream, &served, key, mode);
+                let _ = answer(stream, &served, &hub, key, mode);
             }
         });
         Self {
@@ -118,7 +125,13 @@ impl Hub {
 }
 
 /// Reads one request and answers it, then closes the connection.
-fn answer(stream: TcpStream, served: &Path, key: &str, mode: Mode) -> std::io::Result<()> {
+fn answer(
+    stream: TcpStream,
+    served: &Path,
+    hub: &str,
+    key: &str,
+    mode: Mode,
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -193,6 +206,23 @@ fn answer(stream: TcpStream, served: &Path, key: &str, mode: Mode) -> std::io::R
             String::new(),
             ERROR,
             format!("stemma-protocol 1\nerror renamed\nname {RENAMED_TO}\n").into_bytes(),
+        ),
+        // A refused sign-in (ADR-024).
+        Mode::RefuseSignIn if path.ends_with("/challenge") => {
+            let hub = HubAddress::try_new(hub.to_owned()).unwrap();
+            let nonce = Nonce::try_new([7; 16]).unwrap();
+            (
+                "200 OK",
+                String::new(),
+                MESSAGE,
+                Challenge::new(hub, nonce).encode(),
+            )
+        }
+        Mode::RefuseSignIn => (
+            "401 Unauthorized",
+            "WWW-Authenticate: Bearer\r\n".into(),
+            "",
+            Vec::new(),
         ),
         Mode::Serve => serve(served, key, &method, &path, &body),
     };
@@ -858,6 +888,51 @@ fn a_fetch_from_a_remote_that_asks_for_a_sign_in_needs_a_key() {
         result.stderr.contains("--key KEY_FILE"),
         "{}",
         result.stderr
+    );
+    assert_eq!(operations(local.path()), before);
+}
+
+// A refused sign-in (ADR-024).
+/// A 401 says what is missing: a remote without a sign-in is told to add one, and a remote that
+/// signed in and was refused is told that a new sign-in can succeed, not to add the sign-in
+/// that it has.
+#[test]
+fn a_401_names_a_missing_sign_in_and_a_refused_one_apart() {
+    let hub = Hub::start();
+    let local = repository();
+    ok(
+        local.path(),
+        &["remote", "add", "--actor", ACTOR, "origin", &hub.address],
+    );
+    hub.set(KEY, Mode::RefuseSignIn);
+    let before = operations(local.path());
+    let missing = run(local.path(), &["fetch", "--actor", ACTOR]);
+    assert_eq!(missing.code, 1, "{}", missing.stderr);
+    assert!(
+        missing
+            .stderr
+            .contains("the hub asks for a sign-in: add the remote with `--sign-in`"),
+        "{}",
+        missing.stderr
+    );
+
+    let keys = Dir::new();
+    let Some(key) = generate_key(keys.path(), "daniel") else {
+        return;
+    };
+    let config = local.path().join(".stemma/remotes/origin");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text.replace("sign-in no\n", "sign-in yes\n")).unwrap();
+    let refused = run(local.path(), &["fetch", "--actor", ACTOR, "--key", &key]);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("the sign-in failed")
+            && refused.stderr.contains(
+                "the hub refused the sign-in with this key, and a new sign-in can succeed"
+            )
+            && !refused.stderr.contains("--sign-in"),
+        "{}",
+        refused.stderr
     );
     assert_eq!(operations(local.path()), before);
 }

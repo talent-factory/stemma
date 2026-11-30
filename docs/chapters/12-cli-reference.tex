@@ -4195,6 +4195,11 @@ ein Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat (403 mit dem F
 für jeden Befehl, der sich beim Hub anmeldet),
 eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
 sich nicht lesen lässt, und eine Namespace-Policy, die sich nicht festhalten lässt.
+Antwortet der Hub mit 401, unterscheidet die Meldung drei Fälle, für jeden Befehl, der den Hub
+fragt: Ohne Anmeldung rät sie, den Remote mit \type{--sign-in} hinzuzufügen.
+Hat der Hub die Anmeldung selbst abgelehnt, sagt sie das, und eine neue Anmeldung kann gelingen.
+Nimmt er das Token einer gelungenen Anmeldung nicht mehr an, meldet sich ein neuer Aufruf
+wieder an.
 Der Client ändert bei einer Umbenennung keine Konfiguration von sich aus (ADR-027).
 Exit-Code 6: Die Sperre der Referenzen ist gehalten, oder der Hub ist beschäftigt (503) oder
 begrenzt die Anfragen (429); ein späterer Aufruf kann gelingen.
