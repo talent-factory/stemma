@@ -171,7 +171,8 @@ read (ADR-023). The signature is checked when the message is read (`SignedChalle
 so a signature that another key made or that does not verify is a message that cannot be read
 as well, and its reason says so. A signed challenge that `check` refuses, because it was signed
 for another address or its nonce does not count, is answered with 401 and
-`WWW-Authenticate: Bearer`, and without a body. The protocol has no error kind for a refused sign-in.
+`WWW-Authenticate: Bearer`, and without a body.
+The protocol has no error kind for a refused sign-in.
 
 - Because the token is issued without the register, `check` names the only two refusals of the
   protocol, and neither needs a reason for the sender. A block of a key on the whole hub is a
