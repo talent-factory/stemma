@@ -7,7 +7,8 @@ signed challenge against a register, and the step of the sign-in in `Transport` 
 carriage of the token over HTTP are not. The answer to a refused sign-in and the issue of a token
 without the register were settled by the reading path of the hub (STEMMA-302), confirmed by the
 author on 2026-11-30 and recorded by STEMMA-340 (see "A refused sign-in" and "The token is issued
-without the register").
+without the register"). The answer to a blocked key, the error `key-blocked`, was added by
+STEMMA-354 (see "A blocked key").
 
 ## Context
 
@@ -178,7 +179,8 @@ The protocol has no error kind for a refused sign-in.
 
 - Because the token is issued without the register, `check` names the only two refusals of the
   protocol, and neither needs a reason for the sender. A block of a key on the whole hub is a
-  measure of the operator outside the protocol. The client refuses a challenge for another address
+  measure of the operator, not a refusal of `check`; it is answered with an error kind of its
+  own (see "A blocked key"). The client refuses a challenge for another address
   before it signs (`Challenge::answer`), so the hub sees one only from a client that does not
   keep that rule, or from a challenge that was passed on. A nonce that does not count has
   expired or was not issued by the hub, and the remedy is the same in both cases: a new sign-in.
@@ -197,6 +199,31 @@ The protocol has no error kind for a refused sign-in.
 
 Rejected: an error kind `sign-in-refused`, with or without the reason (the reason helps no
 honest client, and it tells a dishonest one whether its address or its nonce failed).
+
+### A blocked key
+
+Decided in STEMMA-354, from the report of the hub (STEMMA-306). A request whose key the operator
+blocked on the whole hub is answered with 403 and the error `key-blocked`, which has no further
+line (ADR-023). It answers the request `token` of a signed challenge that the hub could read and
+`check` accepted, and every request with a token whose key is blocked meanwhile.
+
+- The client acts on it differently than on a 401: a new sign-in with the same key fails again,
+  and only the operator lifts the block. Without a kind, the 403 without a body would be a
+  transport error that names no reason, and the client could not tell a block from a refusal
+  of the register. That is the action that an error kind must change (see "A refused sign-in").
+- It reveals no more than the block that the key already meets. The hub sends it only to a
+  sender that proved the key, by the signature of the challenge or by a token that such a
+  signature earned, so only the holder of the key learns that it is blocked. It carries neither
+  the reason nor the time of the block, and it does not depend on the repository of the
+  request: the hub answers it before it looks at the repository, so the body says nothing
+  about whether a repository exists, and rule 2 of ADR-023 holds.
+- The block stays what it was: a measure of the operator that refuses requests, changes no
+  register and voids no earlier signature.
+
+Rejected: a 401 (the client would sign in again and meet the same block), a 403 without a body
+(the client could not name the reason, against rule 3 of ADR-023), and a line with the reason of
+the block (it is a matter between the operator and the holder of the key, and would make the
+error a channel of the operator inside protocol 1).
 
 ### An agent has no account
 

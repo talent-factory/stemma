@@ -19,14 +19,16 @@ pub enum Status {
     /// 401 with `WWW-Authenticate: Bearer`: a token that is missing, expired, or invalid where
     /// one is needed. A 401 without that header is [`Other`](Self::Other).
     SignInNeeded,
-    /// 403: an action that is refused, or a count of a namespace exceeded.
+    /// 403: an action that is refused, a count of a namespace exceeded, or a key that the
+    /// operator blocked on the whole hub, whose body is the error `key-blocked` (ADR-023).
     Forbidden,
     /// 404: a repository that is missing or that the sender may not read, and the old name of a
     /// renamed repository, whose body is the error `renamed` with the new name (ADR-023).
     NotFound,
     /// 409: a ref update that is stale.
     Stale,
-    /// 413: an object, a request, or a quota exceeded.
+    /// 413: an object, a request, or a quota exceeded, whose body is the error `too-large`
+    /// with the bound and its limit (ADR-023).
     TooLarge,
     /// 415: an unknown content encoding.
     UnsupportedEncoding,

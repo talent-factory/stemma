@@ -279,6 +279,13 @@ fn written(example_name: &str) -> Vec<u8> {
         "held-namespace-statement" => namespace::tests::example_held().encode(),
         // The rename of a repository (ADR-027, STEMMA-329).
         "error-renamed" => ErrorMessage::Renamed(example_new_name()).encode(),
+        // The bounds and the blocked keys of a hub (STEMMA-354).
+        "error-too-large" => ErrorMessage::TooLarge {
+            bound: Bound::Object,
+            limit: crate::receive::MAX_OBJECT_LEN,
+        }
+        .encode(),
+        "error-key-blocked" => ErrorMessage::KeyBlocked.encode(),
         other if other.starts_with("namespace-statement-") => {
             let kind = namespace::NamespaceKind::ALL
                 .into_iter()
@@ -1912,14 +1919,22 @@ fn a_refused_stream_has_an_answer_where_this_version_knows_one() {
     for error in [
         StreamError::Io(io::Error::other("gone")),
         StreamError::Failed,
-        StreamError::TooLarge {
-            object: 1,
-            length: 9,
-            limit: 8,
-        },
     ] {
         assert_eq!(error.answer(), None, "{error}");
     }
+    // A body above the bound is answered with the bound of an object and its limit (STEMMA-354).
+    let too_large = StreamError::TooLarge {
+        object: 1,
+        length: 9,
+        limit: 8,
+    };
+    assert_eq!(
+        too_large.answer(),
+        Some(ErrorMessage::TooLarge {
+            bound: Bound::Object,
+            limit: 8
+        })
+    );
     assert_eq!(
         StreamError::Header { object: 2 }.to_string(),
         "object 2: the frame does not begin with a header `<kind> <length>` of at most 64 bytes \
@@ -2207,4 +2222,92 @@ fn the_error_of_a_renamed_repository_refuses_a_malformed_name() {
             "{name:?}"
         );
     }
+}
+
+// The bounds and the blocked keys of a hub (STEMMA-354).
+
+#[test]
+fn the_error_of_an_exceeded_bound_names_the_bound_and_its_limit() {
+    for (bound, name) in [
+        (Bound::Object, "object"),
+        (Bound::Request, "request"),
+        (Bound::Quota, "quota"),
+    ] {
+        for limit in [0, 1, u64::MAX] {
+            let error = ErrorMessage::TooLarge { bound, limit };
+            assert_eq!(
+                error.encode(),
+                format!("stemma-protocol 1\nerror too-large\nbound {name}\nlimit {limit}\n")
+                    .into_bytes()
+            );
+            assert_eq!(ErrorMessage::parse(&error.encode()).unwrap(), error);
+        }
+    }
+    assert_eq!(
+        ErrorMessage::TooLarge {
+            bound: Bound::Quota,
+            limit: 1024
+        }
+        .to_string(),
+        "the request is larger than the quota of the repository on the other side, 1024 bytes; \
+         a repetition fails again"
+    );
+}
+
+#[test]
+fn the_error_of_an_exceeded_bound_refuses_another_form() {
+    let refused = |rest: &str| {
+        ErrorMessage::parse(format!("stemma-protocol 1\nerror too-large\n{rest}").as_bytes())
+            .unwrap_err()
+    };
+    let at = |line, reason| ParseError::Malformed { line, reason };
+    assert_eq!(refused(""), at(3, Malformed::Expected("bound")));
+    assert_eq!(refused("limit 1\n"), at(3, Malformed::Expected("bound")));
+    assert_eq!(
+        refused("bound object\n"),
+        at(4, Malformed::Expected("limit"))
+    );
+    assert_eq!(refused("bound object\nlimit 1"), at(4, Malformed::CutOff));
+    assert_eq!(
+        refused("bound object\nlimit 1\nlimit 2\n"),
+        at(5, Malformed::Unexpected)
+    );
+    for bound in ["", "Object", "objects", "object ", "disk"] {
+        assert_eq!(
+            refused(&format!("bound {bound}\nlimit 1\n")),
+            at(3, Malformed::Bound),
+            "{bound:?}"
+        );
+    }
+    for limit in [
+        "",
+        "00",
+        "01",
+        "+1",
+        "-1",
+        "1 ",
+        "18446744073709551616",
+        "1k",
+    ] {
+        assert_eq!(
+            refused(&format!("bound request\nlimit {limit}\n")),
+            at(4, Malformed::Number),
+            "{limit:?}"
+        );
+    }
+}
+
+#[test]
+fn the_error_of_a_blocked_key_has_no_further_line() {
+    let blocked = ErrorMessage::KeyBlocked;
+    assert_eq!(blocked.encode(), b"stemma-protocol 1\nerror key-blocked\n");
+    assert_eq!(ErrorMessage::parse(&blocked.encode()).unwrap(), blocked);
+    assert_eq!(
+        ErrorMessage::parse(b"stemma-protocol 1\nerror key-blocked\nreason x\n").unwrap_err(),
+        ParseError::Malformed {
+            line: 3,
+            reason: Malformed::Unexpected
+        }
+    );
+    assert!(blocked.to_string().contains("ask the operator of the hub"));
 }

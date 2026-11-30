@@ -4190,6 +4190,8 @@ ablehnt, keine Antwort des Protokolls gibt, umleitet (die Meldung nennt die neue
 Client folgt nie) oder das Repository nicht liefert (es fehlt oder darf nicht gelesen werden),
 ein Repository, das auf dem Hub umbenannt wurde (der Hub antwortet mit dem Fehler
 \type{renamed}; die Meldung nennt den neuen Namen und die neue Adresse),
+ein Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat (403 mit dem Fehler
+\type{key-blocked}; eine neue Anmeldung mit demselben Schlüssel hilft nicht),
 eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
 sich nicht lesen lässt, und eine Namespace-Policy, die sich nicht festhalten lässt.
 Der Client ändert bei einer Umbenennung keine Konfiguration von sich aus (ADR-027).
@@ -4569,6 +4571,10 @@ der Hub hält die Objekte davor unbenannt, und nichts hat sich bewegt.
 Exit-Code 1 auch, wenn der Hub ablehnt (403):
 Die Meldung nennt den vollen Grund je Referenz, etwa die Regel für \type{main} oder den
 Schreibeigner, und weder Hub noch Klon bewegten sich.
+Ebenso für einen gesperrten Schlüssel (403, \type{key-blocked}) wie bei \type{remote add}.
+Exit-Code 1 für einen Upload über einer Grenze des Hubs (413, \type{too-large}):
+Die Meldung nennt die Grenze, ein Objekt, die Anfrage oder das Kontingent des Repositorys,
+und ihren Wert in Bytes; ein zweiter Aufruf scheitert ebenso, und nichts bewegte sich.
 Exit-Code 1 für eine veraltete Aktualisierung (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.

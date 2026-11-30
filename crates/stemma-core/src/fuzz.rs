@@ -168,7 +168,7 @@ pub fn protocol(input: &[u8]) {
         ParseError, Reason, RefList, Spoken, StreamError,
     };
     // The rename of a repository (STEMMA-329).
-    use crate::protocol::{namespace, RepositoryPath};
+    use crate::protocol::{namespace, Bound, RepositoryPath};
     // A refusal is answered with a message that the reader of the error accepts.
     let check_refusal = |error: &ParseError| {
         check_rejection(error);
@@ -269,6 +269,14 @@ pub fn protocol(input: &[u8]) {
                     namespace::Name::try_new(path.repository().as_str())
                         .expect("the reader took a name that the writer refuses"),
                 ))),
+                // The bounds and the blocked keys of a hub (STEMMA-354): the bound is built again
+                // from its name.
+                ErrorMessage::TooLarge { bound, limit } => Ok(ErrorMessage::TooLarge {
+                    bound: Bound::from_name(bound.name())
+                        .expect("the reader took a bound that has no name"),
+                    limit: *limit,
+                }),
+                ErrorMessage::KeyBlocked => Ok(ErrorMessage::KeyBlocked),
             };
             assert_eq!(
                 rebuilt.as_ref(),

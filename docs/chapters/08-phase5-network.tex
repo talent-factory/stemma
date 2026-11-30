@@ -537,6 +537,11 @@ Die weiteren Arten sind \type{malformed} für eine Nachricht, die der Leser able
 und \type{renamed} mit einer Zeile \type{name <Namespace>/<Repository>}, mit der der alte Name
 eines umbenannten Repositorys antwortet (ADR-027).
 Der Leser lehnt einen Namen ab, der nicht aus zwei gültigen Namen mit einem Schrägstrich besteht.
+Eine Anfrage über einer Grenze des Empfängers beantwortet \type{too-large} mit den Zeilen
+\type{bound}, die die Grenze nennt (\type{object}, \type{request} oder \type{quota}),
+und \type{limit} mit ihrem Wert in Bytes.
+Einen Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat, beantwortet
+\type{key-blocked} ohne weitere Zeile (ADR-024).
 
 Für jede Nachricht gilt die Regel der strengen Leser (\in{Abschnitt}[sec:strict-readers]):
 Der Leser nimmt nur an, was der Schreiber schreibt.
@@ -618,6 +623,10 @@ Fehler \type{unknown-want}, und auf ein Repository, das fehlt oder das der Angem
 lesen darf, mit dem Fehler \type{not-readable}.
 Beide Fälle des letzten Fehlers haben dieselbe Antwort, auf die Liste der Referenzen wie auf
 einen Fetch, damit auch der Rumpf nicht verrät, dass es ein privates Repository gibt.
+Eine Anfrage über einer Grenze beantwortet der Hub mit 413 und dem Fehler \type{too-large},
+einen gesperrten Schlüssel mit 403 und dem Fehler \type{key-blocked}.
+Diesen Fehler erhält nur, wer den Schlüssel mit einer signierten Challenge oder einem Token
+belegt hat, und er nennt weder den Grund der Sperre noch ein Repository.
 Der Klon folgt keiner Weiterleitung, damit ein Token nie an einen anderen Host geht.
 Ein Fetch oder Klon eines öffentlichen Repositorys kostet 2 Anfragen, der eines privaten 4, ein
 Push 5: die Anmeldung mit zwei Anfragen, der Upload, das Ref-Update und der Anker.
