@@ -167,12 +167,15 @@ revocation would act only when the token runs out).
 
 Decided in STEMMA-340, from the reading path of the hub (STEMMA-302). A signed challenge that
 cannot be read is answered with 400 and the error `malformed`, like every message that cannot be
-read (ADR-023). A signed challenge that `check` refuses, because it was signed for another
-address or its nonce does not count, is answered with 401 and `WWW-Authenticate: Bearer`, and
-without a body. The protocol has no error kind for a refused sign-in.
+read (ADR-023). The signature is checked when the message is read (`SignedChallenge::parse`),
+so a signature that another key made or that does not verify is a message that cannot be read
+as well, and its reason says so. A signed challenge that `check` refuses, because it was signed
+for another address or its nonce does not count, is answered with 401 and
+`WWW-Authenticate: Bearer`, and without a body. The protocol has no error kind for a refused sign-in.
 
-- Because the token is issued without the register, `check` names the only two refusals, and
-  neither needs a reason for the sender. The client refuses a challenge for another address
+- Because the token is issued without the register, `check` names the only two refusals of the
+  protocol, and neither needs a reason for the sender. A block of a key on the whole hub is a
+  measure of the operator outside the protocol. The client refuses a challenge for another address
   before it signs (`Challenge::answer`), so the hub sees one only from a client that does not
   keep that rule, or from a challenge that was passed on. A nonce that does not count has
   expired or was not issued by the hub, and the remedy is the same in both cases: a new sign-in.
@@ -183,7 +186,7 @@ without a body. The protocol has no error kind for a refused sign-in.
   action of the client is not worth that.
 
 Rejected: an error kind `sign-in-refused`, with or without the reason (the reason helps no
-honest client, and it tells a dishonest one which part of its challenge failed).
+honest client, and it tells a dishonest one whether its address or its nonce failed).
 
 ### An agent has no account
 
@@ -261,9 +264,10 @@ the low ones only.
       Decided in STEMMA-340: none. A refused sign-in is 401 without a body, and a key that the
       register does not know is no refusal of the sign-in; see "A refused sign-in" and "The
       token is issued without the register".
-- [ ] The command line reports a 401 that answers the sign-in itself with the advice for a
-      remote that needs a sign-in (`--sign-in`, `--key`), which a refused sign-in already had.
-      It should say that the hub refused the sign-in and that a new one can succeed.
+- [ ] The command line reports a 401 that answers the sign-in itself with the advice to add
+      the remote with `--sign-in` and to pass `--key`, although that remote already signs in
+      with a key. It should say that the hub refused the sign-in and that a new one can
+      succeed.
 - [ ] The bound of a client for the answers of a sign-in is 64 KiB for the challenge and for an
       error (`MAX_SIGN_IN_MESSAGE`). The token answer is read by the transport, and the slice
       of the HTTP transport sets its bound.

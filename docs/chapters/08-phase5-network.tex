@@ -789,7 +789,8 @@ Recht eines Namespace, ein Schreiben das Register von \type{main}.
 Der Hub prüft es deshalb bei jeder Anfrage, die das Token trägt, und ein Widerruf im Register
 wirkt auf die nächste Anfrage.
 Die Anmeldung liegt unter dem Pfad des Repositorys, und der Hub beantwortet sie, ohne
-nachzusehen, ob es das Repository gibt; eine Frage an das Register verriete das.
+nachzusehen, ob es das Repository gibt.
+Eine Frage an das Register würde das verraten.
 Ein Schlüssel, den kein Register kennt, erhält also ein Token, gewinnt damit aber kein Recht.
 
 Lehnt der Hub eine Anmeldung ab, weil die Challenge für eine andere Adresse signiert wurde oder
@@ -797,6 +798,7 @@ die Nonce nicht mehr zählt, antwortet er mit 401 und \type{WWW-Authenticate: Be
 Rumpf.
 Eine signierte Challenge, die er nicht lesen kann, beantwortet er mit 400 und dem Fehler
 \type{malformed}.
+Dazu zählt auch eine Signatur, die nicht prüft, denn der Kern prüft sie schon beim Lesen.
 Für die abgelehnte Anmeldung hat das Protokoll keine eigene Fehlerart (ADR-024):
 Die andere Adresse fängt schon der Klon ab, bevor er signiert, und auf eine abgelaufene Nonce
 hilft nur eine neue Anmeldung.
