@@ -1999,6 +1999,38 @@ fn a_receive_directory_that_went_is_given_up_whatever_error_the_guard_gives() {
 }
 
 #[test]
+fn a_receiving_operation_whose_directory_goes_every_time_names_the_last_error() {
+    let dir = TempDir::new();
+    let hub = hub(&dir);
+    let attempts = std::rc::Rc::new(RefCell::new(0));
+    let counted = attempts.clone();
+    let hook = hooking(move |moment, path| {
+        if moment == Moment::Guard && is_guard(path) {
+            *counted.borrow_mut() += 1;
+            fs::remove_dir(path.parent().unwrap()).unwrap();
+        }
+        None
+    });
+
+    let Err(error) = ReceiveDir::create(&hub.metadata_dir()) else {
+        panic!("a directory was kept");
+    };
+    drop(hook);
+    let StoreError::Io { source, .. } = &error else {
+        panic!("{error}");
+    };
+    assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+    assert!(
+        source
+            .to_string()
+            .contains("a cleanup removed the directory (the last guard in a directory that went"),
+        "{error}"
+    );
+    assert_eq!(*attempts.borrow(), DIR_ATTEMPTS);
+    assert!(tmp_names(&hub).is_empty());
+}
+
+#[test]
 fn a_guard_that_fails_in_a_directory_that_stays_fails_the_operation() {
     let dir = TempDir::new();
     let hub = hub(&dir);

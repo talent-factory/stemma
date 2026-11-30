@@ -607,14 +607,15 @@ impl ReceiveDir {
     /// A cleanup that looks at the directory before the lock is held takes it for one that was
     /// left, and removes it. If the guard cannot be made and the directory is gone, another name
     /// is tried, whatever error the system gave; if the directory is still there, the operation
-    /// fails. The lock counts only if the guard is still in place once it is held; else another
-    /// name is tried as well. At most [`DIR_ATTEMPTS`] names are tried. If the lock cannot be
-    /// taken for another reason than a holder, as on a file system without locks of files, the
-    /// directory is used without the lock. A cleanup that cannot lock the guard either leaves the
-    /// directory; one that can, after a failure that passed, removes it. The operation then fails
-    /// when it moves into place the objects whose temporary files went with the directory, or
-    /// goes on in a directory that it makes anew if none were waiting; no stored object is lost
-    /// either way.
+    /// removes it and fails. The lock counts only if the guard is still in place once it is held;
+    /// else another name is tried as well. At most [`DIR_ATTEMPTS`] names are tried; the error
+    /// after the last one names the last error that a guard gave in a directory that was gone, if
+    /// any. If the lock cannot be taken for another reason than a holder, as on a file system
+    /// without locks of files, the directory is used without the lock. A cleanup that cannot lock
+    /// the guard either leaves the directory; one that can, after a failure that passed, removes
+    /// it. The operation then fails when it moves into place the objects whose temporary files
+    /// went with the directory, or goes on in a directory that it makes anew if none were
+    /// waiting; no stored object is lost either way.
     fn create(root: &Path) -> Result<Self, StoreError> {
         let tmp = root.join("tmp");
         create_dirs_synced(root, &tmp)?;
@@ -624,6 +625,7 @@ impl ReceiveDir {
             source,
         };
         let mut last = tmp.clone();
+        let mut gone_error = None;
         for _ in 0..DIR_ATTEMPTS {
             let path = tmp.join(format!("{RECEIVE_DIR_PREFIX}{}", unique_temp_name()));
             match fault::create_dir(&path) {
@@ -642,7 +644,8 @@ impl ReceiveDir {
                 // A cleanup removed the directory while it was empty. The kind of the error
                 // does not tell it: macOS reports `InvalidInput` (os error 22) when the
                 // directory goes during the call, and `NotFound` when it went before.
-                Err(_) if is_gone(&path) => {
+                Err(error) if is_gone(&path) => {
+                    gone_error = Some(error);
                     last = path;
                     continue;
                 }
@@ -669,13 +672,18 @@ impl ReceiveDir {
                 }
             }
         }
+        let mut message = String::from(
+            "no name could be kept: each was taken, or a cleanup removed the directory",
+        );
+        if let Some(error) = gone_error {
+            message.push_str(&format!(
+                " (the last guard in a directory that went failed: {error})"
+            ));
+        }
         Err(io(
             "create the directory",
             &last,
-            io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "no name could be kept: each was taken, or a cleanup removed the directory",
-            ),
+            io::Error::new(io::ErrorKind::AlreadyExists, message),
         ))
     }
 
