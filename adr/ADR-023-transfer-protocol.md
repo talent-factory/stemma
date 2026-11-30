@@ -520,7 +520,7 @@ Status codes are the coarse class only:
 |---|---|
 | 200, 204 | Success |
 | 400 | A message that cannot be read, or an unknown protocol version (the answer names the versions the hub speaks) |
-| 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed; and a refused sign-in, without a body (ADR-024, "A refused sign-in") |
+| 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed; and a refused sign-in, whose answer has no body (ADR-024, "A refused sign-in") |
 | 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate), or a count of a namespace exceeded |
 | 404 | A repository that is missing or that the sender with a token may not read, whose body is the error `not-readable`; a `want` that no reference reaches, whose body is the error `unknown-want`; and the old name of a renamed repository, whose body is the error `renamed` |
 | 409 | A ref update that is `Stale` |
@@ -661,9 +661,11 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       to HTTP".
 - [ ] The command line adds the advice for a missing repository to every 404 (`with_status`),
       also to one whose body is `unknown-want`, so a fetch of a branch that moved meanwhile
-      would be reported as a missing repository. It should report a 404 by its body. The doc
-      comments of `Status::NotFound` and `ErrorMessage::NotReadable` still name the scope
-      before STEMMA-340; both follow with the slice that answers these errors over HTTP.
+      would be reported as a missing repository. It should report a 404 by its body. Doc
+      comments still name the state before STEMMA-340: `Status::NotFound`, `ErrorMessage` and
+      `ErrorMessage::NotReadable`, the module `protocol::sign_in` (the error of a refused
+      sign-in) and `SignInSide::token` (`actor` as a question of the hub). Both follow in
+      STEMMA-355.
 - [ ] The journal of a fetch outside Unix: a fetch that locks the file of a fetch that ended,
       after a third one made a new journal under the name, runs beside the third and removes
       its journal when it ends, because only the existence of the name is checked there. Both

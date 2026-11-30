@@ -127,10 +127,12 @@ The rules that the core holds:
   challenge that was signed for another address than that of the hub, and one whose nonce the
   hub does not accept. The core cannot judge a nonce, because the hub alone knows its secret and
   its clock; the check therefore takes the judgement of the hub as an argument, so that it
-  cannot be left out. `SignedChallenge::actor` also asks a register and returns the identity
-  whose entry holds the key as an active key; an unknown, a retired and a revoked key are
-  refused alike, because none of them signs anything new. The three are judged in this order.
-  The hub issues a token after `check` alone (see "The token is issued without the register").
+  cannot be left out. The hub issues a token after `check` alone (see "The token is issued
+  without the register"). `SignedChallenge::actor` is the check of the core for a caller that
+  wants the identity behind a key at once: it asks a register after `check` and returns the
+  identity whose entry holds the key as an active key; an unknown, a retired and a revoked key
+  are refused alike, because none of them signs anything new. It judges the three in this
+  order.
 - **The token shows in no output.** The type of the token has no `Display` form, its `Debug`
   form does not show it, and no error of a reader quotes it. The core writes it to no file and to
   no log. The token answer is the one message that holds a secret; it is read by the transport,
@@ -185,6 +187,13 @@ The protocol has no error kind for a refused sign-in.
   could act on.
 - An error kind is part of protocol 1 and of every hub that speaks it; one that changes no
   action of the client is not worth that.
+- Rule 3 of ADR-023 lets the client decide by the error message, and it takes a response
+  without one for a transport error with its status. The empty 401 is such a response, and it
+  is enough here because the request `token` has one failure that the client acts on. A 404
+  is different: it answers a missing repository, a `want` that no reference reaches and a
+  renamed repository, which call for different actions, so its body is needed. Over a
+  transport without HTTP, a refused sign-in is a failure of the step of the sign-in
+  (`Refusal::Failed`), which says the same.
 
 Rejected: an error kind `sign-in-refused`, with or without the reason (the reason helps no
 honest client, and it tells a dishonest one whether its address or its nonce failed).

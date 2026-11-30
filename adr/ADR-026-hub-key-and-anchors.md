@@ -157,7 +157,9 @@ as a copy (the log can hold a secret, and a purge would not reach the copy).
   request of its own, with the same token. The anchor thus covers the `push` entry, which names
   the receipt, so the log and the record bind each other. If the anchor fails, the push has still
   succeeded and the command warns. A command of its own anchors without a push. Sending an anchor
-  needs a token, that is a key in the register.
+  needs a token, and the hub accepts the anchor only from a key that the register holds as
+  active; the token alone does not say that (ADR-024, "The token is issued without the
+  register").
 - A log belongs to one `.stemma`: one actor can have two clones with the same key, and several
   actors (agents in worktrees) write into one log. `init` and `clone` create a random ID of the
   log, a file in the layout of ADR-009; an existing repository gets it when it is first needed.

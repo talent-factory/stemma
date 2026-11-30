@@ -771,9 +771,10 @@ Adressen werden Byte für Byte verglichen.
 seine eigene Adresse signiert wurde und ob er die Nonce annimmt.
 Die Nonce kann der Kern nicht beurteilen, denn nur der Hub kennt sein Geheimnis und seine Uhr;
 die Prüfung des Kerns verlangt deshalb sein Urteil als Argument, sodass es nicht fehlen kann.
-Eine dritte Prüfung des Kerns fragt zusätzlich, ob ein Register den Schlüssel als aktiven
-Schlüssel führt, und lehnt einen unbekannten, einen ausgemusterten und einen widerrufenen
-Schlüssel gleich ab.
+Für einen Aufrufer, der sofort die Identität hinter einem Schlüssel braucht, fragt eine dritte
+Prüfung des Kerns zusätzlich, ob ein Register den Schlüssel als aktiven Schlüssel führt.
+Sie lehnt einen unbekannten, einen ausgemusterten und einen widerrufenen Schlüssel gleich ab;
+bei der Anmeldung verwendet der Hub sie nicht.
 \item Das Token erscheint in keiner Ausgabe.
 Sein Typ lässt sich nicht als Text ausgeben, und kein Fehler eines Lesers zitiert es.
 Die Nachricht mit dem Token liest der Transport, nicht der Aufrufer: Er behält das Token im
@@ -798,7 +799,8 @@ die Nonce nicht mehr zählt, antwortet er mit 401 und \type{WWW-Authenticate: Be
 Rumpf.
 Eine signierte Challenge, die er nicht lesen kann, beantwortet er mit 400 und dem Fehler
 \type{malformed}.
-Dazu zählt auch eine Signatur, die nicht prüft, denn der Kern prüft sie schon beim Lesen.
+Dazu zählt auch eine Signatur, die ein anderer Schlüssel gemacht hat oder deren Prüfung
+fehlschlägt, denn der Kern prüft die Signatur schon beim Lesen.
 Für die abgelehnte Anmeldung hat das Protokoll keine eigene Fehlerart (ADR-024):
 Die andere Adresse fängt schon der Klon ab, bevor er signiert, und auf eine abgelaufene Nonce
 hilft nur eine neue Anmeldung.
@@ -2213,8 +2215,9 @@ die das Log nennt.
 \type{op anchor} ist der letzte Schritt eines Push für sich:
 Der Klon prüft sein Log gegen die letzte Bestätigung, baut und signiert den Anker, sendet ihn und
 hält die Bestätigung in \type{anchors/<remote>} fest.
-Er braucht einen Token, also einen Schlüssel, den das Register an der Spitze von \type{main} auf
-dem Hub als aktiv führt.
+Er braucht ein Token, und der Hub nimmt den Anker nur von einem Schlüssel an, den das Register an
+der Spitze von \type{main} als aktiv führt.
+Das Token allein sagt das nicht (\in{Abschnitt}[sec:hub-auth]).
 Widerspricht der Anker, antwortet der Hub mit dem Anker, den er bestätigt hat, und der Befehl
 nennt ihn.
 
