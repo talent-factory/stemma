@@ -1239,7 +1239,8 @@ pub enum ErrorMessage {
     TooLarge {
         /// The bound that was exceeded.
         bound: Bound,
-        /// The limit of that bound in bytes, as the receiver sets it.
+        /// The limit of that bound in bytes, as the receiver sets it. For
+        /// [`Bound::Quota`] it is the whole quota of the repository, not the space left.
         limit: u64,
     },
     /// The key of the sender is blocked on the whole hub by its operator (ADR-024). Travels
@@ -1249,16 +1250,17 @@ pub enum ErrorMessage {
     KeyBlocked,
 }
 
-/// The bound that a request exceeds ([`ErrorMessage::TooLarge`]).
+/// The bound that a request exceeds ([`ErrorMessage::TooLarge`]). A new bound is a change of
+/// the message and so a new protocol number, as for the kinds of a statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Bound {
     /// The longest body of one object ([`crate::receive::Bounds::max_object_len`]).
     Object,
     /// The longest request, such as an object stream counted from its first line to its end
     /// ([`crate::receive::Bounds::max_request_len`]).
     Request,
-    /// The space that the hub grants the repository, which the request would exceed.
+    /// The space that the hub grants the repository, which the stored objects and the request
+    /// together would exceed.
     Quota,
 }
 
@@ -1276,18 +1278,15 @@ impl Bound {
     }
 
     /// The bound of a name of the line `bound`, if it is one.
-    pub fn from_name(name: &str) -> Option<Self> {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|bound| bound.name() == name)
     }
 }
 
 impl fmt::Display for Bound {
+    /// The name of the line `bound`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Object => "the limit of one object",
-            Self::Request => "the limit of one request",
-            Self::Quota => "the quota of the repository",
-        })
+        f.write_str(self.name())
     }
 }
 
@@ -1503,11 +1502,26 @@ impl fmt::Display for ErrorMessage {
                 "the repository was renamed on the hub; its new name is {path}"
             ),
             // The bounds and the blocked keys of a hub (STEMMA-354).
-            Self::TooLarge { bound, limit } => write!(
-                f,
-                "the request is larger than {bound} on the other side, {limit} bytes; \
-                 a repetition fails again"
-            ),
+            Self::TooLarge { bound, limit } => {
+                match bound {
+                    Bound::Object => write!(
+                        f,
+                        "an object is larger than the limit of one object on the other side, \
+                         {limit} bytes"
+                    ),
+                    Bound::Request => write!(
+                        f,
+                        "the request is larger than the limit of one request on the other side, \
+                         {limit} bytes"
+                    ),
+                    Bound::Quota => write!(
+                        f,
+                        "the request would exceed the quota of the repository on the other \
+                         side, {limit} bytes"
+                    ),
+                }?;
+                f.write_str("; a repetition fails again")
+            }
             Self::KeyBlocked => f.write_str(
                 "the hub has blocked the key of this sign-in; ask the operator of the hub, a new \
                  sign-in with the same key does not help",
@@ -1547,7 +1561,8 @@ pub enum Malformed {
     /// The line does not have the fields of its keyword, separated by single spaces.
     Fields,
     /// A number is not a decimal integer from 1 without a sign or a leading zero, or does not
-    /// fit its type.
+    /// fit its type. Where a line also takes `0` (the `limit` of a `too-large`), `0` alone is
+    /// one more spelling, and every other refusal is this one.
     Number,
     /// The range of a former key ends before it begins, or does not lie after the range of the
     /// line before.
@@ -1584,7 +1599,7 @@ impl fmt::Display for Malformed {
             Self::Unexpected => f.write_str("the line does not belong here"),
             Self::Fields => f.write_str("the line does not have the fields of its keyword"),
             Self::Number => f.write_str(
-                "a number is not a decimal integer from 1 without a leading zero, or is too large",
+                "a number is not a decimal integer without a sign or a leading zero, or is too large",
             ),
             Self::Range => {
                 f.write_str("the range is empty or does not lie after the range of the line before")
@@ -1607,7 +1622,7 @@ impl fmt::Display for Malformed {
                  canonical form",
             ),
             // The bounds of a hub (STEMMA-354).
-            Self::Bound => f.write_str("the bound is not `object`, `request` or `quota`"),
+            Self::Bound => f.write_str("the bound is not one that this version knows"),
         }
     }
 }

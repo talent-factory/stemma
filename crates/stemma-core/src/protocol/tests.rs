@@ -2249,9 +2249,19 @@ fn the_error_of_an_exceeded_bound_names_the_bound_and_its_limit() {
             limit: 1024
         }
         .to_string(),
-        "the request is larger than the quota of the repository on the other side, 1024 bytes; \
+        "the request would exceed the quota of the repository on the other side, 1024 bytes; \
          a repetition fails again"
     );
+    assert_eq!(
+        ErrorMessage::TooLarge {
+            bound: Bound::Object,
+            limit: 8
+        }
+        .to_string(),
+        "an object is larger than the limit of one object on the other side, 8 bytes; \
+         a repetition fails again"
+    );
+    assert_eq!(Bound::Request.to_string(), "request");
 }
 
 #[test]
