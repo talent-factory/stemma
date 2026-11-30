@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          # `just doc-lines` compares with `origin/main`, so the history down to it is needed.
+          fetch-depth: 0
       - name: Install the Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
       - uses: extractions/setup-just@v4

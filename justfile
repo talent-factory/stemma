@@ -115,9 +115,16 @@ doc-lines:
                     for (k = 0; k < count; k++) added[p[1] + k] = 1
                 }
             }
-            /\\start(typing|xtable)/ || /^```/ { if (!skip) { skip = 1; next } }
-            skip { if (/\\stop(typing|xtable)/ || /^```/) skip = 0; next }
-            /^\|/ { next }
+            # A fence ends only at a fence, a block only at its stop command; a marker counts
+            # only at the start of a line, and \\startxtablehead and the like are not blocks.
+            fence { if (/^```/) fence = 0; next }
+            block { if (/^[ \t]*\\stop(typing|xtable)([^a-zA-Z]|$)/) block = 0; next }
+            /^```/ { fence = 1; next }
+            # A block that stops on its own start line opens nothing.
+            /^[ \t]*\\start(typing|xtable)([^a-zA-Z]|$)/ {
+                block = !/\\stop(typing|xtable)([^a-zA-Z]|$)/; next
+            }
+            /^[ \t]*\|/ { next }
             (FNR in added) && length($0) > 100 {
                 printf "%s:%d: %d characters, at most 100\n", file, FNR, length($0); bad = 1
             }
@@ -126,7 +133,7 @@ doc-lines:
             }
             END { exit bad }
         ' "$file" || status=1
-    done < <(git diff --name-only --diff-filter=AM "$base" -- 'docs/*.tex' 'docs/*.md')
+    done < <(git diff --name-only --diff-filter=AMR "$base" -- 'docs/*.tex' 'docs/*.md')
     exit $status
 
 # Fail when Git tracks a leftover of an editor or a patch tool (*.bak, *.orig, *.rej, *.swp).
