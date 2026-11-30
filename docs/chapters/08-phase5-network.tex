@@ -613,6 +613,11 @@ Der Statuscode nennt nur die grobe Klasse eines Fehlers, der genaue Grund steht 
 Rumpf der Antwort.
 So antwortet der alte Name eines umbenannten Repositorys mit 404 und dem Fehler \type{renamed}
 im Rumpf.
+Ebenfalls mit 404 antwortet der Hub auf ein \type{want}, das keine Referenz erreicht, mit dem
+Fehler \type{unknown-want}, und auf ein Repository, das fehlt oder das der Angemeldete nicht
+lesen darf, mit dem Fehler \type{not-readable}.
+Beide Fälle des letzten Fehlers haben dieselbe Antwort, auf die Liste der Referenzen wie auf
+einen Fetch, damit auch der Rumpf nicht verrät, dass es ein privates Repository gibt.
 Der Klon folgt keiner Weiterleitung, damit ein Token nie an einen anderen Host geht.
 Ein Fetch oder Klon eines öffentlichen Repositorys kostet 2 Anfragen, der eines privaten 4, ein
 Push 5: die Anmeldung mit zwei Anfragen, der Upload, das Ref-Update und der Anker.
@@ -762,12 +767,14 @@ Der Kern hält drei Regeln.
 \item Der Klon signiert nur für die Adresse, die er aufruft.
 Nennt die Challenge eine andere, bricht die Anmeldung ab, bevor der Schlüssel gefragt wird; die
 Adressen werden Byte für Byte verglichen.
-\item Der Hub prüft eine signierte Challenge mit drei Fragen, in dieser Reihenfolge: ob sie für
-seine eigene Adresse signiert wurde, ob er die Nonce annimmt und ob das Register den Schlüssel
-als aktiven Schlüssel führt.
-Ein unbekannter, ein ausgemusterter und ein widerrufener Schlüssel werden gleich abgelehnt.
+\item Der Hub prüft eine signierte Challenge mit zwei Fragen, in dieser Reihenfolge: ob sie für
+seine eigene Adresse signiert wurde und ob er die Nonce annimmt.
 Die Nonce kann der Kern nicht beurteilen, denn nur der Hub kennt sein Geheimnis und seine Uhr;
 die Prüfung des Kerns verlangt deshalb sein Urteil als Argument, sodass es nicht fehlen kann.
+Für einen Aufrufer, der sofort die Identität hinter einem Schlüssel braucht, fragt eine dritte
+Prüfung des Kerns zusätzlich, ob ein Register den Schlüssel als aktiven Schlüssel führt.
+Sie lehnt einen unbekannten, einen ausgemusterten und einen widerrufenen Schlüssel gleich ab;
+bei der Anmeldung verwendet der Hub sie nicht.
 \item Das Token erscheint in keiner Ausgabe.
 Sein Typ lässt sich nicht als Text ausgeben, und kein Fehler eines Lesers zitiert es.
 Die Nachricht mit dem Token liest der Transport, nicht der Aufrufer: Er behält das Token im
@@ -775,7 +782,30 @@ Speicher und gibt nur die Lebensdauer weiter.
 Das ist die eine Ausnahme von der Regel, dass ein Transport keine Nachricht liest
 (\in{Abschnitt}[sec:remote-split]).
 \stopitemize
-Welchen Fehler der Hub auf eine abgelehnte Anmeldung antwortet, ist noch offen (ADR-024).
+
+Das Token gibt der Hub nach den ersten zwei Fragen aus, ohne das Register zu fragen.
+Was der Schlüssel darf, hängt von der Anfrage ab:
+Ein öffentliches Repository verlangt kein Recht, ein privates einen Eintrag im Register oder das
+Recht eines Namespace, ein Schreiben das Register von \type{main}.
+Der Hub prüft es deshalb bei jeder Anfrage, die das Token trägt, und ein Widerruf im Register
+wirkt auf die nächste Anfrage.
+Die Anmeldung liegt unter dem Pfad des Repositorys, und der Hub beantwortet sie, ohne
+nachzusehen, ob es das Repository gibt.
+Eine Frage an das Register würde das verraten.
+Ein Schlüssel, den kein Register kennt, erhält also ein Token, gewinnt damit aber kein Recht.
+
+Lehnt der Hub eine Anmeldung ab, weil die Challenge für eine andere Adresse signiert wurde oder
+die Nonce nicht mehr zählt, antwortet er mit 401 und \type{WWW-Authenticate: Bearer}, ohne
+Rumpf.
+Eine signierte Challenge, die er nicht lesen kann, beantwortet er mit 400 und dem Fehler
+\type{malformed}.
+Dazu zählt auch eine Signatur, die ein anderer Schlüssel gemacht hat oder deren Prüfung
+fehlschlägt, denn der Kern prüft die Signatur schon beim Lesen.
+Für die abgelehnte Anmeldung hat das Protokoll keine eigene Fehlerart (ADR-024):
+Die andere Adresse fängt schon der Klon ab, bevor er signiert, und auf eine abgelaufene Nonce
+hilft nur eine neue Anmeldung.
+Der Klon weiss, welche Anfrage er gesendet hat, und erfährt aus dem Status, dass der Hub die
+Anmeldung abgelehnt hat; mehr braucht er nicht, um zu handeln.
 
 Auf dem Hub hat ein Mensch ein Konto: einen Namen mit öffentlichen Schlüsseln, ohne eigenes
 Geheimnis.
@@ -2185,8 +2215,9 @@ die das Log nennt.
 \type{op anchor} ist der letzte Schritt eines Push für sich:
 Der Klon prüft sein Log gegen die letzte Bestätigung, baut und signiert den Anker, sendet ihn und
 hält die Bestätigung in \type{anchors/<remote>} fest.
-Er braucht einen Token, also einen Schlüssel, den das Register an der Spitze von \type{main} auf
-dem Hub als aktiv führt.
+Er braucht ein Token, und der Hub nimmt den Anker nur von einem Schlüssel an, den das Register an
+der Spitze von \type{main} als aktiv führt.
+Das Token allein sagt das nicht (\in{Abschnitt}[sec:hub-auth]).
 Widerspricht der Anker, antwortet der Hub mit dem Anker, den er bestätigt hat, und der Befehl
 nennt ihn.
 
