@@ -8,11 +8,13 @@ yanked = "deny"
 # Each ignored advisory has its counterpart in `.cargo/audit.toml`, so that `cargo audit` and
 # `cargo deny check` agree; remove both entries together.
 ignore = [
-    # curve25519-dalek 4.1.3 (through ssh-key 0.6.7 and ed25519-dalek 2.2.0, ADR-020): the bug is
-    # in the AVX-512 backend, which 4.1.3 compiles only with a nightly compiler. Stemma is built
-    # with stable, where x86_64 selects AVX2 and other targets the serial backend, both unaffected.
-    # Remove the entry once ssh-key 0.7 is released and taken (STEMMA-337).
-    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend needs nightly; Stemma builds on stable" },
+    # curve25519-dalek 4.1.3 (through ssh-key 0.6 and ed25519-dalek 2, ADR-020): the bug is in the
+    # AVX-512 backend, which 4.1.3 compiles only with a nightly compiler. `just ci` and the CI
+    # build on stable, where x86_64 takes the simd backend (AVX2 at runtime, otherwise serial) and
+    # other targets the serial backend, both unaffected. Only the fuzz job uses nightly, and a
+    # fuzz harness is not shipped. Remove both entries once `Cargo.lock` carries
+    # curve25519-dalek >= 5.1.0, expected with ssh-key 0.7 (STEMMA-337).
+    { id = "RUSTSEC-2026-0620", reason = "4.1.3 builds the AVX-512 backend on nightly only" },
 ]
 
 [licenses]

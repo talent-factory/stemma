@@ -1,9 +1,12 @@
 # Configuration of `cargo audit` (`just deps`). Each ignored advisory has its counterpart, with the
-# reason, in `[advisories] ignore` of `deny.toml`; remove both entries together.
+# reason, in `[advisories] ignore` of `deny.toml`; remove both entries together. `cargo audit`
+# does not warn about an entry that no longer matches, so check this file whenever `deny.toml`
+# loses an entry.
 
 [advisories]
 ignore = [
-    # curve25519-dalek 4.1.3, AVX-512 backend: compiled only with a nightly compiler, and Stemma
-    # builds on stable. Remove once ssh-key 0.7 is released and taken (STEMMA-337).
+    # curve25519-dalek 4.1.3, AVX-512 backend: compiled only with a nightly compiler, and
+    # `just ci` and the CI build on stable. Remove once `Cargo.lock` carries curve25519-dalek
+    # >= 5.1.0, expected with ssh-key 0.7 (STEMMA-337).
     "RUSTSEC-2026-0620",
 ]
