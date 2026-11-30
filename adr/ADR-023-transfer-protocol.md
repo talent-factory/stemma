@@ -12,7 +12,10 @@ receiving side of an object stream exists in `stemma_core::receive` (STEMMA-289,
 receiving side"), and the answering side of the list of references and of a fetch exists in
 `stemma_core::serve` (STEMMA-288, see "The answering side"), and the fetch and the clone of a
 clone exist as `Repository::fetch` and `Repository::clone_remote` (STEMMA-295); nothing else of
-it is implemented yet. The numbers under "Basis" give a direction, not a threshold.
+it is implemented yet. The status of `unknown-want` and the error of a 404 on the list of
+references and on a fetch were settled by the reading path of the hub (STEMMA-302), confirmed by
+the author on 2026-11-30 and recorded by STEMMA-340 (see "Mapping to HTTP"). The numbers under
+"Basis" give a direction, not a threshold.
 
 ## Context
 
@@ -303,7 +306,8 @@ bare or with a working copy, take no lock, keep no state and leave no file.
   below a `have`, and every object of its trees is held by a parent at the same path, stands
   before it, or was left out with an earlier commit of the stream, which is complete.
 - **Failures.** A `want` that no reference reaches is the one refusal, the error
-  `unknown-want`. Every other error is a failure of the answering side and no message of the
+  `unknown-want`, which travels with 404 (see "Mapping to HTTP").
+  Every other error is a failure of the answering side and no message of the
   protocol. The commits are walked before the stream begins, so a commit that is missing then
   fails the call before the first byte. A commit, a tree or a blob that is missing when it is
   written, as after a purge that ran beside the fetch, cuts the stream off; the receiver keeps
@@ -439,7 +443,10 @@ name <namespace>/<repository>
   as built"). A refused statement is answered with `statement-refused` and one line
   `refused <reason> <facts>`, and a reading request of a requester that may not read the
   repository with `not-readable` without a further line; both stand in ADR-025 ("The statements
-  on a hub as built"). The old name of a renamed repository answers every request of a reader
+  on a hub as built"). `not-readable` also answers a request for the list of references and a
+  fetch request of a requester that may not read the repository, or of a repository that does
+  not exist (STEMMA-340, see "Mapping to HTTP").
+  The old name of a renamed repository answers every request of a reader
   with `renamed` and one line `name <namespace>/<repository>`, the new name (ADR-027,
   STEMMA-329); the reader refuses a line without the slash and a part that is no valid name.
   The client reports the new name and the new address and changes no configuration on its own.
@@ -513,9 +520,9 @@ Status codes are the coarse class only:
 |---|---|
 | 200, 204 | Success |
 | 400 | A message that cannot be read, or an unknown protocol version (the answer names the versions the hub speaks) |
-| 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed |
+| 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed; and a refused sign-in, without a body (ADR-024, "The sign-in as built") |
 | 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate), or a count of a namespace exceeded |
-| 404 | A repository that is missing or that the sender with a token may not read; and the old name of a renamed repository, whose body is the error `renamed` |
+| 404 | A repository that is missing or that the sender with a token may not read, whose body is the error `not-readable`; a `want` that no reference reaches, whose body is the error `unknown-want`; and the old name of a renamed repository, whose body is the error `renamed` |
 | 409 | A ref update that is `Stale` |
 | 413 | An object, a request or a quota exceeded |
 | 415 | An unknown content encoding |
@@ -529,8 +536,10 @@ Three rules:
    answers `challenge` and `token` for every path alike, without looking whether the repository
    exists.
 2. Without a token the hub answers 401 for everything that is not public, a private and a missing
-   repository alike. With a token both a missing repository and a missing right to read are 404.
-   Neither answer reveals that a repository exists. The client remembers per remote that a sign-in
+   repository alike. With a token both a missing repository and a missing right to read are 404
+   with the error `not-readable`, on the list of references and on a fetch as on the reading
+   requests of ADR-025. Neither answer reveals that a repository exists.
+   The client remembers per remote that a sign-in
    is needed, which it learns once through a 401; this is kept in the configuration of the remote.
 3. The typed error stands in the body. The client decides by the error message, and a response
    without a readable message, such as the page of a proxy, is a transport error with its status.
@@ -543,6 +552,20 @@ Rejected: a sign-in below a path of the hub (the client would have to find the r
 which is ambiguous behind a proxy with a path prefix), 404 without a token (the client would not
 learn that a sign-in could help), and the kind of an error from the status alone (it has no
 counterpart in the in-memory `Transport`).
+
+The error `unknown-want` travels with 404 (STEMMA-340): the request is well formed, so 400 does
+not fit, and what it asks for is not there for this reader, which is what a 404 says. The body
+tells it apart from a repository that is missing, as rule 3 asks, and the answer is the same for
+a commit that the store lacks and for one that it holds unnamed. Rejected: 400 (the client would
+take a fetch of a branch that moved meanwhile for a broken message) and 409 (it names a ref
+update that is `Stale`, and a fetch changes nothing).
+
+The error `not-readable` on the list of references and on a fetch (STEMMA-340) is the answer
+that ADR-025 already gives to the reading of the statements and of the record. One kind for a
+missing repository and a missing right to read keeps rule 2 in the body as well: a body that
+told the two apart would reveal a private repository that the status hides. Rejected: a 404
+without a body (the client would have no typed error, against rule 3) and a kind of its own for a
+missing repository (it would reveal exactly what rule 2 hides).
 
 The error `renamed` travels with 404 (STEMMA-329): no repository lies at the old address any
 more, and the typed error in the body names the new name, as rule 3 asks. Rejected: a 3xx with
@@ -632,8 +655,10 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       `have` commits per fetch. A generation number per commit, or a cache of the commits below
       a reference, would let the walk stop early; the measurement above says whether it is
       needed.
-- [ ] The status code of the error `unknown-want`. It belongs to the slice that carries a fetch
-      over HTTP; the table under "Mapping to HTTP" does not name it yet.
+- [x] The status code of the error `unknown-want`. It belongs to the slice that carries a fetch
+      over HTTP.
+      Decided in STEMMA-340, from the reading path of the hub (STEMMA-302): 404, see "Mapping
+      to HTTP".
 - [ ] The journal of a fetch outside Unix: a fetch that locks the file of a fetch that ended,
       after a third one made a new journal under the name, runs beside the third and removes
       its journal when it ends, because only the existence of the name is checked there. Both

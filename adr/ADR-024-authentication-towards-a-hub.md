@@ -4,7 +4,10 @@
 into the ADRs by STEMMA-280. The three messages of the sign-in, its type of proof, the check of a
 signed challenge against a register, and the step of the sign-in in `Transport` are built
 (STEMMA-294, see "The sign-in as built"); the hub, its nonce and its token, the accounts, and the
-carriage of the token over HTTP are not.
+carriage of the token over HTTP are not. The answer to a refused sign-in and the issue of a token
+without the register were settled by the reading path of the hub (STEMMA-302), confirmed by the
+author on 2026-11-30 and recorded by STEMMA-340 (see "A refused sign-in" and "The token is issued
+without the register").
 
 ## Context
 
@@ -60,7 +63,7 @@ knows).
 The token is not a proof in the sense of the glossary. It never enters a repository, proves
 nothing afterwards, lives only in the process of the command and is not written to disk. It says
 only which key speaks. What the key may do, the hub checks on every request against the register
-of `main`, so a revocation acts at once.
+of `main`, so a revocation acts at once (see "The token is issued without the register").
 
 - TLS is mandatory for every address that crosses a network (ADR-028).
 - The hub derives the nonce from a secret of its own and keeps no session state. The lifetime of
@@ -120,13 +123,14 @@ The rules that the core holds:
   names another one before the signer is asked, so nothing is signed for it and a hardware token
   is not touched. The procedure of the sign-in (`stemma_core::transport::sign_in`) signs in no
   other way.
-- **The hub checks the address, the nonce and the register.** `SignedChallenge::check` refuses a
+- **The hub checks the address and the nonce.** `SignedChallenge::check` refuses a
   challenge that was signed for another address than that of the hub, and one whose nonce the
   hub does not accept. The core cannot judge a nonce, because the hub alone knows its secret and
   its clock; the check therefore takes the judgement of the hub as an argument, so that it
   cannot be left out. `SignedChallenge::actor` also asks a register and returns the identity
   whose entry holds the key as an active key; an unknown, a retired and a revoked key are
   refused alike, because none of them signs anything new. The three are judged in this order.
+  The hub issues a token after `check` alone (see "The token is issued without the register").
 - **The token shows in no output.** The type of the token has no `Display` form, its `Debug`
   form does not show it, and no error of a reader quotes it. The core writes it to no file and to
   no log. The token answer is the one message that holds a secret; it is read by the transport,
@@ -135,6 +139,51 @@ The rules that the core holds:
 The address in the challenge is redundant to the address that the client calls. It is there so
 that a client that reaches a hub under a name that the hub does not know as its own learns that
 from a typed error before it signs, and not from a refusal without a reason.
+
+### The token is issued without the register
+
+Decided in STEMMA-340, from the reading path of the hub (STEMMA-302). The hub answers a signed
+challenge that passes `check` with a token and asks no register and no account. The token says
+only which key speaks; the rights of that key are checked on every request that carries it,
+against the register at the tip of `main` and against the accounts and the namespace (ADR-027).
+A revocation in the register therefore acts on the next request, not at the next sign-in.
+
+- The sign-in lies below the path of the repository, and the hub answers it without looking
+  whether the repository exists (ADR-023, "Mapping to HTTP", rule 1). A sign-in that asked the
+  register would tell a key that a repository is there.
+- What a key may do depends on the request: a public repository needs no right, a private one
+  the register or a grant of the namespace, a write the register of `main`. A sign-in knows none
+  of these, so a check there would be a second check and not the one that counts.
+- A key that no register and no account knows gets a token as well. It gains no right by it:
+  every request that needs one is refused, the reading of a private repository with the 404 of a
+  missing one (ADR-023).
+
+Rejected: a token only for a key that the register of the repository holds as active (the
+sign-in would reveal the repository, and the check on every request is needed anyway, because a
+key can be revoked while its token lives), and a token that carries the rights of the key (a
+revocation would act only when the token runs out).
+
+### A refused sign-in
+
+Decided in STEMMA-340, from the reading path of the hub (STEMMA-302). A signed challenge that
+cannot be read is answered with 400 and the error `malformed`, like every message that cannot be
+read (ADR-023). A signed challenge that `check` refuses, because it was signed for another
+address or its nonce does not count, is answered with 401 and `WWW-Authenticate: Bearer`, and
+without a body. The protocol has no error kind for a refused sign-in.
+
+- Because the token is issued without the register, `check` names the only two refusals, and
+  neither needs a reason for the sender. The client refuses a challenge for another address
+  before it signs (`Challenge::answer`), so the hub sees one only from a client that does not
+  keep that rule, or from a challenge that was passed on. A nonce that does not count has
+  expired or was not issued by the hub, and the remedy is the same in both cases: a new sign-in.
+- The 401 answers the request `token`, and the client knows which request it sent. It learns
+  from the status that the sign-in was refused, and a typed error would tell it nothing that it
+  could act on.
+- An error kind is part of protocol 1 and of every hub that speaks it; one that changes no
+  action of the client is not worth that.
+
+Rejected: an error kind `sign-in-refused`, with or without the reason (the reason helps no
+honest client, and it tells a dishonest one which part of its challenge failed).
 
 ### An agent has no account
 
@@ -204,11 +253,17 @@ the low ones only.
 
 ## Open items
 
-- [ ] The kind of error message that answers a refused sign-in: a signed challenge for another
+- [x] The kind of error message that answers a refused sign-in: a signed challenge for another
       address, a nonce that the hub does not accept, or a key that the register and the accounts
       do not know. The core refuses with a typed error (`Refused`); the message on the wire
       comes with the slice that builds the answering side of a hub, and it decides whether the
       three cases are told apart to the sender.
+      Decided in STEMMA-340: none. A refused sign-in is 401 without a body, and a key that the
+      register does not know is no refusal of the sign-in; see "A refused sign-in" and "The
+      token is issued without the register".
+- [ ] The command line reports a 401 that answers the sign-in itself with the advice for a
+      remote that needs a sign-in (`--sign-in`, `--key`), which a refused sign-in already had.
+      It should say that the hub refused the sign-in and that a new one can succeed.
 - [ ] The bound of a client for the answers of a sign-in is 64 KiB for the challenge and for an
       error (`MAX_SIGN_IN_MESSAGE`). The token answer is read by the transport, and the slice
       of the HTTP transport sets its bound.
