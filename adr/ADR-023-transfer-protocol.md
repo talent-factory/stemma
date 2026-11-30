@@ -459,10 +459,11 @@ error key-blocked
   with `renamed` and one line `name <namespace>/<repository>`, the new name (ADR-027,
   STEMMA-329); the reader refuses a line without the slash and a part that is no valid name.
   The client reports the new name and the new address and changes no configuration on its own.
-  A request above a bound of the receiver is answered with `too-large` and two lines (STEMMA-354):
-  `bound` names the bound, `object` for the body of one object, `request` for the length of the
-  request, and `quota` for the space that the hub grants the repository, and `limit` its value
-  in bytes, decimal without a sign or a leading zero (`0` alone is one). The receiver of a stream
+  A request above a bound of the receiver is answered with `too-large` and two lines (STEMMA-354).
+  `bound` names the bound: `object` for the body of one object, `request` for the length of the
+  request, `quota` for the space that the hub grants the repository. `limit` gives its value in
+  bytes, decimal without a sign or a leading zero (`0` alone is one); for `quota` it is the whole
+  quota, not the space left. The receiver of a stream
   answers a body above its bound with `bound object` (`StreamError::answer`). A key that the
   operator of the hub blocked is answered with `key-blocked` without a further line (ADR-024,
   "A blocked key").
@@ -592,9 +593,10 @@ with a token who may not read it gets the 404 of a missing repository.
 
 The error `too-large` travels with 413 (STEMMA-354): the status already named an object, a
 request and a quota, and the body tells the three apart and names the limit, so the client can
-report which bound the hub holds and that a repetition fails as well. The limit is a fact of the
-hub that every sender meets alike. It reveals nothing about a repository that rule 2 hides,
-because the hub answers it to an upload only after it found that the sender may write there.
+report which bound the hub holds and that a repetition fails as well while the bound stays. The
+limits of an object and of a request are facts of the hub that every sender meets alike; the
+quota is a fact of the repository. Neither reveals anything that rule 2 hides, because the hub
+answers `too-large` to an upload only after it found that the sender may write there.
 Rejected:
 the size that the request reached (a receiver that refuses a stream at the bound does not know
 it), and a kind per bound (three kinds with the same lines and the same action of the client).
@@ -704,9 +706,16 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       refuses with a typed error of the core. The request `upload` of `Transport` is built
       (STEMMA-309), and a push reports any error message that answers it.
       Decided in STEMMA-354: `too-large` with the bound and its limit, with 413, and
-      `StreamError::answer` gives it for the bound of an object. The hub answers the bound of a
-      request and the quota with it on its own (`ReceiveError::RequestTooLarge` has no answer
-      in the core).
+      `StreamError::answer` gives it for the bound of an object. `ReceiveError` has no
+      `answer`: the hub calls `StreamError::answer` on `ReceiveError::Stream`, and builds
+      `too-large` with `bound request` from `RequestTooLarge` and the quota on its own.
+- [ ] A hub that answers 413 before it has read the whole upload and closes the connection
+      leaves the client a failure of the carrier (a documented limit of `stemma-remote`):
+      the error `too-large` is lost, and `push` repeats the piece as if the carrier had failed.
+      The receiver refuses an object above its bound from the header of its frame, so this is
+      the likely case. Either the hub reads the request to its end (up to a bound) before it
+      answers, or the client reads the answer after a failed write and does not repeat a piece
+      once an answer has begun. Found in the review of STEMMA-354.
 - [x] Whether `push` reads the references first to report a stale state early. It belongs to the
       command surface.
       Decided in STEMMA-317: it does not. The hub answers a stale update with the state of each

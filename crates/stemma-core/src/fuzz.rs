@@ -273,7 +273,7 @@ pub fn protocol(input: &[u8]) {
                 // from its name.
                 ErrorMessage::TooLarge { bound, limit } => Ok(ErrorMessage::TooLarge {
                     bound: Bound::from_name(bound.name())
-                        .expect("the reader took a bound that has no name"),
+                        .expect("the name of a bound does not read back"),
                     limit: *limit,
                 }),
                 ErrorMessage::KeyBlocked => Ok(ErrorMessage::KeyBlocked),

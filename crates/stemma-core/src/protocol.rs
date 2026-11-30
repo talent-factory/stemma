@@ -1174,7 +1174,8 @@ impl Error for ErrorMessageError {}
 /// bound that a request exceeds answers with [`TooLarge`](Self::TooLarge), which names the bound
 /// and its limit; the bounds of a stream are set by the receiver ([`crate::receive::Bounds`]).
 /// A key that the operator of a hub blocked answers with [`KeyBlocked`](Self::KeyBlocked)
-/// (STEMMA-354).
+/// (STEMMA-354). The refusals of a statement and of an anchor and the error `not-readable`
+/// stand with their variants below.
 ///
 /// ```text
 /// stemma-protocol <highest version spoken>      stemma-protocol 1
@@ -1235,7 +1236,7 @@ pub enum ErrorMessage {
     // The bounds and the blocked keys of a hub (STEMMA-354).
     /// A request exceeds a bound of the receiver: the body of one object, the length of the
     /// request, or the quota of the repository (ADR-023). Travels with 413. A repetition of the
-    /// same request fails again.
+    /// same request fails again as long as the bound stays.
     TooLarge {
         /// The bound that was exceeded.
         bound: Bound,
@@ -1520,7 +1521,7 @@ impl fmt::Display for ErrorMessage {
                          side, {limit} bytes"
                     ),
                 }?;
-                f.write_str("; a repetition fails again")
+                f.write_str("; a repetition fails again as long as the bound stays")
             }
             Self::KeyBlocked => f.write_str(
                 "the hub has blocked the key of this sign-in; ask the operator of the hub, a new \
@@ -1599,7 +1600,8 @@ impl fmt::Display for Malformed {
             Self::Unexpected => f.write_str("the line does not belong here"),
             Self::Fields => f.write_str("the line does not have the fields of its keyword"),
             Self::Number => f.write_str(
-                "a number is not a decimal integer without a sign or a leading zero, or is too large",
+                "a number is not a decimal integer from 1 (or `0` where the line allows it) \
+                 without a sign or a leading zero, or is too large",
             ),
             Self::Range => {
                 f.write_str("the range is empty or does not lie after the range of the line before")
