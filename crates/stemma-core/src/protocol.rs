@@ -2212,8 +2212,9 @@ impl StreamError {
     /// stream. [`TooLarge`](Self::TooLarge) is answered with [`ErrorMessage::TooLarge`] for the
     /// bound of an object (STEMMA-354): the stream is well formed, and its sender learns the
     /// limit. The receiver passes the error on in
-    /// [`ReceiveError::Stream`](crate::receive::ReceiveError::Stream) and tells a bound by
-    /// [`ReceiveError::exceeds_bound`](crate::receive::ReceiveError::exceeds_bound).
+    /// [`ReceiveError::Stream`](crate::receive::ReceiveError::Stream), and
+    /// [`ReceiveError::answer`](crate::receive::ReceiveError::answer) answers it with this
+    /// message and a stream above the bound of a request with [`Bound::Request`].
     pub fn answer(&self) -> Option<ErrorMessage> {
         match self {
             Self::UnsupportedVersion { .. } => {

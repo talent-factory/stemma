@@ -706,9 +706,11 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       refuses with a typed error of the core. The request `upload` of `Transport` is built
       (STEMMA-309), and a push reports any error message that answers it.
       Decided in STEMMA-354: `too-large` with the bound and its limit, with 413, and
-      `StreamError::answer` gives it for the bound of an object. `ReceiveError` has no
-      `answer`: the hub calls `StreamError::answer` on `ReceiveError::Stream`, and builds
-      `too-large` with `bound request` from `RequestTooLarge` and the quota on its own.
+      `StreamError::answer` gives it for the bound of an object. `ReceiveError::answer`
+      gives the message of the stream for `ReceiveError::Stream` and `too-large` with
+      `bound request` for `RequestTooLarge`, and `ReceiveError::exceeds_bound` says that
+      the status is 413. The hub builds the quota on its own, because the receiver does not
+      know it.
 - [ ] A hub that answers 413 before it has read the whole upload and closes the connection
       leaves the client a failure of the carrier (a documented limit of `stemma-remote`):
       the error `too-large` is lost, and `push` repeats the piece as if the carrier had failed.
