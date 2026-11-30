@@ -586,6 +586,12 @@ fn is_receive_dir_name(name: &str) -> bool {
     is_scratch_name(name, RECEIVE_DIR_PREFIX)
 }
 
+/// Whether nothing is at `path` any more. A failure to look that is not `NotFound` says nothing,
+/// and counts as a name that is still there.
+fn is_gone(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
 /// The directory of one receiving operation in `tmp/`, with the lock of the system on its file
 /// `guard`. The directory is removed on drop.
 struct ReceiveDir {
@@ -599,13 +605,16 @@ impl ReceiveDir {
     /// `root`, with the file `guard`, and takes the lock on it.
     ///
     /// A cleanup that looks at the directory before the lock is held takes it for one that was
-    /// left, and removes it. The lock therefore counts only if the guard is still in place once
-    /// it is held; else another name is tried. If the lock cannot be taken for another reason
-    /// than a holder, as on a file system without locks of files, the directory is used without
-    /// the lock. A cleanup that cannot lock the guard either leaves the directory; one that can,
-    /// after a failure that passed, removes it. The operation then fails when it moves into place
-    /// the objects whose temporary files went with the directory, or goes on in a directory that
-    /// it makes anew if none were waiting; no stored object is lost either way.
+    /// left, and removes it. If the guard cannot be made and the directory is gone, another name
+    /// is tried, whatever error the system gave; if the directory is still there, the operation
+    /// fails. The lock counts only if the guard is still in place once it is held; else another
+    /// name is tried as well. At most [`DIR_ATTEMPTS`] names are tried. If the lock cannot be
+    /// taken for another reason than a holder, as on a file system without locks of files, the
+    /// directory is used without the lock. A cleanup that cannot lock the guard either leaves the
+    /// directory; one that can, after a failure that passed, removes it. The operation then fails
+    /// when it moves into place the objects whose temporary files went with the directory, or
+    /// goes on in a directory that it makes anew if none were waiting; no stored object is lost
+    /// either way.
     fn create(root: &Path) -> Result<Self, StoreError> {
         let tmp = root.join("tmp");
         create_dirs_synced(root, &tmp)?;
@@ -630,8 +639,10 @@ impl ReceiveDir {
             moment(Moment::Guard, &guard_path);
             let guard = match fault::create_new(&guard_path) {
                 Ok(guard) => guard,
-                // A cleanup removed the directory while it was empty.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // A cleanup removed the directory while it was empty. The kind of the error
+                // does not tell it: macOS reports `InvalidInput` (os error 22) when the
+                // directory goes during the call, and `NotFound` when it went before.
+                Err(_) if is_gone(&path) => {
                     last = path;
                     continue;
                 }
