@@ -573,9 +573,9 @@ fn held_back(
                 // `opening` says: the stricter side.
                 Opened::Named(opening) => Body::Closing(Closing::new(None, *opening)),
                 // A closing of a pull request that a fetch brought stands in for the opening
-                // that its statement closes, else for the one of its line `opening`, or without
-                // the line for the one opening that the entry placed (STEMMA-325, STEMMA-331);
-                // without any there is no pull request.
+                // that its statement closes, else for the one of its line `opening`, else for
+                // the one opening that the entry placed (STEMMA-325, STEMMA-331); without any
+                // there is no pull request.
                 Opened::Received(received) => {
                     let signed = read.and_then(|statement| match statement.body() {
                         Body::Closing(closing) if received.contains(&closing.pull()) => {
@@ -583,9 +583,12 @@ fn held_back(
                         }
                         _ => None,
                     });
+                    // A line that names no opening of the fetch does not take the stand-in
+                    // away: the one opening that the entry placed is ended, the stricter side.
                     let opening = match signed {
                         Some(opening) => opening,
-                        None => opening_named(pull, openings, placed)?,
+                        None => opening_named(pull, openings, placed)
+                            .or_else(|| placed_opening(pull.pull()?, placed))?,
                     };
                     Body::Closing(Closing::new(None, opening))
                 }

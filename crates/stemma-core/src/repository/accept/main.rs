@@ -314,15 +314,10 @@ impl Repository {
                 count: count as u64,
                 max,
             },
-            Refusal::Paused(Pause::Reserved { holder, until }) => {
-                let pull = evidence
-                    .pulls
-                    .iter()
-                    .find(|pull| pull.number() == holder)
-                    .expect("the holder of a reservation is a pull request of the fold")
-                    .id();
-                GateRefusal::Reserved { pull, until }
-            }
+            Refusal::Paused(Pause::Reserved { opening, until, .. }) => GateRefusal::Reserved {
+                pull: opening,
+                until,
+            },
         };
         refuse(verdict)
     }
