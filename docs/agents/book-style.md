@@ -263,8 +263,8 @@ is built so that it can break, and repeats its header row on every page:
 
 - `location=split` and `split=yes` allow the break; `option=stretch` fits the table to the text
   width.
-- `\startxtablehead` is the header of every following page. `\startxtablenext` is the header of
-  the page on which the table starts. Both hold the same header row.
+- `\startxtablehead` is the header of the page on which the table starts. `\startxtablenext` is
+  the header of every following page. Both hold the same header row.
 - A column with commands in `\type{...}` is as wide as the longest command, with a little air
   (`worktree remove` needs about 0.26 of the text width). A command that is wider than its
   column runs into the next one; look for it in the PDF.
