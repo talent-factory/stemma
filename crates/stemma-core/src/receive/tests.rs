@@ -1966,6 +1966,98 @@ fn a_receive_directory_that_a_cleanup_took_is_given_up_for_another_name() {
 }
 
 #[test]
+fn a_receive_directory_that_went_is_given_up_whatever_error_the_guard_gives() {
+    // On macOS a directory that a cleanup removes during the call makes the guard fail with
+    // `InvalidInput` (os error 22), not with `NotFound`. The injection stands for such an
+    // error on every platform: the directory is gone, and the guard fails with
+    // `PermissionDenied`.
+    let dir = TempDir::new();
+    let hub = hub(&dir);
+    let first = std::rc::Rc::new(RefCell::new(None::<PathBuf>));
+    let denied = std::rc::Rc::new(RefCell::new(None));
+    let (seen, armed) = (first.clone(), denied.clone());
+    let hook = hooking(move |moment, path| {
+        if moment != Moment::Guard || !is_guard(path) || seen.borrow().is_some() {
+            return None;
+        }
+        let directory = path.parent().unwrap().to_path_buf();
+        *armed.borrow_mut() = Some(fault::deny_writes_in(&directory));
+        fs::remove_dir(&directory).unwrap();
+        *seen.borrow_mut() = Some(directory);
+        None
+    });
+
+    let made = ReceiveDir::create(&hub.metadata_dir()).unwrap();
+    let first = first.borrow().clone().expect("the hook ran");
+    assert_ne!(made.path, first);
+    assert!(!first.exists());
+    assert!(made.path.join(GUARD).is_file());
+    drop(hook);
+    drop(denied.take());
+    drop(made);
+    assert!(tmp_names(&hub).is_empty());
+}
+
+#[test]
+fn a_receiving_operation_whose_directory_goes_every_time_names_the_last_error() {
+    let dir = TempDir::new();
+    let hub = hub(&dir);
+    let attempts = std::rc::Rc::new(RefCell::new(0));
+    let counted = attempts.clone();
+    let hook = hooking(move |moment, path| {
+        if moment == Moment::Guard && is_guard(path) {
+            *counted.borrow_mut() += 1;
+            fs::remove_dir(path.parent().unwrap()).unwrap();
+        }
+        None
+    });
+
+    let Err(error) = ReceiveDir::create(&hub.metadata_dir()) else {
+        panic!("a directory was kept");
+    };
+    drop(hook);
+    let StoreError::Io { source, .. } = &error else {
+        panic!("{error}");
+    };
+    assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+    assert!(
+        source
+            .to_string()
+            .contains("a cleanup removed the directory (the last guard in a directory that went"),
+        "{error}"
+    );
+    assert_eq!(*attempts.borrow(), DIR_ATTEMPTS);
+    assert!(tmp_names(&hub).is_empty());
+}
+
+#[test]
+fn a_guard_that_fails_in_a_directory_that_stays_fails_the_operation() {
+    let dir = TempDir::new();
+    let hub = hub(&dir);
+    let denied = std::rc::Rc::new(RefCell::new(None));
+    let armed = denied.clone();
+    let hook = hooking(move |moment, path| {
+        if moment == Moment::Guard && is_guard(path) && armed.borrow().is_none() {
+            *armed.borrow_mut() = Some(fault::deny_writes_in(path.parent().unwrap()));
+        }
+        None
+    });
+
+    let Err(error) = ReceiveDir::create(&hub.metadata_dir()) else {
+        panic!("the guard was made");
+    };
+    assert!(
+        matches!(&error, StoreError::Io { operation: "create the guard file", source, .. }
+            if source.kind() == io::ErrorKind::PermissionDenied),
+        "{error}"
+    );
+    drop(hook);
+    drop(denied.take());
+    // The directory that was made is removed again.
+    assert!(tmp_names(&hub).is_empty());
+}
+
+#[test]
 fn a_receiving_operation_gives_up_when_every_name_is_taken_from_it() {
     let dir = TempDir::new();
     let hub = hub(&dir);
