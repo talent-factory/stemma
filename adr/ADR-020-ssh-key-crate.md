@@ -104,7 +104,14 @@ reopen the decisions on the anchor and on the ref update).
 - [ ] Owners of `ssh-key`, `ed25519-dalek`, and `curve25519-dalek` on crates.io were not looked
       up, and the Windows tree was not built. Both belong to the level 3 review of the change
       that adds the dependency.
-- [ ] Migration to `ssh-key` 0.7 when it is released.
+- [ ] Migration to `ssh-key` 0.7 when it is released (STEMMA-337). Until then `deny.toml` and
+      `.cargo/audit.toml` ignore RUSTSEC-2026-0620 (STEMMA-333), a bug in the AVX-512 backend of
+      `curve25519-dalek` 4.1.3, fixed in 5.1.0, which only `ed25519-dalek` 3 and `ssh-key`
+      0.7.0-rc accept. Version 4.1.3 compiles that backend only with a nightly compiler; Stemma
+      builds on stable, where x86_64 takes the AVX2 backend and other targets the serial one. A
+      release candidate is not taken for this: the migration changes the verification code, and
+      the advisory does not reach a stable build. In the worst case the advisory names, a valid
+      signature under an attacker-chosen key appears invalid, which fails closed.
 - [ ] The key type `sk-ssh-ed25519@openssh.com`: run the verification with `ssh-key` and try
       `ssh-keygen -Y sign` with a hardware token, before the slice builds the check. How
       `register add-key` and `enforce --owner-key` take such a key belongs to the command surface.
