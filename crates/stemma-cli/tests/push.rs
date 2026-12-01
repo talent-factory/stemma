@@ -766,6 +766,15 @@ fn a_push_to_a_renamed_repository_names_the_new_name_and_writes_nothing() {
 fn a_push_above_a_bound_of_the_hub_is_code_1_with_the_bound_and_moves_nothing() {
     let Some(world) = World::new() else { return };
     let copy = &world.copy;
+    // The bound lets the commits and trees of the tests through: only the file of 4 KiB is
+    // above it.
+    world.hub.set(Mode::Bounded);
+    ok(copy, &["branch", "--actor", ACTOR, "small"]);
+    ok(copy, &["switch", "--actor", ACTOR, "small"]);
+    world.commit(copy, "small\n");
+    let small = world.push(copy, &["small"]);
+    assert_eq!(small.code, 0, "{}", small.stderr);
+    world.hub.set(Mode::Serve);
     ok(copy, &["branch", "--actor", ACTOR, "big"]);
     ok(copy, &["switch", "--actor", ACTOR, "big"]);
     write(copy, "big.bin", &"x".repeat(4096));

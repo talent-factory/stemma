@@ -305,11 +305,14 @@ the low ones only.
       the remote with `--sign-in` and to pass `--key`, although that remote already signs in
       with a key. It should say that the hub refused the sign-in and that a new one can
       succeed.
-      Decided in STEMMA-354: a 401 that answers the sign-in says that the hub refused the
-      sign-in with this key and that a new one can succeed. A 401 to a command that holds a
-      token says that the hub no longer accepts the token and that a new call signs in again.
-      Only a 401 to a command without a sign-in keeps the advice to add the remote with
-      `--sign-in`.
+      Decided in STEMMA-354: the core tells the two requests apart (`SignInError::Transport`
+      for the request for a challenge, `SignInError::Token` for the signed challenge). A 401
+      to the signed challenge says that the hub refused the sign-in and that a new one can
+      succeed, with code 6, the code of a later call that can succeed. A 401 to a command that
+      holds a token says that the hub no longer accepts the token and that a new call signs in
+      again, also code 6. A 401 to the request for a challenge, which carries no key and which
+      no hub of protocol 1 answers so, is code 1 and says that no key was sent. Only a 401 to a
+      command without a sign-in keeps the advice to add the remote with `--sign-in`.
 - [ ] The bound of a client for the answers of a sign-in is 64 KiB for the challenge and for an
       error (`MAX_SIGN_IN_MESSAGE`). The token answer is read by the transport, and the slice
       of the HTTP transport sets its bound.

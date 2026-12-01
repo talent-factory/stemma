@@ -413,20 +413,27 @@ pub(super) fn connect_noting(
         })?;
         if let Err(error) = sign_in(&mut transport, &called, &public, &SshKeygen::new(key)) {
             let unreachable = match &error {
-                SignInError::Transport(TransportError::Carrier(_)) => true,
+                SignInError::Transport(TransportError::Carrier(_))
+                | SignInError::Token(TransportError::Carrier(_)) => true,
                 SignInError::Body(body) => broke_off(body),
                 _ => false,
             };
             let message = format!("the sign-in failed: {error}{note}");
-            // A 401 that answers the sign-in itself is a refused sign-in (ADR-024), not a remote
-            // that lacks one.
-            let error = if matches!(transport.last_status(), Some(Status::SignInNeeded)) {
-                NetworkError::refused(format!(
-                    "{message}; the hub refused the sign-in with this key, and a new sign-in \
-                     can succeed"
-                ))
-            } else {
-                with_status(message, FailureKind::Other, &transport)
+            // A 401 that answers the sign-in itself is not a remote that lacks one. To the signed
+            // challenge it is a refused sign-in (ADR-024), and a new one can succeed, as a busy
+            // hub's later call can: code 6. A 401 to the request for a challenge, which carries
+            // no key, is not an answer of the protocol, and a new call meets it again.
+            let error = match (&error, transport.last_status()) {
+                (SignInError::Token(_), Some(Status::SignInNeeded)) => NetworkError::of_kind(
+                    format!(
+                        "{message}; the hub refused the sign-in, and a new sign-in can succeed"
+                    ),
+                    FailureKind::Locked,
+                ),
+                (_, Some(Status::SignInNeeded)) => NetworkError::refused(format!(
+                    "{message}; the hub refused the request for a challenge, before a key was sent"
+                )),
+                _ => with_status(message, FailureKind::Other, &transport),
             };
             return Err(Unconnected { error, unreachable });
         }
@@ -488,9 +495,9 @@ fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
 }
 
 /// The error of a command that spoke to a hub, with what the status of the last answer adds: a
-/// busy hub and a limit on requests are code 6, a redirect is named with its new address, and a
-/// repository that the hub does not serve, a missing sign-in, and a token that the hub no longer
-/// accepts are said as such (ADR-023, ADR-024).
+/// busy hub, a limit on requests, and a token that the hub no longer accepts are code 6, a
+/// redirect is named with its new address, and a repository that the hub does not serve and a
+/// missing sign-in are said as such (ADR-023, ADR-024).
 pub(super) fn with_status(
     message: String,
     kind: FailureKind,
@@ -510,11 +517,19 @@ pub(super) fn with_status(
         Some(Status::NotFound) => NetworkError::refused(format!(
             "{message}; the repository does not exist or may not be read with this sign-in"
         )),
-        // A transport that holds a token signed in, so the hub no longer accepts that token.
-        Some(Status::SignInNeeded) if transport.holds_token() => NetworkError::refused(format!(
-            "{message}; the hub no longer accepts the token of the sign-in, and a new call signs \
-             in again"
-        )),
+        // A transport that holds a token signed in, so the hub no longer accepts that token. A
+        // new call signs in again: code 6, unless the command already failed in another way.
+        Some(Status::SignInNeeded) if transport.holds_token() => NetworkError::of_kind(
+            format!(
+                "{message}; the hub no longer accepts the token of the sign-in, and a new call \
+                 signs in again"
+            ),
+            if kind == FailureKind::Other {
+                FailureKind::Locked
+            } else {
+                kind
+            },
+        ),
         Some(Status::SignInNeeded) => NetworkError::refused(format!(
             "{message}; the hub asks for a sign-in: add the remote with `--sign-in` and pass \
              `--key KEY_FILE`"

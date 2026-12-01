@@ -8,13 +8,14 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use common::{ok, operations, repository, run, run_failing, track_ok, write, Dir, ACTOR};
 use stemma_core::protocol::record::{HubAddress, HubKeys};
-use stemma_core::protocol::sign_in::{Challenge, Nonce};
+use stemma_core::protocol::sign_in::{Challenge, Nonce, Token, TokenAnswer};
 use stemma_core::protocol::{ErrorMessage, FetchRequest, FormerKeys, RepositoryId};
 use stemma_core::repository::Repository;
 use stemma_core::serve::{Answering, ListFacts};
@@ -45,10 +46,16 @@ enum Mode {
     /// 404 with the error `renamed`, which names `ns/project-2` ([`RENAMED_TO`]).
     Renamed,
     // A refused sign-in (ADR-024).
-    /// A challenge for the request `challenge`, and 401 with `WWW-Authenticate: Bearer` and
-    /// without a body for every other request: the hub refuses the signed challenge, and a
-    /// request without a token needs one.
+    /// 401 with `WWW-Authenticate: Bearer` and without a body to every request, also to the
+    /// request for a challenge.
+    Unauthorized,
+    /// A challenge for the request `challenge`, and 401 as in [`Mode::Unauthorized`] for every
+    /// other request: the hub refuses the signed challenge.
     RefuseSignIn,
+    /// A challenge and a token for the two requests of a sign-in, and 401 as in
+    /// [`Mode::Unauthorized`] for every other request: the hub does not accept the token that
+    /// it issued.
+    DropToken,
 }
 
 /// The new name that the fixture answers in [`Mode::Renamed`].
@@ -208,7 +215,7 @@ fn answer(
             format!("stemma-protocol 1\nerror renamed\nname {RENAMED_TO}\n").into_bytes(),
         ),
         // A refused sign-in (ADR-024).
-        Mode::RefuseSignIn if path.ends_with("/challenge") => {
+        Mode::RefuseSignIn | Mode::DropToken if path.ends_with("/challenge") => {
             let hub = HubAddress::try_new(hub.to_owned()).unwrap();
             let nonce = Nonce::try_new([7; 16]).unwrap();
             (
@@ -218,7 +225,12 @@ fn answer(
                 Challenge::new(hub, nonce).encode(),
             )
         }
-        Mode::RefuseSignIn => (
+        Mode::DropToken if path.ends_with("/token") => {
+            let token = Token::try_new("abcdefgh12345678").unwrap();
+            let answer = TokenAnswer::new(token, NonZeroU64::new(600).unwrap());
+            ("200 OK", String::new(), MESSAGE, answer.encode())
+        }
+        Mode::Unauthorized | Mode::RefuseSignIn | Mode::DropToken => (
             "401 Unauthorized",
             "WWW-Authenticate: Bearer\r\n".into(),
             "",
@@ -893,25 +905,26 @@ fn a_fetch_from_a_remote_that_asks_for_a_sign_in_needs_a_key() {
 }
 
 // A refused sign-in (ADR-024).
-/// A 401 says what is missing: a remote without a sign-in is told to add one, and a remote that
-/// signed in and was refused is told that a new sign-in can succeed, not to add the sign-in
-/// that it has.
+/// A 401 says what is missing: a remote without a sign-in is told to add one; a remote that signs
+/// in is told that the hub refused the sign-in (code 6, a new one can succeed), that the hub
+/// refused the request for a challenge, or that it no longer accepts the token (code 6). None of
+/// them is told to add the sign-in that it has, and none writes an entry.
 #[test]
-fn a_401_names_a_missing_sign_in_and_a_refused_one_apart() {
+fn a_401_names_a_missing_sign_in_a_refused_one_and_a_dropped_token_apart() {
     let hub = Hub::start();
     let local = repository();
     ok(
         local.path(),
         &["remote", "add", "--actor", ACTOR, "origin", &hub.address],
     );
-    hub.set(KEY, Mode::RefuseSignIn);
+    hub.set(KEY, Mode::Unauthorized);
     let before = operations(local.path());
     let missing = run(local.path(), &["fetch", "--actor", ACTOR]);
     assert_eq!(missing.code, 1, "{}", missing.stderr);
     assert!(
-        missing
-            .stderr
-            .contains("the hub asks for a sign-in: add the remote with `--sign-in`"),
+        missing.stderr.contains(
+            "the hub asks for a sign-in: add the remote with `--sign-in` and pass `--key KEY_FILE`"
+        ),
         "{}",
         missing.stderr
     );
@@ -922,19 +935,36 @@ fn a_401_names_a_missing_sign_in_and_a_refused_one_apart() {
     };
     let config = local.path().join(".stemma/remotes/origin");
     let text = std::fs::read_to_string(&config).unwrap();
+    assert!(text.contains("sign-in no\n"), "{text}");
     std::fs::write(&config, text.replace("sign-in no\n", "sign-in yes\n")).unwrap();
-    let refused = run(local.path(), &["fetch", "--actor", ACTOR, "--key", &key]);
-    assert_eq!(refused.code, 1, "{}", refused.stderr);
-    assert!(
-        refused.stderr.contains("the sign-in failed")
-            && refused.stderr.contains(
-                "the hub refused the sign-in with this key, and a new sign-in can succeed"
-            )
-            && !refused.stderr.contains("--sign-in"),
-        "{}",
-        refused.stderr
-    );
-    assert_eq!(operations(local.path()), before);
+    let cases = [
+        (
+            Mode::Unauthorized,
+            1,
+            "the hub refused the request for a challenge, before a key was sent",
+        ),
+        (
+            Mode::RefuseSignIn,
+            6,
+            "the hub refused the sign-in, and a new sign-in can succeed",
+        ),
+        (
+            Mode::DropToken,
+            6,
+            "the hub no longer accepts the token of the sign-in, and a new call signs in again",
+        ),
+    ];
+    for (mode, code, advice) in cases {
+        hub.set(KEY, mode);
+        let result = run(local.path(), &["fetch", "--actor", ACTOR, "--key", &key]);
+        assert_eq!(result.code, code, "{mode:?}: {}", result.stderr);
+        assert!(
+            result.stderr.contains(advice) && !result.stderr.contains("--sign-in"),
+            "{mode:?}: {}",
+            result.stderr
+        );
+        assert_eq!(operations(local.path()), before, "{mode:?}");
+    }
 }
 
 #[test]

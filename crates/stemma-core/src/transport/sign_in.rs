@@ -32,8 +32,9 @@ pub const MAX_SIGN_IN_MESSAGE: u64 = 64 * 1024;
 ///
 /// # Errors
 ///
-/// [`SignInError::Transport`] if a request gets no answer, which includes a token answer that
-/// the reader of the transport refuses, [`SignInError::Refused`] if the other
+/// [`SignInError::Transport`] if the request for a challenge gets no answer,
+/// [`SignInError::Token`] if the signed challenge gets none, which includes a token answer that
+/// the reader of the transport refuses and a 401 of a hub, [`SignInError::Refused`] if the other
 /// side answers one of the two requests with an error, [`SignInError::Body`] and
 /// [`SignInError::TooLarge`] if an answer cannot be read to its end or is longer than
 /// [`MAX_SIGN_IN_MESSAGE`], [`SignInError::Challenge`] and [`SignInError::Error`] if the reader
@@ -57,7 +58,7 @@ pub fn sign_in(
     let mut request = &signed.encode()[..];
     match transport
         .answer_challenge(&mut request)
-        .map_err(SignInError::Transport)?
+        .map_err(SignInError::Token)?
     {
         SignedIn::Accepted(lifetime) => Ok(lifetime),
         SignedIn::Error(body) => Err(refused(body)),
@@ -91,9 +92,13 @@ fn refused(body: Body<'_>) -> SignInError {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum SignInError {
-    /// One of the two requests got no answer. That includes a token answer that the reader of
-    /// the transport refused ([`TransportError::NoAnswer`]).
+    /// The request for a challenge got no answer.
     Transport(TransportError),
+    /// The signed challenge got no answer. That includes a token answer that the reader of the
+    /// transport refused ([`TransportError::NoAnswer`]) and a hub that refused the signed
+    /// challenge with 401 (ADR-024, "A refused sign-in"): only this request tells a client that
+    /// the hub refused the sign-in, and a new sign-in can succeed (STEMMA-354).
+    Token(TransportError),
     /// The body of an answer could not be read to its end.
     Body(io::Error),
     /// An answer is longer than [`MAX_SIGN_IN_MESSAGE`].
@@ -114,7 +119,7 @@ impl SignInError {
     /// failed.
     pub fn io_error(&self) -> Option<&io::Error> {
         match self {
-            Self::Transport(error) => error.io_error(),
+            Self::Transport(error) | Self::Token(error) => error.io_error(),
             Self::Body(error) => Some(error),
             Self::Answer(error) => error.io_error(),
             Self::TooLarge | Self::Challenge(_) | Self::Refused(_) | Self::Error(_) => None,
@@ -126,6 +131,12 @@ impl fmt::Display for SignInError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Transport(error) => write!(f, "the sign-in got no answer: {error}"),
+            Self::Token(error) => {
+                write!(
+                    f,
+                    "the signed challenge of the sign-in got no answer: {error}"
+                )
+            }
             Self::Body(error) => write!(f, "cannot read an answer of the sign-in: {error}"),
             Self::TooLarge => write!(
                 f,
@@ -146,7 +157,7 @@ impl Error for SignInError {
         match self {
             // Each message includes the message of its cause, so the source is the cause of the
             // cause (see the crate documentation).
-            Self::Transport(error) => error.source(),
+            Self::Transport(error) | Self::Token(error) => error.source(),
             Self::Body(error) => error.source(),
             Self::Challenge(error) | Self::Error(error) => error.source(),
             Self::Answer(error) => error.source(),
