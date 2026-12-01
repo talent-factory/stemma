@@ -19,7 +19,7 @@ use stemma_core::protocol::held::Range;
 use stemma_core::protocol::record::{read_record, Chain, HubAddress, HubKeys, RefUpdate};
 use stemma_core::protocol::statement::Statement;
 use stemma_core::protocol::{ErrorMessage, FetchRequest, FormerKeys, RepositoryId};
-use stemma_core::receive::Bounds;
+use stemma_core::receive::{Bounds, MAX_REQUEST_LEN};
 use stemma_core::refs::BranchName;
 use stemma_core::repository::{
     held_in, record_in, AcceptContext, AnchorDestination, ReadAccess, RecordDestination,
@@ -47,7 +47,15 @@ enum Mode {
     /// The sign-in is answered, and every other request with 404 and the error `renamed`, which
     /// names `ns/project-2`. The sign-in does not look at the repository (ADR-023).
     Renamed,
+    // The bounds of a receiver (STEMMA-354).
+    /// The answers of the accepting side, but an upload is received with a bound of
+    /// [`SMALL_OBJECT`] bytes for one object.
+    Bounded,
 }
+
+/// The bound of one object in [`Mode::Bounded`]: above the commits and trees of the tests, below
+/// a file of 4 KiB.
+const SMALL_OBJECT: u64 = 2048;
 
 /// A file of the hub in memory: its record, its statements, or its anchors.
 #[derive(Default)]
@@ -325,10 +333,24 @@ fn serve(side: &Side<'_>, state: &mut State, method: &str, path: &str, body: &[u
                 },
             }
         }
-        ("POST", "objects") => match repository.receive_objects(body, Bounds::default()) {
-            Ok(_) => ("204 No Content", String::new(), "", Vec::new()),
-            Err(_) => failure(),
-        },
+        ("POST", "objects") => {
+            let bounds = if state.mode == Mode::Bounded {
+                Bounds::new(SMALL_OBJECT, MAX_REQUEST_LEN)
+            } else {
+                Bounds::default()
+            };
+            match repository.receive_objects(body, bounds) {
+                Ok(_) => ("204 No Content", String::new(), "", Vec::new()),
+                // A bound is 413 with `too-large`, a stream that cannot be read 400 (ADR-023).
+                Err(error) => match error.answer() {
+                    Some(answer) if error.exceeds_bound() => {
+                        error_reply("413 Content Too Large", answer)
+                    }
+                    Some(answer) => error_reply("400 Bad Request", answer),
+                    None => fixture_failure("receive the upload", &error),
+                },
+            }
+        }
         ("POST", "refs") => {
             let Ok(update) = RefUpdate::parse(body) else {
                 return failure();
@@ -734,6 +756,51 @@ fn a_push_to_a_renamed_repository_names_the_new_name_and_writes_nothing() {
     );
     assert_eq!(operations(copy).len(), before);
     assert_eq!(ok(copy, &["remote", "list"]).stdout, remotes);
+}
+
+// The bounds of a receiver (STEMMA-354).
+/// An upload above the bound of one object on the hub is code 1 with the bound and its limit,
+/// gives no advice to sign in or to try later, and moves nothing; a push of the same commits
+/// fails again while the bound stays and passes once it is gone.
+#[test]
+fn a_push_above_a_bound_of_the_hub_is_code_1_with_the_bound_and_moves_nothing() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    // The bound lets the commits and trees of the tests through: only the file of 4 KiB is
+    // above it.
+    world.hub.set(Mode::Bounded);
+    ok(copy, &["branch", "--actor", ACTOR, "small"]);
+    ok(copy, &["switch", "--actor", ACTOR, "small"]);
+    world.commit(copy, "small\n");
+    let small = world.push(copy, &["small"]);
+    assert_eq!(small.code, 0, "{}", small.stderr);
+    world.hub.set(Mode::Serve);
+    ok(copy, &["branch", "--actor", ACTOR, "big"]);
+    ok(copy, &["switch", "--actor", ACTOR, "big"]);
+    write(copy, "big.bin", &"x".repeat(4096));
+    track_ok(copy, "big.bin");
+    ok(copy, &["commit", "--actor", ACTOR, "-m", "big"]);
+    let before = operations(copy).len();
+    world.hub.set(Mode::Bounded);
+    for _ in 0..2 {
+        let refused = world.push(copy, &["big"]);
+        assert_eq!(refused.code, 1, "{}", refused.stderr);
+        assert!(
+            refused.stderr.contains(&format!(
+                "an object is larger than the limit of one object on the other side, \
+                 {SMALL_OBJECT} bytes; a repetition fails again as long as the bound stays"
+            )) && !refused.stderr.contains("--sign-in")
+                && !refused.stderr.contains("a later call can succeed"),
+            "{}",
+            refused.stderr
+        );
+        assert_eq!(operations(copy).len(), before, "no entry");
+        assert_eq!(world.hub.branch("big"), None);
+    }
+    world.hub.set(Mode::Serve);
+    let pushed = world.push(copy, &["big"]);
+    assert_eq!(pushed.code, 0, "{}", pushed.stderr);
+    assert_eq!(world.hub.branch("big"), Some(branch_commit(copy, "big")));
 }
 
 #[test]

@@ -1169,11 +1169,13 @@ impl Error for ErrorMessageError {}
 ///
 /// This version knows the two kinds that the reading of a message gives, the refusal of a
 /// fetch request ([`UnknownWant`](Self::UnknownWant)), and the two answers to a ref update that
-/// is not accepted, whose lines are those of the module [`refusal`]. The refusal of a statement
-/// comes with the slice that builds it, and the refusal of a bound with the slice that carries an
-/// upload over a transport: the bounds themselves are set by the receiver
-/// ([`crate::receive::Bounds`]). The old name of a renamed repository answers with
-/// [`Renamed`](Self::Renamed), which names the new name (ADR-027).
+/// is not accepted, whose lines are those of the module [`refusal`]. The old name of a renamed
+/// repository answers with [`Renamed`](Self::Renamed), which names the new name (ADR-027). A
+/// bound that a request exceeds answers with [`TooLarge`](Self::TooLarge), which names the bound
+/// and its limit; the bounds of a stream are set by the receiver ([`crate::receive::Bounds`]).
+/// A key that the operator of a hub blocked answers with [`KeyBlocked`](Self::KeyBlocked)
+/// (STEMMA-354). The refusals of a statement and of an anchor and the error `not-readable`
+/// stand with their variants below.
 ///
 /// ```text
 /// stemma-protocol <highest version spoken>      stemma-protocol 1
@@ -1183,6 +1185,11 @@ impl Error for ErrorMessageError {}
 /// stemma-protocol 1                             stemma-protocol 1
 /// error unknown-want                            error renamed
 /// want <commit>                                 name <namespace>/<repository>
+///
+/// stemma-protocol 1                             stemma-protocol 1
+/// error too-large                               error key-blocked
+/// bound object|request|quota
+/// limit <bytes>
 /// ```
 ///
 /// `unsupported-version` is the one message that is read across versions: its form is the same
@@ -1226,6 +1233,62 @@ pub enum ErrorMessage {
     /// reader with this error until an owner releases it. Carries the new name. The client
     /// reports it and does not change its configuration on its own.
     Renamed(RepositoryPath),
+    // The bounds and the blocked keys of a hub (STEMMA-354).
+    /// A request exceeds a bound of the receiver: the body of one object, the length of the
+    /// request, or the quota of the repository (ADR-023). Travels with 413. A repetition of the
+    /// same request fails again as long as the bound stays.
+    TooLarge {
+        /// The bound that was exceeded.
+        bound: Bound,
+        /// The limit of that bound in bytes, as the receiver sets it. For
+        /// [`Bound::Quota`] it is the whole quota of the repository, not the space left.
+        limit: u64,
+    },
+    /// The key of the sender is blocked on the whole hub by its operator (ADR-024). Travels
+    /// with 403 and carries no further line, so it names neither the reason nor the time of the
+    /// block. It answers only a sender that proved the key, by a signed challenge or by a token,
+    /// and only for that key; it says nothing about a repository.
+    KeyBlocked,
+}
+
+/// The bound that a request exceeds ([`ErrorMessage::TooLarge`]). A new bound is a change of
+/// the message and so a new protocol number, as for the kinds of a statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Bound {
+    /// The longest body of one object ([`crate::receive::Bounds::max_object_len`]).
+    Object,
+    /// The longest request, such as an object stream counted from its first line to its end
+    /// ([`crate::receive::Bounds::max_request_len`]).
+    Request,
+    /// The space that the hub grants the repository, which the stored objects and the request
+    /// together would exceed.
+    Quota,
+}
+
+impl Bound {
+    /// Every bound, in the order of this type.
+    pub const ALL: [Self; 3] = [Self::Object, Self::Request, Self::Quota];
+
+    /// The name of the bound in the line `bound`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Object => "object",
+            Self::Request => "request",
+            Self::Quota => "quota",
+        }
+    }
+
+    /// The bound of a name of the line `bound`, if it is one.
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|bound| bound.name() == name)
+    }
+}
+
+impl fmt::Display for Bound {
+    /// The name of the line `bound`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 impl ErrorMessage {
@@ -1273,6 +1336,13 @@ impl ErrorMessage {
             Self::Renamed(path) => {
                 format!("{}error renamed\nname {path}\n", first_line(VERSION))
             }
+            // The bounds and the blocked keys of a hub (STEMMA-354).
+            Self::TooLarge { bound, limit } => format!(
+                "{}error too-large\nbound {}\nlimit {limit}\n",
+                first_line(VERSION),
+                bound.name()
+            ),
+            Self::KeyBlocked => format!("{}error key-blocked\n", first_line(VERSION)),
         }
         .into_bytes()
     }
@@ -1301,6 +1371,9 @@ impl ErrorMessage {
     ///
     /// `renamed` also refuses a `name` line that is not `<namespace>/<repository>` with two
     /// valid names ([`namespace::Name`]).
+    ///
+    /// `too-large` also refuses a `bound` line that names no [`Bound`], and a `limit` line that
+    /// is not a decimal number of bytes without a sign or a leading zero (`0` alone is one).
     ///
     /// `stale` and `refused` also refuse a `ref` line that does not come after the one before it
     /// in the order of the qualified names, a name, a hash, a commit, an address, a repository
@@ -1374,6 +1447,22 @@ impl ErrorMessage {
                 lines.end()?;
                 Ok(Self::Renamed(path))
             }
+            // The bounds and the blocked keys of a hub (STEMMA-354).
+            Some((_, "too-large")) => {
+                let (line, value) = lines.require("bound")?;
+                let bound = Bound::from_name(value).ok_or(malformed(line, Malformed::Bound))?;
+                let (line, value) = lines.require("limit")?;
+                let limit = match value {
+                    "0" => 0,
+                    _ => parse_positive(value).ok_or(malformed(line, Malformed::Number))?,
+                };
+                lines.end()?;
+                Ok(Self::TooLarge { bound, limit })
+            }
+            Some((_, "key-blocked")) => {
+                lines.end()?;
+                Ok(Self::KeyBlocked)
+            }
             Some((line, _)) => Err(malformed(line, Malformed::UnknownError)),
             None => Err(malformed(lines.line, Malformed::Expected("error"))),
         }
@@ -1413,6 +1502,31 @@ impl fmt::Display for ErrorMessage {
                 f,
                 "the repository was renamed on the hub; its new name is {path}"
             ),
+            // The bounds and the blocked keys of a hub (STEMMA-354).
+            Self::TooLarge { bound, limit } => {
+                match bound {
+                    Bound::Object => write!(
+                        f,
+                        "an object is larger than the limit of one object on the other side, \
+                         {limit} bytes"
+                    ),
+                    Bound::Request => write!(
+                        f,
+                        "the request is larger than the limit of one request on the other side, \
+                         {limit} bytes"
+                    ),
+                    Bound::Quota => write!(
+                        f,
+                        "the request would exceed the quota of the repository on the other \
+                         side, {limit} bytes"
+                    ),
+                }?;
+                f.write_str("; a repetition fails again as long as the bound stays")
+            }
+            Self::KeyBlocked => f.write_str(
+                "the hub has blocked the key of this sign-in; ask the operator of the hub, a new \
+                 sign-in with the same key does not help",
+            ),
         }
     }
 }
@@ -1448,7 +1562,8 @@ pub enum Malformed {
     /// The line does not have the fields of its keyword, separated by single spaces.
     Fields,
     /// A number is not a decimal integer from 1 without a sign or a leading zero, or does not
-    /// fit its type.
+    /// fit its type. Where a line also takes `0` (the `limit` of a `too-large`), `0` alone is
+    /// one more spelling, and every other refusal is this one.
     Number,
     /// The range of a former key ends before it begins, or does not lie after the range of the
     /// line before.
@@ -1471,6 +1586,9 @@ pub enum Malformed {
     /// The namespace policy of a `namespace-policy` line is not lowercase hexadecimal digits of
     /// a valid policy in its canonical form.
     NamespacePolicy,
+    // The bounds of a hub (STEMMA-354).
+    /// The `bound` line of a `too-large` names no bound that this version knows.
+    Bound,
 }
 
 impl fmt::Display for Malformed {
@@ -1482,7 +1600,8 @@ impl fmt::Display for Malformed {
             Self::Unexpected => f.write_str("the line does not belong here"),
             Self::Fields => f.write_str("the line does not have the fields of its keyword"),
             Self::Number => f.write_str(
-                "a number is not a decimal integer from 1 without a leading zero, or is too large",
+                "a number is not a decimal integer from 1 (or `0` where the line allows it) \
+                 without a sign or a leading zero, or is too large",
             ),
             Self::Range => {
                 f.write_str("the range is empty or does not lie after the range of the line before")
@@ -1504,6 +1623,8 @@ impl fmt::Display for Malformed {
                 "the namespace policy is not the hexadecimal form of a valid policy in its \
                  canonical form",
             ),
+            // The bounds of a hub (STEMMA-354).
+            Self::Bound => f.write_str("the bound is not one that this version knows"),
         }
     }
 }
@@ -2088,12 +2209,12 @@ impl StreamError {
     /// which includes a stream that is cut off and an unknown kind.
     ///
     /// `None` for [`Io`](Self::Io) and [`Failed`](Self::Failed), which say nothing about the
-    /// stream, and for [`TooLarge`](Self::TooLarge): the stream is well formed. The receiver
-    /// passes the error on in [`ReceiveError::Stream`](crate::receive::ReceiveError::Stream)
-    /// and tells a bound by
-    /// [`ReceiveError::exceeds_bound`](crate::receive::ReceiveError::exceeds_bound); the kind
-    /// of error message for a bound comes with the slice that carries an upload over a
-    /// transport (ADR-023).
+    /// stream. [`TooLarge`](Self::TooLarge) is answered with [`ErrorMessage::TooLarge`] for the
+    /// bound of an object (STEMMA-354): the stream is well formed, and its sender learns the
+    /// limit. The receiver passes the error on in
+    /// [`ReceiveError::Stream`](crate::receive::ReceiveError::Stream), and
+    /// [`ReceiveError::answer`](crate::receive::ReceiveError::answer) answers it with this
+    /// message and a stream above the bound of a request with [`Bound::Request`].
     pub fn answer(&self) -> Option<ErrorMessage> {
         match self {
             Self::UnsupportedVersion { .. } => {
@@ -2103,7 +2224,11 @@ impl StreamError {
             | Self::CutOff { .. }
             | Self::Header { .. }
             | Self::UnknownKind { .. } => Some(ErrorMessage::Malformed(Reason::from_message(self))),
-            Self::Io(_) | Self::TooLarge { .. } | Self::Failed => None,
+            Self::TooLarge { limit, .. } => Some(ErrorMessage::TooLarge {
+                bound: Bound::Object,
+                limit: *limit,
+            }),
+            Self::Io(_) | Self::Failed => None,
         }
     }
 
@@ -2314,6 +2439,9 @@ pub mod examples {
         example!("held-namespace-statement", HeldNamespaceStatement),
         // The rename of a repository (ADR-027, STEMMA-329).
         example!("error-renamed", Error),
+        // The bounds and the blocked keys of a hub (STEMMA-354).
+        example!("error-too-large", Error),
+        example!("error-key-blocked", Error),
     ];
 }
 

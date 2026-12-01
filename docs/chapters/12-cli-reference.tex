@@ -4190,11 +4190,23 @@ ablehnt, keine Antwort des Protokolls gibt, umleitet (die Meldung nennt die neue
 Client folgt nie) oder das Repository nicht liefert (es fehlt oder darf nicht gelesen werden),
 ein Repository, das auf dem Hub umbenannt wurde (der Hub antwortet mit dem Fehler
 \type{renamed}; die Meldung nennt den neuen Namen und die neue Adresse),
+ein Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat (403 mit dem Fehler
+\type{key-blocked}; eine neue Anmeldung mit demselben Schlüssel hilft nicht, und das gilt
+für jeden Befehl, der sich beim Hub anmeldet),
 eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
 sich nicht lesen lässt, und eine Namespace-Policy, die sich nicht festhalten lässt.
+Antwortet der Hub mit 401, unterscheidet die Meldung vier Fälle, für jeden Befehl, der den Hub
+fragt.
+Ohne Anmeldung rät sie, den Remote mit \type{--sign-in} hinzuzufügen und \type{--key} zu
+übergeben; lehnt der Hub schon die Anfrage nach einer Challenge ab, bevor ein Schlüssel
+gesendet wurde, sagt sie das.
+Beides ist Exit-Code 1.
+Die beiden anderen Fälle sind Exit-Code 6.
 Der Client ändert bei einer Umbenennung keine Konfiguration von sich aus (ADR-027).
 Exit-Code 6: Die Sperre der Referenzen ist gehalten, oder der Hub ist beschäftigt (503) oder
-begrenzt die Anfragen (429); ein späterer Aufruf kann gelingen.
+begrenzt die Anfragen (429), oder er hat die signierte Challenge mit 401 abgelehnt, oder er nimmt
+das Token einer gelungenen Anmeldung nicht mehr an; ein späterer Aufruf kann gelingen, im
+letzten Fall mit einer neuen Anmeldung.
 Exit-Code 3: Der Eintrag steht im Log, aber die Konfiguration liess sich nicht schreiben, oder
 die Ausgabe nicht. Eine geschlossene Pipe ist kein Fehler, denn \type{op log} nennt den Eintrag;
 das gilt ebenso für \type{remote remove}, \type{remote pin} und \type{fetch}.
@@ -4569,6 +4581,11 @@ der Hub hält die Objekte davor unbenannt, und nichts hat sich bewegt.
 Exit-Code 1 auch, wenn der Hub ablehnt (403):
 Die Meldung nennt den vollen Grund je Referenz, etwa die Regel für \type{main} oder den
 Schreibeigner, und weder Hub noch Klon bewegten sich.
+Ebenso für einen gesperrten Schlüssel (403, \type{key-blocked}) wie bei \type{remote add}.
+Exit-Code 1 für einen Upload über einer Grenze des Hubs (413, \type{too-large}):
+Die Meldung nennt die Grenze, ein Objekt, die Anfrage oder das Kontingent des Repositorys,
+und ihren Wert in Bytes; ein zweiter Aufruf scheitert ebenso, solange die Grenze bleibt,
+und nichts bewegte sich.
 Exit-Code 1 für eine veraltete Aktualisierung (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.

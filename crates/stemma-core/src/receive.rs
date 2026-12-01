@@ -53,7 +53,7 @@ use crate::conflict::AnyCommit;
 use crate::fault;
 use crate::history::{read_commit, HistoryError};
 use crate::object::{CommitId, EntryMode, Kind, ObjectId, Tree, TreeEntry, TreeId, PREFIX};
-use crate::protocol::{ObjectStreamReader, StreamError};
+use crate::protocol::{Bound, ErrorMessage, ObjectStreamReader, StreamError};
 use crate::refs::RefError;
 use crate::repository::Repository;
 use crate::store::{
@@ -422,12 +422,31 @@ pub enum ReceiveError {
 
 impl ReceiveError {
     /// Whether a bound of the receiver refused the stream: an object or the stream is too
-    /// large. The transport of a hub answers that with its own status (ADR-023).
+    /// large. The transport of a hub answers that with 413 and the message of
+    /// [`answer`](Self::answer) (ADR-023).
     pub fn exceeds_bound(&self) -> bool {
         matches!(
             self,
             Self::RequestTooLarge { .. } | Self::Stream(StreamError::TooLarge { .. })
         )
+    }
+
+    /// The message that answers the sender of the stream, if the stream itself is the cause:
+    /// [`StreamError::answer`] for a stream that the reader refused (with
+    /// [`ErrorMessage::TooLarge`] for the bound of an object), and [`ErrorMessage::TooLarge`]
+    /// with [`Bound::Request`] for a stream above the bound of a request (STEMMA-354).
+    ///
+    /// `None` for a failure of the carrier and for every failure on this side (the store, the
+    /// connectivity check, the journal, the references), which the sender cannot change.
+    pub fn answer(&self) -> Option<ErrorMessage> {
+        match self {
+            Self::Stream(source) => source.answer(),
+            Self::RequestTooLarge { limit } => Some(ErrorMessage::TooLarge {
+                bound: Bound::Request,
+                limit: *limit,
+            }),
+            Self::Store(_) | Self::Connectivity(_) | Self::Journal(_) | Self::Refs(_) => None,
+        }
     }
 
     /// Returns the error of the store if the store could not answer, also inside the error of

@@ -14,7 +14,7 @@ use crate::failure::{Classify, FailureKind};
 use crate::index::Index;
 use crate::object::{Blob, BlobId, Commit, FileMode};
 use crate::oplog::OperationName;
-use crate::protocol::ObjectStreamWriter;
+use crate::protocol::{Bound, ErrorMessage, ObjectStreamWriter};
 use crate::refs::{encode_branch, BareLacks};
 use crate::repository::InitOptions;
 use crate::testutil::{conflicted_commit, write_remote_ref, TempDir};
@@ -279,6 +279,8 @@ fn a_damaged_object_shows_as_a_missing_one() {
         ),
         "{error}"
     );
+    // A failure on this side has no answer for the sender.
+    assert_eq!(error.answer(), None);
     assert!(fetch.check(&set(&[commit])).is_err());
 }
 
@@ -721,6 +723,14 @@ fn an_object_above_the_bound_is_refused_before_its_body_is_stored() {
     );
     assert!(error.exceeds_bound());
     assert_eq!(error.kind(), FailureKind::Other);
+    // The sender learns the bound and its limit (STEMMA-354).
+    assert_eq!(
+        error.answer(),
+        Some(ErrorMessage::TooLarge {
+            bound: Bound::Object,
+            limit: 4095,
+        })
+    );
     // What came before the object is stored, unnamed; the object itself is not, and the
     // directory of the upload is gone.
     assert!(hub.objects().contains(&small.object_id()).unwrap());
@@ -764,6 +774,13 @@ fn a_stream_above_the_bound_of_a_request_is_refused_and_one_that_fills_it_passes
         );
         assert!(error.exceeds_bound());
         assert_eq!(
+            error.answer(),
+            Some(ErrorMessage::TooLarge {
+                bound: Bound::Request,
+                limit,
+            })
+        );
+        assert_eq!(
             error.to_string(),
             format!("the object stream is longer than the limit of {limit} bytes")
         );
@@ -776,6 +793,11 @@ fn a_stream_above_the_bound_of_a_request_is_refused_and_one_that_fills_it_passes
         .unwrap_err();
     assert!(
         matches!(error, ReceiveError::Stream(StreamError::CutOff { .. })),
+        "{error}"
+    );
+    assert!(!error.exceeds_bound());
+    assert!(
+        matches!(error.answer(), Some(ErrorMessage::Malformed(_))),
         "{error}"
     );
 }
@@ -1871,6 +1893,7 @@ fn a_store_that_cannot_be_written_fails_the_upload_and_leaves_no_directory() {
     };
     assert!(matches!(error, ReceiveError::Store(_)), "{error}");
     assert!(error.store_error().is_some());
+    assert_eq!(error.answer(), None);
     assert_eq!(
         error.io_error().map(io::Error::kind),
         Some(io::ErrorKind::PermissionDenied)

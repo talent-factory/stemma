@@ -7,7 +7,7 @@ mod support;
 use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
-use stemma_core::protocol::ErrorMessage;
+use stemma_core::protocol::{Bound, ErrorMessage};
 use stemma_core::transport::{Answer, Transport, TransportError};
 use stemma_remote::{
     ClientError, HttpTransport, Status, Timeouts, ERROR_MEDIA_TYPE, MESSAGE_MEDIA_TYPE,
@@ -384,6 +384,38 @@ fn the_error_of_a_renamed_repository_is_a_404_whose_body_names_the_new_name() {
             "{request}"
         );
     }
+}
+
+// The bounds and the blocked keys of a hub (STEMMA-354).
+/// An upload above a bound answers 413 with the error `too-large`, and a request with a blocked
+/// key answers 403 with the error `key-blocked`; the client hands both over to the reader of the
+/// core with their class.
+#[test]
+fn an_exceeded_bound_and_a_blocked_key_are_typed_errors_with_their_class() {
+    let objects = example("objects");
+    let too_large = example("error-too-large");
+    let blocked = example("error-key-blocked");
+    let error =
+        |code, body| Action::Respond(response(code, &[("Content-Type", ERROR_MEDIA_TYPE)], body));
+    let responder = Responder::start(vec![error(413, too_large), error(403, blocked)]);
+    let mut transport = transport(&responder);
+    let (is_message, body) = read_all(transport.upload(&mut &objects[..]).unwrap());
+    assert!(!is_message);
+    assert_eq!(
+        ErrorMessage::parse(&body).unwrap(),
+        ErrorMessage::TooLarge {
+            bound: Bound::Object,
+            limit: 1 << 30
+        }
+    );
+    assert_eq!(transport.last_status(), Some(&Status::TooLarge));
+    let (is_message, body) = read_all(transport.upload(&mut &objects[..]).unwrap());
+    assert!(!is_message);
+    assert_eq!(
+        ErrorMessage::parse(&body).unwrap(),
+        ErrorMessage::KeyBlocked
+    );
+    assert_eq!(transport.last_status(), Some(&Status::Forbidden));
 }
 
 #[test]

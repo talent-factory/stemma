@@ -37,7 +37,7 @@ use stemma_core::object::CommitId;
 use stemma_core::oplog::Entry;
 use stemma_core::protocol::anchor::HeldAnchor;
 use stemma_core::protocol::record::{Move, RecordEntry};
-use stemma_core::protocol::QualifiedName;
+use stemma_core::protocol::{ErrorMessage, QualifiedName};
 use stemma_core::refs::{BranchName, RefKind};
 use stemma_core::remote::{RemoteAddress, RemoteName, RemoteRefName};
 use stemma_core::repository::{
@@ -327,9 +327,13 @@ pub(super) fn warn_anchor(anchor: &Result<HeldAnchor, AnchorFailure>, what: &str
 /// What to do about a missing anchor. A confirmation that does not hold (a contradiction, a key
 /// that is not the pinned one, an older entry) is a fault of what the hub answered, the signal
 /// that anchors exist for. A failure of the log, its ID, or a kept confirmation of the clone
-/// comes back with every push until it is mended. Any other failure passes with the next push,
+/// comes back with every push until it is mended. A blocked key comes back with every request
+/// until the operator lifts the block (STEMMA-354). Any other failure passes with the next push,
 /// which sends the anchor of its own tip.
 fn anchor_hint(failure: &AnchorFailure) -> &'static str {
+    if let AnchorFailure::Refused(ErrorMessage::KeyBlocked) = failure {
+        return "the hub has blocked the key: ask the operator of the hub before the next push";
+    }
     let (AnchorFailure::Log(error) | AnchorFailure::NotKept(error)) = failure else {
         return "the next push sends the anchor of its own tip";
     };
@@ -629,6 +633,7 @@ mod tests {
     use std::process::ExitCode;
 
     use stemma_core::protocol::record::{Stale, StaleReference};
+    use stemma_core::protocol::Bound;
     use stemma_core::remote::HubKeyError;
     use stemma_core::repository::RemoteSetup;
     use stemma_core::transport::TransportError;
@@ -699,6 +704,22 @@ mod tests {
         assert_eq!(code, ExitCode::from(1));
         assert!(text.contains("add it with `remote add`"), "{text}");
 
+        // A blocked key and an exceeded bound are refusals with their reason and no advice to
+        // sign in again or to retry (STEMMA-354).
+        let (code, text) = pushed(PushError::Refused(ErrorMessage::KeyBlocked));
+        assert_eq!(code, ExitCode::from(1));
+        assert!(text.contains("ask the operator of the hub"), "{text}");
+        assert!(!text.contains("--sign-in"), "{text}");
+        let (code, text) = pushed(PushError::Refused(ErrorMessage::TooLarge {
+            bound: Bound::Quota,
+            limit: 1024,
+        }));
+        assert_eq!(code, ExitCode::from(1));
+        assert!(
+            text.contains("quota of the repository") && text.contains("1024 bytes"),
+            "{text}"
+        );
+
         // The hub may hold the push: code 3, and the fetch that settles it.
         let (code, text) = pushed(no_answer());
         assert_eq!(code, ExitCode::from(3));
@@ -720,6 +741,9 @@ mod tests {
             detail: "gone".to_owned(),
         }));
         assert!(carrier.contains("next push"), "{carrier}");
+        // A blocked key does not pass with the next push (STEMMA-354).
+        let blocked = anchor_hint(&AnchorFailure::Refused(ErrorMessage::KeyBlocked));
+        assert!(blocked.contains("ask the operator"), "{blocked}");
     }
 
     #[test]

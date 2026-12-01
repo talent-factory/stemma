@@ -14,8 +14,9 @@ receiving side"), and the answering side of the list of references and of a fetc
 clone exist as `Repository::fetch` and `Repository::clone_remote` (STEMMA-295); nothing else of
 it is implemented yet. The status of `unknown-want` and the error of a 404 on the list of
 references and on a fetch were settled by the reading path of the hub (STEMMA-302), confirmed by
-the author on 2026-11-30 and recorded by STEMMA-340 (see "Mapping to HTTP"). The numbers under
-"Basis" give a direction, not a threshold.
+the author on 2026-11-30 and recorded by STEMMA-340 (see "Mapping to HTTP"). The errors
+`too-large` and `key-blocked` were added by STEMMA-354 (see "Error" and "Mapping to HTTP").
+The numbers under "Basis" give a direction, not a threshold.
 
 ## Context
 
@@ -413,6 +414,14 @@ want <commit>
 stemma-protocol 1                                   the old name of a renamed repository
 error renamed
 name <namespace>/<repository>
+
+stemma-protocol 1                                   a bound that a request exceeds
+error too-large
+bound object|request|quota
+limit <bytes>
+
+stemma-protocol 1                                   a key that the operator blocked
+error key-blocked
 ```
 
 - **List of references.** A key is an Ed25519 public key in the OpenSSH form without a comment.
@@ -450,7 +459,14 @@ name <namespace>/<repository>
   with `renamed` and one line `name <namespace>/<repository>`, the new name (ADR-027,
   STEMMA-329); the reader refuses a line without the slash and a part that is no valid name.
   The client reports the new name and the new address and changes no configuration on its own.
-  The refusals of the bounds add their kinds with their slice.
+  A request above a bound of the receiver is answered with `too-large` and two lines (STEMMA-354).
+  `bound` names the bound: `object` for the body of one object, `request` for the length of the
+  request, `quota` for the space that the hub grants the repository. `limit` gives its value in
+  bytes, decimal without a sign or a leading zero (`0` alone is one); for `quota` it is the whole
+  quota, not the space left. The receiver of a stream
+  answers a body above its bound with `bound object` (`StreamError::answer`). A key that the
+  operator of the hub blocked is answered with `key-blocked` without a further line (ADR-024,
+  "A blocked key").
 - **Statements and ranges.** The held statement that answers a submission, and the range by
   which the statements and the record are read, are messages of number 1 as well; their lines
   and rules stand in ADR-025 ("The statements on a hub as built"). The answer to a range is the
@@ -521,10 +537,10 @@ Status codes are the coarse class only:
 | 200, 204 | Success |
 | 400 | A message that cannot be read, or an unknown protocol version (the answer names the versions the hub speaks) |
 | 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed; and a refused sign-in, whose answer has no body (ADR-024, "A refused sign-in") |
-| 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate), or a count of a namespace exceeded |
+| 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate), or a count of a namespace exceeded; and a key that the operator blocked on the whole hub, whose body is the error `key-blocked` |
 | 404 | A repository that is missing or that the sender with a token may not read, whose body is the error `not-readable`; a `want` that no reference reaches, whose body is the error `unknown-want`; and the old name of a renamed repository, whose body is the error `renamed` |
 | 409 | A ref update that is `Stale` |
-| 413 | An object, a request or a quota exceeded |
+| 413 | An object, a request or a quota exceeded, whose body is the error `too-large` with the bound and its limit |
 | 415 | An unknown content encoding |
 | 422 | A ref update whose objects are missing or not connected; the client uploads once more. The body is an `error refused` with a reference that is `incomplete` |
 | 429 with `Retry-After` | The limit on requests without a valid token |
@@ -574,6 +590,20 @@ not be a typed error), and 410 (the old name is not gone for good; an owner can 
 then it can name another repository). The hub sends `renamed` only to a sender that may read the
 repository, so rule 2 holds: a private repository answers 401 without a token, and a sender
 with a token who may not read it gets the 404 of a missing repository.
+
+The error `too-large` travels with 413 (STEMMA-354): the status already named an object, a
+request and a quota, and the body tells the three apart and names the limit, so the client can
+report which bound the hub holds and that a repetition fails as well while the bound stays. The
+limits of an object and of a request are facts of the hub that every sender meets alike; the
+quota is a fact of the repository. Neither reveals anything that rule 2 hides, because the hub
+answers `too-large` to an upload only after it found that the sender may write there.
+Rejected:
+the size that the request reached (a receiver that refuses a stream at the bound does not know
+it), and a kind per bound (three kinds with the same lines and the same action of the client).
+
+The error `key-blocked` travels with 403 (STEMMA-354): the sender is known, and the hub refuses
+what it asks. It answers only a sender that proved the key and does not depend on the
+repository; ADR-024 ("A blocked key") gives the reasons and what it does not reveal.
 
 ### Requests per command
 
@@ -672,11 +702,22 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       cost a second transfer. Closing it needs the identity of the file on
       Windows (`GetFileInformationByHandle`), or a journal that is emptied in place of being
       removed, so that its file never changes.
-- [ ] The kind of the error message for a bound that was exceeded (see "Error"). The receiver
+- [x] The kind of the error message for a bound that was exceeded (see "Error"). The receiver
       refuses with a typed error of the core. The request `upload` of `Transport` is built
-      (STEMMA-309), and a push reports any error message that answers it; the kind of the
-      message comes with the slice that answers an upload over HTTP on a hub, and until then
-      `StreamError::answer` has none for it.
+      (STEMMA-309), and a push reports any error message that answers it.
+      Decided in STEMMA-354: `too-large` with the bound and its limit, with 413, and
+      `StreamError::answer` gives it for the bound of an object. `ReceiveError::answer`
+      gives the message of the stream for `ReceiveError::Stream` and `too-large` with
+      `bound request` for `RequestTooLarge`, and `ReceiveError::exceeds_bound` says that
+      the status is 413. The hub builds the quota on its own, because the receiver does not
+      know it.
+- [ ] A hub that answers 413 before it has read the whole upload and closes the connection
+      leaves the client a failure of the carrier (a documented limit of `stemma-remote`):
+      the error `too-large` is lost, and `push` repeats the piece as if the carrier had failed.
+      The receiver refuses an object above its bound from the header of its frame, so this is
+      the likely case. Either the hub reads the request to its end (up to a bound) before it
+      answers, or the client reads the answer after a failed write and does not repeat a piece
+      once an answer has begun. Found in the review of STEMMA-354.
 - [x] Whether `push` reads the references first to report a stale state early. It belongs to the
       command surface.
       Decided in STEMMA-317: it does not. The hub answers a stale update with the state of each

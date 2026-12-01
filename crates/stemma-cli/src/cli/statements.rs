@@ -567,18 +567,21 @@ impl Destination {
                     text = format!("Submitted to `{remote}`:\n");
                     text.push_str(&submissions_text(&unfinished.submitted));
                 }
-                let message = |inner: &str| {
+                let message = |inner: &str, when: &str| {
                     format!(
                         "{written}, but the submission to `{remote}` did not finish: {inner}; \
-                         {later} sends it later"
+                         {later} sends it {when}"
                     )
                 };
                 // Only a hub that could not be reached is exit 3; any other failure keeps its
-                // own code, as a repeat would fail the same way until it is fixed.
+                // own code, as a repeat would fail the same way until it is fixed, such as a
+                // blocked key or a bound of the hub (STEMMA-354).
                 let error = if unfinished.unreachable {
-                    NetworkError::incomplete(message(&unfinished.error.to_string()))
+                    NetworkError::incomplete(message(&unfinished.error.to_string(), "later"))
                 } else {
-                    unfinished.error.reworded(message)
+                    unfinished
+                        .error
+                        .reworded(|inner| message(inner, "once the cause is fixed"))
                 };
                 (text, Some(error.into()))
             }

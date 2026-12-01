@@ -345,7 +345,7 @@ fn a_hub_grants_nothing_for_a_challenge_that_was_signed_for_another_address() {
     assert!(
         matches!(
             &error,
-            SignInError::Transport(TransportError::NoAnswer { detail })
+            SignInError::Token(TransportError::NoAnswer { detail })
                 if *detail == Refused::OtherAddress.to_string()
         ),
         "{error:?}"
@@ -366,7 +366,7 @@ fn a_key_that_is_not_active_in_the_register_gets_no_token() {
     assert!(
         matches!(
             &error,
-            SignInError::Transport(TransportError::NoAnswer { detail })
+            SignInError::Token(TransportError::NoAnswer { detail })
                 if *detail == Refused::NotActive.to_string()
         ),
         "{error:?}"
