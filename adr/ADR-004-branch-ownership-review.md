@@ -60,7 +60,8 @@ the rest of what concerns a hub is not yet.
    the override is a signed statement that the readers of the repository see and that nobody can
    delete or hide, with a derived list per namespace (ADR-025, ADR-027).
 10. Relaxing or deleting existing assertions automatically escalates to level 2. The rule is a
-    pure function over the old and the new blob (STEMMA-232, STEMMA-248); the gate of stemma-hub
+    pure function over the old and the new blob (STEMMA-232, STEMMA-248; the research note
+    `docs/research/weakened-tests.md`, STEMMA-231, surveys the signals); the gate of stemma-hub
     enforces it by recomputing the level from the policy of the base commit (ADR-025). It reads
     `.rs` files with `syn` and the `[lints]` tables of `Cargo.toml`, and
     knows seven signals: fewer `assert*!` calls in a function, `assert*!` turned into

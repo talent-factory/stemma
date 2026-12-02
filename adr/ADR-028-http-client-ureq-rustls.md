@@ -1,11 +1,10 @@
 # ADR-028: `ureq` with rustls for the HTTP client
 
-**Status:** Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-272) and carried
-into the ADRs by STEMMA-280. The numbers of the decision come from the research note
-`docs/research/stemma-268-http-crates.md` on the branch `feat/stemma-268-research-http-crates`
-(STEMMA-268), which resolved the trees in a scratch crate against `deny.toml`. The crate
-`stemma-remote` with the dependency was added by STEMMA-301, a level 3 change (ADR-004) because it
-changes `deny.toml`; see "As built".
+**Status:** Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-272) and carried into
+the ADRs by STEMMA-280. The numbers of the decision come from the research note
+`docs/research/stemma-268-http-crates.md` (STEMMA-268), which resolved the trees in a scratch crate
+against `deny.toml`. The crate `stemma-remote` with the dependency was added by STEMMA-301,
+a level 3 change (ADR-004) because it changes `deny.toml`; see "As built".
 
 ## Context
 

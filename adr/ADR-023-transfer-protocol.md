@@ -22,12 +22,11 @@ The numbers under "Basis" give a direction, not a threshold.
 
 Chapter 8 of the book named "single objects over HTTP, addressed by their hash" as the scope and
 left the format open; ADR-007 leaves pack files and compression open. A research note
-(`docs/research/stemma-267-object-transfer.md` on the branch
-`feat/stemma-267-research-object-transfer`) found two families of protocols: either the server
+(`docs/research/stemma-267-object-transfer.md`) found two families of protocols: either the server
 computes the difference from the commit graph and sends one stream, or the server only answers
-lookups by ID and the client finds the difference. In every protocol it read, reference updates
-are compare-and-swap, objects arrive before the reference moves, and the identity of the actor is
-not part of the protocol.
+lookups by ID and the client finds the difference. In every protocol it read, reference updates are
+compare-and-swap, objects arrive before the reference moves, and the identity of the actor is not
+part of the protocol.
 
 ADR-015 fixes the premises: every clone holds the full object store, and a history has up to a few
 gigabytes. ADR-022 fixes where the types live (`stemma_core::protocol`) and who owns the number.

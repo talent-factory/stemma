@@ -3,9 +3,11 @@
 **Status:** Accepted by the human maintainer on 2026-11-14 (STEMMA-234), including the
 `BSD-3-Clause` exceptions. The dependency is a level 3 change (ADR-004: the level 3 row names
 signatures and keys, and rule 7 names cryptography crates). The scheme itself, SSHSIG with
-Ed25519, is decided in STEMMA-224 and recorded in ADR-003. A second key type, the Ed25519 key on a
-hardware token, was decided for phase 5 on 2026-11-24 (STEMMA-275, see "A key on a hardware
-token"); it is not implemented yet.
+Ed25519, is decided in STEMMA-224 and recorded in ADR-003; the research note
+`docs/research/signing-schemes.md` (STEMMA-223) collects the facts for that decision and the
+crates it surveyed.
+A second key type, the Ed25519 key on a hardware token, was decided for phase 5 on 2026-11-24
+(STEMMA-275, see "A key on a hardware token"); it is not implemented yet.
 
 ## Context
 
