@@ -497,10 +497,10 @@ fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
 /// The error of a command that spoke to a hub, with what the status of the last answer adds: a
 /// busy hub, a limit on requests, and a token that the hub no longer accepts are code 6, a
 /// redirect is named with its new address, and a repository that the hub does not serve and a
-/// missing sign-in are said as such (ADR-023, ADR-024). A 404 is read as a missing repository:
-/// its body is `not-readable` or cannot be read. A caller reports the other bodies of a 404
-/// before: `renamed` ([`renamed_to`]) and `unknown-want` ([`fetch_error`]). A clone fetches
-/// only after it made the repository, so its `unknown-want` is an unfinished clone.
+/// missing sign-in are said as such (ADR-023, ADR-024). A 404 is read as a missing repository,
+/// as its body `not-readable` or a body that cannot be read says. A caller that can meet the
+/// other bodies of a 404 reports them before: `renamed` ([`renamed_to`]) and `unknown-want`
+/// ([`fetch_error`]).
 pub(super) fn with_status(
     message: String,
     kind: FailureKind,
@@ -880,7 +880,7 @@ pub(super) fn unchanged(remote: &RemoteName, new: &str, nothing: &str) -> String
 }
 
 /// The error of a fetch from `remote` at `address`; a renamed repository is named with its new
-/// address.
+/// address, and a `want` that the hub answers with `unknown-want` is code 6 ([`unknown_want`]).
 pub(super) fn fetch_error(
     error: FetchError,
     remote: &RemoteName,
@@ -1062,6 +1062,8 @@ fn refuse_used_directory(directory: &Path) -> Result<(), NetworkError> {
     Ok(())
 }
 
+/// The error of a clone. Its fetch runs after the repository is made, so a failure there,
+/// `unknown-want` too, is an unfinished clone ([`CloneError::After`]), and a fetch there goes on.
 fn clone_error(
     error: CloneError,
     address: &RemoteAddress,

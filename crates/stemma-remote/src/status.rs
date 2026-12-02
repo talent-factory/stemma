@@ -24,11 +24,11 @@ pub enum Status {
     /// 403: an action that is refused, a count of a namespace exceeded, or a key that the
     /// operator blocked on the whole hub, whose body is the error `key-blocked` (ADR-023).
     Forbidden,
-    /// 404 (ADR-023): a repository that is missing or that the sender may not read, whose body
-    /// is the error `not-readable`; a `want` of a fetch that no reference reaches, whose body is
-    /// the error `unknown-want`; and the old name of a renamed repository, whose body is the
-    /// error `renamed` with the new name. The status alone does not tell them apart; the body
-    /// does.
+    /// 404 (ADR-023): a repository that is missing or that the sender with a token may not read,
+    /// whose body is the error `not-readable` (without a token, a repository that is not public
+    /// is 401); a `want` of a fetch that no reference reaches, whose body is the error
+    /// `unknown-want`; and the old name of a renamed repository, whose body is the error
+    /// `renamed` with the new name. The status alone does not tell them apart; the body does.
     NotFound,
     /// 409: a ref update that is stale.
     Stale,

@@ -181,8 +181,7 @@ pub trait Transport {
     /// `request` holds as [`Range::encode`] writes it. The message of the answer is the held
     /// statements of the range one after the other, for the reader
     /// [`read_held`](crate::protocol::held::read_held). A repository that the requester may not
-    /// read, or that does not exist, is answered with [`ErrorMessage::NotReadable`], as the
-    /// list of references and a fetch are (ADR-023).
+    /// read, or that does not exist, is answered with [`ErrorMessage::NotReadable`] (ADR-023).
     ///
     /// # Errors
     ///
@@ -196,8 +195,8 @@ pub trait Transport {
     /// `request` holds as [`Range::encode`] writes it. The message of the answer is the entries
     /// of the range one after the other, for the reader
     /// [`read_record`](crate::protocol::record::read_record). A repository that the requester
-    /// may not read, or that does not exist, is answered with [`ErrorMessage::NotReadable`], as
-    /// the list of references and a fetch are (ADR-023).
+    /// may not read, or that does not exist, is answered with [`ErrorMessage::NotReadable`]
+    /// (ADR-023).
     ///
     /// # Errors
     ///

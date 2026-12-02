@@ -1169,10 +1169,11 @@ impl Error for ErrorMessageError {}
 ///
 /// This version knows the two kinds that the reading of a message gives, the refusal of a
 /// fetch request ([`UnknownWant`](Self::UnknownWant), with 404), and the two answers to a ref
-/// update that is not accepted, whose lines are those of the module [`refusal`]. The old name of a renamed
-/// repository answers with [`Renamed`](Self::Renamed), which names the new name (ADR-027). A
-/// bound that a request exceeds answers with [`TooLarge`](Self::TooLarge), which names the bound
-/// and its limit; the bounds of a stream are set by the receiver ([`crate::receive::Bounds`]).
+/// update that is not accepted, whose lines are those of the module [`refusal`]. The old name
+/// of a renamed repository answers with [`Renamed`](Self::Renamed), which names the new name
+/// (ADR-027). A bound that a request exceeds answers with [`TooLarge`](Self::TooLarge), which
+/// names the bound and its limit; the bounds of a stream are set by the receiver
+/// ([`crate::receive::Bounds`]).
 /// A key that the operator of a hub blocked answers with [`KeyBlocked`](Self::KeyBlocked)
 /// (STEMMA-354). The refusals of a statement ([`StatementRefused`](Self::StatementRefused))
 /// and of an anchor ([`AnchorRefused`](Self::AnchorRefused)) and the error `not-readable`

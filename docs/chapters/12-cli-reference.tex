@@ -4599,7 +4599,9 @@ nichts bewegte sich, und die Meldung nennt die Aufrufe \type{remote remove} und
 \type{remote add}, mit denen ein Mensch der Umbenennung folgt;
 ebenso bei \type{pr merge} über den Hub und beim Einreichen einer Erklärung.
 Exit-Code 6 für einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429),
-und eine gehaltene Sperre.
+und eine gehaltene Sperre;
+bei \type{pr merge} über den Hub auch für einen Fetch davor, dessen gewollten Commit der Hub mit
+404 und \type{unknown-want} ablehnt, wie bei \type{fetch}.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
 aufgezeichnet hat:
 Die Antwort blieb aus, die Quittung liess sich nicht lesen oder prüfen,
