@@ -28,11 +28,11 @@
 //!
 //! The client signs through [`Challenge::answer`], which refuses a challenge that names another
 //! address than the one the client calls, before the signer is asked. The hub checks a signed
-//! challenge with [`SignedChallenge::check`], and against a register with
-//! [`SignedChallenge::actor`]. The nonce is the hub's: it derives it from a secret of its own and
-//! accepts it for seconds (ADR-024), so whether a nonce is one of this hub and still counts is
-//! judged by the hub. Both checks take that judgement as an argument, so that it cannot be
-//! forgotten.
+//! challenge with [`SignedChallenge::check`]; [`SignedChallenge::actor`] adds the check against
+//! a register for a side that needs the identity of the key. The nonce is the hub's: it derives
+//! it from a secret of its own and accepts it for seconds (ADR-024), so whether a nonce is one
+//! of this hub and still counts is judged by the hub. Both checks take that judgement as an
+//! argument, so that it cannot be forgotten.
 //!
 //! The token answer holds the [`Token`], the one secret of the protocol. A token says which key
 //! speaks and nothing else; it is no proof. It lives in the memory of the transport only: it is
@@ -41,9 +41,13 @@
 //! transport, which keeps the token and hands the caller the lifetime alone
 //! ([`Transport::answer_challenge`](crate::transport::Transport::answer_challenge)).
 //!
-//! Not part of this module: the kind of error that answers a refused sign-in, and the carriage
-//! of the token with the requests that follow (the `Authorization` header, ADR-023). They come
-//! with the slices that build the hub and the HTTP transport.
+//! A refused sign-in has no kind of error (ADR-024, "A refused sign-in"): a signed challenge
+//! that cannot be read is answered with 400 and the error `malformed`, also one whose
+//! signature another key made or does not verify, because [`SignedChallenge::parse`] checks
+//! it; one that [`SignedChallenge::check`] refuses is answered with 401 and without a body.
+//! The hub issues the token after `check` alone and asks no register. Not part of this module:
+//! the carriage of the token with the requests that follow (the `Authorization` header,
+//! ADR-023), which belongs to the HTTP transport.
 
 use std::error::Error;
 use std::fmt;
@@ -461,12 +465,15 @@ impl SignedChallenge {
         Ok(())
     }
 
-    /// The check of a hub against a register: the challenge was signed for this hub and its
-    /// nonce counts ([`check`](Self::check)), and the register holds the key as an active key.
-    /// Returns the identity that the key speaks for, a human or an agent.
+    /// The check against a register, for a side that needs the identity of the key: the
+    /// challenge was signed for this hub and its nonce counts ([`check`](Self::check)), and the
+    /// register holds the key as an active key. Returns the identity that the key speaks for, a
+    /// human or an agent.
     ///
-    /// A retired key and a revoked key sign nothing new, so neither signs in, whatever the
-    /// number from which it no longer counts.
+    /// It is not the check of a sign-in: a hub issues the token after `check` alone and checks
+    /// the rights of the key on every request that carries it (ADR-024, "The token is issued
+    /// without the register"). A retired key and a revoked key sign nothing new, so neither
+    /// passes, whatever the number from which it no longer counts.
     ///
     /// # Errors
     ///
@@ -523,7 +530,8 @@ pub enum Refused {
     OtherAddress,
     /// The hub did not issue the nonce, or no longer accepts it.
     Nonce,
-    /// No entry of the register holds the key as an active key.
+    /// No entry of the register holds the key as an active key ([`SignedChallenge::actor`]).
+    /// No refusal of a sign-in, which asks no register (ADR-024).
     NotActive,
 }
 

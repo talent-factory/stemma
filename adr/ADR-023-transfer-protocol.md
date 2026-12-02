@@ -688,13 +688,19 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       over HTTP.
       Decided in STEMMA-340, from the reading path of the hub (STEMMA-302): 404, see "Mapping
       to HTTP".
-- [ ] The command line adds the advice for a missing repository to every 404 (`with_status`),
+- [x] The command line adds the advice for a missing repository to every 404 (`with_status`),
       also to one whose body is `unknown-want`, so a fetch of a branch that moved meanwhile
       would be reported as a missing repository. It should report a 404 by its body. Doc
       comments still name the state before STEMMA-340: `Status::NotFound`, `ErrorMessage` and
       `ErrorMessage::NotReadable`, the module `protocol::sign_in` (the error of a refused
       sign-in) and `SignInSide::token` (`actor` as a question of the hub). Both follow in
       STEMMA-355.
+      Done in STEMMA-355: a fetch answered with 404 and `unknown-want` names the commit, says
+      that a reference of the hub may have moved since its list was read, and ends with code 6,
+      the code of a later call that can succeed. `not-readable` and a 404 without a readable
+      body keep the advice for a missing repository, and `renamed` names the new address. A
+      clone fetches after it made the repository, so its `unknown-want` is an unfinished clone
+      (code 3). The doc comments name the state of STEMMA-340.
 - [ ] The journal of a fetch outside Unix: a fetch that locks the file of a fetch that ended,
       after a third one made a new journal under the name, runs beside the third and removes
       its journal when it ends, because only the existence of the name is checked there. Both

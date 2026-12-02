@@ -181,7 +181,7 @@ pub trait Transport {
     /// `request` holds as [`Range::encode`] writes it. The message of the answer is the held
     /// statements of the range one after the other, for the reader
     /// [`read_held`](crate::protocol::held::read_held). A repository that the requester may not
-    /// read is answered with [`ErrorMessage::NotReadable`].
+    /// read, or that does not exist, is answered with [`ErrorMessage::NotReadable`] (ADR-023).
     ///
     /// # Errors
     ///
@@ -195,7 +195,8 @@ pub trait Transport {
     /// `request` holds as [`Range::encode`] writes it. The message of the answer is the entries
     /// of the range one after the other, for the reader
     /// [`read_record`](crate::protocol::record::read_record). A repository that the requester
-    /// may not read is answered with [`ErrorMessage::NotReadable`].
+    /// may not read, or that does not exist, is answered with [`ErrorMessage::NotReadable`]
+    /// (ADR-023).
     ///
     /// # Errors
     ///
@@ -493,8 +494,10 @@ pub trait SignInSide {
     fn challenge(&self) -> Result<Challenge, Refusal>;
 
     /// Answers a signed challenge with a token and its lifetime. The signature of `answer`
-    /// verifies for its key; whether the address, the nonce and the key count is the question of
-    /// this side ([`SignedChallenge::check`], [`SignedChallenge::actor`]).
+    /// verifies for its key; whether the address and the nonce count is the question of this
+    /// side ([`SignedChallenge::check`]). A hub issues the token after `check` alone and asks no
+    /// register: the rights of the key are checked on every request that carries the token
+    /// (ADR-024, "The token is issued without the register").
     ///
     /// # Errors
     ///

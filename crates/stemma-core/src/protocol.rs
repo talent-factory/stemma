@@ -1168,14 +1168,17 @@ impl Error for ErrorMessageError {}
 /// does; a status code of the transport names the coarse class only.
 ///
 /// This version knows the two kinds that the reading of a message gives, the refusal of a
-/// fetch request ([`UnknownWant`](Self::UnknownWant)), and the two answers to a ref update that
-/// is not accepted, whose lines are those of the module [`refusal`]. The old name of a renamed
-/// repository answers with [`Renamed`](Self::Renamed), which names the new name (ADR-027). A
-/// bound that a request exceeds answers with [`TooLarge`](Self::TooLarge), which names the bound
-/// and its limit; the bounds of a stream are set by the receiver ([`crate::receive::Bounds`]).
+/// fetch request ([`UnknownWant`](Self::UnknownWant), with 404), and the two answers to a ref
+/// update that is not accepted, whose lines are those of the module [`refusal`]. The old name
+/// of a renamed repository answers with [`Renamed`](Self::Renamed), which names the new name
+/// (ADR-027). A bound that a request exceeds answers with [`TooLarge`](Self::TooLarge), which
+/// names the bound and its limit; the bounds of a stream are set by the receiver
+/// ([`crate::receive::Bounds`]).
 /// A key that the operator of a hub blocked answers with [`KeyBlocked`](Self::KeyBlocked)
-/// (STEMMA-354). The refusals of a statement and of an anchor and the error `not-readable`
-/// stand with their variants below.
+/// (STEMMA-354). The refusals of a statement ([`StatementRefused`](Self::StatementRefused))
+/// and of an anchor ([`AnchorRefused`](Self::AnchorRefused)) and the error `not-readable`
+/// ([`NotReadable`](Self::NotReadable)) stand with their variants below. A refused sign-in has
+/// no kind: it is 401 without a body (ADR-024).
 ///
 /// ```text
 /// stemma-protocol <highest version spoken>      stemma-protocol 1
@@ -1220,9 +1223,10 @@ pub enum ErrorMessage {
     /// A submitted statement is refused by the rules of the writer (ADR-025). Carries the typed
     /// reason ([`held::StatementRefusal`]).
     StatementRefused(held::StatementRefusal),
-    /// A request that reads the statements or the record of a repository is not answered: the
-    /// requester may not read the repository, or it does not exist. The two cases have one
-    /// answer, so the error does not say whether a repository exists.
+    /// A request that reads a repository is not answered: the list of references, a fetch, the
+    /// statements, or the record (ADR-023, ADR-025). The requester may not read the repository,
+    /// or it does not exist. The two cases have one answer, so the error does not say whether a
+    /// repository exists. Travels with 404.
     NotReadable,
     // The anchors of a log (ADR-026, STEMMA-300).
     /// An anchor is not confirmed (ADR-026). Carries the typed reason

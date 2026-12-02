@@ -42,6 +42,9 @@ enum Mode {
     Redirect,
     /// 404 with the error `not-readable`.
     NotReadable,
+    /// The answers of [`Mode::Serve`], but 404 with the error `unknown-want` for the first
+    /// `want` of a fetch request, as for a reference that moved after the list was read.
+    UnknownWant,
     // The rename of a repository (ADR-027, STEMMA-329).
     /// 404 with the error `renamed`, which names `ns/project-2` ([`RENAMED_TO`]).
     Renamed,
@@ -207,6 +210,17 @@ fn answer(
             ERROR,
             ErrorMessage::NotReadable.encode(),
         ),
+        Mode::UnknownWant if path.ends_with("/fetch") => {
+            let request = FetchRequest::parse(&body).unwrap();
+            let want = *request.want().iter().next().unwrap();
+            (
+                "404 Not Found",
+                String::new(),
+                ERROR,
+                ErrorMessage::UnknownWant(want).encode(),
+            )
+        }
+        Mode::UnknownWant => serve(served, key, &method, &path, &body),
         // The rename of a repository (STEMMA-329).
         Mode::Renamed => (
             "404 Not Found",
@@ -278,6 +292,10 @@ fn serve(
     };
     match result {
         Ok(bytes) => ("200 OK", String::new(), MESSAGE, bytes),
+        // A `want` that no reference reaches travels with 404 (ADR-023, "Mapping to HTTP").
+        Err(Refusal::Error(message @ ErrorMessage::UnknownWant(_))) => {
+            ("404 Not Found", String::new(), ERROR, message.encode())
+        }
         Err(Refusal::Error(message)) => ("400 Bad Request", String::new(), ERROR, message.encode()),
         Err(_) => ("500 Internal Server Error", String::new(), "", Vec::new()),
     }
@@ -685,6 +703,56 @@ fn a_renamed_repository_is_named_with_its_new_address_and_nothing_changes() {
         cloned.stderr
     );
     assert!(!place.path().join("copy").exists());
+}
+
+/// A fetch whose `want` the hub answers with 404 and `unknown-want` (ADR-023) names the commit,
+/// ends with code 6, and does not say that the repository is missing. A clone fetches after it
+/// made the repository, so it ends with code 3 and the advice to fetch there.
+#[test]
+fn a_404_with_unknown_want_is_no_missing_repository() {
+    let hub = Hub::start();
+    let local = repository();
+    ok(
+        local.path(),
+        &["remote", "add", "--actor", ACTOR, "origin", &hub.address],
+    );
+    let entries = operations(local.path()).len();
+    let moved = |stderr: &str| {
+        assert!(
+            stderr.contains("no branch and no tag that reaches the wanted commit")
+                && stderr.contains("may have moved since its list was read")
+                && stderr.contains("a new call reads it again"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("does not exist"), "{stderr}");
+    };
+
+    hub.set(KEY, Mode::UnknownWant);
+    let fetched = run(local.path(), &["fetch", "--actor", ACTOR]);
+    assert_eq!(fetched.code, 6, "{}", fetched.stderr);
+    moved(&fetched.stderr);
+    assert_eq!(operations(local.path()).len(), entries);
+
+    let place = Dir::new();
+    let cloned = run(
+        place.path(),
+        &["clone", "--actor", ACTOR, &hub.address, "copy"],
+    );
+    assert_eq!(cloned.code, 3, "{}", cloned.stderr);
+    assert!(
+        cloned.stderr.contains("wanted commit") && cloned.stderr.contains("a fetch there goes on"),
+        "{}",
+        cloned.stderr
+    );
+    assert!(
+        !cloned.stderr.contains("does not exist"),
+        "{}",
+        cloned.stderr
+    );
+
+    // The next fetch reads the list again and succeeds.
+    hub.set(KEY, Mode::Serve);
+    ok(local.path(), &["fetch", "--actor", ACTOR]);
 }
 
 #[test]
