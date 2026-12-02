@@ -1163,6 +1163,10 @@ Wurde es umbenannt, antwortet der alte Name ebenfalls mit 404, aber mit dem Fehl
 \type{renamed}, der den neuen Namen nennt (ADR-023, ADR-027).
 Die Meldung nennt die neue Adresse; der Klon ändert seine Konfiguration nicht von sich aus, und
 ein Mensch folgt der Umbenennung mit \type{remote remove} und \type{remote add}.
+Lehnt der Hub einen gewollten Commit mit 404 und dem Fehler \type{unknown-want} ab, hat sich eine
+seiner Referenzen bewegt, nachdem \type{fetch} die Liste las.
+Die Meldung nennt den Commit statt eines fehlenden Repositorys, und der Befehl endet mit
+Exit-Code 6, denn ein neuer Aufruf liest die Liste wieder.
 Ist der Hub beschäftigt (503) oder begrenzt er die Anfragen (429), endet der Befehl mit
 Exit-Code 6: Ein späterer Aufruf kann gelingen.
 In jedem dieser Fälle schreibt der Befehl nichts.

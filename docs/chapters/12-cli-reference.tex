@@ -4482,6 +4482,10 @@ im Speicher und im Journal \type{fetch-pending}, und der nächste \type{fetch} s
 Exit-Code 6: eine gehaltene Sperre, ein beschäftigter Hub oder ein Remote, der während des
 Empfangs entfernt oder geändert wurde (etwa neu festgehalten); die Remote-Referenzen bewegen sich
 dann nicht, und ein späterer Aufruf geht von der neuen Konfiguration aus.
+Ebenso Exit-Code 6, wenn der Hub einen gewollten Commit mit 404 und dem Fehler
+\type{unknown-want} ablehnt: Eine Referenz des Hubs hat sich bewegt, nachdem der Befehl die Liste
+las. Die Meldung nennt den Commit und sagt nicht, dass das Repository fehlt; ein neuer Aufruf
+liest die Liste wieder.
 Wurde das Repository auf dem Hub umbenannt, endet \type{fetch} mit Exit-Code 1, und der Remote
 behält seine Adresse; die Meldung nennt die neue Adresse und die Aufrufe
 \type{remote remove} und \type{remote add}, mit denen ein Mensch der Umbenennung folgt.

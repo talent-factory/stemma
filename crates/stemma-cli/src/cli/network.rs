@@ -497,7 +497,10 @@ fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
 /// The error of a command that spoke to a hub, with what the status of the last answer adds: a
 /// busy hub, a limit on requests, and a token that the hub no longer accepts are code 6, a
 /// redirect is named with its new address, and a repository that the hub does not serve and a
-/// missing sign-in are said as such (ADR-023, ADR-024).
+/// missing sign-in are said as such (ADR-023, ADR-024). A 404 is read as a missing repository:
+/// its body is `not-readable` or cannot be read. A caller reports the other bodies of a 404
+/// before: `renamed` ([`renamed_to`]) and `unknown-want` ([`fetch_error`]). A clone fetches
+/// only after it made the repository, so its `unknown-want` is an unfinished clone.
 pub(super) fn with_status(
     message: String,
     kind: FailureKind,
@@ -559,6 +562,23 @@ fn renamed_address(error: &FetchError, address: &RemoteAddress) -> Option<String
         FetchError::Refused(answer) => renamed_to(answer, address),
         _ => None,
     }
+}
+
+/// The refusal of a fetch whose `want` no branch and no tag of the hub reaches (ADR-023): the
+/// hub answers 404 with the error `unknown-want`, which is no missing repository. A reference
+/// that moved after the list was read leads there, so a new call, which reads the list again,
+/// can succeed: code 6, as for a busy hub. `None` for every other error.
+fn unknown_want(error: &FetchError) -> Option<NetworkError> {
+    let FetchError::Refused(ErrorMessage::UnknownWant(_)) = error else {
+        return None;
+    };
+    Some(NetworkError::of_kind(
+        format!(
+            "{error}; a reference of the hub may have moved since its list was read, and a \
+             new call reads it again"
+        ),
+        FailureKind::Locked,
+    ))
 }
 
 /// The refusal of a command whose hub answered that the repository was renamed: the message with
@@ -869,6 +889,9 @@ pub(super) fn fetch_error(
 ) -> NetworkError {
     if let Some(new) = renamed_address(&error, address) {
         return renamed(&error, unchanged(remote, &new, "nothing was fetched"));
+    }
+    if let Some(refused) = unknown_want(&error) {
+        return refused;
     }
     let kind = error.kind();
     match &error {

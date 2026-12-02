@@ -28,8 +28,8 @@
 //!
 //! The client signs through [`Challenge::answer`], which refuses a challenge that names another
 //! address than the one the client calls, before the signer is asked. The hub checks a signed
-//! challenge with [`SignedChallenge::check`], and against a register with
-//! [`SignedChallenge::actor`]. The nonce is the hub's: it derives it from a secret of its own and
+//! challenge with [`SignedChallenge::check`]; [`SignedChallenge::actor`] adds the check against
+//! a register for a side that needs the identity of the key. The nonce is the hub's: it derives it from a secret of its own and
 //! accepts it for seconds (ADR-024), so whether a nonce is one of this hub and still counts is
 //! judged by the hub. Both checks take that judgement as an argument, so that it cannot be
 //! forgotten.
@@ -41,9 +41,12 @@
 //! transport, which keeps the token and hands the caller the lifetime alone
 //! ([`Transport::answer_challenge`](crate::transport::Transport::answer_challenge)).
 //!
-//! Not part of this module: the kind of error that answers a refused sign-in, and the carriage
-//! of the token with the requests that follow (the `Authorization` header, ADR-023). They come
-//! with the slices that build the hub and the HTTP transport.
+//! A refused sign-in has no kind of error (ADR-024, "A refused sign-in"): a signed challenge
+//! that cannot be read is answered with the error `malformed`, and one that
+//! [`SignedChallenge::check`] refuses with 401 and without a body. The hub issues the token
+//! after `check` alone and asks no register. Not part of this module: the carriage of the token
+//! with the requests that follow (the `Authorization` header, ADR-023), which belongs to the
+//! HTTP transport.
 
 use std::error::Error;
 use std::fmt;
