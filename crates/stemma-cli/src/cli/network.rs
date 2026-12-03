@@ -557,7 +557,7 @@ pub(super) fn renamed_to(answer: &ErrorMessage, address: &RemoteAddress) -> Opti
 }
 
 /// [`renamed_to`] for the error of a fetch or of a reading of the reference list.
-fn renamed_address(error: &FetchError, address: &RemoteAddress) -> Option<String> {
+pub(super) fn renamed_address(error: &FetchError, address: &RemoteAddress) -> Option<String> {
     match error {
         FetchError::Refused(answer) => renamed_to(answer, address),
         _ => None,
