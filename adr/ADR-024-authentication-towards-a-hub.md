@@ -8,7 +8,10 @@ carriage of the token over HTTP are not. The answer to a refused sign-in and the
 without the register were settled by the reading path of the hub (STEMMA-302), confirmed by the
 author on 2026-11-30 and recorded by STEMMA-340 (see "A refused sign-in" and "The token is issued
 without the register"). The answer to a blocked key, the error `key-blocked`, was added by
-STEMMA-354 (see "A blocked key").
+STEMMA-354 (see "A blocked key"). The limit on a web interface of the hub was narrowed to an
+interface that approves or changes anything by STEMMA-352, after the author decided on 2026-11-30
+that a read-only web interface is a decision of the hub (STEMMA-339; see "An authentication at
+the hub never replaces a proof").
 
 ## Context
 
@@ -275,8 +278,10 @@ In the repository stay:
 The hub never writes an identity into a register, never assigns a key to an actor that the
 register does not name, never signs on behalf of an actor, and never accepts a proof that
 `op verify` would refuse without the hub. A web interface of the hub can show but not approve,
-unless the signature is made on the machine of the actor; phase 5 builds no such interface. The
-key of the hub (ADR-026) signs the statements of the hub only and never speaks for an actor.
+unless the signature is made on the machine of the actor. Phase 5 builds no web interface that
+approves or changes anything; whether the hub shows a repository in a read-only web interface is
+a decision of the hub and changes neither the protocol nor this rule. The key of the hub
+(ADR-026) signs the statements of the hub only and never speaks for an actor.
 
 Rejected: a hub that vouches for a signed-in account with a key of its own, for all levels or for
 the low ones only.
