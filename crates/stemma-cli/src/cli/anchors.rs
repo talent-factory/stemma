@@ -28,13 +28,13 @@ use stemma_core::protocol::ErrorMessage;
 use stemma_core::register::ModeError;
 use stemma_core::remote::{RemoteAddress, RemoteName};
 use stemma_core::repository::{
-    AnchorCheck, AnchorFailure, FetchError, HubCheckError, LogAnchorError, RecordCheck, Repository,
+    AnchorCheck, AnchorFailure, HubCheckError, LogAnchorError, RecordCheck, Repository,
 };
 use stemma_core::signature::SshKeygen;
 use stemma_remote::HttpTransport;
 
 use super::network::{connect, count, hub_address, key_hint, parse_remote_name, with_status};
-use super::network::{renamed, renamed_to, unchanged, write_out, NetworkError};
+use super::network::{renamed, renamed_address, renamed_to, unchanged, write_out, NetworkError};
 use super::{open, CliError};
 use crate::op_log::{quote, utc, JSON_SCHEMA};
 
@@ -153,16 +153,13 @@ fn anchor_failure(
     address: &RemoteAddress,
     transport: &HttpTransport,
 ) -> NetworkError {
-    let answer = match failure {
-        AnchorFailure::Refused(answer) => Some(answer),
-        AnchorFailure::Answer(inner) => match inner.as_ref() {
-            FetchError::Refused(answer) => Some(answer),
-            _ => None,
-        },
+    let new = match failure {
+        AnchorFailure::Refused(answer) => renamed_to(answer, address),
+        AnchorFailure::Answer(inner) => renamed_address(inner, address),
         _ => None,
     };
-    // The rename of a repository (STEMMA-358).
-    if let Some(new) = answer.and_then(|answer| renamed_to(answer, address)) {
+    // Before every other arm: the fallback reads a 404 as a missing repository.
+    if let Some(new) = new {
         return renamed(failure, unchanged(remote, &new, "nothing was anchored"));
     }
     let check = format!("`stemma op verify --hub {remote}` checks the log against its anchors");
@@ -307,16 +304,13 @@ fn check_failure(
     address: &RemoteAddress,
     transport: &HttpTransport,
 ) -> NetworkError {
-    let answer = match error {
-        HubCheckError::Refused(answer) => Some(answer),
-        HubCheckError::List(inner) => match inner.as_ref() {
-            FetchError::Refused(answer) => Some(answer),
-            _ => None,
-        },
+    let new = match error {
+        HubCheckError::Refused(answer) => renamed_to(answer, address),
+        HubCheckError::List(inner) => renamed_address(inner, address),
         _ => None,
     };
-    // The rename of a repository (STEMMA-358).
-    if let Some(new) = answer.and_then(|answer| renamed_to(answer, address)) {
+    // Before every other arm: the fallback reads a 404 as a missing repository.
+    if let Some(new) = new {
         return renamed(error, unchanged(remote, &new, "nothing was checked"));
     }
     match error {
@@ -426,6 +420,7 @@ mod tests {
     use stemma_core::oplog::Receipt;
     use stemma_core::protocol::anchor::Point;
     use stemma_core::repository::AnchorFinding;
+    use stemma_core::repository::FetchError;
     use stemma_core::repository::RemoteSetup;
     use stemma_core::store::{CorruptReason, ReadError, StoreError};
     use stemma_remote::Timeouts;
@@ -468,9 +463,11 @@ mod tests {
         let error = HubCheckError::List(Box::new(FetchError::Refused(renamed())));
         let failure = check_failure(&error, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(1));
+        let text = failure.to_string();
         assert!(
-            failure.to_string().contains("nothing was checked"),
-            "{failure}"
+            text.contains("https://hub.example/ns/project-2")
+                && text.contains("nothing was checked"),
+            "{text}"
         );
     }
 

@@ -342,7 +342,8 @@ fn record_range(side: &Side<'_>, state: &mut State, body: &[u8]) -> Vec<u8> {
     let range = Range::parse(body).unwrap();
     let mut entries = record_in(&mut state.record, &range, ReadAccess::Granted).unwrap();
     match state.mode {
-        Mode::Serve | Mode::Renamed => {}
+        Mode::Serve => {}
+        Mode::Renamed => unreachable!("`answer` refuses every request of a renamed repository"),
         Mode::CutRecord => {
             entries.pop();
         }
