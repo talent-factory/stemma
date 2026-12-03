@@ -26,15 +26,15 @@ use stemma_core::protocol::anchor::{AnchorRefusal, HeldAnchor};
 use stemma_core::protocol::record::{RecordError, StandingError};
 use stemma_core::protocol::ErrorMessage;
 use stemma_core::register::ModeError;
-use stemma_core::remote::RemoteName;
+use stemma_core::remote::{RemoteAddress, RemoteName};
 use stemma_core::repository::{
-    AnchorCheck, AnchorFailure, HubCheckError, LogAnchorError, RecordCheck, Repository,
+    AnchorCheck, AnchorFailure, FetchError, HubCheckError, LogAnchorError, RecordCheck, Repository,
 };
 use stemma_core::signature::SshKeygen;
 use stemma_remote::HttpTransport;
 
 use super::network::{connect, count, hub_address, key_hint, parse_remote_name, with_status};
-use super::network::{write_out, NetworkError};
+use super::network::{renamed, renamed_to, unchanged, write_out, NetworkError};
 use super::{open, CliError};
 use crate::op_log::{quote, utc, JSON_SCHEMA};
 
@@ -104,7 +104,7 @@ pub(super) fn op_anchor(args: OpAnchorArgs, out: &mut dyn Write) -> Result<(), C
     let signer = SshKeygen::new(&args.key);
     let held = repository
         .send_anchor_to(&args.remote, &hub, &mut transport, &signer)
-        .map_err(|failure| anchor_failure(&failure, &args.remote, &transport))?;
+        .map_err(|failure| anchor_failure(&failure, &args.remote, &config.address, &transport))?;
     let text = if args.json {
         anchor_json(&args.remote, &held)
     } else {
@@ -144,10 +144,12 @@ fn anchor_json(remote: &RemoteName, held: &HeldAnchor) -> String {
 }
 
 /// The exit code and the words of an anchor that the hub did not confirm, or whose
-/// confirmation was not kept.
+/// confirmation was not kept. A repository that the hub answers as renamed is named with its new
+/// address (ADR-027).
 fn anchor_failure(
     failure: &AnchorFailure,
     remote: &RemoteName,
+    address: &RemoteAddress,
     transport: &HttpTransport,
 ) -> NetworkError {
     let check = format!("`stemma op verify --hub {remote}` checks the log against its anchors");
@@ -178,6 +180,11 @@ fn anchor_failure(
             };
             NetworkError::of_kind(format!("{failure}{hint}"), error.kind())
         }
+        // The rename of a repository (STEMMA-358).
+        AnchorFailure::Refused(answer) => match renamed_to(answer, address) {
+            Some(new) => renamed(failure, unchanged(remote, &new, "nothing was anchored")),
+            None => with_status(failure.to_string(), FailureKind::Other, transport),
+        },
         _ => with_status(failure.to_string(), FailureKind::Other, transport),
     }
 }
@@ -192,7 +199,7 @@ pub(super) fn remote_verify(args: RemoteVerifyArgs, out: &mut dyn Write) -> Resu
     let mut transport = connect(&config, args.key.as_deref())?;
     let check = repository
         .verify_record(&args.remote, &mut transport)
-        .map_err(|error| check_failure(&error, &args.remote, &transport))?;
+        .map_err(|error| check_failure(&error, &args.remote, &config.address, &transport))?;
     let text = if args.json {
         record_json(&args.remote, &check)
     } else {
@@ -283,12 +290,27 @@ fn record_json(remote: &RemoteName, check: &RecordCheck) -> String {
     )
 }
 
-/// The exit code and the words of a check against a hub that failed or found something.
+/// The exit code and the words of a check against a hub that failed or found something. A
+/// repository that the hub answers as renamed, to the list of references or to a reading
+/// request, is named with its new address (ADR-027).
 fn check_failure(
     error: &HubCheckError,
     remote: &RemoteName,
+    address: &RemoteAddress,
     transport: &HttpTransport,
 ) -> NetworkError {
+    let answer = match error {
+        HubCheckError::Refused(answer) => Some(answer),
+        HubCheckError::List(inner) => match inner.as_ref() {
+            FetchError::Refused(answer) => Some(answer),
+            _ => None,
+        },
+        _ => None,
+    };
+    // The rename of a repository (STEMMA-358).
+    if let Some(new) = answer.and_then(|answer| renamed_to(answer, address)) {
+        return renamed(error, unchanged(remote, &new, "nothing was checked"));
+    }
     match error {
         HubCheckError::HubKey(inner) => {
             NetworkError::refused(format!("{error}{}", key_hint(inner, remote)))
@@ -355,7 +377,7 @@ pub(super) fn verify_hub(
     let mut transport = connect(&config, key)?;
     let check = repository
         .verify_anchors_at(remote, &mut transport)
-        .map_err(|error| check_failure(&error, remote, &transport))?;
+        .map_err(|error| check_failure(&error, remote, &config.address, &transport))?;
     Ok(hub_text(remote, &check))
 }
 
@@ -395,7 +417,6 @@ mod tests {
     use stemma_core::object::ObjectId;
     use stemma_core::oplog::Receipt;
     use stemma_core::protocol::anchor::Point;
-    use stemma_core::remote::RemoteAddress;
     use stemma_core::repository::AnchorFinding;
     use stemma_core::repository::RemoteSetup;
     use stemma_core::store::{CorruptReason, ReadError, StoreError};
@@ -403,9 +424,16 @@ mod tests {
 
     use super::*;
 
+    fn address() -> RemoteAddress {
+        RemoteAddress::try_new("https://hub.example/ns/project").unwrap()
+    }
+
     fn transport() -> HttpTransport {
-        let address = RemoteAddress::try_new("https://hub.example/ns/project").unwrap();
-        HttpTransport::new(&RemoteSetup::new(address).provisional(), Timeouts::DEFAULT).unwrap()
+        HttpTransport::new(
+            &RemoteSetup::new(address()).provisional(),
+            Timeouts::DEFAULT,
+        )
+        .unwrap()
     }
 
     fn origin() -> RemoteName {
@@ -419,7 +447,7 @@ mod tests {
             hash: format!("b3:{}", "07".repeat(32)).parse().unwrap(),
         };
         let error = HubCheckError::ReceiptMissing { receipt, last: 3 };
-        let failure = check_failure(&error, &origin(), &transport());
+        let failure = check_failure(&error, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(5));
         assert!(
             failure.to_string().contains("do not trust the hub"),
@@ -429,7 +457,7 @@ mod tests {
         let error = HubCheckError::Log(Box::new(LogAnchorError::LogIdDamaged {
             path: "log-id".into(),
         }));
-        let failure = check_failure(&error, &origin(), &transport());
+        let failure = check_failure(&error, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(5));
         let text = failure.to_string();
         assert!(
@@ -437,7 +465,7 @@ mod tests {
             "{text}"
         );
         let error = HubCheckError::NoSuchRemote(origin());
-        let failure = check_failure(&error, &origin(), &transport());
+        let failure = check_failure(&error, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(1));
         assert!(failure.to_string().contains("remote add"), "{failure}");
     }
@@ -453,7 +481,7 @@ mod tests {
                 anchor,
                 last: Some(7),
             })));
-        let failure = check_failure(&error, &origin(), &transport());
+        let failure = check_failure(&error, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(5));
         let text = failure.to_string();
         assert!(
@@ -484,7 +512,7 @@ mod tests {
             },
         ))));
         for (error, code) in [(failed, 1), (corrupt, 5)] {
-            let failure = check_failure(&error, &origin(), &transport());
+            let failure = check_failure(&error, &origin(), &address(), &transport());
             assert_eq!(failure.exit_code(), ExitCode::from(code));
             let text = failure.to_string();
             assert!(
@@ -497,7 +525,7 @@ mod tests {
             number: 3,
             source: StandingError::NoRegister,
         });
-        let failure = check_failure(&error, &origin(), &transport());
+        let failure = check_failure(&error, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(5));
         assert!(failure.to_string().contains("do not trust"), "{failure}");
     }
@@ -543,7 +571,7 @@ mod tests {
     #[test]
     fn a_remote_without_a_pinned_key_and_a_refusal_of_the_hub_are_exit_code_1() {
         let error = HubCheckError::HubKey(stemma_core::remote::HubKeyError::NotPinned);
-        let failure = check_failure(&error, &origin(), &transport());
+        let failure = check_failure(&error, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(1));
         assert!(
             failure
@@ -552,7 +580,7 @@ mod tests {
             "{failure}"
         );
         let error = HubCheckError::Refused(ErrorMessage::NotReadable);
-        let failure = check_failure(&error, &origin(), &transport());
+        let failure = check_failure(&error, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(1));
         assert!(!failure.to_string().contains("do not trust"), "{failure}");
     }
@@ -574,7 +602,7 @@ mod tests {
             ErrorMessage::AnchorRefused(AnchorRefusal::Key { .. })
         ));
         let failure = AnchorFailure::Refused(message);
-        let failure = anchor_failure(&failure, &origin(), &transport());
+        let failure = anchor_failure(&failure, &origin(), &address(), &transport());
         assert_eq!(failure.exit_code(), ExitCode::from(1));
         assert!(
             failure
@@ -589,7 +617,7 @@ mod tests {
         };
         let failure = AnchorFailure::NotKept(Box::new(older));
         assert_eq!(
-            anchor_failure(&failure, &origin(), &transport()).exit_code(),
+            anchor_failure(&failure, &origin(), &address(), &transport()).exit_code(),
             ExitCode::from(1)
         );
         // The hub confirmed an entry that the log no longer holds: exit code 5, with the check
@@ -601,6 +629,7 @@ mod tests {
         let failure = anchor_failure(
             &AnchorFailure::NotKept(Box::new(cut)),
             &origin(),
+            &address(),
             &transport(),
         );
         assert_eq!(failure.exit_code(), ExitCode::from(5));

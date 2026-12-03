@@ -2988,6 +2988,10 @@ Mit Exit-Code 1 endet er für ein unbekanntes Remote, ein Remote ohne festgehalt
 eine Anmeldung, die scheitert, eine Antwort, die sich nicht lesen lässt, und eine Liste, die ein
 anderer Schlüssel signiert hat, ein anderes Log nennt, eine Stelle überspringt oder die
 festgehaltene Bestätigung nicht enthält; mit Exit-Code 6 für einen beschäftigten Hub.
+Wurde das Repository auf dem Hub umbenannt (\type{renamed}), endet er mit Exit-Code 1:
+Die Meldung nennt den neuen Namen und die neue Adresse statt eines fehlenden Repositorys,
+der Remote behält seine Adresse, und die Meldung nennt die Aufrufe \type{remote remove} und
+\type{remote add}, mit denen ein Mensch der Umbenennung folgt.
 Die Ausgabe erscheint nur, wenn alles hält.
 Lässt sie sich nicht schreiben, ist das Exit-Code 1; eine Pipe, die der Leser früh schliesst,
 ist kein Fehler.
@@ -3060,6 +3064,9 @@ Exit-Code 1: ein unbekanntes Remote, ein Remote ohne festgehaltenen Schlüssel (
 \type{remote pin}), ein Log ohne Eintrag in der Kette, eine Anmeldung, die scheitert, eine
 Ablehnung des Hubs, etwa ein Schlüssel, den das Register nicht als aktiv führt, und eine
 Bestätigung, die nicht hält.
+Exit-Code 1 auch für ein Repository, das auf dem Hub umbenannt wurde (\type{renamed}):
+Die Meldung nennt den neuen Namen und die neue Adresse wie bei \type{op verify --hub}, und
+der Remote behält seine Adresse.
 Exit-Code 6: ein beschäftigter Hub oder eine gehaltene Sperre.
 Code 3 gibt es nicht: Hält der Hub den Anker und der Klon die Bestätigung nicht fest, sendet
 der nächste Anker oder Push den seiner eigenen Spitze.
@@ -4360,6 +4367,9 @@ beschädigtes Objekt und 1 für einen Lesefehler.
 Exit-Code 1: ein unbekanntes Remote, ein Remote ohne festgehaltenen oder mit geändertem
 Schlüssel (die Meldung nennt \type{remote pin}), eine Liste eines anderen Repositorys, eine
 Anmeldung, die scheitert, und eine Antwort, die sich nicht lesen lässt.
+Exit-Code 1 auch für ein Repository, das auf dem Hub umbenannt wurde (\type{renamed}):
+Die Meldung nennt den neuen Namen und die neue Adresse wie bei \type{op verify --hub}, und
+der Remote behält seine Adresse.
 Exit-Code 6: ein beschäftigter Hub.
 
 {\bf Wiederholen.}

@@ -45,6 +45,8 @@ enum Mode {
     CutRecord,
     /// The record with its last entry written again, with another time and the key of the hub.
     RewriteLast,
+    /// 404 with the error `renamed`, which names `ns/project-2`, for every request (ADR-027).
+    Renamed,
 }
 
 /// A file of the hub in memory: its record, its statements, or its anchors.
@@ -208,7 +210,16 @@ fn answer(stream: TcpStream, side: &Side<'_>, state: &mut State) -> io::Result<(
         body.resize(length, 0);
         reader.read_exact(&mut body)?;
     }
-    let (status, extra, kind, bytes) = serve(side, state, &method, &path, &body);
+    let (status, extra, kind, bytes) = if state.mode == Mode::Renamed {
+        (
+            "404 Not Found",
+            String::new(),
+            ERROR,
+            b"stemma-protocol 1\nerror renamed\nname ns/project-2\n".to_vec(),
+        )
+    } else {
+        serve(side, state, &method, &path, &body)
+    };
     let mut stream = stream;
     let mut head = format!(
         "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\n",
@@ -331,7 +342,7 @@ fn record_range(side: &Side<'_>, state: &mut State, body: &[u8]) -> Vec<u8> {
     let range = Range::parse(body).unwrap();
     let mut entries = record_in(&mut state.record, &range, ReadAccess::Granted).unwrap();
     match state.mode {
-        Mode::Serve => {}
+        Mode::Serve | Mode::Renamed => {}
         Mode::CutRecord => {
             entries.pop();
         }
@@ -654,4 +665,40 @@ fn remote_verify_finds_a_hub_that_cut_or_rewrote_its_record() {
     world.hub.set(Mode::Serve);
     let whole = run(&world.copy, &["remote", "verify", "origin"]);
     assert_eq!(whole.code, 0, "{}", whole.stderr);
+}
+
+// The rename of a repository (ADR-027, STEMMA-358).
+/// The old name of a renamed repository: `op anchor`, `remote verify`, and `op verify --hub`
+/// name the new address, end with the code of a refusal, do not say that the repository is
+/// missing, and change no configuration.
+#[test]
+fn a_renamed_repository_is_named_with_its_new_address_by_the_anchor_commands() {
+    let Some(world) = World::new() else { return };
+    new_entry(&world, "topic");
+    let remotes = ok(&world.copy, &["remote", "list"]).stdout;
+    let new = world.hub.address.replace("ns/project", "ns/project-2");
+    world.hub.set(Mode::Renamed);
+    let names_new = |run: &common::Run, nothing: &str| {
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(
+            run.stderr.contains("its new name is ns/project-2")
+                && run.stderr.contains(&new)
+                && run.stderr.contains(&format!(
+                    "{nothing}, and the remote `origin` keeps its address"
+                ))
+                && run.stderr.contains("stemma remote remove origin")
+                && !run.stderr.contains("does not exist"),
+            "{}",
+            run.stderr
+        );
+        assert!(run.stdout.is_empty(), "{}", run.stdout);
+    };
+
+    let anchored = with_key(&world, &["op", "anchor"], &["origin"]);
+    names_new(&anchored, "nothing was anchored");
+    let checked = run(&world.copy, &["remote", "verify", "origin"]);
+    names_new(&checked, "nothing was checked");
+    let verified = run(&world.copy, &["op", "verify", "--hub", "origin"]);
+    names_new(&verified, "nothing was checked");
+    assert_eq!(ok(&world.copy, &["remote", "list"]).stdout, remotes);
 }
