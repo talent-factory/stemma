@@ -144,14 +144,27 @@ fn anchor_json(remote: &RemoteName, held: &HeldAnchor) -> String {
 }
 
 /// The exit code and the words of an anchor that the hub did not confirm, or whose
-/// confirmation was not kept. A repository that the hub answers as renamed is named with its new
-/// address (ADR-027).
+/// confirmation was not kept. A repository that the hub answers as renamed, to the anchor or to
+/// the list of references that a changed key of the hub asks for, is named with its new address
+/// (ADR-027).
 fn anchor_failure(
     failure: &AnchorFailure,
     remote: &RemoteName,
     address: &RemoteAddress,
     transport: &HttpTransport,
 ) -> NetworkError {
+    let answer = match failure {
+        AnchorFailure::Refused(answer) => Some(answer),
+        AnchorFailure::Answer(inner) => match inner.as_ref() {
+            FetchError::Refused(answer) => Some(answer),
+            _ => None,
+        },
+        _ => None,
+    };
+    // The rename of a repository (STEMMA-358).
+    if let Some(new) = answer.and_then(|answer| renamed_to(answer, address)) {
+        return renamed(failure, unchanged(remote, &new, "nothing was anchored"));
+    }
     let check = format!("`stemma op verify --hub {remote}` checks the log against its anchors");
     match failure {
         // The hub holds this log further or otherwise than it stands here: the signal that
@@ -180,11 +193,6 @@ fn anchor_failure(
             };
             NetworkError::of_kind(format!("{failure}{hint}"), error.kind())
         }
-        // The rename of a repository (STEMMA-358).
-        AnchorFailure::Refused(answer) => match renamed_to(answer, address) {
-            Some(new) => renamed(failure, unchanged(remote, &new, "nothing was anchored")),
-            None => with_status(failure.to_string(), FailureKind::Other, transport),
-        },
         _ => with_status(failure.to_string(), FailureKind::Other, transport),
     }
 }
@@ -438,6 +446,32 @@ mod tests {
 
     fn origin() -> RemoteName {
         RemoteName::try_new("origin").unwrap()
+    }
+
+    /// A rename that the hub answers to the list of references, which `op anchor` reads after
+    /// the hub changed its key, is named with its new address as well (STEMMA-358).
+    #[test]
+    fn a_renamed_answer_to_the_list_names_the_new_address() {
+        let renamed = || {
+            ErrorMessage::parse(b"stemma-protocol 1\nerror renamed\nname ns/project-2\n").unwrap()
+        };
+        let failure = AnchorFailure::Answer(Box::new(FetchError::Refused(renamed())));
+        let failure = anchor_failure(&failure, &origin(), &address(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(1));
+        let text = failure.to_string();
+        assert!(
+            text.contains("https://hub.example/ns/project-2")
+                && text.contains("nothing was anchored")
+                && !text.contains("does not exist"),
+            "{text}"
+        );
+        let error = HubCheckError::List(Box::new(FetchError::Refused(renamed())));
+        let failure = check_failure(&error, &origin(), &address(), &transport());
+        assert_eq!(failure.exit_code(), ExitCode::from(1));
+        assert!(
+            failure.to_string().contains("nothing was checked"),
+            "{failure}"
+        );
     }
 
     #[test]
