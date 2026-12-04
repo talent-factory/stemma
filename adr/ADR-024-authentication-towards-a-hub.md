@@ -9,9 +9,9 @@ without the register were settled by the reading path of the hub (STEMMA-302), c
 author on 2026-11-30 and recorded by STEMMA-340 (see "A refused sign-in" and "The token is issued
 without the register"). The answer to a blocked key, the error `key-blocked`, was added by
 STEMMA-354 (see "A blocked key"). STEMMA-352 narrowed the limit on a web interface of the hub
-to an interface that approves or changes anything in a repository, after the author decided on
-2026-11-30 (STEMMA-339) that a read-only web interface is left to stemma-hub (see "An
-authentication at the hub never replaces a proof").
+to an interface that approves or changes anything in a repository or its settings, after the
+author decided on 2026-11-30 (STEMMA-339) that a read-only web interface is left to stemma-hub
+(see "An authentication at the hub never replaces a proof").
 
 ## Context
 
@@ -279,10 +279,12 @@ The hub never writes an identity into a register, never assigns a key to an acto
 register does not name, never signs on behalf of an actor, and never accepts a proof that
 `op verify` would refuse without the hub. A web interface of the hub can show but not approve,
 unless the signature is made on the machine of the actor. Phase 5 builds no web interface that
-approves or changes anything in a repository. Whether the hub shows a repository in a read-only
-web interface is left to stemma-hub; it changes neither the protocol nor the rule that a web
-interface shows but does not approve. The key of the hub (ADR-026) signs the statements of the
-hub only and never speaks for an actor.
+approves or changes anything in a repository or in its settings on the hub, such as its
+visibility or its readers. Whether the hub shows a repository in a read-only web interface is
+left to stemma-hub. Such an interface changes neither the protocol nor the rule above, and it
+shows a private repository only to the readers that "Reading is per repository and private by
+default" names. The key of the hub (ADR-026) signs the statements of the hub only and never
+speaks for an actor.
 
 Rejected: a hub that vouches for a signed-in account with a key of its own, for all levels or for
 the low ones only.
