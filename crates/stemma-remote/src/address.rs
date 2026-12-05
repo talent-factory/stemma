@@ -67,9 +67,17 @@ impl Endpoint {
     /// Whether the endpoint lies below the address of `role`. The two of the sign-in lie below
     /// every one (ADR-030); every other endpoint of this version belongs to a repository.
     pub(crate) fn belongs_to(self, role: Role) -> bool {
+        // No arm for the rest: an endpoint that a slice adds states its role here.
         match self {
             Self::Challenge | Self::Token => true,
-            _ => role == Role::Repository,
+            Self::Refs
+            | Self::Fetch
+            | Self::Statements
+            | Self::StatementRange
+            | Self::RecordRange
+            | Self::Objects
+            | Self::Anchors
+            | Self::AnchorsOfLog => role == Role::Repository,
         }
     }
 }

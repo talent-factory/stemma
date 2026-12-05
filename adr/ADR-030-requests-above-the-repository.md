@@ -199,6 +199,9 @@ The shared slice (STEMMA-363):
   which part of the side answers the sign-in. The transport keeps the key of the signed
   challenge that its token was issued for, beside the token, and changes it with the token
   (`signed_in`); the methods that the two slices add to `HubSide` and `NamespaceSide` take it.
+  Opened for a hub or a namespace, it refuses every request of a repository with a failure of
+  the carrier of the kind `Unsupported`, as `HttpTransport` does, so that a test in memory meets
+  the same contract as a client over HTTP.
 - `HttpTransport::hub` and `HttpTransport::namespace` open a transport below `<hub>/api` and
   `<hub>/<namespace>/api`, with the rules of address, CA file, and proxy of `HttpTransport::new`.
   A request of a repository on a transport of another role fails with a failure of the carrier of

@@ -543,7 +543,7 @@ Status codes are the coarse class only:
 | 200, 204 | Success |
 | 400 | A message that cannot be read, or an unknown protocol version (the answer names the versions the hub speaks) |
 | 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed; and a refused sign-in, whose answer has no body (ADR-024, "A refused sign-in") |
-| 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate), or a count of a namespace exceeded; and a key that the operator blocked on the whole hub, whose body is the error `key-blocked` |
+| 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate), or a count of a namespace exceeded; a key that the operator blocked on the whole hub, whose body is the error `key-blocked`; and a refused request of a namespace or an account, whose body is `namespace-refused` or `account-refused` (ADR-030) |
 | 404 | A repository that is missing or that the sender with a token may not read, whose body is the error `not-readable`; a `want` that no reference reaches, whose body is the error `unknown-want`; and the old name of a renamed repository, whose body is the error `renamed` |
 | 409 | A ref update that is `Stale` |
 | 413 | An object, a request or a quota exceeded, whose body is the error `too-large` with the bound and its limit |

@@ -1,5 +1,6 @@
-//! The way a clone reaches the other side (ADR-022): the trait [`Transport`], and the transport
-//! in memory that the tests use ([`MemoryTransport`]).
+//! The way a clone reaches the other side (ADR-022, ADR-030): the traits [`SignIn`],
+//! [`Transport`], [`HubTransport`] and [`NamespaceTransport`], and the transport in memory that
+//! the tests use ([`MemoryTransport`]).
 //!
 //! A transport is pure I/O. It carries the bytes of a request to the other side and hands the
 //! bytes of the answer back, and it says whether the answer is the message that was asked for or
@@ -8,7 +9,7 @@
 //! `fetch` or a `push` lives in the core once, whatever carries the bytes, and can be tested
 //! without a socket.
 //!
-//! The trait has one method per request of the protocol (ADR-023). This version has the list of
+//! [`Transport`] has one method per request to a repository (ADR-023). This version has the list of
 //! references, the fetch, the upload, the ref update,
 //! which is answered with its receipt ([`record`](crate::protocol::record), ADR-025), the
 //! anchor of a log, and the request that reads the anchors of a log (ADR-026, STEMMA-313); the
@@ -24,8 +25,9 @@
 //! Above the repository lie the requests to the hub as a whole and to a namespace (ADR-030),
 //! with a trait each, [`HubTransport`] and [`NamespaceTransport`]. Both have the sign-in alone so
 //! far; the slices that build their requests add the methods. The in-memory transport plays
-//! every role, with a side for each ([`OtherSide`], [`HubSide`], [`NamespaceSide`]), and hands the
-//! side of a hub or of a namespace the key that signed in, never the token.
+//! every role, with a side for each ([`OtherSide`], [`HubSide`], [`NamespaceSide`]), and keeps
+//! the key that signed in, which the methods that the slices add to the side of a hub or of a
+//! namespace receive, never the token.
 //!
 //! The trait names nothing of a carrier: no address, no path, no status, no header, and no
 //! compression. They belong to the implementation, as TLS and the token do (ADR-023): no method
@@ -97,7 +99,8 @@ impl fmt::Debug for Answer<'_> {
 /// ([`HubTransport`]), or a namespace ([`NamespaceTransport`]). Each of the three traits extends
 /// this one, so the procedure of the client and its rule that a challenge is signed only for the
 /// called address stand once ([`sign_in`]). The token that the second request yields stays inside
-/// the transport and goes with the requests of its role that follow.
+/// the transport: over HTTP it goes with the requests that follow, and the transport in memory
+/// hands its side the key that signed in instead.
 pub trait SignIn {
     /// Asks for a challenge, the first request of a sign-in. The message of the answer is a
     /// [`Challenge`].
@@ -575,6 +578,14 @@ pub trait NamespaceSide {
 /// token answer.
 const NO_SIGN_IN: &str = "this side has no sign-in";
 
+/// What a [`MemoryTransport`] was opened for (ADR-030).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Repository,
+    Hub,
+    Namespace,
+}
+
 /// The accessor of the part of a side that answers a sign-in, by the role that a
 /// [`MemoryTransport`] was opened for.
 type SignInOf<S> = for<'a> fn(&'a S) -> Option<&'a dyn SignInSide>;
@@ -620,11 +631,14 @@ impl From<ErrorMessage> for Refusal {
 /// The transport is opened for one role, as one over HTTP is opened for one address (ADR-030):
 /// for a repository ([`new`](Self::new)), a hub ([`hub`](Self::hub)), or a namespace
 /// ([`namespace`](Self::namespace)). The role decides which part of the side answers the
-/// sign-in. The requests of a role follow from the traits of the side; a side that answers for
-/// more than one role answers each of them, whatever the transport was opened for.
+/// sign-in. A transport opened for a hub or a namespace refuses every request of a repository
+/// with [`TransportError::Carrier`] of the kind [`Unsupported`](io::ErrorKind::Unsupported),
+/// before it reads the request and even if the side answers it, as the transport over HTTP does.
 #[derive(Debug)]
 pub struct MemoryTransport<S> {
     side: S,
+    /// What the transport was opened for.
+    role: Role,
     /// The part of the side that answers the sign-in, by the role of the transport.
     sign_in: SignInOf<S>,
     /// The token of the last sign-in that was issued.
@@ -636,28 +650,29 @@ pub struct MemoryTransport<S> {
 impl<S: OtherSide> MemoryTransport<S> {
     /// A transport to the repository that `side` answers for, not signed in.
     pub fn new(side: S) -> Self {
-        Self::opened(side, <S as OtherSide>::sign_in)
+        Self::opened(side, Role::Repository, <S as OtherSide>::sign_in)
     }
 }
 
 impl<S: HubSide> MemoryTransport<S> {
     /// A transport to the hub that `side` answers for, not signed in (ADR-030).
     pub fn hub(side: S) -> Self {
-        Self::opened(side, <S as HubSide>::sign_in)
+        Self::opened(side, Role::Hub, <S as HubSide>::sign_in)
     }
 }
 
 impl<S: NamespaceSide> MemoryTransport<S> {
     /// A transport to the namespace that `side` answers for, not signed in (ADR-030).
     pub fn namespace(side: S) -> Self {
-        Self::opened(side, <S as NamespaceSide>::sign_in)
+        Self::opened(side, Role::Namespace, <S as NamespaceSide>::sign_in)
     }
 }
 
 impl<S> MemoryTransport<S> {
-    fn opened(side: S, sign_in: SignInOf<S>) -> Self {
+    fn opened(side: S, role: Role, sign_in: SignInOf<S>) -> Self {
         Self {
             side,
+            role,
             sign_in,
             token: None,
             signed_in: None,
@@ -682,6 +697,16 @@ impl<S> MemoryTransport<S> {
     /// The other side.
     pub fn side(&self) -> &S {
         &self.side
+    }
+
+    /// Refuses a request of a repository on a transport that was opened for another role, as
+    /// the transport over HTTP does, before the request is read.
+    fn carries_repository(&self) -> Result<(), TransportError> {
+        match self.role {
+            Role::Repository => Ok(()),
+            Role::Hub => Err(not_carried("a repository: it is opened for a hub")),
+            Role::Namespace => Err(not_carried("a repository: it is opened for a namespace")),
+        }
     }
 
     /// The part of the side that answers a sign-in, or the refusal of a side without one.
@@ -749,10 +774,12 @@ impl<S: NamespaceSide> NamespaceTransport for MemoryTransport<S> {}
 
 impl<S: OtherSide> Transport for MemoryTransport<S> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         answer(self.side.refs().map(|list| list.encode()))
     }
 
     fn fetch(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         let mut bytes = Vec::new();
         request
             .read_to_end(&mut bytes)
@@ -766,6 +793,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     }
 
     fn ref_update(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         let mut bytes = Vec::new();
         request
             .read_to_end(&mut bytes)
@@ -780,6 +808,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     // The statements on a hub (STEMMA-299).
 
     fn submit_statement(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         let bytes = read_request(request)?;
         let statement = match Statement::parse(&bytes) {
             Ok(statement) => statement,
@@ -793,6 +822,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     }
 
     fn statements(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         let bytes = read_request(request)?;
         let range = match Range::parse(&bytes) {
             Ok(range) => range,
@@ -806,6 +836,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     }
 
     fn record(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         let bytes = read_request(request)?;
         let range = match Range::parse(&bytes) {
             Ok(range) => range,
@@ -821,6 +852,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     // The upload and the anchor of a push (STEMMA-309).
 
     fn upload(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         // The stream is passed on as it is: the side reads it with the reader of the protocol,
         // as a hub does.
         let bytes = read_request(request)?;
@@ -828,6 +860,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     }
 
     fn anchor(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         let bytes = read_request(request)?;
         let anchor = match Anchor::parse(&bytes) {
             Ok(anchor) => anchor,
@@ -839,6 +872,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     // The anchors of a log (STEMMA-313).
 
     fn anchors(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_repository()?;
         let bytes = read_request(request)?;
         let request = match AnchorsRequest::parse(&bytes) {
             Ok(request) => request,

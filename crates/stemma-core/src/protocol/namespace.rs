@@ -1871,8 +1871,8 @@ pub fn fold(
 ///
 /// This version knows no reason yet, so the type has no value: the reader of the error refuses
 /// every line `refused` with [`Malformed::Refusal`], and nothing is written. The slice of the
-/// requests of a namespace adds the reasons (ADR-030, decision 6), among them those of the fold
-/// ([`NamespaceRefusal`]).
+/// requests of a namespace adds the reasons (ADR-030, decisions 6, 8 and 13), among them those of
+/// the fold ([`NamespaceRefusal`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Refused {}

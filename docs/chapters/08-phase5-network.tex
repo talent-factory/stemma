@@ -2493,8 +2493,9 @@ Ein Namespace reservieren, darin ein Repository anlegen, seine Erklärungen lese
 Schlüssel an ein Konto des Hubs binden betrifft aber kein einzelnes Repository.
 Für diese Anfragen gibt es zwei weitere Adressen, eine für den Hub als Ganzes und eine je
 Namespace, jede mit ihrer eigenen Anmeldung (ADR-030).
-Gebaut sind der Raum der Pfade, die Anmeldung unter jeder Adresse und der Rahmen der Fehler;
-die Anfragen selbst und die Gründe ihrer Ablehnung kommen mit den Teilen für Namespaces und für
+Gebaut sind im Kern und im Klon der Raum der Pfade, die Anmeldung unter jeder Adresse und der
+Rahmen der Fehler; die Seite des Hubs gehört zu stemma-hub.
+Die Anfragen selbst und die Gründe ihrer Ablehnung kommen mit den Teilen für Namespaces und für
 Konten.
 
 \subsection{Der Raum der Pfade}
@@ -2511,9 +2512,10 @@ Eine ID steht nur im signierten Rumpf einer Anfrage, und der Hub prüft, dass si
 Pfad passt; weicht sie ab, antwortet er mit einem typisierten Fehler.
 Eine lesende Anfrage ohne Angaben ist ein \type{GET} ohne Rumpf, jede andere ein \type{POST},
 dessen Rumpf eine Nachricht des Kerns ist.
-Es gibt keine Query und weder \type{PUT} noch \type{DELETE}, sodass der Client wie bei einem
-Repository keine Nachricht selbst liest und jeder Wert auf der Leitung nur eine Form hat
-(\in{Tabelle}[tab:above-requests]).
+Es gibt keine Query und weder \type{PUT} noch \type{DELETE}, sodass der Transport keinen Wert
+ausserhalb einer Nachricht schreibt und jeder Wert auf der Leitung nur eine Form hat.
+Die Tabelle zeigt die entschiedenen Pfade (\in{Tabelle}[tab:above-requests]); gebaut sind
+bisher nur die beiden Anfragen der Anmeldung.
 
 \startplacetable[title={Die Anfragen oberhalb des Repositorys},
 reference=tab:above-requests]
@@ -2568,8 +2570,8 @@ Die Anmeldung läuft unter jeder der drei Adressen mit denselben Nachrichten
 (\in{Abschnitt}[sec:hub-auth]).
 Die Zeile \type{hub} der Challenge nennt immer die Adresse des Hubs, wie der Klon sie aufruft,
 auch unter einem Namespace.
-Der Hub beantwortet beide Anfragen, ohne nachzusehen, ob der Namespace existiert, wie er es
-unter einem Repository tut.
+Der Hub soll beide Anfragen beantworten, ohne nachzusehen, ob der Namespace existiert, wie er
+es unter einem Repository tut.
 
 \startitemize[n]
 \item Der Klon öffnet einen Transport für eine Rolle: ein Repository, den Hub oder einen
@@ -2582,7 +2584,7 @@ gilt.
 \stopitemize
 
 Eine Anfrage, die nicht zur Rolle gehört, etwa die Liste der Referenzen über einen Transport für
-den Hub, scheitert, bevor etwas gesendet wird.
+den Hub, scheitert, bevor etwas gesendet wird, über HTTP wie im Speicher.
 Die Gegenseite im Speicher, mit der die Tests den Hub nachbilden, erfährt den Schlüssel, der die
 Challenge signiert hat, nie das Token (ADR-022).
 Damit sieht sie dasselbe wie ein Hub über HTTP, der das Token nur liest, um den Schlüssel zu
@@ -2613,6 +2615,7 @@ kommen mit den Anfragen.
 
 \startinfobox
 {\bf Ein Namespace ist verborgen wie ein privates Repository.}
+Entschieden ist, und mit dem Teil für Namespaces gebaut wird:
 Wer kein Owner ist, kein Recht im Namespace hat und kein Repository darin lesen darf, erhält
 ohne Token 401 und mit Token 404 mit dem Fehler \type{not-readable}.
 Dieselbe Antwort erhält er für einen Namespace, der fehlt oder abgelaufen ist, sodass auch der
