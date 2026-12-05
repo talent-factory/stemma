@@ -16,6 +16,8 @@ it is implemented yet. The status of `unknown-want` and the error of a 404 on th
 references and on a fetch were settled by the reading path of the hub (STEMMA-302), confirmed by
 the author on 2026-11-30 and recorded by STEMMA-340 (see "Mapping to HTTP"). The errors
 `too-large` and `key-blocked` were added by STEMMA-354 (see "Error" and "Mapping to HTTP").
+The requests above the repository, their paths, their sign-in, and the error families
+`namespace-refused` and `account-refused` are decided in ADR-030 (STEMMA-363).
 The numbers under "Basis" give a direction, not a threshold.
 
 ## Context
@@ -465,7 +467,9 @@ error key-blocked
   quota, not the space left. The receiver of a stream
   answers a body above its bound with `bound object` (`StreamError::answer`). A key that the
   operator of the hub blocked is answered with `key-blocked` without a further line (ADR-024,
-  "A blocked key").
+  "A blocked key"). A refused request of a namespace or of an account is answered with
+  `namespace-refused` or `account-refused` and one line `refused <reason> <facts>` (ADR-030,
+  STEMMA-363); the reader refuses a reason that it does not know, and so far it knows none.
 - **Statements and ranges.** The held statement that answers a submission, and the range by
   which the statements and the record are read, are messages of number 1 as well; their lines
   and rules stand in ADR-025 ("The statements on a hub as built"). The answer to a range is the
@@ -500,9 +504,12 @@ The address of a remote is the address of the repository, `<hub>/<namespace>/<re
 
 Above the repository lie the requests of a namespace (ADR-027): reserving a namespace, creating a
 repository, submitting and reading the statements of a namespace, the list of the owner overrides
-of a namespace, and the repositories of a namespace that the requester may read. The methods and
-the exact paths of the requests above the repository belong to the slices that build them; the
-names of the endpoints are reserved (ADR-027). The anchors of a log are read with a `POST` whose
+of a namespace, and the repositories of a namespace that the requester may read; and the requests
+of an account (ADR-024). Their paths and methods are in ADR-030: they lie below `<hub>/api/` and
+`<hub>/<namespace>/api/`, each prefix with its own sign-in, and a refusal is an error of the
+family `namespace-refused` or `account-refused`, with 403 unless its reason names another
+status. Rule 1 below holds for the requests of a repository; ADR-030 gives the reason for the
+two further prefixes. The anchors of a log are read with a `POST` whose
 body is the request `anchors <log ID>`, as `AnchorsRequest::encode` writes it, for the reason
 of the two reading requests by a range below (STEMMA-313).
 

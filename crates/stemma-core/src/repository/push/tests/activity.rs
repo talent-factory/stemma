@@ -209,6 +209,19 @@ fn statements_as(wire: &mut Wire, held: fn(&mut Vec<HeldStatement>)) -> Tampered
     }
 }
 
+impl crate::transport::SignIn for Tampered<'_> {
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.wire.challenge()
+    }
+
+    fn answer_challenge(
+        &mut self,
+        request: &mut dyn io::Read,
+    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
+        self.wire.answer_challenge(request)
+    }
+}
+
 impl Transport for Tampered<'_> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
         self.wire.refs()
@@ -220,17 +233,6 @@ impl Transport for Tampered<'_> {
 
     fn ref_update(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
         self.wire.ref_update(request)
-    }
-
-    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.wire.challenge()
-    }
-
-    fn answer_challenge(
-        &mut self,
-        request: &mut dyn io::Read,
-    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
-        self.wire.answer_challenge(request)
     }
 
     fn statements(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {

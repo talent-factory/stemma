@@ -4,7 +4,9 @@
 properties that must stay, on 2026-11-24 (STEMMA-277), and carried into the ADRs by STEMMA-280.
 The bare repository is implemented (STEMMA-284, ADR-009), and so are the trait `Transport` with
 its first two requests and the in-memory `Transport` (STEMMA-287, see "The shape of `Transport`");
-the other slices are children of STEMMA-15.
+the other slices are children of STEMMA-15. The traits of the requests above the repository and
+the sign-in as a trait of its own were added by ADR-030 (STEMMA-363, see "The roles above the
+repository").
 
 ## Context
 
@@ -79,6 +81,17 @@ transport, so the transport reads the one message that holds it:
   other side answers the two requests with values, as it answers `refs`. The two answers are one
   trait (`SignInSide`), so a side has both methods or none; a side without a sign-in fails both
   requests, whatever the request holds.
+
+The roles above the repository (ADR-030, STEMMA-363). The two requests of the sign-in form the
+trait `SignIn`, and three traits extend it: `Transport` for one repository, `HubTransport` for
+the hub as a whole, and `NamespaceTransport` for one namespace. The last two have no further
+method until the slices of a namespace and of an account add their requests, with the rules
+above. `transport::sign_in` takes any of the three. The in-memory transport is opened for one
+role, with a side for each (`OtherSide`, `HubSide`, `NamespaceSide`), and the role decides which
+part of the side answers the sign-in. It keeps the key of the signed challenge that its token was
+issued for, beside the token, and a side of a hub or of a namespace receives that key as
+`Option<&PublicKey>` with every request, never the token: a hub over HTTP reads the token only to
+learn the key, and the in-memory side learns the same.
 
 Rejected for the sign-in: a caller that reads the token answer and hands the token to the
 transport (the token would pass through code that prints and logs, and the trait would name it),
@@ -208,8 +221,10 @@ without internet. No phase schedules it.
 - [x] The step of the sign-in in `Transport` (ADR-023, ADR-024): the transport reads the token
       answer, the one message that holds the token, and the trait names no token (STEMMA-294,
       see "The shape of `Transport`").
-- [ ] The token reaches no other side yet: the in-memory transport keeps it and does not hand it
+- [x] The token reaches no other side yet: the in-memory transport keeps it and does not hand it
       to its other side, because no request of this version needs a sender. The slice that adds
       the first such request decides how the other side learns which key speaks.
+      Decided in ADR-030 (STEMMA-363): the other side gets the key that signed in, as
+      `Option<&PublicKey>`, never the token (see "The shape of `Transport`").
 - [ ] How much of the hub is passed on to third parties. The answer "a hub of one's own" to
       working without the central hub (ADR-003) depends on it; it is not decided.

@@ -1,6 +1,9 @@
-//! The address of a remote as the client uses it: the rule for `http://` (ADR-028) and the
-//! endpoints below the address of the repository (ADR-023).
+//! The address of a remote as the client uses it: the rule for `http://` (ADR-028), the
+//! endpoints below the address of the repository (ADR-023), and the prefixes `<hub>/api` and
+//! `<hub>/<namespace>/api` of the requests above the repository (ADR-030).
 
+use stemma_core::protocol::namespace::{Name, LATER_ENDPOINTS};
+use stemma_core::protocol::record::HubAddress;
 use stemma_core::remote::RemoteAddress;
 
 /// The scheme of an address with TLS.
@@ -13,16 +16,20 @@ const HTTP: &str = "http://";
 /// brackets in an address, as `[::1]`.
 const LOOPBACK: [&str; 3] = ["127.0.0.1", "[::1]", "localhost"];
 
-/// The requests of this version, by the endpoint below the address of the repository.
+/// The prefix of the requests above the repository (ADR-030), a name that ADR-027 reserves.
+const API: &str = LATER_ENDPOINTS;
+
+/// The requests of this version, by the endpoint below the address that the transport was opened
+/// for ([`Role`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Endpoint {
     /// `GET <repo>/refs`, and `POST <repo>/refs` for the ref update.
     Refs,
     /// `POST <repo>/fetch`.
     Fetch,
-    /// `POST <repo>/challenge`.
+    /// `POST <base>/challenge`, below the address of every role.
     Challenge,
-    /// `POST <repo>/token`.
+    /// `POST <base>/token`, below the address of every role.
     Token,
     // The statements on a hub (ADR-025, STEMMA-326).
     /// `POST <repo>/statements`: submitting a statement.
@@ -42,7 +49,7 @@ pub(crate) enum Endpoint {
 }
 
 impl Endpoint {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Refs => "refs",
             Self::Fetch => "fetch",
@@ -56,6 +63,38 @@ impl Endpoint {
             Self::AnchorsOfLog => "anchors/log",
         }
     }
+
+    /// Whether the endpoint lies below the address of `role`. The two of the sign-in lie below
+    /// every one (ADR-030); every other endpoint of this version belongs to a repository.
+    pub(crate) fn belongs_to(self, role: Role) -> bool {
+        match self {
+            Self::Challenge | Self::Token => true,
+            _ => role == Role::Repository,
+        }
+    }
+}
+
+/// What a transport is opened for, which decides the address that its endpoints lie below
+/// (ADR-030).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// One repository, `<hub>/<namespace>/<repository>` (ADR-023).
+    Repository,
+    /// The hub as a whole, `<hub>/api`.
+    Hub,
+    /// One namespace, `<hub>/<namespace>/api`.
+    Namespace,
+}
+
+impl Role {
+    /// The role in the words of a message.
+    pub(crate) fn describe(self) -> &'static str {
+        match self {
+            Self::Repository => "a repository",
+            Self::Hub => "a hub",
+            Self::Namespace => "a namespace",
+        }
+    }
 }
 
 /// How the client reaches the repository: with TLS, or without it towards a loopback address.
@@ -67,19 +106,40 @@ pub(crate) enum Scheme {
     PlainLoopback,
 }
 
-/// The address of a repository that the client accepts.
+/// The address that the endpoints of a transport lie below, which the client accepts: the address
+/// of a repository, `<hub>/api`, or `<hub>/<namespace>/api`.
 #[derive(Debug, Clone)]
 pub(crate) struct Base {
     address: String,
     scheme: Scheme,
+    role: Role,
 }
 
 impl Base {
-    /// Checks the address against the rule of the client: `https://` towards every host, and
-    /// `http://` only towards a loopback address. Returns `None` for an address with `http://`
-    /// towards any other host.
+    /// The address of a repository, checked against the rule of the client: `https://` towards
+    /// every host, and `http://` only towards a loopback address. Returns `None` for an address
+    /// with `http://` towards any other host.
     pub(crate) fn new(address: &RemoteAddress) -> Option<Self> {
-        let text = address.as_str();
+        Self::checked(address.as_str().to_owned(), Role::Repository)
+    }
+
+    /// The address `<hub>/api` of the requests to the hub as a whole (ADR-030), with the rule of
+    /// [`new`](Self::new) for the address of the hub.
+    pub(crate) fn hub(hub: &HubAddress) -> Option<Self> {
+        Self::checked(format!("{}/{API}", hub.as_str()), Role::Hub)
+    }
+
+    /// The address `<hub>/<namespace>/api` of the requests to one namespace (ADR-030), with the
+    /// rule of [`new`](Self::new) for the address of the hub. The name is valid by its type, so
+    /// the join is plain; a reserved name is not refused here, and the hub answers for it.
+    pub(crate) fn namespace(hub: &HubAddress, namespace: &Name) -> Option<Self> {
+        Self::checked(
+            format!("{}/{namespace}/{API}", hub.as_str()),
+            Role::Namespace,
+        )
+    }
+
+    fn checked(text: String, role: Role) -> Option<Self> {
         let scheme = if text.starts_with(HTTPS) {
             Scheme::Tls
         } else if text
@@ -91,8 +151,9 @@ impl Base {
             return None;
         };
         Some(Self {
-            address: text.to_owned(),
+            address: text,
             scheme,
+            role,
         })
     }
 
@@ -101,8 +162,14 @@ impl Base {
         self.scheme
     }
 
-    /// The URL of an endpoint: the address of the repository, `/`, and the name of the endpoint.
-    /// A [`RemoteAddress`] has no `/` at its end, no query, and no fragment, so the join is plain.
+    /// What the transport was opened for.
+    pub(crate) fn role(&self) -> Role {
+        self.role
+    }
+
+    /// The URL of an endpoint: the base address, `/`, and the name of the endpoint. A
+    /// [`RemoteAddress`] and a [`HubAddress`] have no `/` at their end, no query, and no fragment,
+    /// so the join is plain.
     pub(crate) fn url(&self, endpoint: Endpoint) -> String {
         format!("{}/{}", self.address, endpoint.name())
     }
@@ -185,6 +252,64 @@ mod tests {
             "http://[::1]:x/ns/repo",
         ] {
             assert_eq!(base(address), None, "{address}");
+        }
+    }
+
+    #[test]
+    fn the_endpoints_above_the_repository_lie_below_api() {
+        let hub = HubAddress::try_new("https://hub.example").unwrap();
+        let namespace = Name::try_new("talent-factory").unwrap();
+        let on_hub = Base::hub(&hub).unwrap();
+        assert_eq!(on_hub.role(), Role::Hub);
+        assert_eq!(
+            on_hub.url(Endpoint::Challenge),
+            "https://hub.example/api/challenge"
+        );
+        assert_eq!(on_hub.url(Endpoint::Token), "https://hub.example/api/token");
+        let in_namespace = Base::namespace(&hub, &namespace).unwrap();
+        assert_eq!(in_namespace.role(), Role::Namespace);
+        assert_eq!(
+            in_namespace.url(Endpoint::Challenge),
+            "https://hub.example/talent-factory/api/challenge"
+        );
+        assert_eq!(
+            in_namespace.url(Endpoint::Token),
+            "https://hub.example/talent-factory/api/token"
+        );
+        // A hub behind a path prefix keeps it.
+        let prefixed = HubAddress::try_new("http://localhost:8080/stemma").unwrap();
+        assert_eq!(
+            Base::hub(&prefixed).unwrap().url(Endpoint::Token),
+            "http://localhost:8080/stemma/api/token"
+        );
+        let plain = HubAddress::try_new("http://hub.example").unwrap();
+        assert!(Base::hub(&plain).is_none());
+        assert!(Base::namespace(&plain, &namespace).is_none());
+    }
+
+    #[test]
+    fn only_the_sign_in_lies_below_the_address_of_every_role() {
+        let all = [
+            Endpoint::Refs,
+            Endpoint::Fetch,
+            Endpoint::Challenge,
+            Endpoint::Token,
+            Endpoint::Statements,
+            Endpoint::StatementRange,
+            Endpoint::RecordRange,
+            Endpoint::Objects,
+            Endpoint::Anchors,
+            Endpoint::AnchorsOfLog,
+        ];
+        for endpoint in all {
+            assert!(endpoint.belongs_to(Role::Repository), "{endpoint:?}");
+            let sign_in = matches!(endpoint, Endpoint::Challenge | Endpoint::Token);
+            assert_eq!(endpoint.belongs_to(Role::Hub), sign_in, "{endpoint:?}");
+            assert_eq!(
+                endpoint.belongs_to(Role::Namespace),
+                sign_in,
+                "{endpoint:?}"
+            );
         }
     }
 

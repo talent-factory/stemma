@@ -285,6 +285,16 @@ impl Cut<'_> {
     }
 }
 
+impl crate::transport::SignIn for Cut<'_> {
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.inner.challenge()
+    }
+
+    fn answer_challenge(&mut self, request: &mut dyn Read) -> Result<SignedIn<'_>, TransportError> {
+        self.inner.answer_challenge(request)
+    }
+}
+
 impl Transport for Cut<'_> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
         self.inner.refs()
@@ -296,14 +306,6 @@ impl Transport for Cut<'_> {
 
     fn ref_update(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
         self.inner.ref_update(request)
-    }
-
-    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.inner.challenge()
-    }
-
-    fn answer_challenge(&mut self, request: &mut dyn Read) -> Result<SignedIn<'_>, TransportError> {
-        self.inner.answer_challenge(request)
     }
 
     fn statements(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {

@@ -1316,6 +1316,7 @@ version = "0.4.0"
 dependencies = [
  "log",
  "rustls",
+ "ssh-key",
  "stemma-core",
  "ureq",
  "zstd",

@@ -9,7 +9,9 @@ use std::io::{self, Read, Write};
 use std::num::NonZeroU64;
 
 use stemma_core::protocol::sign_in::{Token, TokenAnswer};
-use stemma_core::transport::{Answer, SignedIn, Transport, TransportError, MAX_SIGN_IN_MESSAGE};
+use stemma_core::transport::{
+    Answer, SignIn, SignedIn, Transport, TransportError, MAX_SIGN_IN_MESSAGE,
+};
 use stemma_remote::{
     HttpTransport, Timeouts, WindowTooLarge, ERROR_MEDIA_TYPE, MAX_WINDOW, MESSAGE_MEDIA_TYPE,
 };

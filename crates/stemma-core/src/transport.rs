@@ -9,16 +9,23 @@
 //! without a socket.
 //!
 //! The trait has one method per request of the protocol (ADR-023). This version has the list of
-//! references, the fetch, the two requests of the sign-in (ADR-024), the upload, the ref update,
+//! references, the fetch, the upload, the ref update,
 //! which is answered with its receipt ([`record`](crate::protocol::record), ADR-025), the
 //! anchor of a log, and the request that reads the anchors of a log (ADR-026, STEMMA-313); the
-//! slices that add a request add its method. The sign-in is the one place where a transport
-//! reads a message: the token answer holds the token, which stays inside the transport
-//! ([`Transport::answer_challenge`]). The procedure of the client is [`sign_in`]. The upload of
-//! the objects that a ref update names and the sending of an anchor came with the slice of
-//! `push` (STEMMA-309). The submission of a
+//! slices that add a request add its method. The two requests of the sign-in (ADR-024) are a
+//! trait of their own, [`SignIn`], which every transport has. The sign-in is the one place where
+//! a transport reads a message: the token answer holds the token, which stays inside the
+//! transport ([`SignIn::answer_challenge`]). The procedure of the client is [`sign_in`].
+//! The upload of the objects that a ref update names and the sending of an anchor came with the
+//! slice of `push` (STEMMA-309). The submission of a
 //! signed statement and the two reading requests by a range of numbers, for the statements and
 //! for the record, belong to the statements on a hub (ADR-025).
+//!
+//! Above the repository lie the requests to the hub as a whole and to a namespace (ADR-030),
+//! with a trait each, [`HubTransport`] and [`NamespaceTransport`]. Both have the sign-in alone so
+//! far; the slices that build their requests add the methods. The in-memory transport plays
+//! every role, with a side for each ([`OtherSide`], [`HubSide`], [`NamespaceSide`]), and hands the
+//! side of a hub or of a namespace the key that signed in, never the token.
 //!
 //! The trait names nothing of a carrier: no address, no path, no status, no header, and no
 //! compression. They belong to the implementation, as TLS and the token do (ADR-023): no method
@@ -41,6 +48,8 @@ use crate::protocol::sign_in::{Challenge, SignedChallenge, Token, TokenAnswer};
 use crate::protocol::held::{HeldStatement, Range};
 use crate::protocol::statement::Statement;
 use crate::protocol::{ErrorMessage, FetchRequest, RefList};
+// The key of the sender above the repository (ADR-030, STEMMA-363).
+use crate::signature::PublicKey;
 // The upload and the anchor of a push (STEMMA-309).
 use crate::protocol::anchor::{Anchor, HeldAnchor};
 // The anchors of a log (STEMMA-313).
@@ -82,14 +91,52 @@ impl fmt::Debug for Answer<'_> {
     }
 }
 
-/// The requests of the protocol, as a clone sends them to the other side (ADR-022, ADR-023).
+/// The two requests of a sign-in (ADR-024, ADR-030), which [`sign_in`] runs over any transport.
+///
+/// Every transport has them, whatever it is opened for: a repository ([`Transport`]), a hub
+/// ([`HubTransport`]), or a namespace ([`NamespaceTransport`]). Each of the three traits extends
+/// this one, so the procedure of the client and its rule that a challenge is signed only for the
+/// called address stand once ([`sign_in`]). The token that the second request yields stays inside
+/// the transport and goes with the requests of its role that follow.
+pub trait SignIn {
+    /// Asks for a challenge, the first request of a sign-in. The message of the answer is a
+    /// [`Challenge`].
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::Carrier`] if the carrier fails, and [`TransportError::NoAnswer`] if
+    /// what comes back is no answer of the other side.
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError>;
+
+    /// Sends the answer to a challenge, which `request` holds as [`SignedChallenge::encode`]
+    /// writes it, the second request of a sign-in.
+    ///
+    /// The message of the answer is a [`TokenAnswer`], and it is the one message that the transport
+    /// reads itself, with [`TokenAnswer::parse`]: it keeps the token for the requests that follow
+    /// and hands over the lifetime alone ([`SignedIn::Accepted`]). The token replaces the one of an
+    /// earlier sign-in. It is held in memory only: an implementation writes it to no file and to no
+    /// log and puts it into no error. An error of the other side is handed over unread, as for
+    /// every request ([`SignedIn::Error`]); the transport then keeps the token that it had, or
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::Request`] if `request` cannot be read, [`TransportError::Carrier`] if the
+    /// carrier fails, also while the token answer is read, and [`TransportError::NoAnswer`] if what
+    /// comes back is no answer of the other side, which includes a token answer that its reader
+    /// refuses.
+    fn answer_challenge(&mut self, request: &mut dyn Read) -> Result<SignedIn<'_>, TransportError>;
+}
+
+/// The requests of the protocol to one repository, as a clone sends them to the other side
+/// (ADR-022, ADR-023).
 ///
 /// The trait is synchronous: a method returns when the answer begins, and the body is read
 /// afterwards by the caller. An implementation does I/O and nothing else. It does not read, check
 /// or change a message, and it decides nothing about a repository. The one exception is the
 /// token answer of a sign-in, which the implementation reads to keep the token
-/// ([`answer_challenge`](Self::answer_challenge)).
-pub trait Transport {
+/// ([`SignIn::answer_challenge`]).
+pub trait Transport: SignIn {
     /// Asks for the list of references. The message of the answer is a [`RefList`].
     ///
     /// # Errors
@@ -124,36 +171,6 @@ pub trait Transport {
     /// other side. After a failure of the carrier the caller does not know whether the update
     /// was accepted; the list of references says it.
     fn ref_update(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError>;
-
-    // The sign-in (ADR-024): the two requests of one step, which [`sign_in`] runs.
-
-    /// Asks for a challenge, the first request of a sign-in. The message of the answer is a
-    /// [`Challenge`].
-    ///
-    /// # Errors
-    ///
-    /// [`TransportError::Carrier`] if the carrier fails, and [`TransportError::NoAnswer`] if
-    /// what comes back is no answer of the other side.
-    fn challenge(&mut self) -> Result<Answer<'_>, TransportError>;
-
-    /// Sends the answer to a challenge, which `request` holds as [`SignedChallenge::encode`]
-    /// writes it, the second request of a sign-in.
-    ///
-    /// The message of the answer is a [`TokenAnswer`], and it is the one message that the transport
-    /// reads itself, with [`TokenAnswer::parse`]: it keeps the token for the requests that follow
-    /// and hands over the lifetime alone ([`SignedIn::Accepted`]). The token replaces the one of an
-    /// earlier sign-in. It is held in memory only: an implementation writes it to no file and to no
-    /// log and puts it into no error. An error of the other side is handed over unread, as for
-    /// every request ([`SignedIn::Error`]); the transport then keeps the token that it had, or
-    /// none.
-    ///
-    /// # Errors
-    ///
-    /// [`TransportError::Request`] if `request` cannot be read, [`TransportError::Carrier`] if the
-    /// carrier fails, also while the token answer is read, and [`TransportError::NoAnswer`] if what
-    /// comes back is no answer of the other side, which includes a token answer that its reader
-    /// refuses.
-    fn answer_challenge(&mut self, request: &mut dyn Read) -> Result<SignedIn<'_>, TransportError>;
 
     // The statements on a hub (ADR-025, STEMMA-299): submitting one, and reading the statements
     // and the record by a range of numbers. The three methods have a body, which fails with
@@ -257,6 +274,23 @@ pub trait Transport {
     }
 }
 
+// The requests above the repository (ADR-030, STEMMA-363).
+
+/// The requests of a client to a hub as a whole, below `<hub>/api/` (ADR-030): those that name
+/// no namespace, such as the reservation of a namespace and the steps of an account.
+///
+/// The trait has the sign-in alone so far ([`SignIn`]); the slices that build the requests add
+/// their methods, with the rules of [`Transport`]: one synchronous method per request, a body
+/// that is a stream in both directions, and no message that the transport reads.
+pub trait HubTransport: SignIn {}
+
+/// The requests of a client to one namespace on a hub, below `<hub>/<namespace>/api/` (ADR-030),
+/// such as the statements of the namespace and the list of its repositories.
+///
+/// The trait has the sign-in alone so far ([`SignIn`]); the slices that build the requests add
+/// their methods, with the rules of [`Transport`].
+pub trait NamespaceTransport: SignIn {}
+
 /// The failure of a transport that does not carry a request (STEMMA-299): its carrier cannot
 /// send it, which no retry mends, so the kind of the error is
 /// [`Unsupported`](io::ErrorKind::Unsupported).
@@ -267,7 +301,7 @@ fn not_carried(request: &str) -> TransportError {
     ))
 }
 
-/// What the other side answered to a signed challenge ([`Transport::answer_challenge`]).
+/// What the other side answered to a signed challenge ([`SignIn::answer_challenge`]).
 pub enum SignedIn<'a> {
     /// A token, which the transport keeps. Carries its lifetime, counted from the answer.
     Accepted(Duration),
@@ -506,15 +540,44 @@ pub trait SignInSide {
     fn token(&self, answer: &SignedChallenge) -> Result<TokenAnswer, Refusal>;
 }
 
+// The sides above the repository (ADR-030, STEMMA-363).
+
+/// The other side of a [`MemoryTransport`] that is opened for a hub
+/// ([`MemoryTransport::hub`]): what a hub answers to the requests below `<hub>/api/` (ADR-030).
+///
+/// The trait has the sign-in alone so far. The slices that build the requests of a hub add one
+/// method per request, and each takes the key of the sender as `signed_in: Option<&PublicKey>`:
+/// the key whose signed challenge the token of the transport was issued for, or `None` without a
+/// token ([`MemoryTransport::signed_in`]). The side never sees the token (ADR-022).
+pub trait HubSide {
+    /// The part of this side that answers a sign-in, or `None` for a side without one, as for
+    /// [`OtherSide::sign_in`].
+    fn sign_in(&self) -> Option<&dyn SignInSide> {
+        None
+    }
+}
+
+/// The other side of a [`MemoryTransport`] that is opened for a namespace
+/// ([`MemoryTransport::namespace`]): what a hub answers to the requests below
+/// `<hub>/<namespace>/api/` (ADR-030).
+///
+/// The trait has the sign-in alone so far; the methods that the slices add take the key of the
+/// sender as those of [`HubSide`] do.
+pub trait NamespaceSide {
+    /// The part of this side that answers a sign-in, or `None` for a side without one, as for
+    /// [`OtherSide::sign_in`].
+    fn sign_in(&self) -> Option<&dyn SignInSide> {
+        None
+    }
+}
+
 /// What the transport reports for a side without a sign-in, in place of a challenge and of a
 /// token answer.
 const NO_SIGN_IN: &str = "this side has no sign-in";
 
-/// The part of a side that answers a sign-in, or the refusal of a side without one.
-fn sign_in_side<S: OtherSide>(side: &S) -> Result<&dyn SignInSide, Refusal> {
-    side.sign_in()
-        .ok_or_else(|| Refusal::Failed(NO_SIGN_IN.to_owned()))
-}
+/// The accessor of the part of a side that answers a sign-in, by the role that a
+/// [`MemoryTransport`] was opened for.
+type SignInOf<S> = for<'a> fn(&'a S) -> Option<&'a dyn SignInSide>;
 
 /// Why an [`OtherSide`] did not answer with the message that was asked for.
 #[derive(Debug)]
@@ -550,19 +613,55 @@ impl From<ErrorMessage> for Refusal {
 ///
 /// A sign-in runs as over a network too: the token answer of the other side is encoded and read
 /// back with [`TokenAnswer::parse`], and its token is kept ([`holds_token`](Self::holds_token)).
-/// The requests of this version need no sender, so the token is not handed to the other side yet;
-/// the slice that adds a request that needs one does that. The `Debug` form shows no token.
+/// With the token the transport keeps the key of the signed challenge that it was issued for
+/// ([`signed_in`](Self::signed_in)). That key, and never the token, is what the side of a hub or
+/// of a namespace learns about the sender (ADR-022, ADR-030). The `Debug` form shows no token.
+///
+/// The transport is opened for one role, as one over HTTP is opened for one address (ADR-030):
+/// for a repository ([`new`](Self::new)), a hub ([`hub`](Self::hub)), or a namespace
+/// ([`namespace`](Self::namespace)). The role decides which part of the side answers the
+/// sign-in. The requests of a role follow from the traits of the side; a side that answers for
+/// more than one role answers each of them, whatever the transport was opened for.
 #[derive(Debug)]
 pub struct MemoryTransport<S> {
     side: S,
+    /// The part of the side that answers the sign-in, by the role of the transport.
+    sign_in: SignInOf<S>,
     /// The token of the last sign-in that was issued.
     token: Option<Token>,
+    /// The key of the signed challenge that the token was issued for.
+    signed_in: Option<PublicKey>,
 }
 
 impl<S: OtherSide> MemoryTransport<S> {
-    /// A transport to `side`, not signed in.
+    /// A transport to the repository that `side` answers for, not signed in.
     pub fn new(side: S) -> Self {
-        Self { side, token: None }
+        Self::opened(side, <S as OtherSide>::sign_in)
+    }
+}
+
+impl<S: HubSide> MemoryTransport<S> {
+    /// A transport to the hub that `side` answers for, not signed in (ADR-030).
+    pub fn hub(side: S) -> Self {
+        Self::opened(side, <S as HubSide>::sign_in)
+    }
+}
+
+impl<S: NamespaceSide> MemoryTransport<S> {
+    /// A transport to the namespace that `side` answers for, not signed in (ADR-030).
+    pub fn namespace(side: S) -> Self {
+        Self::opened(side, <S as NamespaceSide>::sign_in)
+    }
+}
+
+impl<S> MemoryTransport<S> {
+    fn opened(side: S, sign_in: SignInOf<S>) -> Self {
+        Self {
+            side,
+            sign_in,
+            token: None,
+            signed_in: None,
+        }
     }
 
     /// Whether the transport holds a token, because a sign-in was answered with one. It says
@@ -572,9 +671,22 @@ impl<S: OtherSide> MemoryTransport<S> {
         self.token.is_some()
     }
 
+    /// The key whose signed challenge the token of the transport was issued for, or `None`
+    /// without a token. It changes with the token: a sign-in that is answered with a token
+    /// replaces it, and one that is refused leaves it. This is the key that the methods of a
+    /// [`HubSide`] and of a [`NamespaceSide`] receive as `signed_in` (ADR-030).
+    pub fn signed_in(&self) -> Option<&PublicKey> {
+        self.signed_in.as_ref()
+    }
+
     /// The other side.
     pub fn side(&self) -> &S {
         &self.side
+    }
+
+    /// The part of the side that answers a sign-in, or the refusal of a side without one.
+    fn sign_in_side(&self) -> Result<&dyn SignInSide, Refusal> {
+        (self.sign_in)(&self.side).ok_or_else(|| Refusal::Failed(NO_SIGN_IN.to_owned()))
     }
 }
 
@@ -587,6 +699,53 @@ fn answer<'a>(result: Result<Vec<u8>, Refusal>) -> Result<Answer<'a>, TransportE
         Err(Refusal::Failed(detail)) => Err(TransportError::NoAnswer { detail }),
     }
 }
+
+impl<S> SignIn for MemoryTransport<S> {
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
+        answer(
+            self.sign_in_side()
+                .and_then(SignInSide::challenge)
+                .map(|challenge| challenge.encode()),
+        )
+    }
+
+    fn answer_challenge(&mut self, request: &mut dyn Read) -> Result<SignedIn<'_>, TransportError> {
+        let bytes = read_request(request)?;
+        // The side is asked for its sign-in first: one without it reads no request.
+        let issued = self
+            .sign_in_side()
+            .and_then(|side| match SignedChallenge::parse(&bytes) {
+                Ok(signed) => side
+                    .token(&signed)
+                    .map(|answer| (answer, signed.key().clone())),
+                Err(error) => Err(ErrorMessage::from(&error).into()),
+            });
+        match issued {
+            Ok((answer, key)) => {
+                // The token answer travels as bytes and is read by the reader of every transport.
+                let answer = TokenAnswer::parse(&answer.encode()).map_err(|error| {
+                    TransportError::NoAnswer {
+                        detail: format!("the token answer of the sign-in cannot be read: {error}"),
+                    }
+                })?;
+                let lifetime = answer.lifetime();
+                self.token = Some(answer.into_token());
+                self.signed_in = Some(key);
+                Ok(SignedIn::Accepted(lifetime))
+            }
+            Err(Refusal::Error(error)) => {
+                Ok(SignedIn::Error(Box::new(Cursor::new(error.encode()))))
+            }
+            Err(Refusal::Failed(detail)) => Err(TransportError::NoAnswer { detail }),
+        }
+    }
+}
+
+// The roles above the repository (ADR-030, STEMMA-363): the sign-in alone so far.
+
+impl<S: HubSide> HubTransport for MemoryTransport<S> {}
+
+impl<S: NamespaceSide> NamespaceTransport for MemoryTransport<S> {}
 
 impl<S: OtherSide> Transport for MemoryTransport<S> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
@@ -616,46 +775,6 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
             Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
         };
         answer(self.side.ref_update(&update).map(|entry| entry.encode()))
-    }
-
-    // The sign-in (ADR-024).
-
-    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
-        answer(
-            sign_in_side(&self.side)
-                .and_then(SignInSide::challenge)
-                .map(|challenge| challenge.encode()),
-        )
-    }
-
-    fn answer_challenge(&mut self, request: &mut dyn Read) -> Result<SignedIn<'_>, TransportError> {
-        let mut bytes = Vec::new();
-        request
-            .read_to_end(&mut bytes)
-            .map_err(TransportError::Request)?;
-        // The side is asked for its sign-in first: one without it reads no request.
-        let issued =
-            sign_in_side(&self.side).and_then(|side| match SignedChallenge::parse(&bytes) {
-                Ok(signed) => side.token(&signed),
-                Err(error) => Err(ErrorMessage::from(&error).into()),
-            });
-        match issued {
-            Ok(answer) => {
-                // The token answer travels as bytes and is read by the reader of every transport.
-                let answer = TokenAnswer::parse(&answer.encode()).map_err(|error| {
-                    TransportError::NoAnswer {
-                        detail: format!("the token answer of the sign-in cannot be read: {error}"),
-                    }
-                })?;
-                let lifetime = answer.lifetime();
-                self.token = Some(answer.into_token());
-                Ok(SignedIn::Accepted(lifetime))
-            }
-            Err(Refusal::Error(error)) => {
-                Ok(SignedIn::Error(Box::new(Cursor::new(error.encode()))))
-            }
-            Err(Refusal::Failed(detail)) => Err(TransportError::NoAnswer { detail }),
-        }
     }
 
     // The statements on a hub (STEMMA-299).

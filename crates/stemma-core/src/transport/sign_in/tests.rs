@@ -16,7 +16,10 @@ use crate::protocol::sign_in::{Refused, SignedChallenge, Token, TokenAnswer};
 use crate::protocol::{FetchRequest, RefList, Spoken};
 use crate::register::{Identity, Register};
 use crate::signature::{SignError, Signature};
-use crate::transport::{MemoryTransport, OtherSide, Refusal, SignInSide};
+use crate::transport::{
+    HubSide, HubTransport, MemoryTransport, NamespaceSide, NamespaceTransport, OtherSide, Refusal,
+    SignInSide,
+};
 
 /// The beginning of every token that the hub of these tests issues. The tests look for it in
 /// what is printed.
@@ -140,6 +143,42 @@ impl SignInSide for Door {
     }
 }
 
+// The roles above the repository (ADR-030, STEMMA-363): the hub answers the sign-in below every
+// prefix with the same messages.
+
+impl HubSide for Door {
+    fn sign_in(&self) -> Option<&dyn SignInSide> {
+        Some(self)
+    }
+}
+
+impl NamespaceSide for Door {
+    fn sign_in(&self) -> Option<&dyn SignInSide> {
+        Some(self)
+    }
+}
+
+/// A side that answers a sign-in for its repository and none for the hub or a namespace.
+struct RepositoryOnly(Door);
+
+impl OtherSide for RepositoryOnly {
+    fn refs(&self) -> Result<RefList, Refusal> {
+        not_asked()
+    }
+
+    fn fetch(&self, _request: &FetchRequest, _stream: &mut dyn Write) -> Result<(), Refusal> {
+        not_asked()
+    }
+
+    fn sign_in(&self) -> Option<&dyn SignInSide> {
+        Some(&self.0)
+    }
+}
+
+impl HubSide for RepositoryOnly {}
+
+impl NamespaceSide for RepositoryOnly {}
+
 /// A side that answers the same refusal to both requests of a sign-in.
 struct Refusing(fn() -> Refusal);
 
@@ -210,19 +249,7 @@ struct Scripted {
     answer: Script,
 }
 
-impl Transport for Scripted {
-    fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
-        unreachable!("the sign-in asks for no references")
-    }
-
-    fn fetch(&mut self, _request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        unreachable!("the sign-in asks for no objects")
-    }
-
-    fn ref_update(&mut self, _request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        unreachable!("the sign-in sends no ref update")
-    }
-
+impl SignIn for Scripted {
     fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
         Ok(match &self.challenge {
             Script::Message(bytes) => Answer::Message(Script::body(bytes)),
@@ -246,14 +273,14 @@ impl Transport for Scripted {
 }
 
 /// The token that the transport holds. Only these tests look at it.
-fn held(transport: &MemoryTransport<Door>) -> Option<String> {
+fn held<S>(transport: &MemoryTransport<S>) -> Option<String> {
     transport
         .token
         .as_ref()
         .map(|token| token.expose().to_owned())
 }
 
-fn signs_in(transport: &mut dyn Transport, signer: &Counting) -> Result<Duration, SignInError> {
+fn signs_in(transport: &mut dyn SignIn, signer: &Counting) -> Result<Duration, SignInError> {
     sign_in(transport, &hub(), &signer.0.public(), signer)
 }
 
@@ -651,4 +678,99 @@ fn the_debug_form_of_a_refused_sign_in_names_the_case() {
     let mut request = &example_signed().encode()[..];
     let answer = transport.answer_challenge(&mut request).unwrap();
     assert_eq!(format!("{answer:?}"), "SignedIn::Error(..)");
+}
+
+// The roles above the repository (ADR-030, STEMMA-363).
+
+/// Signs in over a transport of a role, through the trait of that role, as a caller that holds
+/// only the role does.
+fn signs_in_as_hub(transport: &mut dyn HubTransport, signer: &Counting) -> Duration {
+    sign_in(transport, &hub(), &signer.0.public(), signer).unwrap()
+}
+
+fn signs_in_as_namespace(transport: &mut dyn NamespaceTransport, signer: &Counting) -> Duration {
+    sign_in(transport, &hub(), &signer.0.public(), signer).unwrap()
+}
+
+#[test]
+fn the_sign_in_runs_over_a_transport_of_every_role_and_keeps_the_key() {
+    let signer = Counting::new(daniel());
+    let mut repository = MemoryTransport::new(Door::new());
+    let mut on_hub = MemoryTransport::hub(Door::new());
+    let mut namespace = MemoryTransport::namespace(Door::new());
+    for transport in [&repository, &on_hub, &namespace] {
+        assert_eq!(transport.signed_in(), None);
+    }
+
+    assert_eq!(
+        signs_in(&mut repository, &signer).unwrap(),
+        Duration::from_secs(300)
+    );
+    assert_eq!(
+        signs_in_as_hub(&mut on_hub, &signer),
+        Duration::from_secs(300)
+    );
+    assert_eq!(
+        signs_in_as_namespace(&mut namespace, &signer),
+        Duration::from_secs(300)
+    );
+
+    assert_eq!(signer.1.get(), 3, "the key signs once per sign-in");
+    for transport in [&repository, &on_hub, &namespace] {
+        assert!(transport.holds_token());
+        assert_eq!(held(transport), Some(token(1)));
+        // The side learns the key that signed the challenge, never the token.
+        assert_eq!(transport.signed_in(), Some(&daniel().public()));
+        assert_eq!(
+            *transport.side().issued.borrow(),
+            [Identity::human("daniel").unwrap()]
+        );
+    }
+}
+
+#[test]
+fn a_refused_sign_in_leaves_the_key_of_the_earlier_one() {
+    let signer = Counting::new(daniel());
+    let mut transport = MemoryTransport::hub(Door::new());
+    signs_in_as_hub(&mut transport, &signer);
+
+    transport
+        .side()
+        .refusing
+        .set(Some(|| ErrorMessage::KeyBlocked));
+    let error = signs_in(&mut transport, &signer).unwrap_err();
+
+    assert!(
+        matches!(&error, SignInError::Refused(ErrorMessage::KeyBlocked)),
+        "{error:?}"
+    );
+    assert_eq!(held(&transport), Some(token(1)));
+    assert_eq!(transport.signed_in(), Some(&daniel().public()));
+}
+
+#[test]
+fn the_role_of_the_transport_decides_which_part_of_the_side_answers_the_sign_in() {
+    let signer = Counting::new(daniel());
+    let mut repository = MemoryTransport::new(RepositoryOnly(Door::new()));
+    signs_in(&mut repository, &signer).unwrap();
+    assert!(repository.holds_token());
+
+    for mut transport in [
+        MemoryTransport::hub(RepositoryOnly(Door::new())),
+        MemoryTransport::namespace(RepositoryOnly(Door::new())),
+    ] {
+        let error = signs_in(&mut transport, &signer).unwrap_err();
+        assert!(
+            matches!(&error, SignInError::Transport(TransportError::NoAnswer { detail })
+                if detail == "this side has no sign-in"),
+            "{error:?}"
+        );
+        assert!(!transport.holds_token());
+        assert_eq!(transport.signed_in(), None);
+    }
+    assert_eq!(
+        signer.1.get(),
+        1,
+        "a side without a sign-in has nothing signed"
+    );
 }

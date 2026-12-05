@@ -277,6 +277,10 @@ pub fn protocol(input: &[u8]) {
                     limit: *limit,
                 }),
                 ErrorMessage::KeyBlocked => Ok(ErrorMessage::KeyBlocked),
+                // The error families above the repository (STEMMA-363): no reason is known yet,
+                // so the reader takes none.
+                ErrorMessage::NamespaceRefused(refusal) => match *refusal {},
+                ErrorMessage::AccountRefused(refusal) => match *refusal {},
             };
             assert_eq!(
                 rebuilt.as_ref(),

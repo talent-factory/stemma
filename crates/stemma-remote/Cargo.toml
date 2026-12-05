@@ -26,3 +26,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 [dev-dependencies]
 # The tests of the log records install a logger of their own.
 log = { version = "0.4", features = ["std"] }
+# The tests of the sign-in sign in process with a key from a fixed seed. The version and the
+# features of `stemma-core`, so the tree gets no new package.
+ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "ed25519"] }
