@@ -706,7 +706,8 @@ fn create_sends_a_private_repository_unless_public_is_asked() {
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
         result.stdout.starts_with(&format!(
-            "Created the private repository course-2026/exercise-3 ({}) on {}\n",
+            "Created the private repository course-2026/exercise-3 ({})\n\
+             Its address is {}/course-2026/exercise-3; add it with `stemma remote add`.\n",
             repository_id(0x07),
             hub.address
         )),
@@ -811,7 +812,7 @@ fn show_prints_the_state_by_the_fold() {
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
         result.stdout.starts_with(&format!(
-            "namespace course-2026 ({}) on {}, signed by the hub key SHA256:",
+            "namespace course-2026 ({}) on {}\nsigned by the hub key SHA256:",
             id(),
             hub.address
         )),
@@ -1032,7 +1033,7 @@ fn show_prints_grants_and_repositories_and_one_json_object() {
         ],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
-    let lines: Vec<&str> = result.stdout.lines().skip(1).collect();
+    let lines: Vec<&str> = result.stdout.lines().skip(2).collect();
     assert_eq!(
         lines,
         [

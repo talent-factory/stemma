@@ -290,7 +290,7 @@ fn an_error_answer_is_a_refusal_and_a_failed_answer_leaves_it_open() {
     let unreadable = ErrorMessage::parse(b"no error message").unwrap_err();
     for refusal in [
         NamespaceError::Refused(ErrorMessage::NotReadable),
-        NamespaceError::Error(unreadable),
+        NamespaceError::ErrorParse(unreadable),
         NamespaceError::ErrorBody(io::Error::other("cut")),
         NamespaceError::ErrorTooLarge,
     ] {

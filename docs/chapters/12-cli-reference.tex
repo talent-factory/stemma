@@ -4979,8 +4979,8 @@ Der Hub vergibt die ID vor dem ersten Push.
 Den Remote legt danach \type{remote add} an.
 
 {\bf Textform.}
-Eine Zeile mit Sichtbarkeit, Namespace, Name, ID und Hub und eine mit der Adresse des
-Repositorys, wie im Beispiel.
+Eine Zeile mit Sichtbarkeit, Namespace, Name und ID und eine mit der Adresse des Repositorys,
+wie im Beispiel.
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{namespace}, \type{repository}, \type{id} und
 \type{visibility}.
@@ -5001,7 +5001,7 @@ Bricht die Verbindung ab, sagt ein neuer Aufruf oder \type{namespace list} den S
 \starttyping
 $ stemma namespace create https://hub.example course-2026 exercise-1 \
     --key ~/.ssh/id_ed25519
-Created the private repository course-2026/exercise-1 (0f3c...) on https://hub.example
+Created the private repository course-2026/exercise-1 (0f3c...)
 Its address is https://hub.example/course-2026/exercise-1; add it with `stemma remote add`.
 \stoptyping
 
@@ -5102,7 +5102,7 @@ Er prüft, dass alle gehaltenen Erklärungen denselben Schlüssel des Hubs trage
 dessen Fingerabdruck; ob es der Schlüssel des Hubs ist, prüft er nicht.
 
 {\bf Textform.}
-Eine Zeile mit Name, ID, Hub und dem Fingerabdruck des Hubs, eine Zeile mit dem Konto der
+Eine Zeile mit Name, ID und Hub, eine mit dem Fingerabdruck des Hubs, eine mit dem Konto der
 Reservierung, der Zahl der Erklärungen und \quotation{private only}, dann
 \type{grant <Konto> <Rechte>} je Konto und \type{repository <ID>} je Repository, das eine
 Erklärung nennt, mit seinem letzten neuen Namen, \type{deleted} und \type{frozen: <Grund>}.
@@ -5123,7 +5123,8 @@ Immer sicher.
 
 \starttyping
 $ stemma namespace show https://hub.example course-2026 --key ~/.ssh/id_ed25519
-namespace course-2026 (a1b2...) on https://hub.example, signed by the hub key SHA256:Hk2...
+namespace course-2026 (a1b2...) on https://hub.example
+signed by the hub key SHA256:Hk2...
 reserved by the account daniel; 3 statements; private only: off
 grant student-1 create
 repository 0f3c... frozen: the exam runs until 12:00

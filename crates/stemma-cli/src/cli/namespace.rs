@@ -87,7 +87,7 @@ pub(super) enum NamespaceCommand {
 pub(super) struct HubArgs {
     /// The address of the hub, as the remotes on it begin (`https://hub.example`)
     #[arg(value_name = "HUB", value_parser = parse_hub)]
-    hub: HubAddress,
+    address: HubAddress,
 
     /// A file of PEM certificates whose roots replace the compiled-in roots for the hub; an
     /// absolute path
@@ -116,8 +116,8 @@ pub(super) struct SigningKey {
     /// The key file that signs in and, for a reservation or an act of an owner, signs the
     /// statement, with `ssh-keygen -Y sign`: the private key, whose public key is KEY_FILE.pub,
     /// or the public key if `ssh-agent` holds the private one
-    #[arg(long, value_name = "KEY_FILE")]
-    key: PathBuf,
+    #[arg(long = "key", value_name = "KEY_FILE")]
+    file: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -397,12 +397,12 @@ fn unsent(error: impl std::fmt::Display) -> NetworkError {
 }
 
 fn open_hub(hub: &HubArgs) -> Result<HttpTransport, NetworkError> {
-    HttpTransport::hub(&hub.hub, hub.ca_file.as_ref(), Timeouts::DEFAULT).map_err(unsent)
+    HttpTransport::hub(&hub.address, hub.ca_file.as_ref(), Timeouts::DEFAULT).map_err(unsent)
 }
 
 fn open_namespace(at: &At) -> Result<HttpTransport, NetworkError> {
     HttpTransport::namespace(
-        &at.hub.hub,
+        &at.hub.address,
         &at.namespace,
         at.hub.ca_file.as_ref(),
         Timeouts::DEFAULT,
@@ -439,14 +439,17 @@ fn reserve(args: ReserveArgs, out: &mut dyn Write) -> Result<(), CliError> {
         time,
     };
     // Signed before anything is sent, so that a key that cannot sign sends nothing.
-    let reservation =
-        NamespaceStatement::sign(args.hub.hub.clone(), body, &SshKeygen::new(&args.key.key))
-            .map_err(|error| unsent(format!("cannot sign the reservation: {error}")))?;
+    let reservation = NamespaceStatement::sign(
+        args.hub.address.clone(),
+        body,
+        &SshKeygen::new(&args.key.file),
+    )
+    .map_err(|error| unsent(format!("cannot sign the reservation: {error}")))?;
     let mut transport = open_hub(&args.hub)?;
-    signed_in(&mut transport, &args.hub.hub, &args.key.key, NO_HUB)?;
+    signed_in(&mut transport, &args.hub.address, &args.key.file, NO_HUB)?;
     let held = reserve_namespace(&mut transport, &reservation)
         .map_err(|error| failure(&error, &transport, Sent::Reservation))?;
-    let hub = &args.hub.hub;
+    let hub = &args.hub.address;
     let text = if args.hub.json {
         format!(
             "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"id\":{},\"account\":{},\
@@ -487,13 +490,13 @@ fn create(args: CreateArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut transport = open_namespace(&args.at)?;
     signed_in(
         &mut transport,
-        &args.at.hub.hub,
-        &args.key.key,
+        &args.at.hub.address,
+        &args.key.file,
         NO_NAMESPACE,
     )?;
     let id = create_repository(&mut transport, &request)
         .map_err(|error| failure(&error, &transport, Sent::Request))?;
-    let (hub, namespace) = (&args.at.hub.hub, &args.at.namespace);
+    let (hub, namespace) = (&args.at.hub.address, &args.at.namespace);
     let text = if args.at.hub.json {
         format!(
             "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"repository\":{},\"id\":{},\
@@ -506,7 +509,7 @@ fn create(args: CreateArgs, out: &mut dyn Write) -> Result<(), CliError> {
         )
     } else {
         format!(
-            "Created the {visibility} repository {namespace}/{} ({id}) on {hub}\n\
+            "Created the {visibility} repository {namespace}/{} ({id})\n\
              Its address is {hub}/{namespace}/{}; add it with `stemma remote add`.\n",
             args.repository, args.repository
         )
@@ -518,7 +521,7 @@ fn create(args: CreateArgs, out: &mut dyn Write) -> Result<(), CliError> {
 fn reader(args: &ReadArgs) -> Result<HttpTransport, NetworkError> {
     let mut transport = open_namespace(&args.at)?;
     if let Some(key) = &args.key {
-        signed_in(&mut transport, &args.at.hub.hub, key, NO_NAMESPACE)?;
+        signed_in(&mut transport, &args.at.hub.address, key, NO_NAMESPACE)?;
     }
     Ok(transport)
 }
@@ -547,14 +550,14 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
             .collect();
         format!(
             "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"repositories\":[{}]}}\n",
-            quote(at.hub.hub.as_str()),
+            quote(at.hub.address.as_str()),
             quote(at.namespace.as_str()),
             items.join(",")
         )
     } else if listed.repositories().is_empty() {
         format!(
             "The namespace {} on {} has no repository that this sender may read\n",
-            at.namespace, at.hub.hub
+            at.namespace, at.hub.address
         )
     } else {
         let mut text = String::new();
@@ -629,7 +632,7 @@ fn overrides(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let text = if at.hub.json {
         format!(
             "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"overrides\":[{}]}}\n",
-            quote(at.hub.hub.as_str()),
+            quote(at.hub.address.as_str()),
             quote(at.namespace.as_str()),
             items.join(",")
         )
@@ -637,7 +640,7 @@ fn overrides(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
         format!(
             "The namespace {} on {} has no owner override in a repository that this sender may \
              read\n",
-            at.namespace, at.hub.hub
+            at.namespace, at.hub.address
         )
     } else {
         lines
@@ -650,11 +653,11 @@ fn show(args: OwnerArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut transport = open_namespace(&args.at)?;
     signed_in(
         &mut transport,
-        &args.at.hub.hub,
-        &args.key.key,
+        &args.at.hub.address,
+        &args.key.file,
         NO_NAMESPACE,
     )?;
-    let view = namespace_state(&mut transport, &args.at.hub.hub)
+    let view = namespace_state(&mut transport, &args.at.hub.address)
         .map_err(|error| failure(&error, &transport, Sent::Read))?;
     write_out(out, &state_text(&args.at, &view))
 }
@@ -702,7 +705,7 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
             "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"hub_key\":{},\"namespace\":{},\"id\":{},\
              \"names\":[{}],\"account\":{},\"statements\":{},\"private_only\":{},\
              \"grants\":[{}],\"repositories\":[{}]}}\n",
-            quote(at.hub.hub.as_str()),
+            quote(at.hub.address.as_str()),
             quote(&hub_key),
             quote(state.name().as_str()),
             quote(&state.id().to_string()),
@@ -715,11 +718,12 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
         );
     }
     let mut text = format!(
-        "namespace {} ({}) on {}, signed by the hub key {hub_key}\n\
+        "namespace {} ({}) on {}\n\
+         signed by the hub key {hub_key}\n\
          reserved by the account {}; {}; private only: {}\n",
         state.name(),
         state.id(),
-        at.hub.hub,
+        at.hub.address,
         state.account(),
         count(
             usize::try_from(state.last()).unwrap_or(usize::MAX),
@@ -765,7 +769,7 @@ fn repository_act(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let mut transport = open_namespace(at)?;
-    signed_in(&mut transport, &at.hub.hub, &key.key, NO_NAMESPACE)?;
+    signed_in(&mut transport, &at.hub.address, &key.file, NO_NAMESPACE)?;
     let listed = namespace_repositories(&mut transport)
         .map_err(|error| failure(&error, &transport, Sent::Read))?;
     let id = listed
@@ -777,7 +781,7 @@ fn repository_act(
             NetworkError::refused(format!(
                 "the namespace {} on {} lists no repository {repository} for this sender; no \
                  statement was sent",
-                at.namespace, at.hub.hub
+                at.namespace, at.hub.address
             ))
         })?;
     act_with(
@@ -793,7 +797,7 @@ fn repository_act(
 /// An act of an owner that names no repository by its name.
 fn owner_act(at: &At, key: &SigningKey, act: Act, out: &mut dyn Write) -> Result<(), CliError> {
     let mut transport = open_namespace(at)?;
-    signed_in(&mut transport, &at.hub.hub, &key.key, NO_NAMESPACE)?;
+    signed_in(&mut transport, &at.hub.address, &key.file, NO_NAMESPACE)?;
     act_with(at, key, transport, Target::Namespace, act, out)
 }
 
@@ -807,8 +811,8 @@ fn act_with(
     act: Act,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let signer = SshKeygen::new(&key.key);
-    let (held, _) = act_on_namespace(&mut transport, &at.hub.hub, act, &signer)
+    let signer = SshKeygen::new(&key.file);
+    let (held, _) = act_on_namespace(&mut transport, &at.hub.address, act, &signer)
         .map_err(|error| failure(&error, &transport, Sent::Statement))?;
     write_out(out, &act_text(at, &target, &held))
 }
@@ -817,7 +821,7 @@ fn act_text(at: &At, target: &Target<'_>, held: &HeldNamespaceStatement) -> Stri
     let NamespaceBody::Act { act, .. } = held.statement().body() else {
         unreachable!("the procedure submits acts only");
     };
-    let (hub, namespace) = (&at.hub.hub, &at.namespace);
+    let (hub, namespace) = (&at.hub.address, &at.namespace);
     if at.hub.json {
         let repository = act
             .repository()

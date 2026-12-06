@@ -282,7 +282,7 @@ fn refused(body: Body<'_>) -> NamespaceError {
     match read(body) {
         Ok(bytes) => match ErrorMessage::parse(&bytes) {
             Ok(message) => NamespaceError::Refused(message),
-            Err(error) => NamespaceError::Error(error),
+            Err(error) => NamespaceError::ErrorParse(error),
         },
         Err(NamespaceError::Body(error)) => NamespaceError::ErrorBody(error),
         Err(NamespaceError::TooLarge) => NamespaceError::ErrorTooLarge,
@@ -313,7 +313,7 @@ pub enum NamespaceError {
     /// error.
     Refused(ErrorMessage),
     /// The hub answered with an error, and the reader of the error refused it.
-    Error(ParseError),
+    ErrorParse(ParseError),
     /// The hub answered with an error whose body could not be read to its end.
     ErrorBody(io::Error),
     /// The hub answered with an error longer than [`MAX_NAMESPACE_MESSAGE`].
@@ -370,7 +370,7 @@ impl NamespaceError {
     pub fn hub_refused(&self) -> bool {
         matches!(
             self,
-            Self::Refused(_) | Self::Error(_) | Self::ErrorBody(_) | Self::ErrorTooLarge
+            Self::Refused(_) | Self::ErrorParse(_) | Self::ErrorBody(_) | Self::ErrorTooLarge
         )
     }
 }
@@ -392,7 +392,7 @@ impl fmt::Display for NamespaceError {
             }
             Self::Overrides(error) => write!(f, "cannot read the owner overrides: {error}"),
             Self::Refused(message) => write!(f, "the hub refused: {message}"),
-            Self::Error(error) => write!(f, "cannot read the error of the hub: {error}"),
+            Self::ErrorParse(error) => write!(f, "cannot read the error of the hub: {error}"),
             Self::ErrorBody(error) => write!(
                 f,
                 "the hub answered with an error whose body cannot be read: {error}"
@@ -433,7 +433,7 @@ impl Error for NamespaceError {
             // cause (see the crate documentation).
             Self::Transport(error) => error.source(),
             Self::Body(error) | Self::ErrorBody(error) => error.source(),
-            Self::Answer(error) | Self::Error(error) => error.source(),
+            Self::Answer(error) | Self::ErrorParse(error) => error.source(),
             Self::Held(error) => error.source(),
             Self::Overrides(error) => error.source(),
             Self::Refused(message) => message.source(),
