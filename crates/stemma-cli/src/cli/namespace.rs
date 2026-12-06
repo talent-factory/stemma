@@ -14,8 +14,9 @@
 //! Exit codes (chapter 12): 0 for a request that the hub answered as asked; 1 for a refusal of
 //! the hub, a namespace that the sender does not see or that was renamed, a statement that the
 //! list of the namespace does not admit or that cannot be signed, a repository name that the list
-//! of repositories does not name, a held statement that another key of the hub signed than the
-//! list, a request for a challenge that the hub refused, a hub that cannot be reached or gives no
+//! of repositories does not name, a list of the statements of a namespace by another name, a
+//! held statement that another key of the hub signed than the list or that it holds under
+//! another number than the expected one, a request for a challenge that the hub refused, a hub that cannot be reached or gives no
 //! answer of the protocol, and a key that cannot be read; 2 for a usage error, among them an
 //! invalid name or a reserved new name; 6 for a statement that another owner overtook (`stale`),
 //! a hub that is busy (503), limits the requests (429), or fails as a gateway (502), a sign-in
@@ -657,7 +658,7 @@ fn show(args: OwnerArgs, out: &mut dyn Write) -> Result<(), CliError> {
         &args.key.file,
         NO_NAMESPACE,
     )?;
-    let view = namespace_state(&mut transport, &args.at.hub.address)
+    let view = namespace_state(&mut transport, &args.at.hub.address, &args.at.namespace)
         .map_err(|error| failure(&error, &transport, Sent::Read))?;
     write_out(out, &state_text(&args.at, &view))
 }
@@ -812,7 +813,7 @@ fn act_with(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let signer = SshKeygen::new(&key.file);
-    let (held, _) = act_on_namespace(&mut transport, &at.hub.address, act, &signer)
+    let (held, _) = act_on_namespace(&mut transport, &at.hub.address, &at.namespace, act, &signer)
         .map_err(|error| failure(&error, &transport, Sent::Statement))?;
     write_out(out, &act_text(at, &target, &held))
 }
@@ -826,9 +827,20 @@ fn act_text(at: &At, target: &Target<'_>, held: &HeldNamespaceStatement) -> Stri
         let repository = act
             .repository()
             .map_or_else(|| "null".to_owned(), |id| quote(&id.to_string()));
+        // The new name of a rename and the reason of a freeze, as the text form says them.
+        let name = match act {
+            Act::NamespaceRename { name } | Act::RepositoryRename { name, .. } => {
+                quote(name.as_str())
+            }
+            _ => "null".to_owned(),
+        };
+        let reason = match act {
+            Act::Freeze { reason, .. } => quote(reason),
+            _ => "null".to_owned(),
+        };
         return format!(
             "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"statement\":{},\
-             \"number\":{},\"repository\":{repository}}}\n",
+             \"number\":{},\"repository\":{repository},\"name\":{name},\"reason\":{reason}}}\n",
             quote(hub.as_str()),
             quote(namespace.as_str()),
             quote(&held.statement().kind().to_string()),
@@ -894,8 +906,9 @@ fn later(message: String) -> NetworkError {
 }
 
 /// The failure of a sign-in, which changed nothing: a 401 to the signed challenge is a refused
-/// sign-in, code 6; a 401 to the request for a challenge, before a key was sent, is code 1; every
-/// other failure is said as in [`by_status`].
+/// sign-in, code 6; the error `namespace-renamed` is code 1 with the new name; a 401 to the
+/// request for a challenge, before a key was sent, is code 1; every other failure is said as in
+/// [`by_status`].
 fn sign_in_failure(
     error: &SignInError,
     transport: &HttpTransport,
@@ -905,6 +918,11 @@ fn sign_in_failure(
     match (error, transport.last_status()) {
         // A 401 to the signed challenge is a refused sign-in (ADR-024), and a new one can succeed.
         (SignInError::Token(_), Some(Status::SignInNeeded)) => later(message),
+        // The hub answers a sign-in without looking at the namespace (ADR-030, decision 3); a
+        // hub that answers it with the new name is said as at a request.
+        (SignInError::Refused(ErrorMessage::NamespaceRenamed(name)), _) => {
+            NetworkError::refused(renamed(&message, name))
+        }
         (_, Some(Status::SignInNeeded)) => NetworkError::refused(format!(
             "{message}; the hub refused the request for a challenge, before a key was sent"
         )),
@@ -914,7 +932,8 @@ fn sign_in_failure(
 
 /// The failure of a request of a namespace. The note says whether anything changed on the hub,
 /// in this order: a read changes nothing; a statement that the hub holds under another key than
-/// the list is held, and the note asks to compare the key of the hub; a statement that was not
+/// the list is held, and the note asks to compare the key of the hub; one that it holds under
+/// another number than the expected one is held, and the note says so; a statement that was not
 /// sent ([`NamespaceError::nothing_sent`]) reached nothing; a request that the hub answered with
 /// an error ([`NamespaceError::hub_refused`]) did nothing; every other failure after a
 /// reservation, a statement, or a creation was sent may come after the hub did it, and the note
@@ -933,12 +952,17 @@ fn failure(error: &NamespaceError, transport: &HttpTransport, sent: Sent) -> Net
         (NamespaceError::HeldByOtherKey(_), _) => {
             "compare the key of the hub on a second channel before you trust the list"
         }
+        (NamespaceError::Number { .. }, Sent::Reservation) => "the hub holds the reservation",
+        (NamespaceError::Number { .. }, _) => {
+            "the hub holds the statement; `stemma namespace show` says the state"
+        }
         _ if error.nothing_sent() => "nothing was sent",
         _ if error.hub_refused() => "nothing was changed",
         (_, Sent::Reservation) => {
-            "the hub may hold the reservation; if it does, a new call is refused with \
-             `name-taken`, and the first push of the namespace repository with this key as an \
-             owner completes it"
+            "the hub may hold the reservation; a new call is then refused with `name-taken`, \
+             as it is for a name that another account holds; only the first push of the \
+             namespace repository with this key as an owner shows that the reservation is yours \
+             and completes it"
         }
         (_, Sent::Statement) => {
             "the hub may hold the statement; `stemma namespace show` says the state"
@@ -958,11 +982,16 @@ fn failure(error: &NamespaceError, transport: &HttpTransport, sent: Sent) -> Net
         NamespaceError::Refused(ErrorMessage::NamespaceRefused(Refused::Stale { .. })) => later(
             format!("{message}; another owner submitted a statement first"),
         ),
-        NamespaceError::Refused(ErrorMessage::NamespaceRenamed(name)) => NetworkError::refused(
-            format!("{message}; the namespace is now called {name}; call it by the new name"),
-        ),
+        NamespaceError::Refused(ErrorMessage::NamespaceRenamed(name)) => {
+            NetworkError::refused(renamed(&message, name))
+        }
         _ => by_status(message, transport, not_found),
     }
+}
+
+/// The message of a namespace that was renamed to `name`.
+fn renamed(message: &str, name: &Name) -> String {
+    format!("{message}; the namespace is now called {name}; call it by the new name")
 }
 
 /// The failure with what the status of the last answer adds (ADR-023): a hub that is busy (503),

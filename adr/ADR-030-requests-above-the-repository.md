@@ -292,9 +292,10 @@ The commands of a namespace (STEMMA-322):
   (reads the whole list and folds it), `act_on_namespace`, `create_repository`,
   `namespace_repositories`, and `namespace_overrides`, with `NamespaceError`. An act of an owner
   reads the list, signs with `after` equal to its last number, asks `NamespaceState::admit`, and
-  sends nothing that the fold refuses. The procedure checks that the hub holds the statement
-  that was sent (a reservation as number 1), and that every held statement of an answer carries
-  the same key of the hub; whether that key is the key of the hub is not checked, because no
+  sends nothing that the fold refuses. The procedure checks that the list is that of the
+  namespace asked for by name, that the hub holds the statement that was sent under the expected
+  number (a reservation as number 1, an act as the one after the list), and that every held
+  statement of an answer carries the same key of the hub; whether that key is the key of the hub is not checked, because no
   remote pins a key for a namespace. An error of the reading before an act is
   `NamespaceError::List` and means that nothing was sent, so that a command can tell it from a
   failure after the submission.
@@ -306,8 +307,9 @@ The commands of a namespace (STEMMA-322):
   found in the list of repositories; `restore` takes the ID, because the list leaves deleted
   repositories out. The exit code is 0 on success; 1 on a refusal, a hidden or renamed
   namespace, a statement that the fold does not admit or that cannot be signed, a repository
-  name that the list of repositories does not name, a held statement that another key of the
-  hub signed than the list, a request for a challenge that the hub refused, an unreadable key,
+  name that the list of repositories does not name, a list of the statements of a namespace by
+  another name, a held statement that another key of the hub signed than the list or that it
+  holds under another number than the expected one, a request for a challenge that the hub refused, an unreadable key,
   and a hub that cannot be reached or gives no answer of the protocol; 2 for a usage error,
   among them an invalid name or a reserved new name; and 6 for `stale`, 503, 429, 502, a
   refused sign-in, and a token that the hub no longer accepts. No configuration is written, and

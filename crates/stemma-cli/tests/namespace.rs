@@ -593,7 +593,8 @@ fn freeze_finds_the_repository_by_its_name_and_names_the_reason() {
         result.stdout,
         format!(
             "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\
-             \"statement\":\"repository-freeze\",\"number\":2,\"repository\":\"{}\"}}\n",
+             \"statement\":\"repository-freeze\",\"number\":2,\"repository\":\"{}\",\
+             \"name\":null,\"reason\":\"the exam begins\"}}\n",
             hub.address,
             repository_id(0x01)
         )
@@ -1180,7 +1181,7 @@ fn a_failed_reservation_says_how_to_learn_its_state() {
     assert!(
         result
             .stderr
-            .contains("a new call is refused with `name-taken`"),
+            .contains("a new call is then refused with `name-taken`"),
         "{}",
         result.stderr
     );
@@ -1389,4 +1390,74 @@ fn a_namespace_renamed_before_an_act_sends_nothing_and_names_the_new_name() {
     );
     // The sign-in and the list, and no submission.
     assert_eq!(hub.received().len(), 3);
+}
+
+#[test]
+fn a_rename_names_the_new_name_in_json() {
+    let Some(keys) = keys() else { return };
+    let hub_key = keys.hub.clone();
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(statements(hub, &keys));
+        steps.push(accept(2, hub_key));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "rename",
+            &hub.address,
+            "course-2026",
+            "course-2027",
+            "--key",
+            &keys.owner,
+            "--json",
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        format!(
+            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\
+             \"statement\":\"namespace-rename\",\"number\":2,\"repository\":null,\
+             \"name\":\"course-2027\",\"reason\":null}}\n",
+            hub.address
+        )
+    );
+}
+
+#[test]
+fn a_sign_in_answered_with_the_new_name_says_it() {
+    let Some(keys) = keys() else { return };
+    let hub = Hub::start(|_| {
+        vec![always(refused(
+            "404 Not Found",
+            ErrorMessage::NamespaceRenamed(name("course-2027")),
+        ))]
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "show",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the namespace is now called course-2027; call it by the new name"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        !result.stderr.contains("does not exist"),
+        "{}",
+        result.stderr
+    );
 }

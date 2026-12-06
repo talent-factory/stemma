@@ -4934,11 +4934,12 @@ annimmt; ein späterer Aufruf kann gelingen.
 
 {\bf Wiederholen.}
 Jeder Aufruf signiert eine neue Reservierung mit einer neuen Zeit.
-Hält der Hub den Namen schon für dieses Konto, lehnt er die neue mit \type{name-taken} ab;
-nach einem Abbruch zeigt das, dass die erste angekommen ist, und die Meldung des Abbruchs sagt
-es.
-Abgeschlossen wird eine gehaltene Reservierung mit dem ersten Push des Namespace-Repositorys,
-dessen Register den Schlüssel der Reservierung als Owner hält (ADR-027).
+Hält der Hub den Namen schon, lehnt er die neue mit \type{name-taken} ab, gleich, ob dieses
+oder ein anderes Konto ihn hält; nach einem Abbruch zeigt das also nicht, dass die erste
+angekommen ist.
+Erst der erste Push des Namespace-Repositorys, dessen Register den Schlüssel der Reservierung
+als Owner hält, zeigt, dass die Reservierung diesem Konto gehört, und schliesst sie ab
+(ADR-027).
 \type{namespace show} hilft hier noch nicht: Vor dem ersten Push des Namespace-Repositorys hat
 der Namespace keinen Owner, der die Liste lesen darf.
 
@@ -5114,8 +5115,8 @@ Erklärung nennt, mit seinem letzten neuen Namen, \type{deleted} und \type{froze
 
 {\bf Fehler.}
 Exit-Code 1: \type{not-owner} für einen Absender, der kein Owner ist, eine Liste, die sich nicht
-falten lässt oder Erklärungen zweier Schlüssel mischt, und die Fehler von
-\type{namespace list}.
+falten lässt, Erklärungen zweier Schlüssel mischt oder einem Namespace mit einem anderen Namen
+gehört, und die Fehler von \type{namespace list}.
 Exit-Code 2 und 6: wie bei \type{namespace create}.
 
 {\bf Wiederholen.}
@@ -5160,11 +5161,11 @@ Der Schlüssel ist ein aktiver Schlüssel eines menschlichen Owners im Register 
 
 {\bf Verhalten.}
 Der Befehl meldet sich unter \type{HUB/NAMESPACE/api} an, liest die ganze Liste der Erklärungen
-und faltet sie.
+und faltet sie; heisst der gefaltete Namespace nicht \type{NAMESPACE}, sendet er nichts.
 Er signiert die Erklärung mit \type{after} gleich der letzten Nummer der Liste und fragt die
 Faltung, ob sie die Erklärung zulässt; lässt sie sie nicht zu, sendet er nichts.
 Dann reicht er sie ein und prüft, dass der Hub genau sie hält, mit demselben Schlüssel wie die
-Liste.
+Liste und unter der Nummer nach deren letzter.
 
 {\bf Textform.}
 Ein Satz, der sagt, was geschah, etwa
@@ -5172,15 +5173,19 @@ Ein Satz, der sagt, was geschah, etwa
 \type{Held by <Hub> as statement <Nummer>} mit der Nummer, unter der der Hub die Erklärung hält.
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{namespace}, \type{statement} (die Art der Erklärung, etwa
-\type{namespace-grant}), \type{number} und \type{repository} (die ID oder \type{null}).
+\type{namespace-grant}), \type{number}, \type{repository} (die ID oder \type{null}),
+\type{name} (der neue Name einer Umbenennung oder \type{null}) und \type{reason} (der Grund
+eines Einfrierens oder \type{null}).
 
 {\bf Fehler.}
 Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-owner},
 \type{no-main} und \type{unknown-repository}; eine Erklärung, die schon die Faltung des Befehls
 ablehnt, etwa als \type{redundant}, \type{name-taken} oder \type{deleted}, oder die sich nicht
 signieren lässt (dann sendet der Befehl sie nicht); ein Namespace, den der Absender nicht
-sieht, und ein umbenannter Namespace; eine Antwort, deren gehaltene Erklärung ein anderer
-Schlüssel signiert hat als die Liste; und die Fehler von \type{namespace reserve}.
+sieht, ein umbenannter Namespace und eine Liste, die einem Namespace mit einem anderen Namen
+gehört (dann sendet der Befehl nichts); eine Antwort, deren gehaltene Erklärung ein anderer
+Schlüssel signiert hat als die Liste oder die der Hub unter einer anderen Nummer hält als der
+nach deren letzter; und die Fehler von \type{namespace reserve}.
 Exit-Code 2: eine ungültige Adresse, ein ungültiger oder als neuer Name reservierter Name oder
 ein unbekanntes Recht.
 Exit-Code 6: \type{stale}, wenn ein anderer Owner dazwischen eingereicht hat; ein neuer Aufruf
@@ -5246,7 +5251,7 @@ Held by https://hub.example as statement 5
 \section{namespace delete und namespace restore}
 
 Löscht ein Repository des Namespace oder stellt ein gelöschtes wieder her (ADR-027).
-Ein gelöschtes Repository dient der Hub nicht mehr aus, hält es aber für eine Frist, in der
+Ein gelöschtes Repository liefert der Hub nicht mehr aus, hält es aber für eine Frist, in der
 ein Owner es wiederherstellen kann.
 
 \starttyping

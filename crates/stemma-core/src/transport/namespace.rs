@@ -29,8 +29,8 @@ use super::{Answer, Body, HubTransport, NamespaceTransport, TransportError};
 use crate::protocol::held::HeldParseError;
 use crate::protocol::namespace::{
     fold, read_held_namespace, Act, CreatedRepository, FoldError, HeldNamespaceParseError,
-    HeldNamespaceStatement, NamespaceBody, NamespaceRefusal, NamespaceSealError, NamespaceState,
-    NamespaceStatement, NewRepository, OverrideList, RepositoryList,
+    HeldNamespaceStatement, Name, NamespaceBody, NamespaceRefusal, NamespaceSealError,
+    NamespaceState, NamespaceStatement, NewRepository, OverrideList, RepositoryList,
 };
 use crate::protocol::record::HubAddress;
 use crate::protocol::{ErrorMessage, ParseError, RepositoryId};
@@ -54,8 +54,8 @@ pub const MAX_NAMESPACE_MESSAGE: u64 = 64 * 1024 * 1024;
 /// # Errors
 ///
 /// [`NamespaceError::Kind`] if `reservation` is no reservation (nothing is sent),
-/// [`NamespaceError::Changed`] if the hub holds another statement than the one sent, or not as
-/// number 1, and the errors of reading an answer that [`NamespaceError`] names.
+/// [`NamespaceError::Changed`] if the hub holds another statement than the one sent,
+/// [`NamespaceError::Number`] if it holds it under another number than 1, and the errors of reading an answer that [`NamespaceError`] names.
 pub fn reserve_namespace(
     transport: &mut dyn HubTransport,
     reservation: &NamespaceStatement,
@@ -67,8 +67,14 @@ pub fn reserve_namespace(
         .reserve_namespace(&mut &reservation.encode()[..])
         .map_err(NamespaceError::Transport)?;
     let held = read_held_one(answer)?;
-    if held.statement() != reservation || held.number() != 1 {
+    if held.statement() != reservation {
         return Err(NamespaceError::Changed);
+    }
+    if held.number() != 1 {
+        return Err(NamespaceError::Number {
+            expected: 1,
+            held: held.number(),
+        });
     }
     Ok(held)
 }
@@ -135,10 +141,13 @@ impl NamespaceView {
 /// statements are not all signed by one key, [`NamespaceError::Fold`] if it does not fold (an
 /// empty list among them), and the errors of reading an answer that [`NamespaceError`] names.
 /// A sender that is no owner is refused by the hub with `not-owner`
-/// ([`NamespaceError::Refused`]).
+/// ([`NamespaceError::Refused`]). A list whose namespace is now called by another name than
+/// `namespace`, the name under which it was asked for, is [`NamespaceError::OtherNamespace`]:
+/// the hub answered with the list of another namespace.
 pub fn namespace_state(
     transport: &mut dyn NamespaceTransport,
     hub: &HubAddress,
+    namespace: &Name,
 ) -> Result<NamespaceView, NamespaceError> {
     let answer = transport.statements().map_err(NamespaceError::Transport)?;
     let held = read_held_namespace(&message(answer)?).map_err(NamespaceError::Held)?;
@@ -148,6 +157,9 @@ pub fn namespace_state(
     if held.iter().any(|one| one.hub_key() != hub_key) {
         return Err(NamespaceError::HubKeys);
     }
+    if state.name() != namespace {
+        return Err(NamespaceError::OtherNamespace(state.name().clone()));
+    }
     Ok(NamespaceView {
         held,
         state,
@@ -155,7 +167,7 @@ pub fn namespace_state(
     })
 }
 
-/// Acts as an owner of the namespace (ADR-027): reads the list of its statements
+/// Acts as an owner of the namespace `namespace` (ADR-027): reads the list of its statements
 /// ([`namespace_state`]), signs `act` for the hub at `hub` with the key of `signer`, after the
 /// last held statement of the list, asks the fold whether it admits the statement, and submits
 /// it ([`submit_namespace_statement`]). Returns the held statement and the state before it.
@@ -174,16 +186,18 @@ pub fn namespace_state(
 /// [`NamespaceError::Admit`] if the fold does not admit it; in these three cases nothing was
 /// sent. After the submission: the errors of [`submit_namespace_statement`], and
 /// [`NamespaceError::HeldByOtherKey`] if the hub holds the statement under another key than the
-/// one that signed the list. Another owner who submitted a statement between the reading and the
+/// one that signed the list, and [`NamespaceError::Number`] if it holds it under another number
+/// than the one after the last of the list. Another owner who submitted a statement between the reading and the
 /// submission makes the hub refuse this one as `stale`; a new call reads the list again.
 pub fn act_on_namespace(
     transport: &mut dyn NamespaceTransport,
     hub: &HubAddress,
+    namespace: &Name,
     act: Act,
     signer: &dyn Signer,
 ) -> Result<(HeldNamespaceStatement, NamespaceView), NamespaceError> {
-    let view =
-        namespace_state(transport, hub).map_err(|error| NamespaceError::List(Box::new(error)))?;
+    let view = namespace_state(transport, hub, namespace)
+        .map_err(|error| NamespaceError::List(Box::new(error)))?;
     let body = NamespaceBody::Act {
         namespace: view.state.id(),
         after: view.state.last(),
@@ -197,6 +211,13 @@ pub fn act_on_namespace(
     let held = submit_namespace_statement(transport, &statement)?;
     if held.hub_key() != view.hub_key {
         return Err(NamespaceError::HeldByOtherKey(held.number()));
+    }
+    let expected = view.state.last() + 1;
+    if held.number() != expected {
+        return Err(NamespaceError::Number {
+            expected,
+            held: held.number(),
+        });
     }
     Ok((held, view))
 }
@@ -322,6 +343,9 @@ pub enum NamespaceError {
     Fold(FoldError),
     /// The held statements of an answer are not all signed by one key of the hub.
     HubKeys,
+    /// The list of the statements is that of the namespace now called by this name, not of the
+    /// namespace that was asked for.
+    OtherNamespace(Name),
     /// The list of the statements could not be read or folded before an act of an owner, with
     /// the error of [`namespace_state`]; nothing was sent.
     List(Box<NamespaceError>),
@@ -334,9 +358,16 @@ pub enum NamespaceError {
     Admit(NamespaceRefusal),
     /// The procedure was given a statement of the wrong kind for its request; nothing was sent.
     Kind,
-    /// The hub answered with another held statement than the one sent, or holds a reservation
-    /// under another number than 1.
+    /// The hub answered with another held statement than the one sent.
     Changed,
+    /// The hub holds the statement that was sent, but under another number than the expected
+    /// one: 1 for a reservation, the one after the last of the list for an act.
+    Number {
+        /// The number that the statement should have.
+        expected: u64,
+        /// The number under which the hub holds it.
+        held: u64,
+    },
 }
 
 impl NamespaceError {
@@ -407,6 +438,11 @@ impl fmt::Display for NamespaceError {
             Self::HubKeys => f.write_str(
                 "the statements of the namespace are not all signed by one key of the hub",
             ),
+            Self::OtherNamespace(name) => write!(
+                f,
+                "the hub answered with the statements of the namespace {name}, not of the one \
+                 asked for"
+            ),
             Self::List(error) => write!(f, "{error}"),
             Self::HeldByOtherKey(number) => write!(
                 f,
@@ -422,6 +458,10 @@ impl fmt::Display for NamespaceError {
             Self::Changed => {
                 f.write_str("the hub answered with another statement than the one sent")
             }
+            Self::Number { expected, held } => write!(
+                f,
+                "the hub holds the statement as number {held}, not as number {expected}"
+            ),
         }
     }
 }
@@ -443,7 +483,9 @@ impl Error for NamespaceError {
             Self::TooLarge
             | Self::ErrorTooLarge
             | Self::HubKeys
+            | Self::OtherNamespace(_)
             | Self::HeldByOtherKey(_)
+            | Self::Number { .. }
             | Self::Admit(_)
             | Self::Kind
             | Self::Changed => None,
