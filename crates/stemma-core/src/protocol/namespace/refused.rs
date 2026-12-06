@@ -179,9 +179,11 @@ impl Refused {
             NamespaceRefusal::Reservation | NamespaceRefusal::Account => {
                 Self::Kind(statement.kind())
             }
-            // The fold counts from the reservation, number 1, so `last` is never 0 there.
-            NamespaceRefusal::Stale { last, .. } => Self::Stale {
-                last: NonZeroU64::new(*last).unwrap_or(NonZeroU64::MIN),
+            // The state names the last held statement; the fold counts from the reservation,
+            // number 1, so it is never 0.
+            NamespaceRefusal::Stale { .. } => Self::Stale {
+                last: NonZeroU64::new(state.last())
+                    .expect("the fold counts from the reservation, number 1"),
             },
             NamespaceRefusal::Redundant => Self::Redundant,
             NamespaceRefusal::Deleted(repository) => Self::Deleted {
@@ -254,7 +256,10 @@ impl Refused {
             "not-creator" => none(Self::NotCreator),
             "private-only" => none(Self::PrivateOnly),
             "count" => {
-                let (counted, limit) = facts.split_once(' ').ok_or_else(fields)?;
+                let (counted, limit) = facts
+                    .split_once(' ')
+                    .filter(|(_, limit)| !limit.contains(' '))
+                    .ok_or_else(fields)?;
                 let counted = Counted::from_name(counted).ok_or_else(fields)?;
                 // A limit of 0 is one more spelling, as for the limit of a bound.
                 let limit = match limit {

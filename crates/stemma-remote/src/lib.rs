@@ -28,11 +28,11 @@
 //! `POST <hub>/api/account/remove-key`, and `POST <hub>/api/account/poll`, and the reservation of
 //! a namespace, `POST <hub>/api/namespaces`; a namespace takes `POST` and `GET` of `statements`
 //! and `repositories` and `GET` of `overrides` below its prefix (STEMMA-360). A request of another
-//! role fails before anything is sent. A body is streamed in both directions
-//! through `Read`; the one body that the transport reads into memory
-//! is the token answer of a sign-in, up to its bound. The token of a sign-in travels as
-//! `Authorization: Bearer <token>` with every request but the two of the sign-in and the removal
-//! of a key and the poll of an account, which ADR-030 sends without a token.
+//! role fails before anything is sent. A body is streamed in both directions through `Read`; the
+//! one body that the transport reads into memory is the token answer of a sign-in, up to its
+//! bound. The token of a sign-in travels as `Authorization: Bearer <token>` with every request but
+//! the two of the sign-in and the removal of a key and the poll of an account, which ADR-030 sends
+//! without a token.
 //!
 //! An answer is told from an error message by its status and its media type together
 //! ([`MESSAGE_MEDIA_TYPE`], [`ERROR_MEDIA_TYPE`]): a message is an answer with the status 200 and

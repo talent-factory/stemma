@@ -1255,8 +1255,8 @@ pub enum ErrorMessage {
     Renamed(RepositoryPath),
     // The bounds and the blocked keys of a hub (STEMMA-354).
     /// A request exceeds a bound of the receiver: the body of one object, the length of the
-    /// request, the quota of the repository, or the quota of the namespace (ADR-023, ADR-030). Travels with 413. A repetition of the
-    /// same request fails again as long as the bound stays.
+    /// request, the quota of the repository, or the quota of the namespace (ADR-023, ADR-030).
+    /// Travels with 413. A repetition of the same request fails again as long as the bound stays.
     TooLarge {
         /// The bound that was exceeded.
         bound: Bound,

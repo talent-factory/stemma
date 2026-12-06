@@ -686,7 +686,20 @@ fn rebuilt_namespace_refusal(
         },
         Refused::NameTaken(taken) => Refused::NameTaken(name(taken)),
         Refused::Account(account) => Refused::Account(name(account)),
-        other => other.clone(),
+        // No other reason holds a value that a constructor checks; every one is named, so that a
+        // new reason with such a value is handled here.
+        Refused::Namespace { .. }
+        | Refused::Kind(_)
+        | Refused::Stale { .. }
+        | Refused::Redundant
+        | Refused::Deleted { .. }
+        | Refused::NotOwner { .. }
+        | Refused::NoMain
+        | Refused::UnknownRepository { .. }
+        | Refused::NotCreator
+        | Refused::PrivateOnly
+        | Refused::Count { .. }
+        | Refused::Window { .. } => refused.clone(),
     }
 }
 
