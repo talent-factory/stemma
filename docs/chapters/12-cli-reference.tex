@@ -4945,7 +4945,7 @@ der Namespace keinen Owner, der die Liste lesen darf.
 \starttyping
 $ stemma namespace reserve https://hub.example course-2026 --account daniel \
     --key ~/.ssh/id_ed25519
-Reserved the namespace course-2026 (a1b2c3d4e5f60718293a4b5c6d7e8f90) on https://hub.example
+Reserved the namespace course-2026 (a1b2...) on https://hub.example
 for the account daniel
 Push its namespace repository to https://hub.example/course-2026/namespace to found it; ...
 \stoptyping
@@ -4999,7 +4999,8 @@ Sichtbarkeit erhält dieselbe ID.
 Bricht die Verbindung ab, sagt ein neuer Aufruf oder \type{namespace list} den Stand.
 
 \starttyping
-$ stemma namespace create https://hub.example course-2026 exercise-1 --key ~/.ssh/id_ed25519
+$ stemma namespace create https://hub.example course-2026 exercise-1 \
+    --key ~/.ssh/id_ed25519
 Created the private repository course-2026/exercise-1 (0f3c...) on https://hub.example
 Its address is https://hub.example/course-2026/exercise-1; add it with `stemma remote add`.
 \stoptyping
@@ -5269,7 +5270,8 @@ Repositories das gelöschte nicht mehr nennt.
 Ein Einfrieren bleibt über das Löschen und Wiederherstellen hinweg bestehen.
 
 \starttyping
-$ stemma namespace delete https://hub.example course-2026 exercise-2 --key ~/.ssh/id_ed25519
+$ stemma namespace delete https://hub.example course-2026 exercise-2 \
+    --key ~/.ssh/id_ed25519
 Deleted course-2026/exercise-2 (8a1e...)
 Held by https://hub.example as statement 6
 \stoptyping
@@ -5318,7 +5320,8 @@ Die Argumente, Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie 
 \type{namespace grant}.
 
 \starttyping
-$ stemma namespace private-only https://hub.example course-2026 on --key ~/.ssh/id_ed25519
+$ stemma namespace private-only https://hub.example course-2026 on \
+    --key ~/.ssh/id_ed25519
 Set private only in course-2026 to on
 Held by https://hub.example as statement 7
 \stoptyping
