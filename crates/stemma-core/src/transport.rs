@@ -23,11 +23,13 @@
 //! for the record, belong to the statements on a hub (ADR-025).
 //!
 //! Above the repository lie the requests to the hub as a whole and to a namespace (ADR-030),
-//! with a trait each, [`HubTransport`] and [`NamespaceTransport`]. Both have the sign-in alone so
-//! far; the slices that build their requests add the methods. The in-memory transport plays
+//! with a trait each, [`HubTransport`] and [`NamespaceTransport`]. [`HubTransport`] carries the
+//! three requests of an account (STEMMA-341): the start of a binding, the start of a removal, and
+//! the poll, whose procedure is [`bind_key`] and [`remove_key`]. [`NamespaceTransport`] has the
+//! sign-in alone so far; the slice of a namespace adds its methods. The in-memory transport plays
 //! every role, with a side for each ([`OtherSide`], [`HubSide`], [`NamespaceSide`]), and keeps
-//! the key that signed in, which the methods that the slices add to the side of a hub or of a
-//! namespace receive, never the token.
+//! the key that signed in, which a method of the side of a hub or of a namespace receives for a
+//! request that carries the token, never the token.
 //!
 //! The trait names nothing of a carrier: no address, no path, no status, no header, and no
 //! compression. They belong to the implementation, as TLS and the token do (ADR-023): no method
@@ -50,6 +52,8 @@ use crate::protocol::sign_in::{Challenge, SignedChallenge, Token, TokenAnswer};
 use crate::protocol::held::{HeldStatement, Range};
 use crate::protocol::statement::Statement;
 use crate::protocol::{ErrorMessage, FetchRequest, RefList};
+// The accounts of a hub (ADR-030, STEMMA-341).
+use crate::protocol::account::{BindStart, Poll, PollAnswer, RemovalStart, Started};
 // The key of the sender above the repository (ADR-030, STEMMA-363).
 use crate::signature::PublicKey;
 // The upload and the anchor of a push (STEMMA-309).
@@ -58,7 +62,10 @@ use crate::protocol::anchor::{Anchor, HeldAnchor};
 use crate::protocol::anchor::AnchorsRequest;
 
 mod sign_in;
+// The accounts of a hub (ADR-030, STEMMA-341).
+mod account;
 
+pub use account::{bind_key, remove_key, AccountError, DeviceFlow, MAX_ACCOUNT_MESSAGE};
 pub use sign_in::{sign_in, SignInError, MAX_SIGN_IN_MESSAGE};
 
 /// The body of an answer, as a stream. It borrows the transport, so one request runs at a time.
@@ -283,10 +290,55 @@ pub trait Transport: SignIn {
 /// The requests of a client to a hub as a whole, below `<hub>/api/` (ADR-030): those that name
 /// no namespace, such as the reservation of a namespace and the steps of an account.
 ///
-/// The trait has the sign-in alone so far ([`SignIn`]); the slices that build the requests add
-/// their methods, with the rules of [`Transport`]: one synchronous method per request, a body
-/// that is a stream in both directions, and no message that the transport reads.
-pub trait HubTransport: SignIn {}
+/// The methods follow the rules of [`Transport`]: one synchronous method per request, a body
+/// that is a stream in both directions, and no message that the transport reads. Each has a body
+/// that fails with [`TransportError::Carrier`] of the kind `Unsupported`, as the later methods of
+/// [`Transport`] do, so that a transport that was written before them still builds. The slice of
+/// a namespace adds the reservation.
+pub trait HubTransport: SignIn {
+    // The accounts of a hub (ADR-030, STEMMA-341).
+
+    /// Starts to bind the key of the token to an account, with the start that `request` holds as
+    /// [`BindStart::encode`] writes it. The request carries the token of a sign-in: the key to
+    /// bind is the key that signed in. The message of the answer is a [`Started`]; a refusal is
+    /// answered with [`ErrorMessage::AccountRefused`] or [`ErrorMessage::KeyBlocked`].
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::Request`] if `request` cannot be read, [`TransportError::Carrier`] if
+    /// the carrier fails, and [`TransportError::NoAnswer`] if what comes back is no answer of the
+    /// other side. The request changes nothing on the hub until the human confirms it, so the
+    /// caller may start again.
+    fn bind_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let _ = request;
+        Err(not_carried("start the binding of a key to an account"))
+    }
+
+    /// Starts to remove a key from its account, with the start that `request` holds as
+    /// [`RemovalStart::encode`] writes it. The request carries no token, so that a lost key can
+    /// be removed. The message of the answer is a [`Started`].
+    ///
+    /// # Errors
+    ///
+    /// As [`bind_account`](Self::bind_account).
+    fn remove_key(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let _ = request;
+        Err(not_carried("start the removal of a key from its account"))
+    }
+
+    /// Asks for the state of a binding or a removal, with the poll that `request` holds as
+    /// [`Poll::encode`] writes it. The request carries no token. The message of the answer is a
+    /// [`PollAnswer`].
+    ///
+    /// # Errors
+    ///
+    /// As [`bind_account`](Self::bind_account). A poll changes nothing on the side of the
+    /// client, so the caller may poll again.
+    fn poll_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let _ = request;
+        Err(not_carried("poll a request of an account"))
+    }
+}
 
 /// The requests of a client to one namespace on a hub, below `<hub>/<namespace>/api/` (ADR-030),
 /// such as the statements of the namespace and the list of its repositories.
@@ -549,15 +601,60 @@ pub trait SignInSide {
 /// The other side of a [`MemoryTransport`] that is opened for a hub
 /// ([`MemoryTransport::hub`]): what a hub answers to the requests below `<hub>/api/` (ADR-030).
 ///
-/// The trait has the sign-in alone so far. The slices that build the requests of a hub add one
-/// method per request, and each takes the key of the sender as `signed_in: Option<&PublicKey>`:
-/// the key whose signed challenge the token of the transport was issued for, or `None` without a
-/// token ([`MemoryTransport::signed_in`]). The side never sees the token (ADR-022).
+/// It has one method per request of a hub. A request that carries the token takes the key of the
+/// sender as `signed_in: Option<&PublicKey>`: the key whose signed challenge the token of the
+/// transport was issued for, or `None` without a token ([`MemoryTransport::signed_in`]). The side
+/// never sees the token (ADR-022). A request that carries no token, such as the removal of a key
+/// and the poll (ADR-030, decision 15), takes no key. A side that answers none of the requests of
+/// an account need not implement their methods: they fail, as a hub that does not know the
+/// request does.
 pub trait HubSide {
     /// The part of this side that answers a sign-in, or `None` for a side without one, as for
     /// [`OtherSide::sign_in`].
     fn sign_in(&self) -> Option<&dyn SignInSide> {
         None
+    }
+
+    // The accounts of a hub (ADR-030, STEMMA-341).
+
+    /// Answers the start of a binding of the key `signed_in` with the answer that the human
+    /// confirms at the identity provider.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`]: the error message that this side answers
+    /// ([`ErrorMessage::AccountRefused`], [`ErrorMessage::KeyBlocked`], and a 401 of a request
+    /// without a token, which travels as a failure here), or the failure that kept it from
+    /// answering.
+    fn bind_account(
+        &self,
+        start: &BindStart,
+        signed_in: Option<&PublicKey>,
+    ) -> Result<Started, Refusal> {
+        let _ = (start, signed_in);
+        Err(Refusal::Failed("this side binds no key".to_owned()))
+    }
+
+    /// Answers the start of a removal of a key.
+    ///
+    /// # Errors
+    ///
+    /// As [`bind_account`](Self::bind_account).
+    fn remove_key(&self, start: &RemovalStart) -> Result<Started, Refusal> {
+        let _ = start;
+        Err(Refusal::Failed("this side removes no key".to_owned()))
+    }
+
+    /// Answers a poll of a binding or a removal.
+    ///
+    /// # Errors
+    ///
+    /// As [`bind_account`](Self::bind_account).
+    fn poll_account(&self, poll: &Poll) -> Result<PollAnswer, Refusal> {
+        let _ = poll;
+        Err(Refusal::Failed(
+            "this side knows no request of an account".to_owned(),
+        ))
     }
 }
 
@@ -633,9 +730,10 @@ impl From<ErrorMessage> for Refusal {
 /// The transport is opened for one role, as one over HTTP is opened for one address (ADR-030):
 /// for a repository ([`new`](Self::new)), a hub ([`hub`](Self::hub)), or a namespace
 /// ([`namespace`](Self::namespace)). The role decides which part of the side answers the
-/// sign-in. A transport opened for a hub or a namespace refuses every request of a repository
-/// with [`TransportError::Carrier`] of the kind [`Unsupported`](io::ErrorKind::Unsupported),
-/// before it reads the request and even if the side answers it, as the transport over HTTP does.
+/// sign-in. A transport opened for a hub or a namespace refuses every request of a repository,
+/// and one opened for another role than a hub refuses the requests of an account, with
+/// [`TransportError::Carrier`] of the kind [`Unsupported`](io::ErrorKind::Unsupported), before it
+/// reads the request and even if the side answers it, as the transport over HTTP does.
 #[derive(Debug)]
 pub struct MemoryTransport<S> {
     side: S,
@@ -709,6 +807,16 @@ impl<S> MemoryTransport<S> {
         }
     }
 
+    /// Refuses a request of the hub as a whole on a transport that was opened for another role
+    /// (STEMMA-341), as [`carries_repository`](Self::carries_repository) does for a repository.
+    fn carries_hub(&self) -> Result<(), TransportError> {
+        match self.role {
+            Role::Hub => Ok(()),
+            Role::Repository => Err(not_carried("the hub: it is opened for a repository")),
+            Role::Namespace => Err(not_carried("the hub: it is opened for a namespace")),
+        }
+    }
+
     /// The part of the side that answers a sign-in, or the refusal of a side without one.
     fn sign_in_side(&self) -> Result<&dyn SignInSide, Refusal> {
         (self.sign_in)(&self.side).ok_or_else(|| Refusal::Failed(NO_SIGN_IN.to_owned()))
@@ -766,9 +874,46 @@ impl<S> SignIn for MemoryTransport<S> {
     }
 }
 
-// The roles above the repository (ADR-030, STEMMA-363): the sign-in alone so far.
+// The roles above the repository (ADR-030, STEMMA-363).
 
-impl<S: HubSide> HubTransport for MemoryTransport<S> {}
+// The requests of an account (STEMMA-341). The removal and the poll carry no token, so the side
+// gets no key for them, as a hub over HTTP gets none.
+impl<S: HubSide> HubTransport for MemoryTransport<S> {
+    fn bind_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_hub()?;
+        let bytes = read_request(request)?;
+        let start = match BindStart::parse(&bytes) {
+            Ok(start) => start,
+            Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
+        };
+        let signed_in = self.signed_in();
+        answer(
+            self.side
+                .bind_account(&start, signed_in)
+                .map(|started| started.encode()),
+        )
+    }
+
+    fn remove_key(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_hub()?;
+        let bytes = read_request(request)?;
+        let start = match RemovalStart::parse(&bytes) {
+            Ok(start) => start,
+            Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
+        };
+        answer(self.side.remove_key(&start).map(|started| started.encode()))
+    }
+
+    fn poll_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries_hub()?;
+        let bytes = read_request(request)?;
+        let poll = match Poll::parse(&bytes) {
+            Ok(poll) => poll,
+            Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
+        };
+        answer(self.side.poll_account(&poll).map(|state| state.encode()))
+    }
+}
 
 impl<S: NamespaceSide> NamespaceTransport for MemoryTransport<S> {}
 

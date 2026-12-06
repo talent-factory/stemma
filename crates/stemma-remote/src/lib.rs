@@ -22,12 +22,15 @@
 //! log to `POST <repo>/anchors` (STEMMA-317). The anchors that the hub holds for one log are
 //! read with `POST <repo>/anchors/log`, with the request that names the log as its body
 //! (STEMMA-313). A transport opened for the hub as a whole ([`HttpTransport::hub`]) or for one
-//! namespace ([`HttpTransport::namespace`]) has the sign-in alone so far, below `<hub>/api` and
-//! `<hub>/<namespace>/api` (`POST .../api/challenge`, `POST .../api/token`, ADR-030); a request
-//! of a repository fails there before anything is sent. A body is streamed in both directions
+//! namespace ([`HttpTransport::namespace`]) signs in below `<hub>/api` and
+//! `<hub>/<namespace>/api` (`POST .../api/challenge`, `POST .../api/token`, ADR-030). The hub
+//! carries the requests of an account (STEMMA-341): `POST <hub>/api/account/bind`,
+//! `POST <hub>/api/account/remove-key`, and `POST <hub>/api/account/poll`. A request of another
+//! role fails before anything is sent. A body is streamed in both directions
 //! through `Read`; the one body that the transport reads into memory
 //! is the token answer of a sign-in, up to its bound. The token of a sign-in travels as
-//! `Authorization: Bearer <token>` with every request but the two of the sign-in.
+//! `Authorization: Bearer <token>` with every request but the two of the sign-in and the removal
+//! of a key and the poll of an account, which ADR-030 sends without a token.
 //!
 //! An answer is told from an error message by its status and its media type together
 //! ([`MESSAGE_MEDIA_TYPE`], [`ERROR_MEDIA_TYPE`]): a message is an answer with the status 200 and

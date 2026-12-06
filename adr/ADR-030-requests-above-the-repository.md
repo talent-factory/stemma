@@ -6,8 +6,8 @@ shared slice and two slices on top of it (decision 19). The shared slice is buil
 the two prefixes of the path space, the trait `SignIn` with the sign-in below every prefix, the traits `HubTransport`
 and `NamespaceTransport` without further methods, the roles of the in-memory transport and of
 `HttpTransport`, and the frame of the two error families without reasons (see "As built"). The
-requests and the reasons of a namespace (decisions 6 to 14) and of an account (decisions 15
-to 18) follow in their slices.
+requests and the reasons of an account (decisions 15 to 18) are built on the side of the client
+(STEMMA-341); those of a namespace (decisions 6 to 14) follow in their slice.
 
 ## Context
 
@@ -213,6 +213,33 @@ The shared slice (STEMMA-363):
   because no reason is known. The slices add the reasons as variants of
   these types; the fold of a namespace keeps its own `NamespaceRefusal` until the slice of a
   namespace maps it (decision 6).
+
+The slice of the accounts (STEMMA-341):
+
+- `stemma_core::protocol::account` holds the messages of decision 16 with a writer and a strict
+  reader each: `BindStart`, `RemovalStart`, `Started`, `Poll`, and `PollAnswer`, and the parts
+  `VerificationUri`, `UserCode`, and `Handle`. A rule of a part is
+  `ParseError::Account` with an `AccountProblem`; an invalid name is such a problem, which the
+  hub answers with `malformed`. `Handle` follows the character rule of the token and, as the
+  token, has no `Display` form and a `Debug` form without its text.
+- `account::Refused` has the reasons of decision 17. A reason without facts takes `-` alone, and
+  other facts are `Malformed::Fields`. The protocol names no status; `Refused::Provider` travels
+  with 502, every other reason with 403 (ADR-023).
+- `HubTransport` has `bind_account`, `remove_key`, and `poll_account`, and `HubSide` the three
+  answers. A side receives the key of the token for a binding only, since the removal and the
+  poll carry no token; `MemoryTransport` refuses the three on a transport of another role.
+- `transport::bind_key` and `transport::remove_key` are the procedure of the client: the start,
+  one call of `DeviceFlow::show`, and polls with the handle, each after `DeviceFlow::wait`, the
+  interval first and the seconds of each `pending` after it. A hub that still answers `pending`
+  once the waits reach the expiry is `AccountError::Overdue`.
+- `HttpTransport` maps them to `POST <hub>/api/account/bind`, `.../remove-key`, and
+  `.../poll`, and sends the token with the binding alone. `Status::BadGateway` is the class of
+  502.
+- The commands `stemma account bind` and `stemma account remove-key` (decision 18) take
+  `--ca-file` and `--json` as well; `bind` takes its key with `--key KEY_FILE`, which signs in,
+  and `remove-key` takes a file or an OpenSSH line. The exit code is 6 also for 429 and for a
+  token that the hub no longer accepts, as for the other commands of the network. Ctrl-C ends a
+  command with 130, as for every command.
 
 ## Consequences
 

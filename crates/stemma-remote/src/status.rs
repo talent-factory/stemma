@@ -42,6 +42,10 @@ pub enum Status {
     /// 429: the limit on requests without a valid token. Carries the wait of `Retry-After` in
     /// seconds, or `None` if the header is missing or is no number of seconds.
     RateLimited(Option<Duration>),
+    /// 502: the hub could not reach a service that it depends on, the identity provider of its
+    /// accounts, whose body is the error `account-refused` with the reason `provider`
+    /// (ADR-030). A later call can succeed.
+    BadGateway,
     /// 503: the hub is busy. Carries the wait of `Retry-After` as for
     /// [`RateLimited`](Self::RateLimited).
     Busy(Option<Duration>),
@@ -74,6 +78,7 @@ impl Status {
             415 => Self::UnsupportedEncoding,
             422 => Self::Incomplete,
             429 => Self::RateLimited(wait()),
+            502 => Self::BadGateway,
             503 => Self::Busy(wait()),
             _ => Self::Other(code),
         }
@@ -92,6 +97,7 @@ impl Status {
             Self::UnsupportedEncoding => 415,
             Self::Incomplete => 422,
             Self::RateLimited(_) => 429,
+            Self::BadGateway => 502,
             Self::Busy(_) => 503,
         }
     }
@@ -161,6 +167,7 @@ impl fmt::Display for Status {
             Self::TooLarge => write!(f, "status {code} (too large)"),
             Self::UnsupportedEncoding => write!(f, "status {code} (unknown content encoding)"),
             Self::Incomplete => write!(f, "status {code} (objects missing)"),
+            Self::BadGateway => write!(f, "status {code} (the identity provider is not reached)"),
             Self::RateLimited(after) => {
                 write!(f, "status {code} (too many requests")?;
                 wait(f, after)?;
@@ -202,6 +209,7 @@ mod tests {
             (415, Status::UnsupportedEncoding),
             (422, Status::Incomplete),
             (429, Status::RateLimited(None)),
+            (502, Status::BadGateway),
             (503, Status::Busy(None)),
         ];
         for (code, class) in table {
@@ -279,13 +287,14 @@ mod tests {
 
     #[test]
     fn other_codes_keep_their_number() {
-        for code in [100, 201, 202, 402, 418, 500, 502, 504] {
+        for code in [100, 201, 202, 402, 418, 500, 504] {
             assert_eq!(
                 Status::classify(code, false, None, None),
                 Status::Other(code)
             );
         }
-        assert!(Status::Other(502).is_error());
+        assert!(Status::Other(504).is_error());
+        assert!(Status::BadGateway.is_error());
         assert!(!Status::Other(201).is_error());
     }
 }

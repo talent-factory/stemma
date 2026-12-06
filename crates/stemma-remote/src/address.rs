@@ -1,6 +1,7 @@
 //! The address of a remote as the client uses it: the rule for `http://` (ADR-028), the
 //! endpoints below the address of the repository (ADR-023), and the prefixes `<hub>/api` and
-//! `<hub>/<namespace>/api` of the requests above the repository (ADR-030).
+//! `<hub>/<namespace>/api` of the requests above the repository, with the requests of an account
+//! below `<hub>/api/account` (ADR-030).
 
 use stemma_core::protocol::namespace::{Name, LATER_ENDPOINTS};
 use stemma_core::protocol::record::HubAddress;
@@ -46,6 +47,13 @@ pub(crate) enum Endpoint {
     // The anchors of a log (STEMMA-313).
     /// `POST <repo>/anchors/log`: reading the anchors that the hub holds for one log.
     AnchorsOfLog,
+    // The accounts of a hub (ADR-030, STEMMA-341).
+    /// `POST <hub>/api/account/bind`: the start of a binding, with the token.
+    AccountBind,
+    /// `POST <hub>/api/account/remove-key`: the start of a removal, without a token.
+    AccountRemoveKey,
+    /// `POST <hub>/api/account/poll`: the poll of a binding or a removal, without a token.
+    AccountPoll,
 }
 
 impl Endpoint {
@@ -61,11 +69,16 @@ impl Endpoint {
             Self::Objects => "objects",
             Self::Anchors => "anchors",
             Self::AnchorsOfLog => "anchors/log",
+            // The accounts of a hub (STEMMA-341).
+            Self::AccountBind => "account/bind",
+            Self::AccountRemoveKey => "account/remove-key",
+            Self::AccountPoll => "account/poll",
         }
     }
 
     /// Whether the endpoint lies below the address of `role`. The two of the sign-in lie below
-    /// every one (ADR-030); every other endpoint of this version belongs to a repository.
+    /// every one (ADR-030); those of an account belong to the hub, and every other endpoint of
+    /// this version belongs to a repository.
     pub(crate) fn belongs_to(self, role: Role) -> bool {
         // No arm for the rest: an endpoint that a slice adds states its role here.
         match self {
@@ -78,7 +91,19 @@ impl Endpoint {
             | Self::Objects
             | Self::Anchors
             | Self::AnchorsOfLog => role == Role::Repository,
+            // The accounts of a hub (STEMMA-341).
+            Self::AccountBind | Self::AccountRemoveKey | Self::AccountPoll => role == Role::Hub,
         }
+    }
+
+    /// Whether the request carries the token of a sign-in, if the transport holds one. The two
+    /// requests of the sign-in carry none, and neither do the removal of a key and the poll of
+    /// an account, which ADR-030 (decision 15) sends without a token.
+    pub(crate) fn carries_token(self) -> bool {
+        !matches!(
+            self,
+            Self::Challenge | Self::Token | Self::AccountRemoveKey | Self::AccountPoll
+        )
     }
 }
 
@@ -293,6 +318,38 @@ mod tests {
         let plain = HubAddress::try_new("http://hub.example").unwrap();
         assert!(Base::hub(&plain).is_none());
         assert!(Base::namespace(&plain, &namespace).is_none());
+    }
+
+    #[test]
+    fn the_requests_of_an_account_lie_below_the_address_of_the_hub_alone() {
+        let hub = HubAddress::try_new("https://hub.example").unwrap();
+        let on_hub = Base::hub(&hub).unwrap();
+        for (endpoint, url, token) in [
+            (
+                Endpoint::AccountBind,
+                "https://hub.example/api/account/bind",
+                true,
+            ),
+            (
+                Endpoint::AccountRemoveKey,
+                "https://hub.example/api/account/remove-key",
+                false,
+            ),
+            (
+                Endpoint::AccountPoll,
+                "https://hub.example/api/account/poll",
+                false,
+            ),
+        ] {
+            assert_eq!(on_hub.url(endpoint), url);
+            assert!(endpoint.belongs_to(Role::Hub), "{endpoint:?}");
+            assert!(!endpoint.belongs_to(Role::Repository), "{endpoint:?}");
+            assert!(!endpoint.belongs_to(Role::Namespace), "{endpoint:?}");
+            assert_eq!(endpoint.carries_token(), token, "{endpoint:?}");
+        }
+        assert!(!Endpoint::Challenge.carries_token());
+        assert!(!Endpoint::Token.carries_token());
+        assert!(Endpoint::Refs.carries_token());
     }
 
     #[test]

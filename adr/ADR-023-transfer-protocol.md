@@ -17,7 +17,8 @@ references and on a fetch were settled by the reading path of the hub (STEMMA-30
 the author on 2026-11-30 and recorded by STEMMA-340 (see "Mapping to HTTP"). The errors
 `too-large` and `key-blocked` were added by STEMMA-354 (see "Error" and "Mapping to HTTP").
 The requests above the repository, their paths, their sign-in, and the error families
-`namespace-refused` and `account-refused` are decided in ADR-030 (STEMMA-363).
+`namespace-refused` and `account-refused` are decided in ADR-030 (STEMMA-363); the requests of
+an account and the status 502 of a provider that the hub cannot reach are built (STEMMA-341).
 The numbers under "Basis" give a direction, not a threshold.
 
 ## Context
@@ -550,6 +551,7 @@ Status codes are the coarse class only:
 | 415 | An unknown content encoding |
 | 422 | A ref update whose objects are missing or not connected; the client uploads once more. The body is an `error refused` with a reference that is `incomplete` |
 | 429 with `Retry-After` | The limit on requests without a valid token |
+| 502 | The hub could not reach the identity provider of its accounts, whose body is `account-refused` with the reason `provider` (ADR-030); a later call can succeed |
 | 503 with `Retry-After` | The hub is busy; the client retries a bounded number of times |
 
 Three rules:

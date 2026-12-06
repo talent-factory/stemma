@@ -299,8 +299,8 @@ impl HttpTransport {
     }
 
     /// Sends one request by `method`: a GET without a body, a POST with an empty body, or a POST
-    /// with the body of a reader. The token goes with it unless `endpoint` is one of the two of
-    /// the sign-in, or no token is held.
+    /// with the body of a reader. The token goes with it unless `endpoint` carries none (the two
+    /// of the sign-in, the removal of a key, and the poll of an account), or no token is held.
     fn send(
         &mut self,
         endpoint: Endpoint,
@@ -321,9 +321,9 @@ impl HttpTransport {
         // Only this request reads the flag; an answer of the protocol to it sets it again.
         let compress = std::mem::take(&mut self.hub_accepts_zstd);
         let url = self.base.url(endpoint);
-        let bearer = match (&self.token, endpoint) {
-            (_, Endpoint::Challenge | Endpoint::Token) | (None, _) => None,
-            (Some(token), _) => Some(format!("Bearer {}", token.expose())),
+        let bearer = match &self.token {
+            Some(token) if endpoint.carries_token() => Some(format!("Bearer {}", token.expose())),
+            _ => None,
         };
         let result = match method {
             Method::Get => {
@@ -527,9 +527,24 @@ impl SignIn for HttpTransport {
     }
 }
 
-// The roles above the repository (ADR-030, STEMMA-363): the sign-in alone so far.
+// The roles above the repository (ADR-030, STEMMA-363).
 
-impl HubTransport for HttpTransport {}
+// The accounts of a hub (STEMMA-341): the start of a binding with the token, the start of a
+// removal and the poll without it. A failure of the identity provider is 502 with the error
+// `account-refused` and the reason `provider`, which `classify` reads as an error like any 5xx.
+impl HubTransport for HttpTransport {
+    fn bind_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::AccountBind, Method::Post(request))
+    }
+
+    fn remove_key(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::AccountRemoveKey, Method::Post(request))
+    }
+
+    fn poll_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::AccountPoll, Method::Post(request))
+    }
+}
 
 impl NamespaceTransport for HttpTransport {}
 

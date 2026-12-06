@@ -475,6 +475,19 @@ repository: to create one, for a namespace, and to read without a register entry
 none (ADR-024). (Konto)
 _Avoid_: User, login
 
+**Identity provider**:
+The OIDC service that proves the human behind an account to a hub. The hub is its client and runs
+the device flow of RFC 8628 when a key is bound to an account or removed from it; the client of
+stemma never speaks to it and never sees one of its tokens (ADR-024). (Identitätsanbieter)
+_Avoid_: Login provider, IdP (in prose)
+
+**Handle**:
+The opaque value that a hub issues for a binding or a removal of a key that runs, and that the
+client polls with. The hub maps it in memory to the device code of the identity provider, which
+never leaves the hub. It proves nothing and is kept out of every output, as the token is
+(ADR-030). (Handle)
+_Avoid_: Device code, session
+
 **Sign-in**:
 The signed challenge that yields a token, once per command (ADR-024). (Anmeldung)
 _Avoid_: Login
