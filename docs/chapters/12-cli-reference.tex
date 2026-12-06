@@ -285,8 +285,8 @@ schreibt kein Objekt, denn es gibt noch kein Ergebnis.
 Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass der Befehl
 gelang; es entscheidet der Exit-Code.
 Die Befehle \type{remote}, \type{clone}, \type{fetch}, \type{push}, \type{op anchor},
-\type{activity} und \type{account} schreiben mit \type{--json} ebenfalls JSON; ihre Abschnitte
-nennen die Felder.
+\type{activity}, \type{account} und \type{namespace} schreiben mit \type{--json} ebenfalls JSON;
+ihre Abschnitte nennen die Felder.
 Die übrigen Befehle haben keine JSON-Form; sie folgt mit den Schnittstellen der Phase 6.
 
 {\bf Exit-Codes.} Ein Skript kann sich auf diese Werte verlassen.
@@ -4874,6 +4874,463 @@ To remove the key, open https://id.example.org/device and enter the code QPTX-LK
 900 s).
 Waiting for the confirmation; Ctrl-C before it ends the command without effect.
 Removed the key SHA256:9fLm... from the account daniel on https://hub.example
+\stoptyping
+
+\section[sec:cli-namespace]{namespace reserve}
+
+Reserviert den Namen eines Namespace für ein Konto (ADR-027, ADR-030).
+Der Namespace entsteht erst mit dem ersten Push seines Namespace-Repositorys
+(\in{Abschnitt}[sec:namespace-commands]).
+Wie alle Befehle unter \type{namespace} braucht er kein Repository und keinen Akteur und
+schreibt nichts: keine Konfiguration, keine Datei und keinen Eintrag eines Logs.
+
+\starttyping
+stemma namespace reserve HUB NAME --account KONTO --key SCHLÜSSELDATEI
+                         [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf HUB:} Die Adresse des Hubs, mit der seine Remotes beginnen, etwa
+\type{https://hub.example}: \type{https://}, oder \type{http://} zu einer Loopback-Adresse.
+\item {\bf NAME:} Der Name des Namespace: \type{a-z}, \type{0-9} und der Bindestrich im
+Inneren, 1 bis 64 Zeichen, kein reservierter Name.
+\item {\bf \type{--account} KONTO:} Das Konto, das reserviert; der Schlüssel muss ein aktiver
+Schlüssel dieses Kontos sein.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel, der die Reservierung signiert und mit
+dem sich der Befehl anmeldet, über \type{ssh-keygen -Y sign}: der private Schlüssel, dessen
+öffentlicher in \type{SCHLÜSSELDATEI.pub} liegt, oder der öffentliche, wenn ein
+\type{ssh-agent} den privaten hält.
+\item {\bf \type{--ca-file} DATEI:} Eine Datei mit PEM-Zertifikaten, deren Wurzeln für diesen
+Hub die eingebauten ersetzen; ein absoluter Pfad.
+\item {\bf \type{--json}:} Schreibt das Ergebnis als ein JSON-Objekt.
+\stopitemize
+
+{\bf Vorbedingungen.}
+Ein Konto auf dem Hub, das den Schlüssel als aktiven Schlüssel hält
+(\in{Abschnitt}[sec:cli-account]), und \type{ssh-keygen}.
+
+{\bf Verhalten.}
+Der Befehl signiert die Reservierung mit der Uhrzeit dieser Maschine, bevor er etwas sendet.
+Dann meldet er sich unter \type{HUB/api} an und sendet sie an \type{HUB/api/namespaces}.
+Er prüft, dass der Hub genau diese Reservierung als Nummer 1 hält.
+
+{\bf Textform.}
+Die Zeile \type{Reserved the namespace <Name> (<ID>) on <Hub> for the account <Konto>} und ein
+Hinweis auf den Push des Namespace-Repositorys.
+{\bf JSON-Form.}
+\type{schema}, \type{hub}, \type{namespace}, \type{id}, \type{account} und \type{number}.
+
+{\bf Fehler.}
+Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund (\in{Tabelle}[tab:namespace-refused]),
+darunter \type{name-taken}, \type{account}, \type{not-creator}, \type{window} und
+\type{count namespaces}, ein gesperrter Schlüssel, eine Schlüsseldatei, die sich nicht lesen
+lässt oder nicht signiert, ein Hub, der unter dieser Adresse keine Reservierungen nimmt (404),
+eine Anfrage nach einer Challenge, die der Hub ablehnt, bevor ein Schlüssel gesendet ist (401),
+und ein Hub, der nicht erreichbar ist oder keine Antwort des Protokolls gibt.
+Exit-Code 2: eine ungültige Adresse oder ein ungültiger oder reservierter Name.
+Exit-Code 6: ein Hub, der beschäftigt ist (503), Anfragen begrenzt (429) oder als Gateway
+scheitert (502), eine Anmeldung, die der Hub abgelehnt hat, und ein Token, das er nicht mehr
+annimmt; ein späterer Aufruf kann gelingen.
+
+{\bf Wiederholen.}
+Jeder Aufruf signiert eine neue Reservierung mit einer neuen Zeit.
+Hält der Hub den Namen schon, lehnt er die neue mit \type{name-taken} ab, gleich, ob dieses
+oder ein anderes Konto ihn hält; nach einem Abbruch zeigt das also nicht, dass die erste
+angekommen ist.
+Erst der erste Push des Namespace-Repositorys, dessen Register den Schlüssel der Reservierung
+als Owner hält, zeigt, dass die Reservierung diesem Konto gehört, und schliesst sie ab
+(ADR-027).
+\type{namespace show} hilft hier noch nicht: Vor dem ersten Push des Namespace-Repositorys hat
+der Namespace keinen Owner, der die Liste lesen darf.
+
+\starttyping
+$ stemma namespace reserve https://hub.example course-2026 --account daniel \
+    --key ~/.ssh/id_ed25519
+Reserved the namespace course-2026 (a1b2...) on https://hub.example
+for the account daniel
+Push its namespace repository to https://hub.example/course-2026/namespace to found it; ...
+\stoptyping
+
+\section{namespace create}
+
+Legt ein Repository in einem Namespace an (ADR-030, Entscheidung 8).
+
+\starttyping
+stemma namespace create HUB NAMESPACE REPOSITORY [--public] --key SCHLÜSSELDATEI
+                        [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf HUB}, {\bf \type{--ca-file} DATEI}, {\bf \type{--json}:} wie bei
+\type{namespace reserve}.
+\item {\bf NAMESPACE:} Der Name des Namespace auf dem Hub.
+\item {\bf REPOSITORY:} Der Name des neuen Repositorys, nach derselben Regel wie ein Name eines
+Namespace.
+\item {\bf \type{--public}:} Das Repository ist öffentlich; ohne die Option ist es privat.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel, mit dem sich der Befehl anmeldet; die
+Anfrage selbst trägt keine Signatur.
+\stopitemize
+
+{\bf Vorbedingungen.}
+Das Konto des Schlüssels ist Owner des Namespace oder hat das Recht \type{create}.
+
+{\bf Verhalten.}
+Der Befehl meldet sich unter \type{HUB/NAMESPACE/api} an und sendet Name und Sichtbarkeit.
+Der Hub vergibt die ID vor dem ersten Push.
+Den Remote legt danach \type{remote add} an.
+
+{\bf Textform.}
+Eine Zeile mit Sichtbarkeit, Namespace, Name und ID und eine mit der Adresse des Repositorys,
+wie im Beispiel.
+{\bf JSON-Form.}
+\type{schema}, \type{hub}, \type{namespace}, \type{repository}, \type{id} und
+\type{visibility}.
+
+{\bf Fehler.}
+Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-creator},
+\type{name-taken}, \type{private-only} und \type{count repositories}, ein Namespace, den der
+Absender nicht sieht (404), ein umbenannter Namespace mit seinem neuen Namen, und die Fehler
+von \type{namespace reserve}.
+Exit-Code 2: eine ungültige Adresse oder ein ungültiger oder reservierter Name.
+Exit-Code 6: wie bei \type{namespace reserve}.
+
+{\bf Wiederholen.}
+Sicher, bis das Repository ein \type{main} hat: Dieselbe Anfrage desselben Kontos mit derselben
+Sichtbarkeit erhält dieselbe ID.
+Bricht die Verbindung ab, sagt ein neuer Aufruf oder \type{namespace list} den Stand.
+
+\starttyping
+$ stemma namespace create https://hub.example course-2026 exercise-1 \
+    --key ~/.ssh/id_ed25519
+Created the private repository course-2026/exercise-1 (0f3c...)
+Its address is https://hub.example/course-2026/exercise-1; add it with `stemma remote add`.
+\stoptyping
+
+\section{namespace list}
+
+Listet die Repositories eines Namespace, die der Absender lesen darf (ADR-030,
+Entscheidung 11).
+
+\starttyping
+stemma namespace list HUB NAMESPACE [--key SCHLÜSSELDATEI] [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf HUB}, {\bf NAMESPACE}, {\bf \type{--ca-file} DATEI}, {\bf \type{--json}:} wie bei
+\type{namespace create}.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel, mit dem sich der Befehl anmeldet.
+Ohne ihn fragt er ohne Token und erhält, was der Hub allen zeigt.
+\stopitemize
+
+{\bf Verhalten.}
+Ein \type{GET} an \type{HUB/NAMESPACE/api/repositories}; er ändert nichts.
+
+{\bf Textform.}
+Eine Zeile je Repository, nach Namen geordnet: \type{<Name> <ID> public|private}, bei einem
+eingefrorenen gefolgt von \type{frozen: <Grund>}.
+Eine leere Liste ergibt einen Satz, der das sagt.
+{\bf JSON-Form.}
+\type{schema}, \type{hub}, \type{namespace} und \type{repositories}, eine Liste von Objekten mit
+\type{name}, \type{id}, \type{visibility} und \type{frozen} (der Grund oder \type{null}).
+
+{\bf Fehler.}
+Exit-Code 1: ein Namespace, den der Absender nicht sieht, ein umbenannter Namespace und die
+Fehler von \type{namespace reserve}.
+Ohne Token antwortet der Hub auf einen verborgenen Namespace mit 401; die Meldung rät dann zu
+\type{--key}.
+Exit-Code 2 und 6: wie bei \type{namespace create}.
+
+{\bf Wiederholen.}
+Immer sicher.
+
+\starttyping
+$ stemma namespace list https://hub.example course-2026
+exercise-1 0f3c... private
+exercise-2 8a1e... public frozen: the exam runs until 12:00
+\stoptyping
+
+\section{namespace overrides}
+
+Listet die Owner-Overrides der Repositories eines Namespace, die der Absender lesen darf
+(ADR-027, ADR-030, Entscheidung 12).
+
+\starttyping
+stemma namespace overrides HUB NAMESPACE [--key SCHLÜSSELDATEI] [--ca-file DATEI] [--json]
+\stoptyping
+
+Die Argumente sind die von \type{namespace list}.
+
+{\bf Verhalten.}
+Ein \type{GET} an \type{HUB/NAMESPACE/api/overrides}.
+Ist die Liste nicht leer, liest der Befehl auch die Liste der Repositories, um jedem Override
+den Namen seines Repositorys zu geben; er ändert nichts.
+
+{\bf Textform.}
+Eine Zeile je Override, nach der ID des Repositorys und der Nummer geordnet:
+\type{<Repository> #<Nummer>: <Akteur> takes <Branch> from <Inhaber>: <Grund>}.
+Fehlt der Name, steht die ID.
+{\bf JSON-Form.}
+\type{schema}, \type{hub}, \type{namespace} und \type{overrides}, eine Liste von Objekten mit
+\type{repository} (der ID), \type{name} (oder \type{null}), \type{number}, \type{branch},
+\type{holder}, \type{actor} und \type{reason}.
+
+{\bf Fehler.}
+Wie bei \type{namespace list}.
+
+{\bf Wiederholen.}
+Immer sicher.
+
+\starttyping
+$ stemma namespace overrides https://hub.example course-2026 --key ~/.ssh/id_ed25519
+exercise-1 #4: human daniel takes heads/main from agent a1: the student is ill
+\stoptyping
+
+\section{namespace show}
+
+Zeigt den Stand eines Namespace nach der Faltung seiner Erklärungen (ADR-027); nur Owner lesen
+die Liste.
+
+\starttyping
+stemma namespace show HUB NAMESPACE --key SCHLÜSSELDATEI [--ca-file DATEI] [--json]
+\stoptyping
+
+Die Argumente sind die von \type{namespace create} ohne REPOSITORY und \type{--public}.
+
+{\bf Verhalten.}
+Der Befehl meldet sich an, liest mit \type{GET} die ganze Liste der Erklärungen und faltet sie
+wie der Hub.
+Er prüft, dass alle gehaltenen Erklärungen denselben Schlüssel des Hubs tragen, und nennt
+dessen Fingerabdruck; ob es der Schlüssel des Hubs ist, prüft er nicht.
+
+{\bf Textform.}
+Eine Zeile mit Name, ID und Hub, eine mit dem Fingerabdruck des Hubs, eine mit dem Konto der
+Reservierung, der Zahl der Erklärungen und \quotation{private only}, dann
+\type{grant <Konto> <Rechte>} je Konto und \type{repository <ID>} je Repository, das eine
+Erklärung nennt, mit seinem letzten neuen Namen, \type{deleted} und \type{frozen: <Grund>}.
+{\bf JSON-Form.}
+\type{schema}, \type{hub}, \type{hub_key}, \type{namespace}, \type{id}, \type{names},
+\type{account}, \type{statements}, \type{private_only}, \type{grants} (Objekte mit
+\type{account} und \type{rights}) und \type{repositories} (Objekte mit \type{id},
+\type{names}, \type{deleted} und \type{frozen}).
+
+{\bf Fehler.}
+Exit-Code 1: \type{not-owner} für einen Absender, der kein Owner ist, eine Liste, die sich nicht
+falten lässt, Erklärungen zweier Schlüssel mischt oder einem Namespace mit einem anderen Namen
+gehört, und die Fehler von \type{namespace list}.
+Exit-Code 2 und 6: wie bei \type{namespace create}.
+
+{\bf Wiederholen.}
+Immer sicher.
+
+\starttyping
+$ stemma namespace show https://hub.example course-2026 --key ~/.ssh/id_ed25519
+namespace course-2026 (a1b2...) on https://hub.example
+signed by the hub key SHA256:Hk2...
+reserved by the account daniel; 3 statements; private only: off
+grant student-1 create
+repository 0f3c... frozen: the exam runs until 12:00
+\stoptyping
+
+\section[sec:cli-namespace-grant]{namespace grant und namespace withdraw}
+
+Gibt einem Konto ein Recht des Namespace oder nimmt es ihm (ADR-027).
+Dieser Abschnitt nennt auch den Vertrag, den alle Erklärungen eines Owners teilen: diese beiden,
+\type{rename}, \type{rename-repository}, \type{delete}, \type{restore}, \type{freeze},
+\type{unfreeze} und \type{private-only}.
+
+\starttyping
+stemma namespace grant HUB NAMESPACE KONTO create|read --key SCHLÜSSELDATEI
+                       [--ca-file DATEI] [--json]
+stemma namespace withdraw HUB NAMESPACE KONTO create|read --key SCHLÜSSELDATEI
+                          [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf HUB}, {\bf NAMESPACE}, {\bf \type{--ca-file} DATEI}, {\bf \type{--json}:} wie bei
+\type{namespace create}.
+\item {\bf KONTO:} Der Name des Kontos.
+\item {\bf \type{create}}, {\bf \type{read}:} Das Recht, Repositories anzulegen, oder das
+Recht, jedes private Repository des Namespace zu lesen.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel, der die Erklärung signiert und mit dem
+sich der Befehl anmeldet.
+\stopitemize
+
+{\bf Vorbedingungen.}
+Der Schlüssel ist ein aktiver Schlüssel eines menschlichen Owners im Register an der Spitze von
+\type{main} des Namespace-Repositorys.
+
+{\bf Verhalten.}
+Der Befehl meldet sich unter \type{HUB/NAMESPACE/api} an, liest die ganze Liste der Erklärungen
+und faltet sie; heisst der gefaltete Namespace nicht \type{NAMESPACE}, sendet er nichts.
+Er signiert die Erklärung mit \type{after} gleich der letzten Nummer der Liste und fragt die
+Faltung, ob sie die Erklärung zulässt; lässt sie sie nicht zu, sendet er nichts.
+Dann reicht er sie ein und prüft, dass der Hub genau sie hält, mit demselben Schlüssel wie die
+Liste und unter der Nummer nach deren letzter.
+
+{\bf Textform.}
+Ein Satz, der sagt, was geschah, etwa
+\type{Granted the right create in <Namespace> to the account <Konto>}, und die Zeile
+\type{Held by <Hub> as statement <Nummer>} mit der Nummer, unter der der Hub die Erklärung hält.
+{\bf JSON-Form.}
+\type{schema}, \type{hub}, \type{namespace}, \type{statement} (die Art der Erklärung, etwa
+\type{namespace-grant}), \type{number}, \type{repository} (die ID oder \type{null}),
+\type{name} (der neue Name einer Umbenennung oder \type{null}) und \type{reason} (der Grund
+eines Einfrierens oder \type{null}).
+
+{\bf Fehler.}
+Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-owner},
+\type{no-main} und \type{unknown-repository}; eine Erklärung, die schon die Faltung des Befehls
+ablehnt, etwa als \type{redundant}, \type{name-taken} oder \type{deleted}, oder die sich nicht
+signieren lässt (dann sendet der Befehl sie nicht); ein Namespace, den der Absender nicht
+sieht, ein umbenannter Namespace und eine Liste, die einem Namespace mit einem anderen Namen
+gehört (dann sendet der Befehl nichts); eine Antwort, deren gehaltene Erklärung ein anderer
+Schlüssel signiert hat als die Liste oder die der Hub unter einer anderen Nummer hält als der
+nach deren letzter; und die Fehler von \type{namespace reserve}.
+Exit-Code 2: eine ungültige Adresse, ein ungültiger oder als neuer Name reservierter Name, ein
+unbekanntes Recht oder ein Grund eines Einfrierens, der die Regel bricht.
+Exit-Code 6: \type{stale}, wenn ein anderer Owner dazwischen eingereicht hat; ein neuer Aufruf
+liest die Liste neu.
+Dazu, wie bei \type{namespace reserve}, ein Hub, der beschäftigt ist (503), Anfragen begrenzt
+(429) oder als Gateway scheitert (502), eine abgelehnte Anmeldung und ein Token, das der Hub
+nicht mehr annimmt.
+Die Meldung sagt, ob die Erklärung den Hub erreicht haben kann: Scheitert schon das Lesen der
+Liste, sendet der Befehl sie nicht.
+Bricht die Verbindung nach dem Senden ab, kann der Hub sie halten, und \type{namespace show}
+zeigt den Stand.
+
+{\bf Wiederholen.}
+Nach einer Ablehnung und nach Exit-Code 6 ist ein neuer Aufruf sicher: Er liest die Liste neu
+und signiert eine neue Erklärung.
+Nach Erfolg lehnt die Faltung dieselbe Erklärung als \type{redundant} ab, und der Befehl sendet
+nichts; das gilt für \type{grant}, \type{withdraw}, \type{restore}, \type{freeze},
+\type{unfreeze} und \type{private-only}.
+
+\starttyping
+$ stemma namespace grant https://hub.example course-2026 student-1 create \
+    --key ~/.ssh/id_ed25519
+Granted the right create in course-2026 to the account student-1
+Held by https://hub.example as statement 2
+\stoptyping
+
+\section{namespace rename und namespace rename-repository}
+
+Benennt den Namespace oder eines seiner Repositories um (ADR-027).
+Der alte Name bleibt besetzt und antwortet mit dem neuen; Remotes, die ihn tragen, ändert der
+Befehl nicht.
+
+\starttyping
+stemma namespace rename HUB NAMESPACE NEUER_NAME --key SCHLÜSSELDATEI
+                        [--ca-file DATEI] [--json]
+stemma namespace rename-repository HUB NAMESPACE REPOSITORY NEUER_NAME
+                                   --key SCHLÜSSELDATEI [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf REPOSITORY:} Der heutige Name des Repositorys; der Befehl holt seine ID aus der Liste
+der Repositories (\type{namespace list}).
+\item {\bf NEUER\_NAME:} Der neue Name, kein reservierter.
+\item Die übrigen Argumente wie bei \type{namespace grant}.
+\stopitemize
+
+Vorbedingungen, Verhalten, JSON-Form und Fehler wie bei \type{namespace grant}.
+Nennt die Liste der Repositories den Namen nicht, endet der Befehl mit Exit-Code 1 und sendet
+keine Erklärung.
+Die Textform nennt die neue Adresse.
+Ein zweiter Aufruf nach Erfolg endet mit Exit-Code 1: \type{rename-repository} findet den alten
+Namen nicht mehr in der Liste, und \type{rename} erhält unter dem alten Namen
+\type{namespace-renamed} mit dem neuen.
+
+\starttyping
+$ stemma namespace rename-repository https://hub.example course-2026 exercise-1 task-1 \
+    --key ~/.ssh/id_ed25519
+Renamed course-2026/exercise-1 (0f3c...) to task-1; its address is now
+https://hub.example/course-2026/task-1, and the old name answers with the new one
+Held by https://hub.example as statement 5
+\stoptyping
+
+\section{namespace delete und namespace restore}
+
+Löscht ein Repository des Namespace oder stellt ein gelöschtes wieder her (ADR-027).
+Ein gelöschtes Repository liefert der Hub nicht mehr aus, hält es aber für eine Frist, in der
+ein Owner es wiederherstellen kann.
+
+\starttyping
+stemma namespace delete HUB NAMESPACE REPOSITORY --key SCHLÜSSELDATEI
+                        [--ca-file DATEI] [--json]
+stemma namespace restore HUB NAMESPACE REPOSITORY_ID --key SCHLÜSSELDATEI
+                         [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf REPOSITORY:} wie bei \type{namespace rename-repository}.
+\item {\bf REPOSITORY\_ID:} Die ID des gelöschten Repositorys, 32 Hexadezimalziffern, wie
+\type{namespace show} sie nennt; die Liste der Repositories führt gelöschte nicht.
+Eine ID, die die Liste der Erklärungen nicht als gelöscht kennt, lehnt die Faltung als
+\type{redundant} ab, und der Befehl sendet nichts.
+\item Die übrigen Argumente wie bei \type{namespace grant}.
+\stopitemize
+
+Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie bei \type{namespace grant},
+ausser dass ein zweites \type{delete} nach Erfolg mit Exit-Code 1 endet, weil die Liste der
+Repositories das gelöschte nicht mehr nennt.
+Ein Einfrieren bleibt über das Löschen und Wiederherstellen hinweg bestehen.
+
+\starttyping
+$ stemma namespace delete https://hub.example course-2026 exercise-2 \
+    --key ~/.ssh/id_ed25519
+Deleted course-2026/exercise-2 (8a1e...)
+Held by https://hub.example as statement 6
+\stoptyping
+
+\section{namespace freeze und namespace unfreeze}
+
+Friert ein Repository des Namespace ein oder hebt das Einfrieren auf (ADR-027).
+Solange es gilt, lehnt der Hub jedes Ref-Update und jede Erklärung an das Repository ab; Lesen
+geht weiter, und jeder Leser sieht den Grund.
+
+\starttyping
+stemma namespace freeze HUB NAMESPACE REPOSITORY --reason TEXT --key SCHLÜSSELDATEI
+                        [--ca-file DATEI] [--json]
+stemma namespace unfreeze HUB NAMESPACE REPOSITORY --key SCHLÜSSELDATEI
+                          [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf \type{--reason} TEXT:} Der Grund, eine Zeile nach der Regel des Grundes eines
+Owner-Overrides.
+\item Die übrigen Argumente wie bei \type{namespace delete}.
+\stopitemize
+
+Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie bei \type{namespace grant};
+ein Grund, der die Regel bricht, ist ein Aufruffehler (Exit-Code 2), bevor sich der Befehl
+anmeldet.
+
+\starttyping
+$ stemma namespace freeze https://hub.example course-2026 exercise-1 \
+    --reason "the exam runs until 12:00" --key ~/.ssh/id_ed25519
+Froze course-2026/exercise-1 (0f3c...): the exam runs until 12:00
+Held by https://hub.example as statement 3
+\stoptyping
+
+\section{namespace private-only}
+
+Setzt \quotation{private only} oder hebt es auf (ADR-027).
+Solange es gilt, macht der Hub kein Repository des Namespace öffentlich und behandelt die
+öffentlichen als privat.
+
+\starttyping
+stemma namespace private-only HUB NAMESPACE on|off --key SCHLÜSSELDATEI
+                              [--ca-file DATEI] [--json]
+\stoptyping
+
+Die Argumente, Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie bei
+\type{namespace grant}.
+
+\starttyping
+$ stemma namespace private-only https://hub.example course-2026 on \
+    --key ~/.ssh/id_ed25519
+Set private only in course-2026 to on
+Held by https://hub.example as statement 7
 \stoptyping
 
 \stopappendices

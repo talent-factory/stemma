@@ -561,8 +561,9 @@ fn problem(line: usize, reason: NamespaceProblem) -> ParseError {
     ParseError::Namespace { line, reason }
 }
 
-/// Whether `text` is the reason of a freeze: the rule of the reason of an owner override.
-fn is_reason(text: &str) -> bool {
+/// Whether `text` is the reason of a freeze: the rule of the reason of an owner override
+/// ([`NamespaceProblem::Reason`] says it). A command checks it before it signs in.
+pub fn is_reason(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= MAX_REASON_LEN
         && !text.starts_with(' ')

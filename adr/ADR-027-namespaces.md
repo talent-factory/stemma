@@ -5,8 +5,8 @@ addendum of STEMMA-278) and carried into the ADRs by STEMMA-280. The core side o
 policy is built (STEMMA-311, see "The namespace policy as built"), and so are the names, the
 statements of a namespace and their fold (STEMMA-298, see "The statements of a namespace as
 built"), and the messages and the endpoints of the requests of a namespace (STEMMA-360, see "The
-requests of a namespace as built", decided in ADR-030); the rest is not, and nothing of it was
-measured.
+requests of a namespace as built", decided in ADR-030) with the commands of a client
+(STEMMA-322, ADR-030, "As built"); the rest is not, and nothing of it was measured.
 
 ## Context
 

@@ -2619,6 +2619,68 @@ mit \type{renamed} und dem ganzen neuen Pfad.
 geprüft hat.
 \stopinfobox
 
+\subsection[sec:namespace-commands]{Ein Kurs an der Kommandozeile}
+
+Eine Lehrperson legt einen Kurs als Namespace an, und die Studierenden legen darin ihre
+Repositories an.
+Die Befehle unter \type{stemma namespace} tragen die Anfragen dieses Abschnitts und brauchen
+kein Repository; sie schreiben keine Konfiguration und keinen Eintrag eines Logs
+(\in{Kapitel}[chap:cli]).
+Jede Erklärung signiert der Schlüssel von \type{--key}, mit dem sich der Befehl auch anmeldet.
+Der Ablauf eines Kurses \type{course-2026} auf \type{https://hub.example} sieht so aus:
+
+\startitemize[n]
+\item Die Lehrperson reserviert den Namen für ihr Konto, und der Hub antwortet mit der ID des
+Namespace.
+\item Sie gründet den Namespace mit dem ersten Push des Namespace-Repositorys an
+\type{https://hub.example/course-2026/namespace}.
+Dessen Register führt den Schlüssel der Reservierung als Owner, und es hält die
+Namespace-Policy (\in{Abschnitt}[sec:namespaces]).
+\item Sie gibt jedem Konto der Studierenden das Recht \type{create}.
+\item Jede Studentin legt ihr Repository an, fügt es mit \type{stemma remote add} als Remote
+hinzu und pusht wie in \in{Abschnitt}[sec:push-command]; ohne \type{--public} ist es privat.
+\item Während der Prüfung friert die Lehrperson ein Repository mit einem Grund ein und hebt das
+Einfrieren danach mit \type{unfreeze} auf.
+\item Am Ende liest sie die Owner-Overrides des Kurses und den Stand des Namespace.
+\stopitemize
+
+\starttyping
+stemma namespace reserve https://hub.example course-2026 --account daniel --key KEY
+stemma namespace grant https://hub.example course-2026 student-1 create --key KEY
+stemma namespace create https://hub.example course-2026 exercise-1 --key KEY
+stemma namespace freeze https://hub.example course-2026 exercise-1 \
+    --reason "the exam runs until 12:00" --key KEY
+stemma namespace overrides https://hub.example course-2026 --key KEY
+stemma namespace show https://hub.example course-2026 --key KEY
+\stoptyping
+
+Eine Erklärung eines Owners folgt immer auf die letzte, die er gesehen hat.
+Der Befehl liest deshalb zuerst die ganze Liste der Erklärungen, faltet sie wie der Hub und
+signiert mit \type{after} gleich der letzten Nummer.
+Was die Faltung schon ablehnt, etwa ein Recht, das das Konto bereits hat, sendet er nicht.
+Benennt die Erklärung ein Repository mit seinem Namen, holt der Befehl dessen ID aus der Liste
+der Repositories; ein gelöschtes Repository fehlt dort, und \type{restore} nimmt deshalb die ID,
+die \type{show} nennt.
+Hat ein anderer Owner dazwischen eingereicht, lehnt der Hub mit \type{stale} ab, und ein neuer
+Aufruf liest die Liste neu (Exit-Code 6).
+Scheitert schon das Lesen der Liste, sendet der Befehl nichts.
+Bricht die Verbindung nach dem Senden ab, kann der Hub die Erklärung trotzdem halten;
+\type{show} zeigt den Stand, und ein neuer Aufruf ist sicher, denn er liest die Liste neu und
+sendet nichts, was die Faltung schon enthält.
+
+\startinfobox
+{\bf Was die Befehle nicht prüfen.}
+Ob der Schlüssel, der die gehaltenen Erklärungen signiert hat, der Schlüssel des Hubs ist,
+prüfen die Befehle nicht, denn für einen Namespace hält kein Remote einen Schlüssel fest.
+Sie prüfen, dass alle gehaltenen Erklärungen einer Antwort denselben Schlüssel tragen, und
+\type{show} nennt seinen Fingerabdruck.
+Eine Umbenennung meldet der Befehl mit dem neuen Namen; Remotes, die den alten Namen tragen,
+ändert er nicht.
+Ein alter Name lässt sich noch nicht freigeben, und die Sichtbarkeit eines bestehenden
+Repositorys lässt sich noch nicht ändern: Für beides gibt es weder eine Erklärung noch eine
+Anfrage (\in{Abschnitt}[sec:phase5-open]).
+\stopinfobox
+
 \section[sec:above-repository]{Anfragen oberhalb des Repositorys}
 
 Das Protokoll spricht bisher mit einem Repository: Jede Anfrage liegt unter seiner Adresse,
@@ -3028,7 +3090,11 @@ Geht ein Hub verloren, geht die Aufzeichnung verloren und kein Objekt.
 \startitemize
 \item Die Befehle: Namen, Optionen und Exit-Codes von \type{push}, der Befehle für Erklärungen
 und Anker und der Befehle eines Namespace.
-\type{remote}, \type{clone} und \type{fetch} sind gebaut (\in{Abschnitt}[sec:network-commands]).
+\type{remote}, \type{clone} und \type{fetch} sind gebaut (\in{Abschnitt}[sec:network-commands]),
+die Befehle eines Namespace ebenso (\in{Abschnitt}[sec:namespace-commands]).
+\item Ein alter Name eines Namespace oder eines Repositorys lässt sich nicht freigeben, und die
+Sichtbarkeit eines bestehenden Repositorys lässt sich nicht ändern: Weder die Erklärung noch die
+Anfrage dafür ist entschieden (ADR-027, ADR-030).
 \item Ein beschäftigter Hub (503) endet mit Exit-Code 6; die begrenzte Zahl von Wiederholungen,
 die ADR-023 dem Client gibt, ist nicht gebaut, und ein Skript wiederholt selbst.
 Jeder Teil entsteht mit seiner Umsetzung (\in{Kapitel}[chap:cli]).
