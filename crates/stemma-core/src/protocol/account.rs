@@ -1,9 +1,9 @@
 //! The accounts of a hub (ADR-030): the error family `account-refused`.
 //!
-//! An account binds keys on a hub (ADR-024). Its requests lie below `<hub>/api/account/`, and a
-//! refusal of one of them is an `error account-refused` with the line `refused <reason> <facts>`
-//! ([`Refused`]). The messages of the device flow and the reasons come with the slice of
-//! the accounts (ADR-030, decisions 15 to 17).
+//! An account binds keys on a hub (ADR-024). Its requests are to lie below `<hub>/api/account/`
+//! (ADR-030, decision 15), and a refusal of one of them is an `error account-refused` with the
+//! line `refused <reason> <facts>` ([`Refused`]). The messages of the device flow and the reasons
+//! come with the slice of the accounts (ADR-030, decisions 15 to 17).
 
 use std::error::Error;
 use std::fmt;

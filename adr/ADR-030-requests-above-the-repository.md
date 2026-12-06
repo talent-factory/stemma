@@ -3,7 +3,7 @@
 **Status:** Accepted for phase 5. Decided by the author on 2026-12-05 in the review of STEMMA-360
 (the requests of a namespace) and STEMMA-341 (the accounts of a hub), which were cut into a
 shared slice and two slices on top of it (decision 19). The shared slice is built (STEMMA-363):
-the path space, the trait `SignIn` with the sign-in below every prefix, the traits `HubTransport`
+the two prefixes of the path space, the trait `SignIn` with the sign-in below every prefix, the traits `HubTransport`
 and `NamespaceTransport` without further methods, the roles of the in-memory transport and of
 `HttpTransport`, and the frame of the two error families without reasons (see "As built"). The
 requests and the reasons of a namespace (decisions 6 to 14) and of an account (decisions 15
@@ -208,8 +208,9 @@ The shared slice (STEMMA-363):
   the kind `Unsupported`, and nothing is sent.
 - `ErrorMessage::NamespaceRefused` and `ErrorMessage::AccountRefused` carry the types
   `protocol::namespace::Refused` and `protocol::account::Refused`. Both have no value yet: the
-  writer of the frame and its reader exist, and the reader refuses every `refused` line with
-  `Malformed::Refusal`, because no reason is known. The slices add the reasons as variants of
+  writer of the frame and its reader exist. The reader refuses a `refused` line without a reason
+  or without facts with `Malformed::Fields`, and every other one with `Malformed::Refusal`,
+  because no reason is known. The slices add the reasons as variants of
   these types; the fold of a namespace keeps its own `NamespaceRefusal` until the slice of a
   namespace maps it (decision 6).
 

@@ -100,7 +100,8 @@ impl fmt::Debug for Answer<'_> {
 /// this one, so the procedure of the client and its rule that a challenge is signed only for the
 /// called address stand once ([`sign_in`]). The token that the second request yields stays inside
 /// the transport: over HTTP it goes with the requests that follow, and the transport in memory
-/// hands its side the key that signed in instead.
+/// keeps the key that signed in instead, for the requests that the side of a hub or of a
+/// namespace is to receive it with (ADR-030).
 pub trait SignIn {
     /// Asks for a challenge, the first request of a sign-in. The message of the answer is a
     /// [`Challenge`].
@@ -607,8 +608,9 @@ impl From<ErrorMessage> for Refusal {
     }
 }
 
-/// A [`Transport`] in memory, for tests: it joins the caller to an [`OtherSide`] in the same
-/// process, with no socket and no second server (ADR-022).
+/// A transport in memory, for tests: it joins the caller to a side in the same process
+/// ([`OtherSide`], [`HubSide`], or [`NamespaceSide`]), with no socket and no second server
+/// (ADR-022).
 ///
 /// Between the two sides travel bytes, as over a network. A request is read to its end and
 /// parsed by the strict reader of the protocol, as a hub parses it, which for a ref update
@@ -641,10 +643,9 @@ pub struct MemoryTransport<S> {
     role: Role,
     /// The part of the side that answers the sign-in, by the role of the transport.
     sign_in: SignInOf<S>,
-    /// The token of the last sign-in that was issued.
-    token: Option<Token>,
-    /// The key of the signed challenge that the token was issued for.
-    signed_in: Option<PublicKey>,
+    /// The token of the last sign-in that was issued, with the key of the signed challenge that
+    /// it was issued for: the two change together.
+    session: Option<(Token, PublicKey)>,
 }
 
 impl<S: OtherSide> MemoryTransport<S> {
@@ -674,8 +675,7 @@ impl<S> MemoryTransport<S> {
             side,
             role,
             sign_in,
-            token: None,
-            signed_in: None,
+            session: None,
         }
     }
 
@@ -683,7 +683,7 @@ impl<S> MemoryTransport<S> {
     /// nothing about the lifetime: the transport has no clock, and a sign-in that is refused
     /// later leaves the token of the earlier one where it is.
     pub fn holds_token(&self) -> bool {
-        self.token.is_some()
+        self.session.is_some()
     }
 
     /// The key whose signed challenge the token of the transport was issued for, or `None`
@@ -691,7 +691,7 @@ impl<S> MemoryTransport<S> {
     /// replaces it, and one that is refused leaves it. This is the key that the methods of a
     /// [`HubSide`] and of a [`NamespaceSide`] receive as `signed_in` (ADR-030).
     pub fn signed_in(&self) -> Option<&PublicKey> {
-        self.signed_in.as_ref()
+        self.session.as_ref().map(|(_, key)| key)
     }
 
     /// The other side.
@@ -736,7 +736,8 @@ impl<S> SignIn for MemoryTransport<S> {
 
     fn answer_challenge(&mut self, request: &mut dyn Read) -> Result<SignedIn<'_>, TransportError> {
         let bytes = read_request(request)?;
-        // The side is asked for its sign-in first: one without it reads no request.
+        // The side is asked for its sign-in before the request is parsed: one without it parses
+        // no request.
         let issued = self
             .sign_in_side()
             .and_then(|side| match SignedChallenge::parse(&bytes) {
@@ -754,8 +755,7 @@ impl<S> SignIn for MemoryTransport<S> {
                     }
                 })?;
                 let lifetime = answer.lifetime();
-                self.token = Some(answer.into_token());
-                self.signed_in = Some(key);
+                self.session = Some((answer.into_token(), key));
                 Ok(SignedIn::Accepted(lifetime))
             }
             Err(Refusal::Error(error)) => {

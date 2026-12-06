@@ -1404,9 +1404,9 @@ impl ErrorMessage {
     /// `too-large` also refuses a `bound` line that names no [`Bound`], and a `limit` line that
     /// is not a decimal number of bytes without a sign or a leading zero (`0` alone is one).
     ///
-    /// `namespace-refused` and `account-refused` also refuse a `refused` line without a space
-    /// after the word of the reason, and a reason that this version does not know, which is every
-    /// reason so far ([`Malformed::Refusal`]).
+    /// `namespace-refused` and `account-refused` also refuse a `refused` line that is not a word
+    /// of the reason, a space, and facts that are not empty ([`Malformed::Fields`]), and a reason
+    /// that this version does not know, which is every reason so far ([`Malformed::Refusal`]).
     ///
     /// `stale` and `refused` also refuse a `ref` line that does not come after the one before it
     /// in the order of the qualified names, a name, a hash, a commit, an address, a repository
@@ -1581,6 +1581,10 @@ impl Error for ErrorMessage {}
 /// Writes an error of a family above the repository: the first line, the line of its kind, and
 /// the line `refused <reason> <facts>`.
 fn encode_family(kind: &str, reason: &str, facts: &str) -> String {
+    // The rules of the line, which the reader holds the other side to: a reason of one word,
+    // facts on the same line, and `-` for none.
+    debug_assert!(!reason.is_empty() && !reason.contains([' ', '\n']));
+    debug_assert!(!facts.is_empty() && !facts.contains('\n'));
     format!(
         "{}error {kind}\nrefused {reason} {facts}\n",
         first_line(VERSION)
@@ -1589,7 +1593,8 @@ fn encode_family(kind: &str, reason: &str, facts: &str) -> String {
 
 /// Reads the line `refused <reason> <facts>` of an error of a family above the repository, after
 /// the line of its kind, to the end of the message. `parse` reads the word of the reason and its
-/// facts; the facts are the rest of the line after the first space.
+/// facts; the facts are the rest of the line after the first space. An empty reason and empty
+/// facts are refused here, because `-` stands for no facts ([`Malformed::Fields`]).
 fn read_family<T>(
     lines: &mut Lines<'_>,
     parse: fn(usize, &str, &str) -> Result<T, ParseError>,
@@ -1597,6 +1602,7 @@ fn read_family<T>(
     let (line, value) = lines.require("refused")?;
     let (reason, facts) = value
         .split_once(' ')
+        .filter(|(reason, facts)| !reason.is_empty() && !facts.is_empty())
         .ok_or(malformed(line, Malformed::Fields))?;
     let refusal = parse(line, reason, facts)?;
     lines.end()?;

@@ -275,9 +275,9 @@ impl SignIn for Scripted {
 /// The token that the transport holds. Only these tests look at it.
 fn held<S>(transport: &MemoryTransport<S>) -> Option<String> {
     transport
-        .token
+        .session
         .as_ref()
-        .map(|token| token.expose().to_owned())
+        .map(|(token, _)| token.expose().to_owned())
 }
 
 fn signs_in(transport: &mut dyn SignIn, signer: &Counting) -> Result<Duration, SignInError> {
@@ -310,7 +310,7 @@ fn a_sign_in_leaves_the_token_in_the_transport_and_returns_its_lifetime() {
 #[test]
 fn no_output_of_a_sign_in_shows_the_token() {
     let mut transport = MemoryTransport::new(Door::new());
-    assert_eq!(format!("{:?}", transport.token), "None");
+    assert_eq!(format!("{:?}", transport.session), "None");
     let mut request = &example_signed().encode()[..];
     let answer = transport.answer_challenge(&mut request).unwrap();
     let shown = format!("{answer:?}");
@@ -323,11 +323,11 @@ fn no_output_of_a_sign_in_shows_the_token() {
         shown,
         format!("{transport:?}"),
         format!("{transport:#?}"),
-        format!("{:?}", transport.token),
+        format!("{:?}", transport.session),
     ] {
         assert!(!shown.contains(TOKEN), "{shown}");
     }
-    assert!(format!("{transport:?}").contains("token: Some(Token(..))"));
+    assert!(format!("{transport:?}").contains("session: Some((Token(..),"));
 }
 
 #[test]
@@ -824,16 +824,21 @@ fn a_transport_for_a_hub_and_one_for_a_namespace_ask_their_own_part_of_the_side(
 #[test]
 fn a_transport_above_the_repository_refuses_the_requests_of_a_repository() {
     // `Door` answers as a repository too, and the transport still refuses, as one over HTTP does.
+    // A request that cannot be read shows that the role is checked before the request is read.
     for (mut transport, role) in [
         (MemoryTransport::hub(Door::new()), "a hub"),
         (MemoryTransport::namespace(Door::new()), "a namespace"),
     ] {
-        let mut request = &example_signed().encode()[..];
         let failures = [
             transport.refs().unwrap_err(),
             transport.fetch(&mut Broken).unwrap_err(),
             transport.ref_update(&mut Broken).unwrap_err(),
-            transport.upload(&mut request).unwrap_err(),
+            transport.submit_statement(&mut Broken).unwrap_err(),
+            transport.statements(&mut Broken).unwrap_err(),
+            transport.record(&mut Broken).unwrap_err(),
+            transport.upload(&mut Broken).unwrap_err(),
+            transport.anchor(&mut Broken).unwrap_err(),
+            transport.anchors(&mut Broken).unwrap_err(),
         ];
         for failure in failures {
             let TransportError::Carrier(error) = &failure else {

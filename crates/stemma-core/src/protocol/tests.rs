@@ -2373,10 +2373,15 @@ fn the_frame_of_an_error_family_reads_the_reason_and_the_rest_as_its_facts() {
         ("count".to_owned(), "repositories 20".to_owned())
     );
     assert_eq!(read_frame(""), Err(at(3, Malformed::Expected("refused"))));
-    assert_eq!(
-        read_frame("refused redundant\n"),
-        Err(at(3, Malformed::Fields))
-    );
+    // An empty reason or empty facts: the frame refuses them, since `-` stands for no facts.
+    for line in [
+        "refused redundant\n",
+        "refused redundant \n",
+        "refused  -\n",
+        "refused \n",
+    ] {
+        assert_eq!(read_frame(line), Err(at(3, Malformed::Fields)), "{line:?}");
+    }
     assert_eq!(
         read_frame("refused redundant -"),
         Err(at(3, Malformed::CutOff))
