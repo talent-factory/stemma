@@ -230,8 +230,11 @@ The slice of the accounts (STEMMA-341):
   poll carry no token; `MemoryTransport` refuses the three on a transport of another role.
 - `transport::bind_key` and `transport::remove_key` are the procedure of the client: the start,
   one call of `DeviceFlow::show`, and polls with the handle, each after `DeviceFlow::wait`, the
-  interval first and the seconds of each `pending` after it. A hub that still answers `pending`
-  once the waits reach the expiry is `AccountError::Overdue`.
+  interval first and the seconds of each `pending` after it, each cut at the expiry of the code,
+  so that a hub cannot hold the client with a wait of years. A hub that still answers `pending`
+  once the waits reach the expiry is `AccountError::Overdue`. A URI with a user part, a
+  backslash, or a port that is not digits in its authority is refused, since a browser could
+  read another host in it than the rule of `http` towards a loopback host checked.
 - `HttpTransport` maps them to `POST <hub>/api/account/bind`, `.../remove-key`, and
   `.../poll`, and sends the token with the binding alone. `Status::BadGateway` is the class of
   502.

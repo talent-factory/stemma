@@ -2694,8 +2694,9 @@ Wartet der Anbieter auf die Bestätigung, antwortet der Hub mit \type{pending} u
 bis zur nächsten Frage.
 Verlangt der Anbieter, langsamer zu fragen, rechnet der Hub das in diese Sekunden ein, sodass
 der Klon nur einer Zahl folgt.
-Fragt der Klon nach Ablauf des Codes noch und erhält weiter \type{pending}, bricht er ab, denn
-ein Hub antwortet dann mit \type{expired}.
+Keine Wartezeit reicht über den Ablauf des Codes hinaus, auch wenn der Hub eine längere nennt.
+Erhält der Klon bei der Frage am Ablauf noch \type{pending}, bricht er ab, denn ein Hub antwortet
+dann mit \type{expired}.
 
 Einen Schlüssel entfernt \type{<Hub>/api/account/remove-key}.
 Der Start nennt den Schlüssel und trägt kein Token, denn ein verlorener Schlüssel kann sich nicht

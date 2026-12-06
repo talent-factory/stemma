@@ -136,12 +136,13 @@ struct Recorded {
 }
 
 impl DeviceFlow for Recorded {
-    fn show(&mut self, started: &Started) {
+    fn show(&mut self, started: &Started) -> io::Result<()> {
         self.shown.push((
             started.uri().to_string(),
             started.code().to_string(),
             started.expires().get(),
         ));
+        Ok(())
     }
 
     fn wait(&mut self, duration: Duration) {
@@ -316,13 +317,13 @@ fn the_end_of_the_other_request_is_unexpected() {
 
 #[test]
 fn a_hub_that_answers_pending_after_the_expiry_is_overdue() {
-    // The code of the example counts 900 seconds, and the hub asks for 300 each time: the poll
-    // after the third wait comes at 905 seconds, past the expiry.
+    // The code of the example counts 900 seconds, and the hub asks for 300 each time: the last
+    // wait is cut at the expiry, and the poll there finds the hub still pending.
     let mut transport = signed_in_hub(std::iter::repeat_with(|| pending(300)).take(10));
     let mut flow = Recorded::default();
     let error = bind_key(&mut transport, &BindStart::new(None), &mut flow).unwrap_err();
     assert!(matches!(error, AccountError::Overdue), "{error:?}");
-    assert_eq!(flow.waits, [5, 300, 300, 300]);
+    assert_eq!(flow.waits, [5, 300, 300, 295]);
     assert_eq!(transport.side().polls.borrow().len(), 4);
 }
 
@@ -482,10 +483,12 @@ fn an_answer_that_cannot_be_read_is_an_error_of_the_flow() {
         raw([(true, long.clone())]),
         Err(AccountError::TooLarge)
     ));
-    assert!(matches!(
-        raw([(true, started), (false, long)]),
-        Err(AccountError::TooLarge)
-    ));
+    // An error that is too long, such as the page of a proxy, is still said to be an error.
+    let error = raw([(true, started), (false, long)]).unwrap_err();
+    assert!(matches!(error, AccountError::ErrorTooLarge), "{error:?}");
+    assert!(error
+        .to_string()
+        .starts_with("the hub answered with an error"));
 }
 
 #[test]
@@ -512,4 +515,67 @@ fn no_output_of_the_flow_shows_the_handle() {
     ] {
         assert!(!text.contains(handle.expose()), "{text}");
     }
+}
+
+#[test]
+fn no_wait_reaches_past_the_expiry_of_the_code() {
+    // A hub that names waits of years holds the client no longer than the code counts: the
+    // interval and each `pending` are cut at the expiry, and the poll at the expiry is the last.
+    let started = Started::new(
+        VerificationUri::try_new("https://id.example.org/device").unwrap(),
+        UserCode::try_new("ABCD").unwrap(),
+        seconds(u64::MAX),
+        seconds(900),
+        example_handle(),
+    );
+    let mut transport = Raw {
+        answers: [
+            (true, started.encode()),
+            (true, PollAnswer::Pending(seconds(u64::MAX)).encode()),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    let mut flow = Recorded::default();
+    let error = bind_key(&mut transport, &BindStart::new(None), &mut flow).unwrap_err();
+    assert!(matches!(error, AccountError::Overdue), "{error:?}");
+    assert_eq!(flow.waits, [900]);
+
+    let started = Started::new(
+        VerificationUri::try_new("https://id.example.org/device").unwrap(),
+        UserCode::try_new("ABCD").unwrap(),
+        seconds(5),
+        seconds(12),
+        example_handle(),
+    );
+    let mut transport = Raw {
+        answers: [
+            (true, started.encode()),
+            (true, PollAnswer::Pending(seconds(1000)).encode()),
+            (true, PollAnswer::Pending(seconds(1000)).encode()),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    let mut flow = Recorded::default();
+    let error = bind_key(&mut transport, &BindStart::new(None), &mut flow).unwrap_err();
+    assert!(matches!(error, AccountError::Overdue), "{error:?}");
+    assert_eq!(flow.waits, [5, 7]);
+}
+
+#[test]
+fn a_flow_that_cannot_show_the_code_sends_no_poll() {
+    struct Closed;
+    impl DeviceFlow for Closed {
+        fn show(&mut self, _: &Started) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"))
+        }
+        fn wait(&mut self, _: Duration) {
+            panic!("no wait after a failed show");
+        }
+    }
+    let mut transport = signed_in_hub([Ok(PollAnswer::Bound(example_name()))]);
+    let error = bind_key(&mut transport, &BindStart::new(None), &mut Closed).unwrap_err();
+    assert!(matches!(error, AccountError::Show(_)), "{error:?}");
+    assert!(transport.side().polls.borrow().is_empty());
 }

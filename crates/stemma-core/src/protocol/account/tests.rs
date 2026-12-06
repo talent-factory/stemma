@@ -181,6 +181,15 @@ fn a_verification_uri_is_absolute_https_or_http_towards_a_loopback_host() {
         "https://id.example.org/a b",
         "https://id.example.org/\u{7f}",
         "https://id.example.org/ü",
+        // A browser reads the backslash as a `/`, so the host would be `evil.example`.
+        "http://evil.example\\@127.0.0.1/device",
+        "https://evil.example\\id.example.org/device",
+        "http://127.0.0.1@evil.example/device",
+        "https://user@id.example.org/device",
+        "http://[::1]junk/device",
+        "http://[::1/device",
+        "http://localhost:x/device",
+        "http://localhost:/device",
         long.as_str(),
     ] {
         assert_eq!(

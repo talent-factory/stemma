@@ -141,8 +141,9 @@ impl VerificationUri {
     /// # Errors
     ///
     /// [`AccountProblem::Uri`] for a text that is longer than [`MAX_URI_LEN`] bytes, holds a byte
-    /// that is no visible ASCII, does not begin with `https://` or `http://`, has no host, or
-    /// names another host than a loopback one after `http://`.
+    /// that is no visible ASCII, does not begin with `https://` or `http://`, has no host, has a
+    /// user part, a backslash, or a port that is not decimal digits in its authority, or names
+    /// another host than a loopback one after `http://`.
     pub fn try_new(text: impl Into<String>) -> Result<Self, AccountProblem> {
         let text = text.into();
         if text.len() > MAX_URI_LEN || !visible(&text) {
@@ -155,11 +156,10 @@ impl VerificationUri {
         } else {
             return Err(AccountProblem::Uri);
         };
-        let host = host(rest);
-        if host.is_empty() || (plain && !LOOPBACK.contains(&host)) {
-            return Err(AccountProblem::Uri);
+        match host(rest) {
+            Some(host) if !plain || LOOPBACK.contains(&host) => Ok(Self(text)),
+            _ => Err(AccountProblem::Uri),
         }
-        Ok(Self(text))
     }
 
     /// The URI.
@@ -174,20 +174,28 @@ impl fmt::Display for VerificationUri {
     }
 }
 
-/// The host of the part of a URI after the scheme: up to the first `/`, `?`, or `#`, without a
-/// user part and without a port. An IPv6 address keeps its brackets.
-fn host(rest: &str) -> &str {
+/// The host of the part of a URI after the scheme, without its port, or `None` for an authority
+/// that a browser could read as another host than this function. The authority ends at the first
+/// `/`, `?`, or `#`. It may hold no user part (`@`) and no backslash, which a browser reads as a
+/// `/` (STEMMA-341, review): `http://evil.example\@127.0.0.1/` is no URI towards a loopback host.
+/// A port is decimal digits after the host; an IPv6 address keeps its brackets.
+fn host(rest: &str) -> Option<&str> {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let authority = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    if authority.starts_with('[') {
-        return match authority.find(']') {
-            Some(end) => &authority[..=end],
-            None => "",
-        };
+    if authority.contains(['@', '\\']) {
+        return None;
     }
-    authority.split(':').next().unwrap_or("")
+    let (host, port) = if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        (&authority[..=end], &authority[end + 1..])
+    } else {
+        let end = authority.find(':').unwrap_or(authority.len());
+        (&authority[..end], &authority[end..])
+    };
+    let port_ok = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    (!host.is_empty() && port_ok).then_some(host)
 }
 
 /// The code that the human types at the verification URI (the `user_code` of RFC 8628): visible

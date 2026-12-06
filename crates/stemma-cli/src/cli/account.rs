@@ -117,10 +117,10 @@ struct Terminal {
 }
 
 impl DeviceFlow for Terminal {
-    fn show(&mut self, started: &Started) {
+    fn show(&mut self, started: &Started) -> io::Result<()> {
         // The URI and the code are visible ASCII by their types, so they need no masking. A
-        // closed standard error loses the prompt; the command still polls and reports.
-        let _ = writeln!(
+        // standard error that cannot be written ends the command: nobody could confirm the code.
+        writeln!(
             io::stderr(),
             "To {} the key, open {} and enter the code {} (valid for {} s).\n\
              Waiting for the confirmation; Ctrl-C ends the command without effect.",
@@ -128,7 +128,7 @@ impl DeviceFlow for Terminal {
             started.uri(),
             started.code(),
             started.expires()
-        );
+        )
     }
 
     fn wait(&mut self, duration: Duration) {
@@ -162,10 +162,7 @@ fn bind(args: BindArgs, out: &mut dyn Write) -> Result<(), CliError> {
 
 /// `account remove-key`: starts the removal of the key without a sign-in, and waits for it.
 fn remove(args: RemoveKeyArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let key = match PublicKey::from_openssh(args.key.trim()) {
-        Ok(key) => key,
-        Err(_) => read_public_key(args.key.as_ref())?,
-    };
+    let key = read_key(&args.key)?;
     let mut transport = open(&args.hub)?;
     let start = RemovalStart::new(key.clone());
     let mut flow = Terminal { action: "remove" };
@@ -173,6 +170,22 @@ fn remove(args: RemoveKeyArgs, out: &mut dyn Write) -> Result<(), CliError> {
         .map_err(|error| failure(&error, &transport))?;
     let text = result(&args.hub, "removed", &key, &account);
     write_out(out, &text)
+}
+
+/// The key of `remove-key`: an OpenSSH line, or a file. A text that begins as a key line (`ssh-` or
+/// `sk-`) is read as one, so that a key of another type or a damaged line is reported as such and
+/// not as a file that is missing; every other text names a file.
+fn read_key(text: &str) -> Result<PublicKey, NetworkError> {
+    let line = text.trim();
+    if line.starts_with("ssh-") || line.starts_with("sk-") {
+        return PublicKey::from_openssh(line).map_err(|error| {
+            NetworkError::refused(format!(
+                "the key `{}` cannot be read: {error}; nothing was sent",
+                line.escape_debug()
+            ))
+        });
+    }
+    read_public_key(text.as_ref())
 }
 
 /// The result, as people read it or as one JSON object.

@@ -42,9 +42,10 @@ pub enum Status {
     /// 429: the limit on requests without a valid token. Carries the wait of `Retry-After` in
     /// seconds, or `None` if the header is missing or is no number of seconds.
     RateLimited(Option<Duration>),
-    /// 502: the hub could not reach a service that it depends on, the identity provider of its
-    /// accounts, whose body is the error `account-refused` with the reason `provider`
-    /// (ADR-030). A later call can succeed.
+    /// 502: something behind the address could not reach the service it depends on. For a
+    /// request of an account it is the hub that could not reach its identity provider, whose
+    /// body is the error `account-refused` with the reason `provider` (ADR-030); a proxy in
+    /// front of a hub may answer it too. A later call can succeed.
     BadGateway,
     /// 503: the hub is busy. Carries the wait of `Retry-After` as for
     /// [`RateLimited`](Self::RateLimited).
@@ -167,7 +168,7 @@ impl fmt::Display for Status {
             Self::TooLarge => write!(f, "status {code} (too large)"),
             Self::UnsupportedEncoding => write!(f, "status {code} (unknown content encoding)"),
             Self::Incomplete => write!(f, "status {code} (objects missing)"),
-            Self::BadGateway => write!(f, "status {code} (the identity provider is not reached)"),
+            Self::BadGateway => write!(f, "status {code} (bad gateway)"),
             Self::RateLimited(after) => {
                 write!(f, "status {code} (too many requests")?;
                 wait(f, after)?;

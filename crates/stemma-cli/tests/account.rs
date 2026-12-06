@@ -30,7 +30,11 @@ const ERROR: &str = "application/vnd.stemma.error";
 /// The handle of the scripted hub.
 const HANDLE: &str = "aGFuZGxlLW9mLXRoZS1odWI";
 
-/// One answer of the script: the status line, the media type (empty for none), and the body.
+/// In place of the media type of a reply: no body, and `WWW-Authenticate: Bearer`.
+const BEARER: &str = "bearer";
+
+/// One answer of the script: the status line, the media type (empty for none, [`BEARER`] for a
+/// 401 of a token), and the body.
 type Reply = (&'static str, &'static str, Vec<u8>);
 
 /// One request as the hub received it.
@@ -112,7 +116,9 @@ impl Hub {
                 });
                 let (status, kind, bytes) = reply;
                 let mut head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n", bytes.len());
-                if !kind.is_empty() {
+                if kind == BEARER {
+                    head.push_str("WWW-Authenticate: Bearer\r\n");
+                } else if !kind.is_empty() {
                     head.push_str(&format!("Content-Type: {kind}\r\n"));
                 }
                 head.push_str("Connection: close\r\n\r\n");
@@ -453,4 +459,93 @@ fn bind_without_a_name_and_a_refused_name_ends_with_1() {
     assert_eq!(result.code, 1, "{}", result.stderr);
     assert!(result.stderr.contains("pass a name"), "{}", result.stderr);
     assert_eq!(hub.received()[2].body, b"stemma-protocol 1\nname -\n");
+}
+
+#[test]
+fn a_hub_without_accounts_and_a_hub_that_limits_say_so() {
+    let hub = Hub::start(|_| vec![("404 Not Found", "", Vec::new())]);
+    let result = remove(&hub, Dir::new().path(), &[]);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the hub serves no accounts at this address"),
+        "{}",
+        result.stderr
+    );
+
+    let hub = Hub::start(|_| vec![("429 Too Many Requests", "", Vec::new())]);
+    let result = remove(&hub, Dir::new().path(), &[]);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("a later call can succeed"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn a_key_line_of_another_type_is_reported_as_such_and_nothing_is_sent() {
+    let hub = Hub::start(|_| vec![started()]);
+    let result = run(
+        Dir::new().path(),
+        &[
+            "account",
+            "remove-key",
+            &hub.address,
+            "ssh-rsa AAAAB3NzaC1yc2E",
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("cannot be read"),
+        "{}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains("key file"), "{}", result.stderr);
+    assert!(hub.received().is_empty());
+}
+
+#[test]
+fn a_refused_sign_in_ends_with_6_and_a_blocked_key_with_1() {
+    let keys = Dir::new();
+    let Some(key) = generate_key(keys.path(), "daniel") else {
+        return;
+    };
+    let hub = Hub::start(|hub| {
+        let [challenge, _] = sign_in(hub);
+        vec![challenge, ("401 Unauthorized", BEARER, Vec::new())]
+    });
+    let result = run(
+        keys.path(),
+        &["account", "bind", &hub.address, "--key", &key],
+    );
+    // A refused sign-in (ADR-024): a new one can succeed.
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("nothing was bound"),
+        "{}",
+        result.stderr
+    );
+
+    let hub = Hub::start(|hub| {
+        let mut replies = sign_in(hub).to_vec();
+        replies.push(("403 Forbidden", ERROR, ErrorMessage::KeyBlocked.encode()));
+        replies
+    });
+    let result = run(
+        keys.path(),
+        &["account", "bind", &hub.address, "--key", &key],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("blocked the key"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("nothing was changed"),
+        "{}",
+        result.stderr
+    );
 }
