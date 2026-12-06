@@ -15,7 +15,9 @@ built"), and the client side of a push and the merge of a pull request with a re
 (STEMMA-309, see "The push and the merge with a remote as built"), and the purge of `main` on
 a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on a hub as
 built"), and the fetch that brings the statements of a hub into a clone (STEMMA-325, see "The
-statements on a hub as built"). The owner override on a hub is not built. The names of
+statements on a hub as built"). The reason `frozen` of a ref update and of a statement came
+with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen repository"). The owner
+override on a hub is not built. The names of
 functions that are not built yet are a direction for the slices.
 
 ## Context
@@ -582,7 +584,7 @@ ref <qualified name> <entry> <commit>               one or more, in the order of
 
 stemma-protocol 1                                   a refused update (403, or 422)
 error refused
-update <hub, repository, key or no-main> <fact>     one `update` line,
+update <hub, repository, key, no-main or frozen> <fact>  one `update` line,
 ref <qualified name> <reason> <facts>               or one or more `ref` lines
 ```
 
@@ -591,8 +593,10 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
   that matches is not named.
 - `refused` with an `update` line refuses the update as a whole: `hub <address>` and
   `repository <id>` name what the hub is where the update names another, `key <commit>` names
-  the commit of `main` whose register does not hold the key, and `no-main -` answers an update
-  that does not set `main` in a repository without one.
+  the commit of `main` whose register does not hold the key, `no-main -` answers an update
+  that does not set `main` in a repository without one, and `frozen <reason>` an update to a
+  repository that an owner of its namespace froze, with the reason of the freeze (ADR-030,
+  STEMMA-360).
 - `refused` with `ref` lines names every refused reference with its reason: `denied <operation>`,
   `leased <human or agent> <id> <end of the lease>`, `gate -`, `reserved -`, `no-register -`,
   `bad-register <text>`, `not-owner -`, `conflict <the name in the way>`, `incomplete <text>`,
@@ -694,7 +698,8 @@ error not-readable                                             may not read
   `key <commit>`, `kind <kind>`, `denied <operation>`, `not-write-owner -`,
   `head <commit or ->`, `already-open <pull>`, `unknown-reviewer <identity>`, `self-review -`,
   `no-pull -`, `not-open -`, `self-approval -`, `not-closer -`, `unreachable <commit>`,
-  `policy <text>`, and `not-owner -` for a purge (STEMMA-310).
+  `policy <text>`, `not-owner -` for a purge (STEMMA-310), and `frozen <reason>` for a
+  repository that an owner of its namespace froze (ADR-030, STEMMA-360).
 - **The reading requests.** The statements and the record are read by a range of numbers
   (`held_in`, `record_in`). Whether the requester may read the repository is an input of the
   caller, which knows its sign-in and its namespaces (ADR-024, ADR-027); a requester that may
@@ -979,6 +984,20 @@ held purge statement), moves the remote reference without the check of a fast-fo
 to move the local `main` past it until a person runs a local purge or a reset, and leaves the
 statements of the clone about removed commits out of the local fold by the same rule as the hub;
 and a rule for branches that reach removed commits, either the demand of the tags or a warning.
+
+### A frozen repository
+
+Decided in ADR-030 (decision 7) and built in STEMMA-360. An owner of a namespace freezes a
+repository with a statement of the namespace (ADR-027). While it is frozen, the hub refuses
+every ref update to it with `error refused` and the line `update frozen <reason>`, and every
+statement with `error statement-refused` and the line `refused frozen <reason>`, both with 403.
+The reason is the one of the freeze, one line without a control character
+(`refusal::Refused::Frozen`, `held::StatementRefusal::Frozen`). The hub checks the freeze after
+the right to read and before the register: a sender that may not read the repository learns
+nothing of it, and a sender that may read it learns why nothing moves before the hub reads the
+register. The freeze is data of the hub that the fold of the namespace yields
+(`NamespaceState::repositories`); the accepting operations of this ADR take no part in it, so
+the hub asks it before it calls them.
 
 ### A refusal names its reason, and only the evidence is shared
 

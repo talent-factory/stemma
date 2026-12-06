@@ -1,6 +1,7 @@
 //! The roles of a transport above the repository (ADR-030): a transport opened for the hub or
 //! for a namespace signs in below `<hub>/api` or `<hub>/<namespace>/api` with the procedure of
-//! the core, and sends no request of a repository.
+//! the core, sends its requests below that prefix (STEMMA-360), and sends no request of another
+//! role.
 
 mod support;
 
@@ -14,8 +15,12 @@ use stemma_core::protocol::namespace::Name;
 use stemma_core::protocol::record::HubAddress;
 use stemma_core::protocol::sign_in::{Challenge, Nonce, Token, TokenAnswer};
 use stemma_core::signature::{self, PublicKey, SignError, Signature, Signer};
-use stemma_core::transport::{sign_in, HubTransport, Transport, TransportError};
-use stemma_remote::{ClientError, HttpTransport, Status, Timeouts, ERROR_MEDIA_TYPE};
+use stemma_core::transport::{
+    sign_in, Answer, HubTransport, NamespaceTransport, Transport, TransportError,
+};
+use stemma_remote::{
+    ClientError, HttpTransport, Status, Timeouts, ERROR_MEDIA_TYPE, MESSAGE_MEDIA_TYPE,
+};
 use support::{example, message, response, Action, Responder, REPOSITORY_PATH};
 
 /// A signer with a key from a fixed seed, so the test needs no key file and no `ssh-keygen`.
@@ -276,6 +281,133 @@ fn a_transport_of_another_role_sends_no_request_of_an_account() {
             };
             assert_eq!(io.kind(), io::ErrorKind::Unsupported, "{error}");
         }
+    }
+    assert!(responder.requests().is_empty(), "a request was sent");
+}
+
+// The requests of a namespace (ADR-030, STEMMA-360).
+
+fn body(answer: Answer<'_>) -> Vec<u8> {
+    let Answer::Message(mut body) = answer else {
+        panic!("expected a message");
+    };
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut body, &mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn the_requests_of_a_namespace_are_gets_and_posts_below_its_prefix() {
+    let answers = [
+        "held-namespace-statement",
+        "held-namespace-statement",
+        "created-repository",
+        "repositories",
+        "held-namespace-reservation",
+    ];
+    let responder = Responder::start(
+        answers
+            .iter()
+            .map(|name| Action::Respond(message(example(name))))
+            .collect(),
+    );
+    let hub = hub_of(&responder);
+    let namespace = Name::try_new("talent-factory").unwrap();
+    let mut transport =
+        HttpTransport::namespace(&hub, &namespace, None, Timeouts::DEFAULT).unwrap();
+    let grant = example("namespace-statement-namespace-grant");
+    let submitted = NamespaceTransport::submit_statement(&mut transport, &mut &grant[..]);
+    assert_eq!(body(submitted.unwrap()), example(answers[0]));
+    let listed = NamespaceTransport::statements(&mut transport).unwrap();
+    assert_eq!(body(listed), example(answers[1]));
+    let created = transport
+        .create_repository(&mut example("new-repository"))
+        .unwrap();
+    assert_eq!(body(created), example(answers[2]));
+    assert_eq!(body(transport.repositories().unwrap()), example(answers[3]));
+    let mut on_hub = HttpTransport::hub(&hub, None, Timeouts::DEFAULT).unwrap();
+    let reservation = example("namespace-statement-namespace-reservation");
+    let reserved = on_hub.reserve_namespace(&mut &reservation[..]).unwrap();
+    assert_eq!(body(reserved), example(answers[4]));
+    let requests = responder.requests();
+    let sent: Vec<(&str, &str)> = requests
+        .iter()
+        .map(|request| (request.method.as_str(), request.path.as_str()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("POST", "/talent-factory/api/statements"),
+            ("GET", "/talent-factory/api/statements"),
+            ("POST", "/talent-factory/api/repositories"),
+            ("GET", "/talent-factory/api/repositories"),
+            ("POST", "/api/namespaces"),
+        ]
+    );
+    // A POST carries a message of the core; a GET carries no body.
+    for (request, sent) in requests.iter().zip([
+        Some(grant),
+        None,
+        Some(example("new-repository")),
+        None,
+        Some(reservation),
+    ]) {
+        match sent {
+            Some(sent) => {
+                assert_eq!(request.body, sent, "{}", request.path);
+                assert_eq!(request.header("content-type"), Some(MESSAGE_MEDIA_TYPE));
+            }
+            None => assert!(request.body.is_empty(), "{}", request.path),
+        }
+    }
+}
+
+#[test]
+fn the_overrides_are_a_get_below_the_prefix_of_the_namespace() {
+    let responder = Responder::start(vec![Action::Respond(support::response(204, &[], b""))]);
+    let hub = hub_of(&responder);
+    let namespace = Name::try_new("talent-factory").unwrap();
+    let mut transport =
+        HttpTransport::namespace(&hub, &namespace, None, Timeouts::DEFAULT).unwrap();
+    // An empty list of overrides is an empty body.
+    assert!(body(transport.overrides().unwrap()).is_empty());
+    let requests = responder.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path, "/talent-factory/api/overrides");
+}
+
+#[test]
+fn a_transport_sends_no_request_of_another_role() {
+    let responder = Responder::start(vec![Action::Respond(message(b"unused"))]);
+    let hub = hub_of(&responder);
+    let namespace = Name::try_new("talent-factory").unwrap();
+    let address = format!("{}{REPOSITORY_PATH}", hub.as_str());
+    let unsupported = |result: Result<Answer<'_>, TransportError>| {
+        let error = result.unwrap_err();
+        let TransportError::Carrier(io) = &error else {
+            panic!("expected a failure of the carrier, got {error:?}");
+        };
+        assert_eq!(io.kind(), io::ErrorKind::Unsupported, "{error}");
+    };
+    for mut transport in [
+        HttpTransport::hub(&hub, None, Timeouts::DEFAULT).unwrap(),
+        HttpTransport::new(&support::remote(&address, None), Timeouts::DEFAULT).unwrap(),
+    ] {
+        unsupported(NamespaceTransport::submit_statement(
+            &mut transport,
+            &mut &b"x"[..],
+        ));
+        unsupported(NamespaceTransport::statements(&mut transport));
+        unsupported(transport.create_repository(&mut &b"x"[..]));
+        unsupported(transport.repositories());
+        unsupported(transport.overrides());
+    }
+    for mut transport in [
+        HttpTransport::namespace(&hub, &namespace, None, Timeouts::DEFAULT).unwrap(),
+        HttpTransport::new(&support::remote(&address, None), Timeouts::DEFAULT).unwrap(),
+    ] {
+        unsupported(transport.reserve_namespace(&mut &b"x"[..]));
     }
     assert!(responder.requests().is_empty(), "a request was sent");
 }

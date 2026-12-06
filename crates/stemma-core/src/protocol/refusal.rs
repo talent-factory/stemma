@@ -25,7 +25,8 @@
 //! update hub <address>                             one `update` line:
 //! update repository <id>                           what the hub is, where the update names
 //! update key <commit>                              another, the commit whose register lacks the
-//! update no-main -                                 key, or a repository without `main`
+//! update no-main -                                 key, a repository without `main`, or the
+//! update frozen <reason>                           reason of the freeze of the repository
 //!
 //! stemma-protocol 1
 //! error refused
@@ -453,6 +454,11 @@ pub enum Refused {
     /// The repository has no `main`, and the update does not create it. The first push into an
     /// empty repository sets `main`, whose register every later update is judged by (ADR-024).
     NoMain,
+    // The freeze of a repository (ADR-030, STEMMA-360).
+    /// An owner of the namespace froze the repository (ADR-027): no reference of it moves until
+    /// the freeze is lifted. Carries the reason of the freeze. The hub checks it after the right
+    /// to read and before the register.
+    Frozen(Reason),
     /// References of the update are refused, each with its reason.
     References(RefusedReferences),
 }
@@ -491,6 +497,7 @@ impl fmt::Display for Refused {
                 "the repository has no `main`, and the ref update does not create it; the first \
                  push sets `main`",
             ),
+            Self::Frozen(reason) => write!(f, "the repository is frozen: {reason}"),
             Self::References(refused) => {
                 f.write_str("the ref update is refused: ")?;
                 for (index, refused) in refused.0.iter().enumerate() {
@@ -993,6 +1000,7 @@ pub(super) fn encode_refused(refused: &Refused) -> String {
         Refused::Repository { id } => format!("update repository {id}\n"),
         Refused::Key { register } => format!("update key {register}\n"),
         Refused::NoMain => format!("update no-main {NONE}\n"),
+        Refused::Frozen(reason) => format!("update frozen {reason}\n"),
         Refused::References(refused) => refused
             .0
             .iter()
@@ -1020,6 +1028,9 @@ pub(super) fn read_refused(lines: &mut Lines<'_>) -> Result<Refused, ParseError>
                 register: parse_commit(line, fact)?,
             },
             "no-main" if fact == NONE => Refused::NoMain,
+            // The freeze of a repository (STEMMA-360).
+            "frozen" if is_reason(fact) => Refused::Frozen(Reason(fact.to_owned())),
+            "frozen" => return Err(malformed(line, Malformed::Reason)),
             _ => return Err(malformed(line, Malformed::Fields)),
         };
         lines.end()?;

@@ -21,19 +21,25 @@ pub enum Status {
     /// its address or its nonce, which carries no body (ADR-024). A 401 without that header is
     /// [`Other`](Self::Other).
     SignInNeeded,
-    /// 403: an action that is refused, a count of a namespace exceeded, or a key that the
-    /// operator blocked on the whole hub, whose body is the error `key-blocked` (ADR-023).
+    /// 403: an action that is refused, among them a request of a namespace with the error
+    /// `namespace-refused` and a frozen repository (ADR-030), a count of a namespace exceeded, or
+    /// a key that the operator blocked on the whole hub, whose body is the error `key-blocked`
+    /// (ADR-023).
     Forbidden,
     /// 404 (ADR-023): a repository that is missing or that the sender with a token may not read,
     /// whose body is the error `not-readable` (without a token, a repository that is not public
     /// is 401); a `want` of a fetch that no reference reaches, whose body is the error
-    /// `unknown-want`; and the old name of a renamed repository, whose body is the error
-    /// `renamed` with the new name. The status alone does not tell them apart; the body does.
+    /// `unknown-want`; the old name of a renamed repository, whose body is the error
+    /// `renamed` with the new name; and the old name of a renamed namespace, whose body is the
+    /// error `namespace-renamed` with the new name (ADR-030). A namespace that the sender does
+    /// not see is answered as a private repository. The status alone does not tell them apart;
+    /// the body does.
     NotFound,
     /// 409: a ref update that is stale.
     Stale,
-    /// 413: an object, a request, or a quota exceeded, whose body is the error `too-large`
-    /// with the bound and its limit (ADR-023).
+    /// 413: an object, a request, the quota of a repository, or the quota of a namespace
+    /// exceeded, whose body is the error `too-large` with the bound and its limit (ADR-023,
+    /// ADR-030).
     TooLarge,
     /// 415: an unknown content encoding.
     UnsupportedEncoding,

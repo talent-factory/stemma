@@ -7,7 +7,7 @@ the two prefixes of the path space, the trait `SignIn` with the sign-in below ev
 and `NamespaceTransport` without further methods, the roles of the in-memory transport and of
 `HttpTransport`, and the frame of the two error families without reasons (see "As built"). The
 requests and the reasons of an account (decisions 15 to 18) are built on the side of the client
-(STEMMA-341); those of a namespace (decisions 6 to 14) follow in their slice.
+(STEMMA-341), and so are those of a namespace (decisions 6 to 14, STEMMA-360).
 
 ## Context
 
@@ -248,6 +248,40 @@ The slice of the accounts (STEMMA-341):
   command with 130, as for every command. It has no effect before the human confirms; after the
   confirmation the hub may finish at the next poll, so a failure after the start says that a new
   call shows the state, and only a refusal says that nothing was changed.
+
+The requests of a namespace (STEMMA-360):
+
+- `protocol::namespace::Refused` holds the reasons of `namespace-refused` of decisions 6, 8 and
+  13: `hub`, `namespace`, `kind`, `stale`, `redundant`, `deleted`, `name-taken`, `not-owner`,
+  `no-main`, `unknown-repository`, `not-creator`, `private-only`, `count`, `account`, and
+  `window`, all with 403. `count` names `repositories` or `namespaces` and the limit; a limit of
+  `0` is read, as for the limit of `too-large`. `window` carries the time of the hub in seconds.
+  A reservation that the hub holds already is no refusal: decision 10 answers it with the held
+  one, so no reason for a held hash exists. `Refused::of_statement` maps a refusal of the fold
+  (`NamespaceRefusal`) to its reason; `NamespaceRefusal::Deleted` carries the ID of the
+  repository for it, and `Reservation` and `Account` become `kind` with the kind of the
+  statement.
+- `refusal::Refused::Frozen` and `held::StatementRefusal::Frozen` carry the reason of the freeze
+  as a `Reason` (decision 7); ADR-025 ("A frozen repository") names the order of the checks.
+- `NewRepository`, `CreatedRepository`, `RepositoryList` with `ListedRepository`, and
+  `OverrideList` are the messages of decisions 8, 11 and 12, each with a strict reader. The empty
+  list of repositories is the first line alone, the same bytes as an empty object stream; the
+  client tells them apart by its request. The list of overrides is held statements of ADR-025
+  one after another, as decision 12 demands, and its reader refuses a held statement that is no
+  owner override of a repository and one out of the order of repository ID and number.
+- `ErrorMessage::NamespaceRenamed` (`error namespace-renamed`, `name <namespace>`) and
+  `Bound::Namespace` (`bound namespace`) are decisions 14 and 13.
+- `HubTransport::reserve_namespace` and the methods `submit_statement`, `statements`,
+  `create_repository`, `repositories`, and `overrides` of `NamespaceTransport` carry the
+  requests. `HubSide` and `NamespaceSide` have a method each, which takes the key that signed in;
+  a side that does not implement one fails, as a hub that does not know the request does. The
+  in-memory transport reads each request with its reader before it asks the side, as for the
+  requests of a repository, and refuses every request of another role than its own with a
+  failure of the carrier of the kind `Unsupported`. `HttpTransport` sends a read without
+  parameters as a `GET` and everything else as a `POST` below the prefix of its role.
+- The checked-in examples are `new-repository`, `created-repository`, `repositories`,
+  `error-namespace-refused`, `error-namespace-refused-count`, `error-namespace-renamed`,
+  `error-refused-frozen`, `error-statement-refused-frozen`, and `error-too-large-namespace`.
 
 ## Consequences
 

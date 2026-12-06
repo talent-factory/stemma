@@ -54,6 +54,17 @@ pub(crate) enum Endpoint {
     AccountRemoveKey,
     /// `POST <hub>/api/account/poll`: the poll of a binding or a removal, without a token.
     AccountPoll,
+    // The requests of a namespace (ADR-030, STEMMA-360).
+    /// `POST <hub>/api/namespaces`: the reservation of a namespace.
+    Namespaces,
+    /// `POST <hub>/<ns>/api/statements` to submit a statement of the namespace, and
+    /// `GET <hub>/<ns>/api/statements` for the whole list of them.
+    NamespaceStatements,
+    /// `POST <hub>/<ns>/api/repositories` to create a repository, and
+    /// `GET <hub>/<ns>/api/repositories` for the list of the readable ones.
+    Repositories,
+    /// `GET <hub>/<ns>/api/overrides`: the owner overrides of the readable repositories.
+    Overrides,
 }
 
 impl Endpoint {
@@ -73,12 +84,18 @@ impl Endpoint {
             Self::AccountBind => "account/bind",
             Self::AccountRemoveKey => "account/remove-key",
             Self::AccountPoll => "account/poll",
+            // The requests of a namespace (STEMMA-360).
+            Self::Namespaces => "namespaces",
+            Self::NamespaceStatements => "statements",
+            Self::Repositories => "repositories",
+            Self::Overrides => "overrides",
         }
     }
 
     /// Whether the endpoint lies below the address of `role`. The two of the sign-in lie below
-    /// every one (ADR-030); those of an account belong to the hub, and every other endpoint of
-    /// this version belongs to a repository.
+    /// every one (ADR-030); every other endpoint belongs to one role: those of an account and the
+    /// reservation of a namespace to the hub, the other requests of a namespace to a namespace,
+    /// and the rest to a repository.
     pub(crate) fn belongs_to(self, role: Role) -> bool {
         // No arm for the rest: an endpoint that a slice adds states its role here.
         match self {
@@ -93,6 +110,10 @@ impl Endpoint {
             | Self::AnchorsOfLog => role == Role::Repository,
             // The accounts of a hub (STEMMA-341).
             Self::AccountBind | Self::AccountRemoveKey | Self::AccountPoll => role == Role::Hub,
+            Self::Namespaces => role == Role::Hub,
+            Self::NamespaceStatements | Self::Repositories | Self::Overrides => {
+                role == Role::Namespace
+            }
         }
     }
 
@@ -365,15 +386,62 @@ mod tests {
             Endpoint::Objects,
             Endpoint::Anchors,
             Endpoint::AnchorsOfLog,
+            Endpoint::Namespaces,
+            Endpoint::NamespaceStatements,
+            Endpoint::Repositories,
+            Endpoint::Overrides,
+            Endpoint::AccountBind,
+            Endpoint::AccountRemoveKey,
+            Endpoint::AccountPoll,
         ];
         for endpoint in all {
-            assert!(endpoint.belongs_to(Role::Repository), "{endpoint:?}");
             let sign_in = matches!(endpoint, Endpoint::Challenge | Endpoint::Token);
-            assert_eq!(endpoint.belongs_to(Role::Hub), sign_in, "{endpoint:?}");
+            let of_hub = matches!(
+                endpoint,
+                Endpoint::Namespaces
+                    | Endpoint::AccountBind
+                    | Endpoint::AccountRemoveKey
+                    | Endpoint::AccountPoll
+            );
+            let of_namespace = matches!(
+                endpoint,
+                Endpoint::NamespaceStatements | Endpoint::Repositories | Endpoint::Overrides
+            );
+            assert_eq!(
+                endpoint.belongs_to(Role::Repository),
+                sign_in || !(of_hub || of_namespace),
+                "{endpoint:?}"
+            );
+            assert_eq!(
+                endpoint.belongs_to(Role::Hub),
+                sign_in || of_hub,
+                "{endpoint:?}"
+            );
             assert_eq!(
                 endpoint.belongs_to(Role::Namespace),
-                sign_in,
+                sign_in || of_namespace,
                 "{endpoint:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_requests_of_a_namespace_lie_below_their_prefix() {
+        let hub = HubAddress::try_new("https://hub.example").unwrap();
+        let namespace = Name::try_new("talent-factory").unwrap();
+        assert_eq!(
+            Base::hub(&hub).unwrap().url(Endpoint::Namespaces),
+            "https://hub.example/api/namespaces"
+        );
+        let in_namespace = Base::namespace(&hub, &namespace).unwrap();
+        for (endpoint, path) in [
+            (Endpoint::NamespaceStatements, "statements"),
+            (Endpoint::Repositories, "repositories"),
+            (Endpoint::Overrides, "overrides"),
+        ] {
+            assert_eq!(
+                in_namespace.url(endpoint),
+                format!("https://hub.example/talent-factory/api/{path}")
             );
         }
     }

@@ -492,6 +492,15 @@ pub enum NamespaceProblem {
     Number,
     /// The signature of the hub does not verify for the key that it names.
     HubSignature,
+    // The requests of a namespace (ADR-030, STEMMA-360).
+    /// The visibility of a repository is not `public` or `private`.
+    Visibility,
+    /// A held statement of the list of owner overrides is no owner override, or names no
+    /// repository.
+    Override,
+    /// A list names one repository, or one held statement, twice. Only the constructors refuse
+    /// by it; a reader refuses a repetition as a line out of order.
+    Repeated,
 }
 
 impl fmt::Display for NamespaceProblem {
@@ -532,6 +541,13 @@ impl fmt::Display for NamespaceProblem {
             Self::Actor => {
                 f.write_str("the actor is not `human <id>` or `agent <id>` in canonical form")
             }
+            // The requests of a namespace (STEMMA-360).
+            Self::Visibility => f.write_str("the visibility is not `public` or `private`"),
+            Self::Override => f.write_str(
+                "a held statement of the list of owner overrides is no owner override of a \
+                 repository",
+            ),
+            Self::Repeated => f.write_str("the list names an entry twice"),
         }
     }
 }
@@ -939,7 +955,7 @@ fn verified(statement: NamespaceStatement, line: usize) -> Result<NamespaceState
     Ok(statement)
 }
 
-fn parse_name(line: usize, text: &str) -> Result<Name, ParseError> {
+pub(super) fn parse_name(line: usize, text: &str) -> Result<Name, ParseError> {
     Name::try_new(text).map_err(|reason| problem(line, NamespaceProblem::Name(reason)))
 }
 
@@ -1484,8 +1500,8 @@ pub enum NamespaceRefusal {
     /// the repository is deleted or frozen already or is not, or the setting has that value
     /// already.
     Redundant,
-    /// The repository is deleted: it is only restored.
-    Deleted,
+    /// The repository is deleted: it is only restored. Carries its ID.
+    Deleted(RepositoryId),
     /// The new name of the namespace was a name of the namespace, or the new name of a
     /// repository was a name that a rename of the list gave a repository of the namespace: such
     /// a name stays taken in the list. The names at creation are data of the hub.
@@ -1512,7 +1528,7 @@ impl fmt::Display for NamespaceRefusal {
                  namespace is {last}"
             ),
             Self::Redundant => f.write_str("the statement changes nothing"),
-            Self::Deleted => f.write_str("the repository is deleted"),
+            Self::Deleted(id) => write!(f, "the repository {id} is deleted"),
             Self::NameTaken(name) => write!(f, "the name `{name}` is taken"),
             Self::NotOwner => f.write_str(
                 "the key is no active key of an owner in the register of the namespace repository",
@@ -1640,22 +1656,23 @@ impl NamespaceState {
             });
         }
         let repository = act.repository().and_then(|id| self.repositories.get(&id));
-        let deleted = repository.is_some_and(RepositoryState::is_deleted);
+        // The repository of the act, if the list deleted it.
+        let deleted = act
+            .repository()
+            .filter(|_| repository.is_some_and(RepositoryState::is_deleted));
+        // A deleted repository is only restored.
+        if let (Some(id), Act::RepositoryRename { .. } | Act::Freeze { .. } | Act::Lifting { .. }) =
+            (deleted, act)
+        {
+            return Err(NamespaceRefusal::Deleted(id));
+        }
         let unchanged = match act {
             Act::Grant { account, right } => self.has(account, *right),
             Act::Withdrawal { account, right } => !self.has(account, *right),
             Act::NamespaceRename { name } => return free(&self.namespace_names, name),
-            Act::RepositoryRename { name, .. } => {
-                if deleted {
-                    return Err(NamespaceRefusal::Deleted);
-                }
-                return free(&self.repository_names, name);
-            }
-            Act::Deletion { .. } => deleted,
-            Act::Restoration { .. } => !deleted,
-            Act::Freeze { .. } | Act::Lifting { .. } if deleted => {
-                return Err(NamespaceRefusal::Deleted)
-            }
+            Act::RepositoryRename { name, .. } => return free(&self.repository_names, name),
+            Act::Deletion { .. } => deleted.is_some(),
+            Act::Restoration { .. } => deleted.is_none(),
             Act::Freeze { .. } => repository.is_some_and(|state| state.frozen.is_some()),
             Act::Lifting { .. } => repository.is_none_or(|state| state.frozen.is_none()),
             Act::PrivateOnly { on } => *on == self.private_only,
@@ -1863,40 +1880,15 @@ pub fn fold(
     Ok(state)
 }
 
-// The error family of a namespace (ADR-030, STEMMA-363).
+// The error family of a namespace (ADR-030, STEMMA-363, STEMMA-360).
+mod refused;
+pub use refused::{Counted, Refused};
 
-/// Why a hub refuses a request to a namespace: the reason of an `error namespace-refused`
-/// (ADR-030), which carries it on the line `refused <reason> <facts>`, with the status 403 unless
-/// a reason names another.
-///
-/// This version knows no reason yet, so the type has no value: the reader of the error refuses
-/// every line `refused` with [`Malformed::Refusal`], and nothing is written. The slice of the
-/// requests of a namespace adds the reasons (ADR-030, decisions 6, 8 and 13), among them those of
-/// the fold ([`NamespaceRefusal`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Refused {}
-
-impl Refused {
-    /// The word of the reason and its facts, as the line `refused` carries them.
-    pub(super) fn encode(&self) -> (&'static str, String) {
-        match *self {}
-    }
-
-    /// Reads the word of a reason and its facts of the line `line`.
-    pub(super) fn parse(line: usize, reason: &str, facts: &str) -> Result<Self, ParseError> {
-        let _ = (reason, facts);
-        Err(malformed(line, Malformed::Refusal))
-    }
-}
-
-impl fmt::Display for Refused {
-    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {}
-    }
-}
-
-impl Error for Refused {}
+// The requests of a namespace (ADR-030, STEMMA-360).
+pub(crate) mod requests;
+pub use requests::{
+    CreatedRepository, ListedRepository, NewRepository, OverrideList, RepositoryList, Visibility,
+};
 
 #[cfg(test)]
 pub(crate) mod tests;

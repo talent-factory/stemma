@@ -1192,18 +1192,23 @@ impl Error for ErrorMessageError {}
 ///
 /// stemma-protocol 1                             stemma-protocol 1
 /// error too-large                               error key-blocked
-/// bound object|request|quota
+/// bound object|request|quota|namespace
 /// limit <bytes>
 ///
 /// stemma-protocol 1                             stemma-protocol 1
 /// error namespace-refused                       error account-refused
 /// refused <reason> <facts>                      refused <reason> <facts>
+///
+/// stemma-protocol 1
+/// error namespace-renamed
+/// name <namespace>
 /// ```
 ///
 /// The two families above the repository, `namespace-refused` and `account-refused` (ADR-030),
 /// share the line `refused`: the word of the reason, a space, and its facts, `-` for none. The
-/// reasons of `account-refused` are those of [`account::Refused`] (STEMMA-341); this version knows
-/// no reason of `namespace-refused` yet, so its reader refuses every such line.
+/// reasons of `account-refused` are those of [`account::Refused`] (STEMMA-341), and those of
+/// `namespace-refused` are those of [`namespace::Refused`] (STEMMA-360). The old name of a
+/// renamed namespace answers with [`NamespaceRenamed`](Self::NamespaceRenamed).
 ///
 /// `unsupported-version` is the one message that is read across versions: its form is the same
 /// under every number, and its first line carries the highest version that its sender speaks, so
@@ -1255,7 +1260,8 @@ pub enum ErrorMessage {
         /// The bound that was exceeded.
         bound: Bound,
         /// The limit of that bound in bytes, as the receiver sets it. For
-        /// [`Bound::Quota`] it is the whole quota of the repository, not the space left.
+        /// [`Bound::Quota`] it is the whole quota of the repository, and for
+        /// [`Bound::Namespace`] the whole quota of the namespace, not the space left.
         limit: u64,
     },
     /// The key of the sender is blocked on the whole hub by its operator (ADR-024). Travels
@@ -1271,6 +1277,12 @@ pub enum ErrorMessage {
     /// A request of an account is refused (ADR-030). Carries the typed reason
     /// ([`account::Refused`]). Travels with 403 unless the reason names another status.
     AccountRefused(account::Refused),
+    // The requests of a namespace (ADR-030, STEMMA-360).
+    /// The namespace of a request was renamed on the hub (ADR-030, decision 14): its old name
+    /// answers the requests of the namespace with this error, only to a sender who sees the
+    /// namespace. Carries the new name. Travels with 404. The paths of a repository below the
+    /// old name answer with [`Renamed`](Self::Renamed) and the whole new path instead.
+    NamespaceRenamed(namespace::Name),
 }
 
 /// The bound that a request exceeds ([`ErrorMessage::TooLarge`]). A new bound is a change of
@@ -1285,11 +1297,16 @@ pub enum Bound {
     /// The space that the hub grants the repository, which the stored objects and the request
     /// together would exceed.
     Quota,
+    // The bytes of a namespace (ADR-030, STEMMA-360).
+    /// The space that the hub grants the namespace, which the objects of all its repositories
+    /// and the request together would exceed. The hub names it only after it checked the right
+    /// to write (ADR-023).
+    Namespace,
 }
 
 impl Bound {
     /// Every bound, in the order of this type.
-    pub const ALL: [Self; 3] = [Self::Object, Self::Request, Self::Quota];
+    pub const ALL: [Self; 4] = [Self::Object, Self::Request, Self::Quota, Self::Namespace];
 
     /// The name of the bound in the line `bound`.
     pub const fn name(self) -> &'static str {
@@ -1297,6 +1314,7 @@ impl Bound {
             Self::Object => "object",
             Self::Request => "request",
             Self::Quota => "quota",
+            Self::Namespace => "namespace",
         }
     }
 
@@ -1374,6 +1392,13 @@ impl ErrorMessage {
                 let (reason, facts) = refusal.encode();
                 encode_family("account-refused", reason, &facts)
             }
+            // The requests of a namespace (STEMMA-360).
+            Self::NamespaceRenamed(name) => {
+                format!(
+                    "{}error namespace-renamed\nname {name}\n",
+                    first_line(VERSION)
+                )
+            }
         }
         .into_bytes()
     }
@@ -1407,11 +1432,13 @@ impl ErrorMessage {
     /// is not a decimal number of bytes without a sign or a leading zero (`0` alone is one).
     ///
     /// `namespace-refused` and `account-refused` also refuse a `refused` line that is not a word
-    /// of the reason, a space, and facts that are not empty ([`Malformed::Fields`]), and a reason
-    /// that this version does not know ([`Malformed::Refusal`]), which is every reason of
-    /// `namespace-refused` so far. `account-refused` also refuses facts that are not those of its
-    /// reason: `-` where the reason has none ([`Malformed::Fields`]), and a name that is no name
-    /// ([`ParseError::Account`]).
+    /// of the reason, a space, and facts that are not empty ([`Malformed::Fields`]), a reason
+    /// that this version does not know ([`Malformed::Refusal`]), and facts that are not those of
+    /// its reason: `-` where the reason has none ([`Malformed::Fields`]), and a value that its
+    /// reader refuses, such as a name that is no name ([`ParseError::Account`] for an account).
+    ///
+    /// `namespace-renamed` also refuses a `name` line that is not a valid name
+    /// ([`namespace::Name`]).
     ///
     /// `stale` and `refused` also refuse a `ref` line that does not come after the one before it
     /// in the order of the qualified names, a name, a hash, a commit, an address, a repository
@@ -1508,6 +1535,13 @@ impl ErrorMessage {
             Some((_, "account-refused")) => {
                 read_family(&mut lines, account::Refused::parse).map(Self::AccountRefused)
             }
+            // The requests of a namespace (STEMMA-360).
+            Some((_, "namespace-renamed")) => {
+                let (line, value) = lines.require("name")?;
+                let name = namespace::parse_name(line, value)?;
+                lines.end()?;
+                Ok(Self::NamespaceRenamed(name))
+            }
             Some((line, _)) => Err(malformed(line, Malformed::UnknownError)),
             None => Err(malformed(lines.line, Malformed::Expected("error"))),
         }
@@ -1565,6 +1599,11 @@ impl fmt::Display for ErrorMessage {
                         "the request would exceed the quota of the repository on the other \
                          side, {limit} bytes"
                     ),
+                    Bound::Namespace => write!(
+                        f,
+                        "the request would exceed the quota of the namespace on the other side, \
+                         {limit} bytes"
+                    ),
                 }?;
                 f.write_str("; a repetition fails again as long as the bound stays")
             }
@@ -1575,6 +1614,11 @@ impl fmt::Display for ErrorMessage {
             // The error families above the repository (STEMMA-363).
             Self::NamespaceRefused(refusal) => refusal.fmt(f),
             Self::AccountRefused(refusal) => refusal.fmt(f),
+            // The requests of a namespace (STEMMA-360).
+            Self::NamespaceRenamed(name) => write!(
+                f,
+                "the namespace was renamed on the hub; its new name is {name}"
+            ),
         }
     }
 }
@@ -2459,6 +2503,17 @@ pub mod examples {
         Poll,
         /// The answer to a poll ([`PollAnswer`](super::account::PollAnswer)).
         PollAnswer,
+        // The requests of a namespace (ADR-030, STEMMA-360).
+        /// The request to create a repository
+        /// ([`NewRepository`](super::namespace::NewRepository)).
+        NewRepository,
+        /// The answer to the creation of a repository
+        /// ([`CreatedRepository`](super::namespace::CreatedRepository)).
+        CreatedRepository,
+        /// The list of the repositories of a namespace
+        /// ([`RepositoryList`](super::namespace::RepositoryList)). Its empty form, the first line
+        /// alone, is also an empty object stream; a client tells them apart by its request.
+        RepositoryList,
     }
 
     /// One example message.
@@ -2567,6 +2622,16 @@ pub mod examples {
         example!("account-removed", PollAnswer),
         example!("error-account-refused", Error),
         example!("error-account-refused-provider", Error),
+        // The requests of a namespace (ADR-030, STEMMA-360).
+        example!("new-repository", NewRepository),
+        example!("created-repository", CreatedRepository),
+        example!("repositories", RepositoryList),
+        example!("error-namespace-refused", Error),
+        example!("error-namespace-refused-count", Error),
+        example!("error-namespace-renamed", Error),
+        example!("error-refused-frozen", Error),
+        example!("error-statement-refused-frozen", Error),
+        example!("error-too-large-namespace", Error),
     ];
 }
 

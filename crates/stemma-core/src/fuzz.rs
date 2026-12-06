@@ -277,12 +277,17 @@ pub fn protocol(input: &[u8]) {
                     limit: *limit,
                 }),
                 ErrorMessage::KeyBlocked => Ok(ErrorMessage::KeyBlocked),
-                // The error families above the repository (STEMMA-363): no reason of a namespace
-                // is known yet, so the reader takes none.
-                ErrorMessage::NamespaceRefused(refusal) => match *refusal {},
-                // The accounts of a hub (STEMMA-341): a name is built again from its text.
+                // The error families above the repository (STEMMA-363): a value that a constructor
+                // checks is built again from its text (STEMMA-341, STEMMA-360).
+                ErrorMessage::NamespaceRefused(refusal) => Ok(ErrorMessage::NamespaceRefused(
+                    rebuilt_namespace_refusal(refusal),
+                )),
                 ErrorMessage::AccountRefused(refusal) => Ok(ErrorMessage::AccountRefused(
                     rebuilt_account_refusal(refusal),
+                )),
+                ErrorMessage::NamespaceRenamed(name) => Ok(ErrorMessage::NamespaceRenamed(
+                    namespace::Name::try_new(name.as_str())
+                        .expect("the reader took a name that the writer refuses"),
                 )),
             };
             assert_eq!(
@@ -411,6 +416,76 @@ fn protocol_namespace(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::Par
         }
         Err(error) => check_rejection(&error),
     }
+    protocol_namespace_requests(input, check_refusal);
+}
+
+/// The part of [`protocol`] for the requests of a namespace (ADR-030, STEMMA-360): what a reader
+/// accepts is written back unchanged and is a value that the constructors build from its parts.
+fn protocol_namespace_requests(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::ParseError)) {
+    use crate::protocol::namespace::{
+        CreatedRepository, ListedRepository, Name, NewRepository, OverrideList, RepositoryList,
+    };
+    use crate::protocol::Reason;
+    let name = |name: &Name| {
+        Name::try_new(name.as_str()).expect("the reader took a name that the writer refuses")
+    };
+    match NewRepository::parse(input) {
+        Ok(request) => {
+            assert_eq!(request.encode(), input, "a second spelling was accepted");
+            assert_eq!(
+                NewRepository::try_new(name(request.name()), request.visibility()).as_ref(),
+                Ok(&request),
+                "the reader and the writer disagree"
+            );
+        }
+        Err(error) => check_refusal(&error),
+    }
+    match CreatedRepository::parse(input) {
+        Ok(created) => {
+            assert_eq!(created.encode(), input, "a second spelling was accepted");
+            assert_eq!(CreatedRepository::new(created.id()), created);
+        }
+        Err(error) => check_refusal(&error),
+    }
+    match RepositoryList::parse(input) {
+        Ok(list) => {
+            assert_eq!(list.encode(), input, "a second spelling was accepted");
+            let rebuilt = list
+                .repositories()
+                .iter()
+                .map(|listed| {
+                    let frozen = listed.frozen().map(|reason| {
+                        Reason::try_new(reason.as_str())
+                            .expect("the reader took a reason that the writer refuses")
+                    });
+                    ListedRepository::try_new(
+                        name(listed.name()),
+                        listed.id(),
+                        listed.visibility(),
+                        frozen,
+                    )
+                    .expect("the reader took an entry that the writer refuses")
+                })
+                .collect();
+            assert_eq!(
+                RepositoryList::try_new(rebuilt).as_ref(),
+                Ok(&list),
+                "the reader and the writer disagree"
+            );
+        }
+        Err(error) => check_refusal(&error),
+    }
+    match OverrideList::parse(input) {
+        Ok(list) => {
+            assert_eq!(list.encode(), input, "a second spelling was accepted");
+            assert_eq!(
+                OverrideList::try_new(list.overrides().to_vec()).as_ref(),
+                Ok(&list),
+                "the reader and the writer disagree"
+            );
+        }
+        Err(error) => check_rejection(&error),
+    }
 }
 
 /// The part of [`protocol`] for the anchors of a log (ADR-026, STEMMA-300): an anchor and a held
@@ -534,6 +609,11 @@ fn rebuilt_statement_refusal(
             Reason::try_new(reason.as_str())
                 .expect("the reader took a reason that the writer refuses"),
         ),
+        // The freeze of a repository (STEMMA-360).
+        StatementRefusal::Frozen(reason) => StatementRefusal::Frozen(
+            Reason::try_new(reason.as_str())
+                .expect("the reader took a reason that the writer refuses"),
+        ),
         other => other.clone(),
     }
 }
@@ -583,6 +663,29 @@ fn rebuilt_refusal(
                     .expect("the reader took references that the writer refuses"),
             )
         }
+        // The freeze of a repository (STEMMA-360).
+        Refused::Frozen(reason) => Refused::Frozen(text(reason)),
+        other => other.clone(),
+    }
+}
+
+/// The part of [`protocol`] for a refused request of a namespace (ADR-030, STEMMA-360): the value
+/// that the constructors build from the parts of the one that the reader of the error read.
+fn rebuilt_namespace_refusal(
+    refused: &crate::protocol::namespace::Refused,
+) -> crate::protocol::namespace::Refused {
+    use crate::protocol::namespace::{Name, Refused};
+    use crate::protocol::record::HubAddress;
+    let name = |name: &Name| {
+        Name::try_new(name.as_str()).expect("the reader took a name that the writer refuses")
+    };
+    match refused {
+        Refused::Hub { called } => Refused::Hub {
+            called: HubAddress::try_new(called.as_str())
+                .expect("the reader took an address that the writer refuses"),
+        },
+        Refused::NameTaken(taken) => Refused::NameTaken(name(taken)),
+        Refused::Account(account) => Refused::Account(name(account)),
         other => other.clone(),
     }
 }
@@ -1073,6 +1176,10 @@ pub(crate) mod tests {
                     || crate::protocol::account::Started::parse(b).is_ok()
                     || crate::protocol::account::Poll::parse(b).is_ok()
                     || crate::protocol::account::PollAnswer::parse(b).is_ok()
+                    // The requests of a namespace (STEMMA-360).
+                    || crate::protocol::namespace::NewRepository::parse(b).is_ok()
+                    || crate::protocol::namespace::CreatedRepository::parse(b).is_ok()
+                    || crate::protocol::namespace::RepositoryList::parse(b).is_ok()
                     || Statement::parse(b).is_ok()
                     || Challenge::parse(b).is_ok()
                     || SignedChallenge::parse(b).is_ok()

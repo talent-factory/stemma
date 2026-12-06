@@ -551,6 +551,11 @@ pub enum StatementRefusal {
     /// The policy at the tip of `main`, which names the duration of the lease, cannot be used.
     /// Carries what its reader reported.
     Policy(Reason),
+    // The freeze of a repository (ADR-030, STEMMA-360).
+    /// An owner of the namespace froze the repository (ADR-027). Carries the reason of the
+    /// freeze. Travels with 403; the hub checks it after the right to read and before the
+    /// register.
+    Frozen(Reason),
 }
 
 impl StatementRefusal {
@@ -578,6 +583,7 @@ impl StatementRefusal {
             Self::NotOwner => format!("not-owner {NONE}"),
             Self::Unreachable(commit) => format!("unreachable {commit}"),
             Self::Policy(reason) => format!("policy {reason}"),
+            Self::Frozen(reason) => format!("frozen {reason}"),
         }
     }
 
@@ -629,6 +635,9 @@ impl StatementRefusal {
             "unreachable" => Ok(Self::Unreachable(parse_commit(line, facts)?)),
             "policy" if is_reason(facts) => Ok(Self::Policy(Reason(facts.to_owned()))),
             "policy" => Err(malformed(line, Malformed::Reason)),
+            // The freeze of a repository (STEMMA-360).
+            "frozen" if is_reason(facts) => Ok(Self::Frozen(Reason(facts.to_owned()))),
+            "frozen" => Err(malformed(line, Malformed::Reason)),
             _ => Err(refusal()),
         }
     }
@@ -674,6 +683,7 @@ impl fmt::Display for StatementRefusal {
                     "the policy at the tip of `main` cannot be used: {reason}"
                 )
             }
+            Self::Frozen(reason) => write!(f, "the repository is frozen: {reason}"),
         }
     }
 }
