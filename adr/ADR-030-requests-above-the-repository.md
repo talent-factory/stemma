@@ -295,10 +295,10 @@ The commands of a namespace (STEMMA-322):
   sends nothing that the fold refuses. The procedure checks that the list is that of the
   namespace asked for by name, that the hub holds the statement that was sent under the expected
   number (a reservation as number 1, an act as the one after the list), and that every held
-  statement of an answer carries the same key of the hub; whether that key is the key of the hub is not checked, because no
-  remote pins a key for a namespace. An error of the reading before an act is
-  `NamespaceError::List` and means that nothing was sent, so that a command can tell it from a
-  failure after the submission.
+  statement of an answer carries the same key of the hub; whether that key is the key of the hub
+  is not checked, because no remote pins a key for a namespace. An error of the reading before an
+  act is `NamespaceError::List` and means that nothing was sent, so that a command can tell it
+  from a failure after the submission.
 - The commands `stemma namespace reserve`, `create`, `list`, `overrides`, `show`, `grant`,
   `withdraw`, `rename`, `rename-repository`, `delete`, `restore`, `freeze`, `unfreeze`, and
   `private-only` (chapter 12). Each takes the hub and the namespace as arguments, `--key` for the
