@@ -304,6 +304,37 @@ fn written(example_name: &str) -> Vec<u8> {
         "error-account-refused-provider" => {
             ErrorMessage::AccountRefused(account::Refused::Provider).encode()
         }
+        // The requests of a namespace (ADR-030, STEMMA-360).
+        "new-repository" => namespace::requests::tests::example_new().encode(),
+        "created-repository" => namespace::requests::tests::example_created().encode(),
+        "repositories" => namespace::requests::tests::example_list().encode(),
+        "error-namespace-refused" => ErrorMessage::NamespaceRefused(namespace::Refused::NotOwner {
+            register: commit(0x11),
+        })
+        .encode(),
+        "error-namespace-refused-count" => {
+            ErrorMessage::NamespaceRefused(namespace::Refused::Count {
+                counted: namespace::Counted::Repositories,
+                limit: 100,
+            })
+            .encode()
+        }
+        "error-namespace-renamed" => {
+            ErrorMessage::NamespaceRenamed(namespace::Name::try_new("talent-factory-ag").unwrap())
+                .encode()
+        }
+        "error-refused-frozen" => {
+            ErrorMessage::Refused(refusal::Refused::Frozen(example_freeze())).encode()
+        }
+        "error-statement-refused-frozen" => {
+            ErrorMessage::StatementRefused(held::StatementRefusal::Frozen(example_freeze()))
+                .encode()
+        }
+        "error-too-large-namespace" => ErrorMessage::TooLarge {
+            bound: Bound::Namespace,
+            limit: 10 * 1024 * 1024 * 1024,
+        }
+        .encode(),
         other if other.starts_with("namespace-statement-") => {
             let kind = namespace::NamespaceKind::ALL
                 .into_iter()
@@ -366,7 +397,23 @@ fn round_trips(message: Message, bytes: &[u8]) -> bool {
         Message::Started => account::Started::parse(bytes).is_ok_and(|m| m.encode() == bytes),
         Message::Poll => account::Poll::parse(bytes).is_ok_and(|m| m.encode() == bytes),
         Message::PollAnswer => account::PollAnswer::parse(bytes).is_ok_and(|m| m.encode() == bytes),
+        // The requests of a namespace (STEMMA-360).
+        Message::NewRepository => {
+            namespace::NewRepository::parse(bytes).is_ok_and(|m| m.encode() == bytes)
+        }
+        Message::CreatedRepository => {
+            namespace::CreatedRepository::parse(bytes).is_ok_and(|m| m.encode() == bytes)
+        }
+        Message::RepositoryList => {
+            namespace::RepositoryList::parse(bytes).is_ok_and(|m| m.encode() == bytes)
+        }
     }
+}
+
+/// The reason of the freeze of the checked-in examples `error-refused-frozen` and
+/// `error-statement-refused-frozen`.
+fn example_freeze() -> Reason {
+    Reason::try_new("audit of the release").unwrap()
 }
 
 #[test]
@@ -418,14 +465,18 @@ fn every_example_is_refused_by_the_readers_of_the_other_messages() {
         Message::Started,
         Message::Poll,
         Message::PollAnswer,
+        Message::NewRepository,
+        Message::CreatedRepository,
+        Message::RepositoryList,
     ];
     for example in examples::ALL {
         for other in all {
-            // An object stream without an object is the first line alone, which is no other
-            // message either.
+            // An object stream without an object is the first line alone, which is also an empty
+            // list of repositories and no other message.
+            let empty = example.name == "objects-empty" && other == Message::RepositoryList;
             assert_eq!(
                 round_trips(other, example.bytes),
-                other == example.message,
+                other == example.message || empty,
                 "{} read as {other:?}",
                 example.name
             );
@@ -2255,6 +2306,48 @@ fn the_error_of_a_renamed_repository_refuses_a_malformed_name() {
     }
 }
 
+// The requests of a namespace (STEMMA-360).
+
+#[test]
+fn the_error_of_a_renamed_namespace_names_the_new_name() {
+    let error = ErrorMessage::NamespaceRenamed(namespace::Name::try_new("course-2027").unwrap());
+    let text = b"stemma-protocol 1\nerror namespace-renamed\nname course-2027\n";
+    assert_eq!(error.encode(), text);
+    assert_eq!(ErrorMessage::parse(text), Ok(error.clone()));
+    assert_eq!(
+        error.to_string(),
+        "the namespace was renamed on the hub; its new name is course-2027"
+    );
+}
+
+#[test]
+fn the_error_of_a_renamed_namespace_refuses_a_malformed_name() {
+    let refused = |rest: &str| {
+        ErrorMessage::parse(
+            format!("stemma-protocol 1\nerror namespace-renamed\n{rest}").as_bytes(),
+        )
+        .unwrap_err()
+    };
+    let at = |line, reason| ParseError::Malformed { line, reason };
+    assert_eq!(refused(""), at(3, Malformed::Expected("name")));
+    assert_eq!(refused("reason x\n"), at(3, Malformed::Expected("name")));
+    assert_eq!(refused("name a"), at(3, Malformed::CutOff));
+    assert_eq!(refused("name a\nname b\n"), at(4, Malformed::Unexpected));
+    // A path of a repository is no name of a namespace: `renamed` carries that one.
+    for name in ["a/b", "A", "-a", "a-", "a b", ""] {
+        assert!(
+            matches!(
+                refused(&format!("name {name}\n")),
+                ParseError::Namespace {
+                    line: 3,
+                    reason: namespace::NamespaceProblem::Name(_)
+                }
+            ),
+            "{name:?}"
+        );
+    }
+}
+
 // The bounds and the blocked keys of a hub (STEMMA-354).
 
 #[test]
@@ -2263,6 +2356,7 @@ fn the_error_of_an_exceeded_bound_names_the_bound_and_its_limit() {
         (Bound::Object, "object"),
         (Bound::Request, "request"),
         (Bound::Quota, "quota"),
+        (Bound::Namespace, "namespace"),
     ] {
         for limit in [0, 1, u64::MAX] {
             let error = ErrorMessage::TooLarge { bound, limit };
@@ -2301,7 +2395,18 @@ fn the_error_of_an_exceeded_bound_names_the_bound_and_its_limit() {
         "an object is larger than the limit of one object on the other side, 8 bytes; \
          a repetition fails again as long as the bound stays"
     );
+    assert_eq!(
+        ErrorMessage::TooLarge {
+            bound: Bound::Namespace,
+            limit: 4096
+        }
+        .to_string(),
+        "the request would exceed the quota of the namespace on the other side, 4096 bytes; \
+         a repetition fails again as long as the bound stays"
+    );
     assert_eq!(Bound::Request.to_string(), "request");
+    assert_eq!(Bound::Namespace.to_string(), "namespace");
+    assert_eq!(Bound::ALL.len(), 4);
 }
 
 #[test]
@@ -2424,34 +2529,31 @@ fn the_frame_of_an_error_family_reads_the_reason_and_the_rest_as_its_facts() {
 }
 
 #[test]
-fn the_namespace_family_knows_no_reason_yet() {
+fn an_error_family_above_the_repository_refuses_an_unknown_reason() {
     let at = |line, reason| ParseError::Malformed { line, reason };
-    // The reasons of an account (STEMMA-341) are tested in `account::tests`.
-    let refused = |rest: &str| {
-        ErrorMessage::parse(
-            format!("stemma-protocol 1\nerror namespace-refused\n{rest}").as_bytes(),
-        )
-        .unwrap_err()
-    };
-    for line in [
-        "refused not-owner b3:00",
-        "refused redundant -",
-        "refused expired -",
-        "refused - -",
-    ] {
+    // The reasons themselves are tested with their types: `account::tests` (STEMMA-341) and
+    // `namespace::refused::tests` (STEMMA-360).
+    for kind in ["namespace-refused", "account-refused"] {
+        let refused = |rest: &str| {
+            ErrorMessage::parse(format!("stemma-protocol 1\nerror {kind}\n{rest}").as_bytes())
+                .unwrap_err()
+        };
+        for line in ["refused unknown -", "refused - -", "refused frozen x"] {
+            assert_eq!(
+                refused(&format!("{line}\n")),
+                at(3, Malformed::Refusal),
+                "{kind}: {line}"
+            );
+        }
+        // The shape of the frame is checked before the reason.
+        assert_eq!(refused(""), at(3, Malformed::Expected("refused")), "{kind}");
+        assert_eq!(refused("refused x\n"), at(3, Malformed::Fields), "{kind}");
         assert_eq!(
-            refused(&format!("{line}\n")),
-            at(3, Malformed::Refusal),
-            "{line}"
+            refused("reason x y\n"),
+            at(3, Malformed::Expected("refused")),
+            "{kind}"
         );
     }
-    // The shape of the frame is checked before the reason.
-    assert_eq!(refused(""), at(3, Malformed::Expected("refused")));
-    assert_eq!(refused("refused x\n"), at(3, Malformed::Fields));
-    assert_eq!(
-        refused("reason x y\n"),
-        at(3, Malformed::Expected("refused"))
-    );
     assert_eq!(
         Malformed::Refusal.to_string(),
         "the reason of the refusal is not one that this version knows"

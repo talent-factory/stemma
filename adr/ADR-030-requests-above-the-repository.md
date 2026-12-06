@@ -7,7 +7,7 @@ the two prefixes of the path space, the trait `SignIn` with the sign-in below ev
 and `NamespaceTransport` without further methods, the roles of the in-memory transport and of
 `HttpTransport`, and the frame of the two error families without reasons (see "As built"). The
 requests and the reasons of an account (decisions 15 to 18) are built on the side of the client
-(STEMMA-341); those of a namespace (decisions 6 to 14) follow in their slice.
+(STEMMA-341), and so are those of a namespace (decisions 6 to 14, STEMMA-360).
 
 ## Context
 
@@ -193,7 +193,8 @@ The shared slice (STEMMA-363):
 
 - `stemma_core::transport::SignIn` holds `challenge` and `answer_challenge`, and `Transport`,
   `HubTransport`, and `NamespaceTransport` extend it. `HubTransport` and `NamespaceTransport`
-  have no further method yet. `sign_in` takes `&mut dyn SignIn`.
+  had no further method in this slice; STEMMA-360 adds those of a namespace (below).
+  `sign_in` takes `&mut dyn SignIn`.
 - `MemoryTransport` is opened for a repository (`new`, with an `OtherSide`), for a hub (`hub`,
   with a `HubSide`), or for a namespace (`namespace`, with a `NamespaceSide`). The role decides
   which part of the side answers the sign-in. The transport keeps the key of the signed
@@ -207,12 +208,11 @@ The shared slice (STEMMA-363):
   A request of a repository on a transport of another role fails with a failure of the carrier of
   the kind `Unsupported`, and nothing is sent.
 - `ErrorMessage::NamespaceRefused` and `ErrorMessage::AccountRefused` carry the types
-  `protocol::namespace::Refused` and `protocol::account::Refused`. Both have no value yet: the
-  writer of the frame and its reader exist. The reader refuses a `refused` line without a reason
-  or without facts with `Malformed::Fields`, and every other one with `Malformed::Refusal`,
-  because no reason is known. The slices add the reasons as variants of
-  these types; the fold of a namespace keeps its own `NamespaceRefusal` until the slice of a
-  namespace maps it (decision 6).
+  `protocol::namespace::Refused` and `protocol::account::Refused`. In this slice both had no
+  value: the writer of the frame and its reader exist. The reader refuses a `refused` line
+  without a reason or without facts with `Malformed::Fields`, and a reason that it does not know
+  with `Malformed::Refusal`. The slices add the reasons as variants of these types; STEMMA-360
+  added those of a namespace and maps the `NamespaceRefusal` of the fold to them (below).
 
 The slice of the accounts (STEMMA-341):
 
@@ -230,8 +230,8 @@ The slice of the accounts (STEMMA-341):
   other facts are `Malformed::Fields`. The protocol names no status; `Refused::Provider` travels
   with 502, every other reason with 403 (ADR-023).
 - `HubTransport` has `bind_account`, `remove_key`, and `poll_account`, and `HubSide` the three
-  answers. A side receives the key of the token for a binding only, since the removal and the
-  poll carry no token; `MemoryTransport` refuses the three on a transport of another role.
+  answers. Among the requests of an account, a side receives the key of the token for a binding
+  only, since the removal and the poll carry no token; `MemoryTransport` refuses the three on a transport of another role.
 - `transport::bind_key` and `transport::remove_key` are the procedure of the client: the start,
   one call of `DeviceFlow::show`, and polls with the handle, each after `DeviceFlow::wait`, the
   interval first and the seconds of each `pending` after it, each cut at the expiry that the hub
@@ -248,6 +248,41 @@ The slice of the accounts (STEMMA-341):
   command with 130, as for every command. It has no effect before the human confirms; after the
   confirmation the hub may finish at the next poll, so a failure after the start says that a new
   call shows the state, and only a refusal says that nothing was changed.
+
+The requests of a namespace (STEMMA-360):
+
+- `protocol::namespace::Refused` holds the reasons of `namespace-refused` of decisions 6, 8 and
+  13: `hub`, `namespace`, `kind`, `stale`, `redundant`, `deleted`, `name-taken`, `not-owner`,
+  `no-main`, `unknown-repository`, `not-creator`, `private-only`, `count`, `account`, and
+  `window`, all with 403. `count` names `repositories` or `namespaces` and the limit; a limit of
+  `0` is read, as for the limit of `too-large`. `window` carries the time of the hub in seconds.
+  A reservation that the hub holds already is no refusal while its namespace exists: decision
+  10 answers it with the held one. The replay of one whose namespace lapsed is an open item.
+  `Refused::of_statement` maps a refusal of the fold
+  (`NamespaceRefusal`) to its reason; `NamespaceRefusal::Deleted` carries the ID of the
+  repository for it, and `Reservation` and `Account` become `kind` with the kind of the
+  statement.
+- `refusal::Refused::Frozen` and `held::StatementRefusal::Frozen` carry the reason of the freeze
+  as a `Reason` (decision 7); ADR-025 ("A frozen repository") names the order of the checks.
+- `NewRepository`, `CreatedRepository`, `RepositoryList` with `ListedRepository`, and
+  `OverrideList` are the messages of decisions 8, 11 and 12, each with a strict reader. The empty
+  list of repositories is the first line alone, the same bytes as an empty object stream; the
+  client tells them apart by its request. The list of overrides is held statements of ADR-025
+  one after another, as decision 12 demands, and its reader refuses a held statement that is no
+  owner override of a repository and one out of the order of repository ID and number.
+- `ErrorMessage::NamespaceRenamed` (`error namespace-renamed`, `name <namespace>`) and
+  `Bound::Namespace` (`bound namespace`) are decisions 14 and 13.
+- `HubTransport::reserve_namespace` and the methods `submit_statement`, `statements`,
+  `create_repository`, `repositories`, and `overrides` of `NamespaceTransport` carry the
+  requests. `HubSide` and `NamespaceSide` have a method each, which takes the key that signed in;
+  a side that does not implement one fails, as a hub that does not know the request does. The
+  in-memory transport reads each request with its reader before it asks the side, as for the
+  requests of a repository, and refuses every request of another role than its own with a
+  failure of the carrier of the kind `Unsupported`. `HttpTransport` sends a read without
+  parameters as a `GET` and everything else as a `POST` below the prefix of its role.
+- The checked-in examples are `new-repository`, `created-repository`, `repositories`,
+  `error-namespace-refused`, `error-namespace-refused-count`, `error-namespace-renamed`,
+  `error-refused-frozen`, `error-statement-refused-frozen`, and `error-too-large-namespace`.
 
 ## Consequences
 
@@ -267,5 +302,9 @@ The slice of the accounts (STEMMA-341):
 - [ ] Lines of the list of statements for non-owners: a sender that is no owner might see the
       statements that concern its own account (decision 10). Not decided.
 - [ ] The release of an old name of a namespace or a repository (ADR-027). Not decided.
+- [ ] The reason that refuses the replay of a reservation whose namespace lapsed or whose name
+      was released, while the hub still holds its hash (ADR-027, "Why the reservation has a
+      time"). A repetition while the namespace exists is answered with the held reservation
+      (decision 10); `window` refuses a replay outside the window. Not decided.
 - [ ] The status of a reason that names another status than 403 is set by the slice that adds
       the reason; so far only `provider` (502) is decided.

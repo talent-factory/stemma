@@ -2483,11 +2483,140 @@ Die Reservierung hat keine Zeile \type{after}, denn sie steht vor der Liste.
 Ihre Zeit macht zwei Reservierungen desselben Namens zu zwei Texten: Der Hub soll sie nur in
 einem Fenster um seine eigene Zeit annehmen und eine ablehnen, deren Hash er schon hält; das
 entsteht mit dem Hub.
+Solange der Namespace einer gehaltenen Reservierung besteht, beantwortet der Hub ihre
+Wiederholung mit der gehaltenen, damit ein Klon nach einem Abbruch neu senden kann.
 Ein wiederhergestelltes Repository bleibt eingefroren, bis ein Owner die Sperre aufhebt.
 Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, darunter die Konten,
 die Repositories mit ihren Namen beim Anlegen und die Freigabe eines alten Namens.
 Bis eine Erklärung einen Namen freigibt, bleibt er in der Liste besetzt.
 Dass ein genanntes Repository im Namespace existiert, prüft der Hub selbst.
+\stopinfobox
+
+\subsection[sec:namespace-requests]{Die Anfragen eines Namespace}
+
+Ein Owner reicht seine Erklärungen beim Hub ein, eine Lehrperson legt die Repositories des
+Kurses an, und alle Beteiligten wollen wissen, welche Repositories sie lesen dürfen.
+Dafür hat ein Namespace eigene Anfragen unter \type{<Hub>/<Namespace>/api/}, und die Reservierung
+geht an \type{<Hub>/api/namespaces}, weil der Namespace vor ihr keinen Namen auf dem Hub hat
+(\in{Abschnitt}[sec:above-repository], ADR-030).
+Der Kern schreibt und liest die Nachrichten und trägt sie über HTTP und im Speicher; ob eine
+Anfrage erlaubt ist, entscheidet der Hub.
+
+\startitemize[n]
+\item Ein Konto reserviert den Namen mit der signierten Reservierung; die Antwort ist die
+Reservierung, wie der Hub sie hält, mit der ID des Namespace.
+\item Ein Owner oder ein Konto mit \type{create} legt ein Repository an.
+Die Anfrage trägt ein Token und keine Signatur, dazu den Namen und die Sichtbarkeit
+\type{public} oder \type{private}; die Antwort ist die ID, die der Hub vor dem ersten Push
+vergibt.
+\item Ein Owner reicht eine Erklärung des Namespace ein und erhält sie mit den Zeilen des Hubs
+zurück; nur Owner lesen die ganze Liste mit \type{GET}.
+\item Jeder, der den Namespace sieht, liest mit \type{GET} die Liste der Repositories, die er
+lesen darf, und die Liste der Owner-Overrides dieser Repositories.
+\stopitemize
+
+\starttyping
+stemma-protocol 1                       stemma-protocol 1
+name exercise-1                         repository <ID>
+visibility private
+\stoptyping
+
+Die Liste der Repositories nennt je Zeile \type{repository <Name> <ID> public|private}, nach den
+Namen geordnet und jeden Namen einmal; direkt nach einem eingefrorenen Repository steht
+\type{frozen <Grund>}.
+Gelöschte Repositories, alte Namen und das Namespace-Repository fehlen, und eine leere Liste ist
+die erste Zeile allein.
+Die Liste der Owner-Overrides ist kein neues Format: Sie besteht aus den gehaltenen Erklärungen
+von ADR-025 hintereinander, geordnet nach der ID des Repositorys und dann nach der Nummer; die ID
+jedes Eintrags steht in der Zeile \type{repository} seiner Erklärung.
+Der strenge Leser beider Listen lehnt eine falsche Ordnung und eine Wiederholung ab und die
+Overrides-Liste zudem jede Erklärung, die kein Owner-Override eines Repositorys ist.
+Damit kommt ein Klon aus derselben Antwort zu genau einer Folge von Einträgen, und eine
+abgeschnittene Antwort fällt auf, sobald ein Eintrag in der Mitte bricht.
+
+Eine Wiederholung ist sicher.
+Reicht der Klon eine Erklärung nach einem Abbruch noch einmal ein, antwortet der Hub mit der
+gehaltenen, ebenso bei einer Reservierung, solange ihr Namespace besteht.
+Legt dasselbe Konto ein Repository mit derselben Sichtbarkeit noch einmal an, bevor es ein
+\type{main} hat, erhält es dieselbe ID.
+
+Lehnt der Hub ab, nennt die Zeile \type{refused} von \type{namespace-refused} den Grund
+(\in{Tabelle}[tab:namespace-refused]), alle mit Status 403.
+Eine Ablehnung der Faltung bildet der Kern auf ihren Grund ab (\type{Refused::of_statement});
+\type{not-owner} nennt den Commit von \type{main} des Namespace-Repositorys, dessen Register den
+Schlüssel nicht als Owner führt.
+
+\startplacetable[title={Die Gründe von namespace-refused},
+reference=tab:namespace-refused]
+\startxtable[frame=off,option=stretch]
+\startxrow[topframe=on,bottomframe=on]
+\startxcell[width=0.4\textwidth] {\bf Grund} \stopxcell
+\startxcell {\bf Bedeutung} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{hub <Adresse>}, \type{namespace <ID>} \stopxcell
+\startxcell Die Erklärung nennt einen anderen Hub oder Namespace als den aufgerufenen. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{kind <Art>} \stopxcell
+\startxcell Die Anfrage nimmt diese Art nicht: eine Reservierung an einen Namespace oder eine
+andere Erklärung als Reservierung. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{stale <Nummer>} \stopxcell
+\startxcell Die Zeile \type{after} folgt nicht auf die letzte Erklärung, deren Nummer der Grund
+nennt. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{redundant -}, \type{deleted <ID>} \stopxcell
+\startxcell Die Erklärung ändert nichts, oder das Repository ist gelöscht. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{name-taken <Name>} \stopxcell
+\startxcell Der Name ist in seinem Namensraum besetzt, bei einer Erklärung, beim Anlegen und
+bei der Reservierung. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{not-owner <Commit>}, \type{no-main -} \stopxcell
+\startxcell Kein Owner des Registers hält den Schlüssel, oder das Namespace-Repository hat kein
+\type{main}. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{unknown-repository <ID>} \stopxcell
+\startxcell Der Namespace hat kein solches Repository. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{not-creator -}, \type{private-only -} \stopxcell
+\startxcell Das Konto darf hier nicht anlegen, oder der Namespace nimmt nur private
+Repositories. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{count repositories|namespaces <Grenze>} \stopxcell
+\startxcell Eine Zahl des Hubs ist erreicht: Repositories je Namespace oder Namespaces je Konto.
+\stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{account <Name>}, \type{window <Sekunden>} \stopxcell
+\startxcell Bei der Reservierung: Kein Konto dieses Namens hält den Schlüssel aktiv, oder ihre
+Zeit liegt ausserhalb des Fensters um die Zeit des Hubs, die der Grund nennt. \stopxcell
+\stopxrow
+\stopxtable
+\stopplacetable
+
+\startinfobox
+{\bf Eingefroren, umbenannt, zu gross.}
+Ein Ref-Update an ein eingefrorenes Repository lehnt der Hub mit \type{update frozen <Grund>} in
+\type{error refused} ab, eine Erklärung mit \type{refused frozen <Grund>} in
+\type{statement-refused}, beide mit 403.
+Er prüft das Einfrieren nach dem Recht zu lesen und vor dem Register, sodass nur ein Leser den
+Grund erfährt.
+Unter dem alten Namen eines umbenannten Namespace antworten die Anfragen des Namespace mit dem
+Fehler \type{namespace-renamed} und der Zeile \type{name <Namespace>}, mit 404 und nur an einen
+Absender, der den Namespace sieht; die Pfade eines Repositorys unter dem alten Namen antworten
+mit \type{renamed} und dem ganzen neuen Pfad.
+Überschreiten die Bytes aller Repositories eines Namespace dessen Grenze, antwortet der Hub mit
+\type{too-large} und \type{bound namespace}, mit 413 und erst, nachdem er das Recht zu schreiben
+geprüft hat.
 \stopinfobox
 
 \section[sec:above-repository]{Anfragen oberhalb des Repositorys}
@@ -2499,9 +2628,9 @@ Schlüssel an ein Konto des Hubs binden betrifft aber kein einzelnes Repository.
 Für diese Anfragen gibt es zwei weitere Adressen, eine für den Hub als Ganzes und eine je
 Namespace, jede mit ihrer eigenen Anmeldung (ADR-030).
 Gebaut sind im Kern und im Klon die beiden Präfixe der Pfade, die Anmeldung unter jeder Adresse,
-der Rahmen der Fehler und die Anfragen eines Kontos mit ihren Gründen der Ablehnung; die Seite
-des Hubs gehört zu stemma-hub.
-Die Anfragen eines Namespace und ihre Gründe kommen mit dem Teil für Namespaces.
+der Rahmen der Fehler, die Anfragen eines Kontos und die eines Namespace, jeweils mit ihren
+Gründen der Ablehnung (\in{Abschnitt}[sec:namespace-requests]); die Seite des Hubs gehört zu
+stemma-hub.
 
 \subsection{Der Raum der Pfade}
 
@@ -2520,7 +2649,8 @@ dessen Rumpf eine Nachricht des Kerns ist.
 Es gibt keine Query und weder \type{PUT} noch \type{DELETE}, sodass der Transport keinen Wert
 ausserhalb einer Nachricht schreibt und jeder Wert auf der Leitung nur eine Form hat.
 Die Tabelle zeigt die entschiedenen Pfade (\in{Tabelle}[tab:above-requests]); gebaut sind
-bisher die beiden Anfragen der Anmeldung und die drei Anfragen eines Kontos.
+die beiden Anfragen der Anmeldung, die drei Anfragen eines Kontos und die Anfragen eines
+Namespace.
 
 \startplacetable[title={Die Anfragen oberhalb des Repositorys},
 reference=tab:above-requests]
@@ -2617,12 +2747,12 @@ Rumpf.
 Eine Familie wächst um Gründe, nicht um Arten, und ein neuer Grund ist nach der ersten
 Veröffentlichung eine neue Protokollversion.
 Der strenge Leser lehnt einen Grund ab, den er nicht kennt.
-Die Gründe von \type{account-refused} kennt er (\in{Abschnitt}[sec:account-keys]), die von
-\type{namespace-refused} kommen mit den Anfragen eines Namespace.
+Die Gründe von \type{account-refused} stehen in \in{Abschnitt}[sec:account-keys], die von
+\type{namespace-refused} in \in{Tabelle}[tab:namespace-refused].
 
 \startinfobox
 {\bf Ein Namespace ist verborgen wie ein privates Repository.}
-Entschieden ist, und mit dem Teil für Namespaces gebaut wird:
+Entschieden ist, und der Hub soll es umsetzen:
 Wer kein Owner ist, kein Recht im Namespace hat und kein Repository darin lesen darf, erhält
 ohne Token 401 und mit Token 404 mit dem Fehler \type{not-readable}.
 Dieselbe Antwort erhält er für einen Namespace, der fehlt oder abgelaufen ist, sodass auch der

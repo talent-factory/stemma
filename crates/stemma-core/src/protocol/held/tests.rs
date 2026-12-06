@@ -175,6 +175,7 @@ fn every_refusal_round_trips_through_the_error_message() {
         StatementRefusal::NotCloser,
         StatementRefusal::Unreachable(commit(3)),
         StatementRefusal::Policy(Reason::try_new("the policy is missing").unwrap()),
+        StatementRefusal::Frozen(Reason::try_new("the exam runs").unwrap()),
     ];
     for refusal in refusals {
         let message = ErrorMessage::StatementRefused(refusal);
@@ -196,4 +197,22 @@ fn every_refusal_round_trips_through_the_error_message() {
     ] {
         assert!(ErrorMessage::parse(case.as_bytes()).is_err(), "{case}");
     }
+    // The reason of a freeze is one line that is not empty (STEMMA-360).
+    for reason in ["", "a\u{2028}b"] {
+        assert_eq!(
+            ErrorMessage::parse(
+                format!("stemma-protocol 1\nerror statement-refused\nrefused frozen {reason}\n")
+                    .as_bytes()
+            ),
+            Err(ParseError::Malformed {
+                line: 3,
+                reason: Malformed::Reason
+            }),
+            "{reason:?}"
+        );
+    }
+    assert_eq!(
+        StatementRefusal::Frozen(Reason::try_new("the exam runs").unwrap()).to_string(),
+        "the statement is refused: the repository is frozen: the exam runs"
+    );
 }

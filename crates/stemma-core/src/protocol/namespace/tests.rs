@@ -816,7 +816,7 @@ fn a_statement_that_changes_nothing_is_refused() {
     ] {
         assert_eq!(
             state.admit(&act(after, one.clone())),
-            Err(NamespaceRefusal::Deleted),
+            Err(NamespaceRefusal::Deleted(repository(2))),
             "{one:?}"
         );
     }
@@ -1171,7 +1171,7 @@ fn every_refusal_and_problem_has_a_message() {
         NamespaceRefusal::Reservation,
         NamespaceRefusal::Stale { after: 1, last: 2 },
         NamespaceRefusal::Redundant,
-        NamespaceRefusal::Deleted,
+        NamespaceRefusal::Deleted(repository(2)),
         NamespaceRefusal::NameTaken(name("a")),
         NamespaceRefusal::NotOwner,
         NamespaceRefusal::Account,
@@ -1188,4 +1188,82 @@ fn every_refusal_and_problem_has_a_message() {
         expected: 2,
         found: 3,
     });
+}
+
+// The error family of a namespace (ADR-030, STEMMA-360).
+
+#[test]
+fn a_refusal_of_the_fold_maps_to_its_reason_of_namespace_refused() {
+    let state = fold(
+        &address(),
+        &list(vec![Act::Deletion {
+            repository: repository(2),
+        }]),
+    )
+    .unwrap();
+    let grant = act(2, example_act(NamespaceKind::Grant));
+    let map = |refusal: NamespaceRefusal, statement: &NamespaceStatement| {
+        Refused::of_statement(&refusal, &state, statement, Some(commit(0x11)))
+    };
+    assert_eq!(
+        map(NamespaceRefusal::OtherHub, &grant),
+        Refused::Hub { called: address() }
+    );
+    assert_eq!(
+        map(NamespaceRefusal::OtherNamespace, &grant),
+        Refused::Namespace { id: namespace() }
+    );
+    // A reservation sent to a namespace and one that `owner` refuses: the kind of the statement.
+    assert_eq!(
+        map(NamespaceRefusal::Reservation, &reservation()),
+        Refused::Kind(NamespaceKind::Reservation)
+    );
+    assert_eq!(
+        map(NamespaceRefusal::Account, &reservation()),
+        Refused::Kind(NamespaceKind::Reservation)
+    );
+    assert_eq!(
+        map(NamespaceRefusal::Stale { after: 1, last: 2 }, &grant),
+        Refused::Stale {
+            last: std::num::NonZeroU64::new(2).unwrap(),
+        }
+    );
+    assert_eq!(map(NamespaceRefusal::Redundant, &grant), Refused::Redundant);
+    assert_eq!(
+        map(NamespaceRefusal::NameTaken(name("a")), &grant),
+        Refused::NameTaken(name("a"))
+    );
+    assert_eq!(
+        map(NamespaceRefusal::NotOwner, &grant),
+        Refused::NotOwner {
+            register: commit(0x11)
+        }
+    );
+    // Without `main` of the namespace repository there is no register to name.
+    assert_eq!(
+        Refused::of_statement(&NamespaceRefusal::NotOwner, &state, &grant, None),
+        Refused::NoMain
+    );
+    // The fold names the deleted repository, and the reason carries it.
+    let rename = act(
+        2,
+        Act::RepositoryRename {
+            repository: repository(2),
+            name: name("other"),
+        },
+    );
+    let refusal = state.admit(&rename).unwrap_err();
+    assert_eq!(
+        map(refusal, &rename),
+        Refused::Deleted {
+            repository: repository(2)
+        }
+    );
+    let stale = act(1, example_act(NamespaceKind::Grant));
+    assert_eq!(
+        map(state.admit(&stale).unwrap_err(), &stale),
+        Refused::Stale {
+            last: std::num::NonZeroU64::new(2).unwrap(),
+        }
+    );
 }

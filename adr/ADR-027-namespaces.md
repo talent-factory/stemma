@@ -4,7 +4,9 @@
 addendum of STEMMA-278) and carried into the ADRs by STEMMA-280. The core side of the namespace
 policy is built (STEMMA-311, see "The namespace policy as built"), and so are the names, the
 statements of a namespace and their fold (STEMMA-298, see "The statements of a namespace as
-built"); the rest is not, and nothing of it was measured.
+built"), and the messages and the endpoints of the requests of a namespace (STEMMA-360, see "The
+requests of a namespace as built", decided in ADR-030); the rest is not, and nothing of it was
+measured.
 
 ## Context
 
@@ -274,7 +276,11 @@ form in which a hub holds them, and their fold.
   A hub is to accept a reservation only within a window around its own time and to refuse one
   whose hash it holds, so a reservation that lapsed, or whose name was released, cannot be
   replayed by someone who read it. The window, and the hashes it keeps for that window, are
-  settings and data of the hub and come with the hub side.
+  settings and data of the hub and come with the hub side. ADR-030 (decision 10) narrows the
+  held hash: while the namespace of the reservation exists, a repetition is answered with the
+  held reservation, so a client may send it again after a broken connection. Only the replay of
+  a reservation whose namespace lapsed or whose name was released is refused; with which reason
+  is open (ADR-030, open items).
 - **The held form.** A hub appends a statement with the lines `namespace` (for the reservation
   the ID that it assigns), `number` (from 1, the reservation first), `time`, `register` (the tip of
   `main` of the namespace repository whose register it checked) and `actor` (the human owner it
@@ -306,12 +312,43 @@ form in which a hub holds them, and their fold.
   creation, the lapse of a reservation, the grace period of a deletion, the release of an old
   name, the uniqueness of a name among the namespaces of a hub, and the deletion of a namespace
   are data of the hub. The refusal of a namespace statement as an error message and the endpoint
-  that reads the list come with the slice that builds the hub side.
+  that reads the list came with STEMMA-360 (see "The requests of a namespace as built").
 - **The error of a renamed repository.** The protocol carries it as `error renamed` with the line
   `name <namespace>/<repository>`, answered with 404 (ADR-023, STEMMA-329). `remote add`,
   `remote pin`, `fetch`, `clone`, `push`, `pr merge` over the hub and the submission of a
   statement report the new name and its address with exit code 1 and change no configuration.
   When the hub sends it is data of the hub (STEMMA-321).
+
+### The requests of a namespace as built
+
+*(STEMMA-360)* The requests of a namespace and their errors are decided in ADR-030 (decisions 6
+to 14) and built in the core, with the transport in memory and over HTTP; the hub answers them
+in its own repository.
+
+- **The endpoints.** `POST <hub>/api/namespaces` reserves a namespace;
+  `POST <hub>/<namespace>/api/statements` submits a statement of an owner and
+  `GET <hub>/<namespace>/api/statements` reads the whole list, to owners only;
+  `POST <hub>/<namespace>/api/repositories` creates a repository and
+  `GET <hub>/<namespace>/api/repositories` lists the readable ones; and
+  `GET <hub>/<namespace>/api/overrides` lists the owner overrides of the readable repositories.
+  The traits are `HubTransport::reserve_namespace` and the methods of `NamespaceTransport`.
+- **The refusals.** A refused request is `error namespace-refused` with one line
+  `refused <reason> <facts>` and 403 (`protocol::namespace::Refused`).
+  `Refused::of_statement` maps a refusal of the fold or of `owner` to its reason, with the tip of
+  `main` of the namespace repository for `not-owner`, or `no-main` without one.
+  `NamespaceRefusal::Deleted` carries the ID of the repository for it.
+- **The creation of a repository** carries `name` and `visibility` (`NewRepository`) and is
+  answered with `repository <ID>` (`CreatedRepository`). A reserved name is no new repository.
+- **The list of repositories** is `RepositoryList`, the lines
+  `repository <name> <ID> public|private` in the order of the names, each followed by
+  `frozen <reason>` if the repository is frozen.
+  The **list of owner overrides** is `OverrideList`: held statements of ADR-025 one after another,
+  sorted by repository ID and number, so no new format arises, as the section on overrides above
+  demands.
+- **A frozen repository** refuses a ref update and a statement with the reason `frozen` (ADR-025,
+  "A frozen repository"). A renamed namespace answers under its old name with
+  `error namespace-renamed` and 404. The bytes of a namespace are the bound `namespace` of
+  `too-large` with 413.
 
 ## Consequences
 
@@ -336,5 +373,10 @@ form in which a hub holds them, and their fold.
 - [ ] The settings of a hub (who may create a namespace, the bounds, the grace periods) and its
       file formats belong to stemma-hub.
 - [ ] The hub side of the statements of a namespace: the window of a reservation and the hashes
-      it keeps, a statement that releases an old name, the deletion of a namespace, and the
-      endpoint and the error message for the list (STEMMA-298 built the core side).
+      it keeps, a statement that releases an old name, and the deletion of a namespace
+      (STEMMA-298 built the core side). The endpoint and the error message for the list are
+      built (STEMMA-360, ADR-030).
+- [ ] The release of an old name of a namespace or of a repository: which statement releases it,
+      and when (ADR-030, open item). Not decided.
+- [ ] The lines of the list of statements for a sender that is no owner: it might see the
+      statements that concern its own account (ADR-030, decision 10). Not decided.

@@ -527,7 +527,8 @@ impl SignIn for HttpTransport {
     }
 }
 
-// The roles above the repository (ADR-030, STEMMA-363).
+// The roles above the repository (ADR-030, STEMMA-363). A read without parameters is a GET
+// without a body, everything else a POST whose body is a message of the core.
 
 // The accounts of a hub (STEMMA-341): the start of a binding with the token, the start of a
 // removal and the poll without it. A failure of the identity provider is 502 with the error
@@ -544,9 +545,34 @@ impl HubTransport for HttpTransport {
     fn poll_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
         self.request(Endpoint::AccountPoll, Method::Post(request))
     }
+
+    // The reservation of a namespace (STEMMA-360), with the token if one is held.
+    fn reserve_namespace(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Namespaces, Method::Post(request))
+    }
 }
 
-impl NamespaceTransport for HttpTransport {}
+impl NamespaceTransport for HttpTransport {
+    fn submit_statement(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::NamespaceStatements, Method::Post(request))
+    }
+
+    fn statements(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::NamespaceStatements, Method::Get)
+    }
+
+    fn create_repository(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Repositories, Method::Post(request))
+    }
+
+    fn repositories(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Repositories, Method::Get)
+    }
+
+    fn overrides(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Overrides, Method::Get)
+    }
+}
 
 impl Transport for HttpTransport {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {

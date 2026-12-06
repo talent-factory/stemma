@@ -19,6 +19,9 @@ the author on 2026-11-30 and recorded by STEMMA-340 (see "Mapping to HTTP"). The
 The requests above the repository, their paths, their sign-in, and the error families
 `namespace-refused` and `account-refused` are decided in ADR-030 (STEMMA-363); the requests of
 an account and the status 502 of a provider that the hub cannot reach are built (STEMMA-341).
+The reasons of `namespace-refused`, the error `namespace-renamed`, the bound `namespace` of
+`too-large`, and the reason `frozen` of a ref update and of a statement came with the requests
+of a namespace (STEMMA-360, see "Error" and "Mapping to HTTP").
 The numbers under "Basis" give a direction, not a threshold.
 
 ## Context
@@ -419,11 +422,15 @@ name <namespace>/<repository>
 
 stemma-protocol 1                                   a bound that a request exceeds
 error too-large
-bound object|request|quota
+bound object|request|quota|namespace
 limit <bytes>
 
 stemma-protocol 1                                   a key that the operator blocked
 error key-blocked
+
+stemma-protocol 1                                   the old name of a renamed namespace
+error namespace-renamed
+name <namespace>
 ```
 
 - **List of references.** A key is an Ed25519 public key in the OpenSSH form without a comment.
@@ -463,14 +470,20 @@ error key-blocked
   The client reports the new name and the new address and changes no configuration on its own.
   A request above a bound of the receiver is answered with `too-large` and two lines (STEMMA-354).
   `bound` names the bound: `object` for the body of one object, `request` for the length of the
-  request, `quota` for the space that the hub grants the repository. `limit` gives its value in
-  bytes, decimal without a sign or a leading zero (`0` alone is one); for `quota` it is the whole
-  quota, not the space left. The receiver of a stream
+  request, `quota` for the space that the hub grants the repository, `namespace` for the space
+  that it grants the namespace (ADR-030, STEMMA-360). `limit` gives its value in
+  bytes, decimal without a sign or a leading zero (`0` alone is one); for `quota` and `namespace`
+  it is the whole quota, not the space left. The receiver of a stream
   answers a body above its bound with `bound object` (`StreamError::answer`). A key that the
   operator of the hub blocked is answered with `key-blocked` without a further line (ADR-024,
   "A blocked key"). A refused request of a namespace or of an account is answered with
   `namespace-refused` or `account-refused` and one line `refused <reason> <facts>` (ADR-030,
-  STEMMA-363); the reader refuses a reason that it does not know, and so far it knows none.
+  STEMMA-363); the reader refuses a reason that it does not know. The reasons of
+  `namespace-refused` are those of ADR-030 (decisions 6, 8 and 13, `namespace::Refused`,
+  STEMMA-360). The old name of a renamed namespace answers the requests of the namespace with
+  `namespace-renamed` and one line `name <namespace>`, the new name (ADR-030, decision 14). A ref
+  update to a frozen repository is refused with `update frozen <reason>`, and a statement with
+  `refused frozen <reason>`; both stand in ADR-025.
 - **Statements and ranges.** The held statement that answers a submission, and the range by
   which the statements and the record are read, are messages of number 1 as well; their lines
   and rules stand in ADR-025 ("The statements on a hub as built"). The answer to a range is the
@@ -544,10 +557,10 @@ Status codes are the coarse class only:
 | 200, 204 | Success |
 | 400 | A message that cannot be read, or an unknown protocol version (the answer names the versions the hub speaks) |
 | 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed; and a refused sign-in, whose answer has no body (ADR-024, "A refused sign-in") |
-| 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate), or a count of a namespace exceeded; a key that the operator blocked on the whole hub, whose body is the error `key-blocked`; and a refused request of a namespace or an account, whose body is `namespace-refused` or `account-refused` (ADR-030) |
-| 404 | A repository that is missing or that the sender with a token may not read, whose body is the error `not-readable`; a `want` that no reference reaches, whose body is the error `unknown-want`; and the old name of a renamed repository, whose body is the error `renamed` |
+| 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate, a frozen repository), or a count of a namespace exceeded; a key that the operator blocked on the whole hub, whose body is the error `key-blocked`; and a refused request of a namespace or an account, whose body is `namespace-refused` or `account-refused` (ADR-030) |
+| 404 | A repository or a namespace that is missing or that the sender with a token may not read or see, whose body is the error `not-readable`; a `want` that no reference reaches, whose body is the error `unknown-want`; the old name of a renamed repository, whose body is the error `renamed`; and the old name of a renamed namespace, whose body is the error `namespace-renamed` (ADR-030) |
 | 409 | A ref update that is `Stale` |
-| 413 | An object, a request or a quota exceeded, whose body is the error `too-large` with the bound and its limit |
+| 413 | An object, a request, the quota of a repository or of a namespace exceeded, whose body is the error `too-large` with the bound and its limit |
 | 415 | An unknown content encoding |
 | 422 | A ref update whose objects are missing or not connected; the client uploads once more. The body is an `error refused` with a reference that is `incomplete` |
 | 429 with `Retry-After` | The limit on requests without a valid token |
@@ -608,6 +621,8 @@ answers `too-large` to an upload only after it found that the sender may write t
 Rejected:
 the size that the request reached (a receiver that refuses a stream at the bound does not know
 it), and a kind per bound (three kinds with the same lines and the same action of the client).
+The bound `namespace` (STEMMA-360, ADR-030 decision 13) is a fact of the namespace and follows
+the same rule: the hub sends it only after it checked the right to write.
 
 The error `key-blocked` travels with 403 (STEMMA-354): the sender is known, and the hub refuses
 what it asks. It answers only a sender that proved the key and does not depend on the

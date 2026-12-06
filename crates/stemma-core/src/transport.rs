@@ -25,15 +25,18 @@
 //! Above the repository lie the requests to the hub as a whole and to a namespace (ADR-030),
 //! with a trait each, [`HubTransport`] and [`NamespaceTransport`]. [`HubTransport`] carries the
 //! three requests of an account (STEMMA-341): the start of a binding, the start of a removal, and
-//! the poll, whose procedure is [`bind_key`] and [`remove_key`]. [`NamespaceTransport`] has the
-//! sign-in alone so far; the slice of a namespace adds its methods. The in-memory transport plays
-//! every role, with a side for each ([`OtherSide`], [`HubSide`], [`NamespaceSide`]), and keeps
-//! the key that signed in, which a method of the side of a hub or of a namespace receives for a
-//! request that carries the token, never the token.
+//! the poll, whose procedure is [`bind_key`] and [`remove_key`]. It carries the reservation of a
+//! namespace as well; [`NamespaceTransport`] carries the statements of a namespace, the creation
+//! of a repository, and the requests that read the list of its statements, of its repositories,
+//! and of its owner overrides (STEMMA-360). The in-memory transport plays every role, with a side
+//! for each ([`OtherSide`], [`HubSide`], [`NamespaceSide`]), and keeps the key that signed in,
+//! which a method of the side of a hub or of a namespace receives for a request that carries the
+//! token, never the token.
 //!
 //! The trait names nothing of a carrier: no address, no path, no status, no header, and no
 //! compression. They belong to the implementation, as TLS and the token do (ADR-023): no method
-//! takes or returns a token. What a
+//! takes or returns a token. Where the documentation of a method above the repository names a
+//! path or a status, it is the mapping over HTTP of ADR-030, for orientation. What a
 //! carrier knows beyond the two kinds of answer, it says in the words of
 //! [`TransportError::NoAnswer`].
 //!
@@ -56,6 +59,11 @@ use crate::protocol::{ErrorMessage, FetchRequest, RefList};
 use crate::protocol::account::{BindStart, Poll, PollAnswer, RemovalStart, Started};
 // The key of the sender above the repository (ADR-030, STEMMA-363).
 use crate::signature::PublicKey;
+// The requests of a namespace (ADR-030, STEMMA-360).
+use crate::protocol::namespace::{
+    CreatedRepository, HeldNamespaceStatement, NamespaceStatement, NewRepository, OverrideList,
+    RepositoryList,
+};
 // The upload and the anchor of a push (STEMMA-309).
 use crate::protocol::anchor::{Anchor, HeldAnchor};
 // The anchors of a log (STEMMA-313).
@@ -293,8 +301,7 @@ pub trait Transport: SignIn {
 /// The methods follow the rules of [`Transport`]: one synchronous method per request, a body
 /// that is a stream in both directions, and no message that the transport reads. Each has a body
 /// that fails with [`TransportError::Carrier`] of the kind `Unsupported`, as the later methods of
-/// [`Transport`] do, so that a transport that was written before them still builds. The slice of
-/// a namespace adds the reservation.
+/// [`Transport`] do, so that a transport that was written before them still builds.
 pub trait HubTransport: SignIn {
     // The accounts of a hub (ADR-030, STEMMA-341).
 
@@ -338,14 +345,103 @@ pub trait HubTransport: SignIn {
         let _ = request;
         Err(not_carried("poll a request of an account"))
     }
+
+    // The requests of a namespace (ADR-030, STEMMA-360).
+
+    /// Reserves a namespace with a signed reservation, which `request` holds as
+    /// [`NamespaceStatement::encode`] writes it (`POST <hub>/api/namespaces`). The message of the
+    /// answer is the reservation as the hub holds it, the first statement of the namespace
+    /// ([`HeldNamespaceStatement`]). A refused one is answered with
+    /// [`ErrorMessage::NamespaceRefused`], or with [`ErrorMessage::KeyBlocked`] first.
+    ///
+    /// # Errors
+    ///
+    /// As [`bind_account`](Self::bind_account). After a failure of the carrier the caller may
+    /// send the same reservation again: the hub answers a reservation that it holds with the
+    /// held one while its namespace exists.
+    fn reserve_namespace(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let _ = request;
+        Err(not_carried("reserve a namespace"))
+    }
 }
 
 /// The requests of a client to one namespace on a hub, below `<hub>/<namespace>/api/` (ADR-030),
 /// such as the statements of the namespace and the list of its repositories.
 ///
-/// The trait has the sign-in alone so far ([`SignIn`]); the slices that build the requests add
-/// their methods, with the rules of [`Transport`].
-pub trait NamespaceTransport: SignIn {}
+/// The methods follow the rules of [`Transport`], and each has a body that fails with
+/// [`TransportError::Carrier`] of the kind `Unsupported`, as those of [`HubTransport`] do. A
+/// namespace that the sender does not see is answered as a private repository is: 401 without a
+/// token, and [`ErrorMessage::NotReadable`] with one (decision 9). The old name of a renamed
+/// namespace is answered with [`ErrorMessage::NamespaceRenamed`] (decision 14).
+pub trait NamespaceTransport: SignIn {
+    // The requests of a namespace (ADR-030, STEMMA-360).
+
+    /// Submits a statement of an owner, which `request` holds as
+    /// [`NamespaceStatement::encode`] writes it (`POST <hub>/<namespace>/api/statements`). The
+    /// message of the answer is the statement as the hub holds it ([`HeldNamespaceStatement`]),
+    /// and a refused one is answered with [`ErrorMessage::NamespaceRefused`].
+    ///
+    /// # Errors
+    ///
+    /// As [`HubTransport::reserve_namespace`]. After a failure of the carrier the caller may
+    /// submit the same statement again: the hub answers a statement that it holds with the held
+    /// one.
+    fn submit_statement(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let _ = request;
+        Err(not_carried("submit a statement of a namespace"))
+    }
+
+    /// Asks for the whole list of the statements of the namespace
+    /// (`GET <hub>/<namespace>/api/statements`), which the hub answers to owners only. The message
+    /// of the answer is the held statements in the order of their numbers, for the reader
+    /// [`read_held_namespace`](crate::protocol::namespace::read_held_namespace); another sender
+    /// is answered with [`ErrorMessage::NamespaceRefused`] and `not-owner`.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::Carrier`] if the carrier fails, and [`TransportError::NoAnswer`] if
+    /// what comes back is no answer of the other side.
+    fn statements(&mut self) -> Result<Answer<'_>, TransportError> {
+        Err(not_carried("read the statements of a namespace"))
+    }
+
+    /// Creates a repository, which `request` names as [`NewRepository::encode`] writes it
+    /// (`POST <hub>/<namespace>/api/repositories`). The message of the answer is the ID that
+    /// the hub assigned ([`CreatedRepository`]), and a refused one is answered with
+    /// [`ErrorMessage::NamespaceRefused`].
+    ///
+    /// # Errors
+    ///
+    /// As [`HubTransport::reserve_namespace`]. After a failure of the carrier the caller may
+    /// send the same request again: before the repository has a `main`, the hub answers it with
+    /// the same ID.
+    fn create_repository(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        let _ = request;
+        Err(not_carried("create a repository"))
+    }
+
+    /// Asks for the repositories of the namespace that the sender may read
+    /// (`GET <hub>/<namespace>/api/repositories`). The message of the answer is a
+    /// [`RepositoryList`].
+    ///
+    /// # Errors
+    ///
+    /// As [`statements`](Self::statements).
+    fn repositories(&mut self) -> Result<Answer<'_>, TransportError> {
+        Err(not_carried("list the repositories of a namespace"))
+    }
+
+    /// Asks for the owner overrides of the repositories of the namespace that the sender may
+    /// read (`GET <hub>/<namespace>/api/overrides`). The message of the answer is an
+    /// [`OverrideList`].
+    ///
+    /// # Errors
+    ///
+    /// As [`statements`](Self::statements).
+    fn overrides(&mut self) -> Result<Answer<'_>, TransportError> {
+        Err(not_carried("list the owner overrides of a namespace"))
+    }
+}
 
 /// The failure of a transport that does not carry a request (STEMMA-299): its carrier cannot
 /// send it, which no retry mends, so the kind of the error is
@@ -605,9 +701,9 @@ pub trait SignInSide {
 /// sender as `signed_in: Option<&PublicKey>`: the key whose signed challenge the token of the
 /// transport was issued for, or `None` without a token ([`MemoryTransport::signed_in`]). The side
 /// never sees the token (ADR-022). A request that carries no token, such as the removal of a key
-/// and the poll (ADR-030, decision 15), takes no key. A side that answers none of the requests of
-/// an account need not implement their methods: they fail, as a hub that does not know the
-/// request does.
+/// and the poll (ADR-030, decision 15), takes no key. A side that does not answer a request need
+/// not implement its method: the default fails with [`Refusal::Failed`], as a hub that does not
+/// know the request does.
 pub trait HubSide {
     /// The part of this side that answers a sign-in, or `None` for a side without one, as for
     /// [`OtherSide::sign_in`].
@@ -656,19 +752,107 @@ pub trait HubSide {
             "this side knows no request of an account".to_owned(),
         ))
     }
+
+    // The requests of a namespace (ADR-030, STEMMA-360).
+
+    /// Answers a reservation with the reservation as this side holds it.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`]: the error message that this side answers
+    /// ([`ErrorMessage::NamespaceRefused`], [`ErrorMessage::KeyBlocked`]), or the failure that
+    /// kept it from answering.
+    fn reserve_namespace(
+        &self,
+        reservation: &NamespaceStatement,
+        signed_in: Option<&PublicKey>,
+    ) -> Result<HeldNamespaceStatement, Refusal> {
+        let _ = (reservation, signed_in);
+        Err(Refusal::Failed(
+            "this side reserves no namespace".to_owned(),
+        ))
+    }
 }
 
 /// The other side of a [`MemoryTransport`] that is opened for a namespace
 /// ([`MemoryTransport::namespace`]): what a hub answers to the requests below
 /// `<hub>/<namespace>/api/` (ADR-030).
 ///
-/// The trait has the sign-in alone so far; the methods that the slices add take the key of the
-/// sender as those of [`HubSide`] do.
+/// The methods of the requests take the key of the sender as those of [`HubSide`] do, and a
+/// side that does not answer a request need not implement its method.
 pub trait NamespaceSide {
     /// The part of this side that answers a sign-in, or `None` for a side without one, as for
     /// [`OtherSide::sign_in`].
     fn sign_in(&self) -> Option<&dyn SignInSide> {
         None
+    }
+
+    // The requests of a namespace (ADR-030, STEMMA-360).
+
+    /// Answers a statement of an owner with the statement as this side holds it.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`]: the error message that this side answers
+    /// ([`ErrorMessage::NamespaceRefused`], [`ErrorMessage::NotReadable`]), or the failure that
+    /// kept it from answering.
+    fn submit_statement(
+        &self,
+        statement: &NamespaceStatement,
+        signed_in: Option<&PublicKey>,
+    ) -> Result<HeldNamespaceStatement, Refusal> {
+        let _ = (statement, signed_in);
+        Err(Refusal::Failed("this side accepts no statement".to_owned()))
+    }
+
+    /// Answers the whole list of the held statements of the namespace, in the order of their
+    /// numbers.
+    ///
+    /// # Errors
+    ///
+    /// As [`submit_statement`](Self::submit_statement).
+    fn statements(
+        &self,
+        signed_in: Option<&PublicKey>,
+    ) -> Result<Vec<HeldNamespaceStatement>, Refusal> {
+        let _ = signed_in;
+        Err(Refusal::Failed("this side holds no statement".to_owned()))
+    }
+
+    /// Answers the creation of a repository with its ID.
+    ///
+    /// # Errors
+    ///
+    /// As [`submit_statement`](Self::submit_statement).
+    fn create_repository(
+        &self,
+        request: &NewRepository,
+        signed_in: Option<&PublicKey>,
+    ) -> Result<CreatedRepository, Refusal> {
+        let _ = (request, signed_in);
+        Err(Refusal::Failed(
+            "this side creates no repository".to_owned(),
+        ))
+    }
+
+    /// Answers the list of the repositories that the sender may read.
+    ///
+    /// # Errors
+    ///
+    /// As [`submit_statement`](Self::submit_statement).
+    fn repositories(&self, signed_in: Option<&PublicKey>) -> Result<RepositoryList, Refusal> {
+        let _ = signed_in;
+        Err(Refusal::Failed("this side lists no repository".to_owned()))
+    }
+
+    /// Answers the list of the owner overrides of the repositories that the sender may read.
+    ///
+    /// # Errors
+    ///
+    /// As [`submit_statement`](Self::submit_statement).
+    fn overrides(&self, signed_in: Option<&PublicKey>) -> Result<OverrideList, Refusal> {
+        let _ = signed_in;
+        Err(Refusal::Failed("this side lists no override".to_owned()))
     }
 }
 
@@ -682,6 +866,17 @@ enum Role {
     Repository,
     Hub,
     Namespace,
+}
+
+impl Role {
+    /// The role in the words of a message.
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Repository => "a repository",
+            Self::Hub => "a hub",
+            Self::Namespace => "a namespace",
+        }
+    }
 }
 
 /// The accessor of the part of a side that answers a sign-in, by the role that a
@@ -730,8 +925,7 @@ impl From<ErrorMessage> for Refusal {
 /// The transport is opened for one role, as one over HTTP is opened for one address (ADR-030):
 /// for a repository ([`new`](Self::new)), a hub ([`hub`](Self::hub)), or a namespace
 /// ([`namespace`](Self::namespace)). The role decides which part of the side answers the
-/// sign-in. A transport opened for a hub or a namespace refuses every request of a repository,
-/// and one opened for another role than a hub refuses the requests of an account, with
+/// sign-in. A transport refuses every request of another role than its own with
 /// [`TransportError::Carrier`] of the kind [`Unsupported`](io::ErrorKind::Unsupported), before it
 /// reads the request and even if the side answers it, as the transport over HTTP does.
 #[derive(Debug)]
@@ -797,24 +991,17 @@ impl<S> MemoryTransport<S> {
         &self.side
     }
 
-    /// Refuses a request of a repository on a transport that was opened for another role, as
-    /// the transport over HTTP does, before the request is read.
-    fn carries_repository(&self) -> Result<(), TransportError> {
-        match self.role {
-            Role::Repository => Ok(()),
-            Role::Hub => Err(not_carried("a repository: it is opened for a hub")),
-            Role::Namespace => Err(not_carried("a repository: it is opened for a namespace")),
+    /// Refuses a request of `role` on a transport that was opened for another role, as the
+    /// transport over HTTP does, before the request is read.
+    fn carries(&self, role: Role) -> Result<(), TransportError> {
+        if self.role == role {
+            return Ok(());
         }
-    }
-
-    /// Refuses a request of the hub as a whole on a transport that was opened for another role
-    /// (STEMMA-341), as [`carries_repository`](Self::carries_repository) does for a repository.
-    fn carries_hub(&self) -> Result<(), TransportError> {
-        match self.role {
-            Role::Hub => Ok(()),
-            Role::Repository => Err(not_carried("the hub: it is opened for a repository")),
-            Role::Namespace => Err(not_carried("the hub: it is opened for a namespace")),
-        }
+        Err(not_carried(&format!(
+            "{}: it is opened for {}",
+            role.describe(),
+            self.role.describe()
+        )))
     }
 
     /// The part of the side that answers a sign-in, or the refusal of a side without one.
@@ -874,13 +1061,15 @@ impl<S> SignIn for MemoryTransport<S> {
     }
 }
 
-// The roles above the repository (ADR-030, STEMMA-363).
+// The roles above the repository (ADR-030, STEMMA-363, STEMMA-341, STEMMA-360). A request of a
+// hub or of a namespace is read by its reader, as a hub reads it, and the side receives the key
+// that signed in where the request carries the token.
 
 // The requests of an account (STEMMA-341). The removal and the poll carry no token, so the side
 // gets no key for them, as a hub over HTTP gets none.
 impl<S: HubSide> HubTransport for MemoryTransport<S> {
     fn bind_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_hub()?;
+        self.carries(Role::Hub)?;
         let bytes = read_request(request)?;
         let start = match BindStart::parse(&bytes) {
             Ok(start) => start,
@@ -895,7 +1084,7 @@ impl<S: HubSide> HubTransport for MemoryTransport<S> {
     }
 
     fn remove_key(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_hub()?;
+        self.carries(Role::Hub)?;
         let bytes = read_request(request)?;
         let start = match RemovalStart::parse(&bytes) {
             Ok(start) => start,
@@ -905,7 +1094,7 @@ impl<S: HubSide> HubTransport for MemoryTransport<S> {
     }
 
     fn poll_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_hub()?;
+        self.carries(Role::Hub)?;
         let bytes = read_request(request)?;
         let poll = match Poll::parse(&bytes) {
             Ok(poll) => poll,
@@ -913,18 +1102,91 @@ impl<S: HubSide> HubTransport for MemoryTransport<S> {
         };
         answer(self.side.poll_account(&poll).map(|state| state.encode()))
     }
+
+    // The reservation of a namespace (STEMMA-360).
+    fn reserve_namespace(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries(Role::Hub)?;
+        let bytes = read_request(request)?;
+        let reservation = match NamespaceStatement::parse(&bytes) {
+            Ok(reservation) => reservation,
+            Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
+        };
+        let signed_in = self.signed_in();
+        answer(
+            self.side
+                .reserve_namespace(&reservation, signed_in)
+                .map(|held| held.encode()),
+        )
+    }
 }
 
-impl<S: NamespaceSide> NamespaceTransport for MemoryTransport<S> {}
+impl<S: NamespaceSide> NamespaceTransport for MemoryTransport<S> {
+    fn submit_statement(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries(Role::Namespace)?;
+        let bytes = read_request(request)?;
+        let statement = match NamespaceStatement::parse(&bytes) {
+            Ok(statement) => statement,
+            Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
+        };
+        let signed_in = self.signed_in();
+        answer(
+            self.side
+                .submit_statement(&statement, signed_in)
+                .map(|held| held.encode()),
+        )
+    }
+
+    fn statements(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.carries(Role::Namespace)?;
+        answer(self.side.statements(self.signed_in()).map(|held| {
+            held.iter()
+                .flat_map(HeldNamespaceStatement::encode)
+                .collect()
+        }))
+    }
+
+    fn create_repository(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.carries(Role::Namespace)?;
+        let bytes = read_request(request)?;
+        let request = match NewRepository::parse(&bytes) {
+            Ok(request) => request,
+            Err(error) => return answer(Err(ErrorMessage::from(&error).into())),
+        };
+        let signed_in = self.signed_in();
+        answer(
+            self.side
+                .create_repository(&request, signed_in)
+                .map(|created| created.encode()),
+        )
+    }
+
+    fn repositories(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.carries(Role::Namespace)?;
+        answer(
+            self.side
+                .repositories(self.signed_in())
+                .map(|list| list.encode()),
+        )
+    }
+
+    fn overrides(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.carries(Role::Namespace)?;
+        answer(
+            self.side
+                .overrides(self.signed_in())
+                .map(|list| list.encode()),
+        )
+    }
+}
 
 impl<S: OtherSide> Transport for MemoryTransport<S> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         answer(self.side.refs().map(|list| list.encode()))
     }
 
     fn fetch(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         let mut bytes = Vec::new();
         request
             .read_to_end(&mut bytes)
@@ -938,7 +1200,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     }
 
     fn ref_update(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         let mut bytes = Vec::new();
         request
             .read_to_end(&mut bytes)
@@ -953,7 +1215,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     // The statements on a hub (STEMMA-299).
 
     fn submit_statement(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         let bytes = read_request(request)?;
         let statement = match Statement::parse(&bytes) {
             Ok(statement) => statement,
@@ -967,7 +1229,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     }
 
     fn statements(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         let bytes = read_request(request)?;
         let range = match Range::parse(&bytes) {
             Ok(range) => range,
@@ -981,7 +1243,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     }
 
     fn record(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         let bytes = read_request(request)?;
         let range = match Range::parse(&bytes) {
             Ok(range) => range,
@@ -997,7 +1259,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     // The upload and the anchor of a push (STEMMA-309).
 
     fn upload(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         // The stream is passed on as it is: the side reads it with the reader of the protocol,
         // as a hub does.
         let bytes = read_request(request)?;
@@ -1005,7 +1267,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     }
 
     fn anchor(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         let bytes = read_request(request)?;
         let anchor = match Anchor::parse(&bytes) {
             Ok(anchor) => anchor,
@@ -1017,7 +1279,7 @@ impl<S: OtherSide> Transport for MemoryTransport<S> {
     // The anchors of a log (STEMMA-313).
 
     fn anchors(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.carries_repository()?;
+        self.carries(Role::Repository)?;
         let bytes = read_request(request)?;
         let request = match AnchorsRequest::parse(&bytes) {
             Ok(request) => request,
@@ -1042,3 +1304,7 @@ fn read_request(request: &mut dyn Read) -> Result<Vec<u8>, TransportError> {
 
 #[cfg(test)]
 mod tests;
+
+// The requests of a namespace (ADR-030, STEMMA-360).
+#[cfg(test)]
+mod namespace_tests;
