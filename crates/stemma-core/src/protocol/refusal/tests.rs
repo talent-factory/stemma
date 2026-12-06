@@ -481,6 +481,39 @@ fn the_messages_say_what_is_refused() {
         .to_string()
         .starts_with("the ref update does not name the last record entry of heads/main"));
     assert!(Refused::NoMain.to_string().contains("the first push"));
+    assert_eq!(
+        Refused::Frozen(Reason::try_new("audit").unwrap()).to_string(),
+        "the repository is frozen: audit"
+    );
+}
+
+// The freeze of a repository (STEMMA-360).
+
+#[test]
+fn a_frozen_update_carries_the_reason_of_the_freeze() {
+    let refused = ErrorMessage::Refused(Refused::Frozen(
+        Reason::try_new("the exam runs until 12:00").unwrap(),
+    ));
+    let text = b"stemma-protocol 1\nerror refused\nupdate frozen the exam runs until 12:00\n";
+    assert_eq!(refused.encode(), text);
+    assert_eq!(ErrorMessage::parse(text), Ok(refused));
+    let parse = |rest: &str| {
+        ErrorMessage::parse(format!("stemma-protocol 1\nerror refused\n{rest}").as_bytes())
+    };
+    let at = |line, reason| ParseError::Malformed { line, reason };
+    assert_eq!(parse("update frozen\n"), Err(at(3, Malformed::Fields)));
+    for reason in ["", "a\u{2028}b", "a\u{7}b"] {
+        assert_eq!(
+            parse(&format!("update frozen {reason}\n")),
+            Err(at(3, Malformed::Reason)),
+            "{reason:?}"
+        );
+    }
+    // The update as a whole and its references exclude each other.
+    assert_eq!(
+        parse("update frozen x\nref heads/a gate -\n"),
+        Err(at(4, Malformed::Unexpected))
+    );
 }
 
 // The verdict of the gate on a hub (STEMMA-303).

@@ -34,7 +34,12 @@ fn every_reason() -> Vec<(Refused, String)> {
             Refused::Kind(NamespaceKind::Reservation),
             "kind namespace-reservation".to_owned(),
         ),
-        (Refused::Stale { last: 7 }, "stale 7".to_owned()),
+        (
+            Refused::Stale {
+                last: std::num::NonZeroU64::new(7).unwrap(),
+            },
+            "stale 7".to_owned(),
+        ),
         (Refused::Redundant, "redundant -".to_owned()),
         (
             Refused::Deleted {
@@ -133,22 +138,10 @@ fn the_reader_refuses_an_unknown_reason_and_facts_out_of_rule() {
         assert_eq!(refused(line), at(Malformed::Fields), "{line}");
     }
     // The count names what it counts and a limit.
-    for line in [
-        "count repositories",
-        "count files 3",
-        "count repositories 3 4",
-    ] {
-        assert!(
-            matches!(
-                refused(line),
-                ParseError::Malformed {
-                    line: 3,
-                    reason: Malformed::Fields | Malformed::Number
-                }
-            ),
-            "{line}"
-        );
+    for line in ["count repositories", "count files 3"] {
+        assert_eq!(refused(line), at(Malformed::Fields), "{line}");
     }
+    assert_eq!(refused("count repositories 3 4"), at(Malformed::Number));
     for line in [
         "count repositories 01",
         "count namespaces -1",

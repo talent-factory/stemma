@@ -65,7 +65,9 @@
 //! line, the time of the client when it signed, takes that place: a hub is to accept a
 //! reservation only within a window around its own time and to refuse one whose hash it
 //! already holds, so a reservation that lapsed or whose name was released cannot be replayed.
-//! The window and the hashes it keeps are data of the hub and are built with it.
+//! While the namespace of a held reservation exists, a repetition is answered with the held one
+//! instead (ADR-030, decision 10). The window and the hashes it keeps are data of the hub and are
+//! built with it.
 //!
 //! # A held statement of a namespace
 //!
@@ -498,8 +500,9 @@ pub enum NamespaceProblem {
     /// A held statement of the list of owner overrides is no owner override, or names no
     /// repository.
     Override,
-    /// A list names one repository, or one held statement, twice. Only the constructors refuse
-    /// by it; a reader refuses a repetition as a line out of order.
+    /// A list names one repository, or one held statement, twice. The reader of the list of
+    /// repositories refuses a repeated ID by it; a repeated name, and a repeated held statement
+    /// of the list of overrides, a reader refuses as a line out of order.
     Repeated,
 }
 

@@ -29,6 +29,7 @@
 //! each entry is the `repository` line of its statement. An empty list is an empty body, as for
 //! a range of held statements.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use super::{parse_new_name, parse_repository, problem, Name, NamespaceProblem};
@@ -240,12 +241,15 @@ impl RepositoryList {
     ///
     /// # Errors
     ///
-    /// [`NamespaceProblem::Repeated`] if a name is listed twice.
+    /// [`NamespaceProblem::Repeated`] if a name or an ID is listed twice: a repository stands
+    /// once, under its current name.
     pub fn try_new(mut repositories: Vec<ListedRepository>) -> Result<Self, NamespaceProblem> {
         repositories.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut ids = BTreeSet::new();
         if repositories
             .windows(2)
             .any(|pair| pair[0].name == pair[1].name)
+            || !repositories.iter().all(|listed| ids.insert(listed.id))
         {
             return Err(NamespaceProblem::Repeated);
         }
@@ -280,12 +284,14 @@ impl RepositoryList {
     /// another protocol version, a `repository` line without its three fields, a name that
     /// breaks the rule of names or is reserved, an ID that is not in canonical form, a visibility
     /// that is not `public` or `private`, a name that does not come after the one before it,
-    /// which includes a name that stands twice ([`Malformed::Order`]), a reason of a freeze that
+    /// which includes a name that stands twice ([`Malformed::Order`]), an ID that stands twice
+    /// ([`NamespaceProblem::Repeated`]), a reason of a freeze that
     /// is empty or holds a control character or a line separator ([`Malformed::Reason`]), and a
     /// `frozen` line that does not follow a `repository` line directly or follows a second time.
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
         let mut lines = Lines::open(bytes)?;
         let mut repositories: Vec<ListedRepository> = Vec::new();
+        let mut ids = BTreeSet::new();
         while let Some((line, value)) = lines.take("repository")? {
             let fields: Vec<&str> = value.split(' ').collect();
             let [name, id, visibility] = fields[..] else {
@@ -299,6 +305,9 @@ impl RepositoryList {
                 return Err(malformed(line, Malformed::Order));
             }
             let id = parse_repository(line, id)?;
+            if !ids.insert(id) {
+                return Err(problem(line, NamespaceProblem::Repeated));
+            }
             let visibility = Visibility::parse(line, visibility)?;
             let frozen = match lines.take("frozen")? {
                 Some((line, reason)) => {

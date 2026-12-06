@@ -88,8 +88,9 @@ trait `SignIn`, and three traits extend it: `Transport` for one repository, `Hub
 the hub as a whole, and `NamespaceTransport` for one namespace. `HubTransport` carries the three
 requests of an account (STEMMA-341): `bind_account`, `remove_key`, and `poll_account`, each with
 a body that fails as `Unsupported` for a transport written before them; their procedure is
-`transport::bind_key` and `transport::remove_key`. `NamespaceTransport` has no further method
-until the slice of a namespace adds its requests, with the rules above. `transport::sign_in`
+`transport::bind_key` and `transport::remove_key`. It carries the reservation of a namespace as
+well, and `NamespaceTransport` the other requests of a namespace (STEMMA-360): the statements,
+the creation of a repository, and the lists. `transport::sign_in`
 takes any of the three. The in-memory transport is opened for one
 role, with a side for each (`OtherSide`, `HubSide`, `NamespaceSide`), and the role decides which
 part of the side answers the sign-in. It keeps the key of the signed challenge that its token was

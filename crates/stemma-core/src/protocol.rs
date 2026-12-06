@@ -1231,17 +1231,18 @@ pub enum ErrorMessage {
     /// A ref update does not continue the chains of its names (ADR-025). Carries every reference
     /// that does not match, with its state on the hub.
     Stale(record::Stale),
-    /// A ref update is refused by the register, the policy, the write ownership, or the gate
-    /// (ADR-025). Carries the typed reason.
+    /// A ref update is refused by the register, the policy, the write ownership, the gate, or
+    /// the freeze of the repository (ADR-025). Carries the typed reason.
     Refused(refusal::Refused),
     // The statements on a hub (ADR-025, STEMMA-299).
-    /// A submitted statement is refused by the rules of the writer (ADR-025). Carries the typed
-    /// reason ([`held::StatementRefusal`]).
+    /// A submitted statement is refused by the rules of the writer or by the freeze of the
+    /// repository (ADR-025). Carries the typed reason ([`held::StatementRefusal`]).
     StatementRefused(held::StatementRefusal),
     /// A request that reads a repository is not answered: the list of references, a fetch, the
     /// statements, or the record (ADR-023, ADR-025). The requester may not read the repository,
     /// or it does not exist. The two cases have one answer, so the error does not say whether a
-    /// repository exists. Travels with 404.
+    /// repository exists. Travels with 404. A request of a namespace that the sender does not
+    /// see, or that does not exist, has the same answer (ADR-030, decision 9).
     NotReadable,
     // The anchors of a log (ADR-026, STEMMA-300).
     /// An anchor is not confirmed (ADR-026). Carries the typed reason
@@ -1254,7 +1255,7 @@ pub enum ErrorMessage {
     Renamed(RepositoryPath),
     // The bounds and the blocked keys of a hub (STEMMA-354).
     /// A request exceeds a bound of the receiver: the body of one object, the length of the
-    /// request, or the quota of the repository (ADR-023). Travels with 413. A repetition of the
+    /// request, the quota of the repository, or the quota of the namespace (ADR-023, ADR-030). Travels with 413. A repetition of the
     /// same request fails again as long as the bound stays.
     TooLarge {
         /// The bound that was exceeded.
@@ -1285,8 +1286,9 @@ pub enum ErrorMessage {
     NamespaceRenamed(namespace::Name),
 }
 
-/// The bound that a request exceeds ([`ErrorMessage::TooLarge`]). A new bound is a change of
-/// the message and so a new protocol number, as for the kinds of a statement.
+/// The bound that a request exceeds ([`ErrorMessage::TooLarge`]). After the first release of
+/// the protocol, a new bound is a change of the message and so a new protocol number, as for
+/// the kinds of a statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Bound {
     /// The longest body of one object ([`crate::receive::Bounds::max_object_len`]).

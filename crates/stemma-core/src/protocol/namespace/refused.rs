@@ -26,6 +26,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::num::NonZeroU64;
 
 use super::{
     parse_name, parse_namespace, parse_repository, problem, HubAddress, Name, NamespaceId,
@@ -97,8 +98,8 @@ pub enum Refused {
     /// The statement does not follow the last held statement of the namespace. Carries the
     /// number of the last one, which the `after` line of the next statement names.
     Stale {
-        /// The number of the last held statement.
-        last: u64,
+        /// The number of the last held statement. The reservation is number 1, so it is never 0.
+        last: NonZeroU64,
     },
     /// The statement changes nothing.
     Redundant,
@@ -158,6 +159,12 @@ impl Refused {
     ///
     /// The hub asks [`owner`](super::owner) before [`NamespaceState::admit`], so that
     /// `not-owner` comes before every reason that names a repository or a name.
+    ///
+    /// It returns `hub`, `namespace`, `kind`, `stale`, `redundant`, `deleted`, `name-taken`,
+    /// `not-owner`, and `no-main`. The other reasons come from data of the hub, which builds them
+    /// itself: `unknown-repository`, `not-creator`, `private-only`, `count`, `account`, and
+    /// `window`. So do the refusals of a reservation, before the namespace has a state: a
+    /// reservation for another hub is `hub`, and another kind sent as a reservation is `kind`.
     pub fn of_statement(
         refusal: &NamespaceRefusal,
         state: &NamespaceState,
@@ -172,7 +179,10 @@ impl Refused {
             NamespaceRefusal::Reservation | NamespaceRefusal::Account => {
                 Self::Kind(statement.kind())
             }
-            NamespaceRefusal::Stale { last, .. } => Self::Stale { last: *last },
+            // The fold counts from the reservation, number 1, so `last` is never 0 there.
+            NamespaceRefusal::Stale { last, .. } => Self::Stale {
+                last: NonZeroU64::new(*last).unwrap_or(NonZeroU64::MIN),
+            },
             NamespaceRefusal::Redundant => Self::Redundant,
             NamespaceRefusal::Deleted(repository) => Self::Deleted {
                 repository: *repository,

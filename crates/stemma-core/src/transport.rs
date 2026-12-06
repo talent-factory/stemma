@@ -35,7 +35,8 @@
 //!
 //! The trait names nothing of a carrier: no address, no path, no status, no header, and no
 //! compression. They belong to the implementation, as TLS and the token do (ADR-023): no method
-//! takes or returns a token. What a
+//! takes or returns a token. Where the documentation of a method above the repository names a
+//! path or a status, it is the mapping over HTTP of ADR-030, for orientation. What a
 //! carrier knows beyond the two kinds of answer, it says in the words of
 //! [`TransportError::NoAnswer`].
 //!
@@ -700,10 +701,9 @@ pub trait SignInSide {
 /// sender as `signed_in: Option<&PublicKey>`: the key whose signed challenge the token of the
 /// transport was issued for, or `None` without a token ([`MemoryTransport::signed_in`]). The side
 /// never sees the token (ADR-022). A request that carries no token, such as the removal of a key
-/// and the poll (ADR-030, decision 15), takes no key. A side that answers none of the requests of
-/// an account need not implement their methods: they fail, as a hub that does not know the
-/// request does. The same holds for the reservation of a namespace (STEMMA-360), which takes
-/// the key of the sender as well.
+/// and the poll (ADR-030, decision 15), takes no key. A side that does not answer a request need
+/// not implement its method: the default fails with [`Refusal::Failed`], as a hub that does not
+/// know the request does.
 pub trait HubSide {
     /// The part of this side that answers a sign-in, or `None` for a side without one, as for
     /// [`OtherSide::sign_in`].
@@ -779,7 +779,7 @@ pub trait HubSide {
 /// `<hub>/<namespace>/api/` (ADR-030).
 ///
 /// The methods of the requests take the key of the sender as those of [`HubSide`] do, and a
-/// side that answers a request not need not implement its method.
+/// side that does not answer a request need not implement its method.
 pub trait NamespaceSide {
     /// The part of this side that answers a sign-in, or `None` for a side without one, as for
     /// [`OtherSide::sign_in`].

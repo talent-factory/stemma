@@ -2483,6 +2483,8 @@ Die Reservierung hat keine Zeile \type{after}, denn sie steht vor der Liste.
 Ihre Zeit macht zwei Reservierungen desselben Namens zu zwei Texten: Der Hub soll sie nur in
 einem Fenster um seine eigene Zeit annehmen und eine ablehnen, deren Hash er schon hält; das
 entsteht mit dem Hub.
+Solange der Namespace einer gehaltenen Reservierung besteht, beantwortet der Hub ihre
+Wiederholung mit der gehaltenen, damit ein Klon nach einem Abbruch neu senden kann.
 Ein wiederhergestelltes Repository bleibt eingefroren, bis ein Owner die Sperre aufhebt.
 Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, darunter die Konten,
 die Repositories mit ihren Namen beim Anlegen und die Freigabe eines alten Namens.
@@ -2615,7 +2617,6 @@ mit \type{renamed} und dem ganzen neuen Pfad.
 Überschreiten die Bytes aller Repositories eines Namespace dessen Grenze, antwortet der Hub mit
 \type{too-large} und \type{bound namespace}, mit 413 und erst, nachdem er das Recht zu schreiben
 geprüft hat.
-Das Konto, das gegen \type{count} stösst, erfährt die Grenze, nicht wie viele es schon hat.
 \stopinfobox
 
 \section[sec:above-repository]{Anfragen oberhalb des Repositorys}
@@ -2751,7 +2752,7 @@ Die Gründe von \type{account-refused} stehen in \in{Abschnitt}[sec:account-keys
 
 \startinfobox
 {\bf Ein Namespace ist verborgen wie ein privates Repository.}
-Entschieden ist, und der Hub setzt es um:
+Entschieden ist, und der Hub soll es umsetzen:
 Wer kein Owner ist, kein Recht im Namespace hat und kein Repository darin lesen darf, erhält
 ohne Token 401 und mit Token 404 mit dem Fehler \type{not-readable}.
 Dieselbe Antwort erhält er für einen Namespace, der fehlt oder abgelaufen ist, sodass auch der

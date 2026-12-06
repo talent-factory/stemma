@@ -2306,6 +2306,48 @@ fn the_error_of_a_renamed_repository_refuses_a_malformed_name() {
     }
 }
 
+// The requests of a namespace (STEMMA-360).
+
+#[test]
+fn the_error_of_a_renamed_namespace_names_the_new_name() {
+    let error = ErrorMessage::NamespaceRenamed(namespace::Name::try_new("course-2027").unwrap());
+    let text = b"stemma-protocol 1\nerror namespace-renamed\nname course-2027\n";
+    assert_eq!(error.encode(), text);
+    assert_eq!(ErrorMessage::parse(text), Ok(error.clone()));
+    assert_eq!(
+        error.to_string(),
+        "the namespace was renamed on the hub; its new name is course-2027"
+    );
+}
+
+#[test]
+fn the_error_of_a_renamed_namespace_refuses_a_malformed_name() {
+    let refused = |rest: &str| {
+        ErrorMessage::parse(
+            format!("stemma-protocol 1\nerror namespace-renamed\n{rest}").as_bytes(),
+        )
+        .unwrap_err()
+    };
+    let at = |line, reason| ParseError::Malformed { line, reason };
+    assert_eq!(refused(""), at(3, Malformed::Expected("name")));
+    assert_eq!(refused("reason x\n"), at(3, Malformed::Expected("name")));
+    assert_eq!(refused("name a"), at(3, Malformed::CutOff));
+    assert_eq!(refused("name a\nname b\n"), at(4, Malformed::Unexpected));
+    // A path of a repository is no name of a namespace: `renamed` carries that one.
+    for name in ["a/b", "A", "-a", "a-", "a b", ""] {
+        assert!(
+            matches!(
+                refused(&format!("name {name}\n")),
+                ParseError::Namespace {
+                    line: 3,
+                    reason: namespace::NamespaceProblem::Name(_)
+                }
+            ),
+            "{name:?}"
+        );
+    }
+}
+
 // The bounds and the blocked keys of a hub (STEMMA-354).
 
 #[test]
@@ -2314,6 +2356,7 @@ fn the_error_of_an_exceeded_bound_names_the_bound_and_its_limit() {
         (Bound::Object, "object"),
         (Bound::Request, "request"),
         (Bound::Quota, "quota"),
+        (Bound::Namespace, "namespace"),
     ] {
         for limit in [0, 1, u64::MAX] {
             let error = ErrorMessage::TooLarge { bound, limit };
@@ -2352,7 +2395,18 @@ fn the_error_of_an_exceeded_bound_names_the_bound_and_its_limit() {
         "an object is larger than the limit of one object on the other side, 8 bytes; \
          a repetition fails again as long as the bound stays"
     );
+    assert_eq!(
+        ErrorMessage::TooLarge {
+            bound: Bound::Namespace,
+            limit: 4096
+        }
+        .to_string(),
+        "the request would exceed the quota of the namespace on the other side, 4096 bytes; \
+         a repetition fails again as long as the bound stays"
+    );
     assert_eq!(Bound::Request.to_string(), "request");
+    assert_eq!(Bound::Namespace.to_string(), "namespace");
+    assert_eq!(Bound::ALL.len(), 4);
 }
 
 #[test]

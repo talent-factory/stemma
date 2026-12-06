@@ -1224,7 +1224,9 @@ fn a_refusal_of_the_fold_maps_to_its_reason_of_namespace_refused() {
     );
     assert_eq!(
         map(NamespaceRefusal::Stale { after: 1, last: 2 }, &grant),
-        Refused::Stale { last: 2 }
+        Refused::Stale {
+            last: std::num::NonZeroU64::new(2).unwrap(),
+        }
     );
     assert_eq!(map(NamespaceRefusal::Redundant, &grant), Refused::Redundant);
     assert_eq!(
@@ -1260,6 +1262,8 @@ fn a_refusal_of_the_fold_maps_to_its_reason_of_namespace_refused() {
     let stale = act(1, example_act(NamespaceKind::Grant));
     assert_eq!(
         map(state.admit(&stale).unwrap_err(), &stale),
-        Refused::Stale { last: 2 }
+        Refused::Stale {
+            last: std::num::NonZeroU64::new(2).unwrap(),
+        }
     );
 }

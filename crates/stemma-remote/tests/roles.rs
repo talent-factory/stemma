@@ -411,3 +411,53 @@ fn a_transport_sends_no_request_of_another_role() {
     }
     assert!(responder.requests().is_empty(), "a request was sent");
 }
+
+#[test]
+fn a_request_of_a_namespace_carries_the_token_and_hands_its_error_over() {
+    let errors = [
+        (403, "error-namespace-refused", Status::Forbidden),
+        (404, "error-namespace-renamed", Status::NotFound),
+        (413, "error-too-large-namespace", Status::TooLarge),
+    ];
+    let responder = Responder::start_with(|address| {
+        let hub = HubAddress::try_new(address.strip_suffix(REPOSITORY_PATH).unwrap()).unwrap();
+        let mut actions = vec![
+            Action::Respond(message(&challenge_for(&hub))),
+            Action::Respond(message(&token_answer())),
+        ];
+        for (status, name, _) in &errors {
+            let (status, name) = (*status, *name);
+            actions.push(Action::Respond(support::response(
+                status,
+                &[("Content-Type", ERROR_MEDIA_TYPE)],
+                example(name),
+            )));
+        }
+        actions
+    });
+    let hub = hub_of(&responder);
+    let namespace = Name::try_new("talent-factory").unwrap();
+    let mut transport =
+        HttpTransport::namespace(&hub, &namespace, None, Timeouts::DEFAULT).unwrap();
+    let key = Seeded::new();
+    sign_in(&mut transport, &hub, &key.public(), &key).unwrap();
+    for (_, name, status) in &errors {
+        let Answer::Error(mut body) = transport.repositories().unwrap() else {
+            panic!("expected an error for {name}");
+        };
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(&mut body, &mut bytes).unwrap();
+        drop(body);
+        assert_eq!(bytes, example(name));
+        assert_eq!(transport.last_status(), Some(status), "{name}");
+    }
+    let requests = responder.requests();
+    assert_eq!(requests.len(), 5);
+    for request in &requests[2..] {
+        assert_eq!(request.path, "/talent-factory/api/repositories");
+        assert_eq!(
+            request.header("authorization"),
+            Some("Bearer dG9rZW4tb2YtYS1yb2xl")
+        );
+    }
+}

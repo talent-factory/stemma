@@ -193,7 +193,8 @@ The shared slice (STEMMA-363):
 
 - `stemma_core::transport::SignIn` holds `challenge` and `answer_challenge`, and `Transport`,
   `HubTransport`, and `NamespaceTransport` extend it. `HubTransport` and `NamespaceTransport`
-  have no further method yet. `sign_in` takes `&mut dyn SignIn`.
+  had no further method in this slice; STEMMA-360 adds those of a namespace (below).
+  `sign_in` takes `&mut dyn SignIn`.
 - `MemoryTransport` is opened for a repository (`new`, with an `OtherSide`), for a hub (`hub`,
   with a `HubSide`), or for a namespace (`namespace`, with a `NamespaceSide`). The role decides
   which part of the side answers the sign-in. The transport keeps the key of the signed
@@ -207,12 +208,11 @@ The shared slice (STEMMA-363):
   A request of a repository on a transport of another role fails with a failure of the carrier of
   the kind `Unsupported`, and nothing is sent.
 - `ErrorMessage::NamespaceRefused` and `ErrorMessage::AccountRefused` carry the types
-  `protocol::namespace::Refused` and `protocol::account::Refused`. Both have no value yet: the
-  writer of the frame and its reader exist. The reader refuses a `refused` line without a reason
-  or without facts with `Malformed::Fields`, and every other one with `Malformed::Refusal`,
-  because no reason is known. The slices add the reasons as variants of
-  these types; the fold of a namespace keeps its own `NamespaceRefusal` until the slice of a
-  namespace maps it (decision 6).
+  `protocol::namespace::Refused` and `protocol::account::Refused`. In this slice both had no
+  value: the writer of the frame and its reader exist. The reader refuses a `refused` line
+  without a reason or without facts with `Malformed::Fields`, and a reason that it does not know
+  with `Malformed::Refusal`. The slices add the reasons as variants of these types; STEMMA-360
+  added those of a namespace and maps the `NamespaceRefusal` of the fold to them (below).
 
 The slice of the accounts (STEMMA-341):
 
@@ -256,8 +256,9 @@ The requests of a namespace (STEMMA-360):
   `no-main`, `unknown-repository`, `not-creator`, `private-only`, `count`, `account`, and
   `window`, all with 403. `count` names `repositories` or `namespaces` and the limit; a limit of
   `0` is read, as for the limit of `too-large`. `window` carries the time of the hub in seconds.
-  A reservation that the hub holds already is no refusal: decision 10 answers it with the held
-  one, so no reason for a held hash exists. `Refused::of_statement` maps a refusal of the fold
+  A reservation that the hub holds already is no refusal while its namespace exists: decision
+  10 answers it with the held one. The replay of one whose namespace lapsed is an open item.
+  `Refused::of_statement` maps a refusal of the fold
   (`NamespaceRefusal`) to its reason; `NamespaceRefusal::Deleted` carries the ID of the
   repository for it, and `Reservation` and `Account` become `kind` with the kind of the
   statement.
@@ -301,5 +302,9 @@ The requests of a namespace (STEMMA-360):
 - [ ] Lines of the list of statements for non-owners: a sender that is no owner might see the
       statements that concern its own account (decision 10). Not decided.
 - [ ] The release of an old name of a namespace or a repository (ADR-027). Not decided.
+- [ ] The reason that refuses the replay of a reservation whose namespace lapsed or whose name
+      was released, while the hub still holds its hash (ADR-027, "Why the reservation has a
+      time"). A repetition while the namespace exists is answered with the held reservation
+      (decision 10); `window` refuses a replay outside the window. Not decided.
 - [ ] The status of a reason that names another status than 403 is set by the slice that adds
       the reason; so far only `provider` (502) is decided.

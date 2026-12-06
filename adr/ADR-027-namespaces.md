@@ -276,7 +276,11 @@ form in which a hub holds them, and their fold.
   A hub is to accept a reservation only within a window around its own time and to refuse one
   whose hash it holds, so a reservation that lapsed, or whose name was released, cannot be
   replayed by someone who read it. The window, and the hashes it keeps for that window, are
-  settings and data of the hub and come with the hub side.
+  settings and data of the hub and come with the hub side. ADR-030 (decision 10) narrows the
+  held hash: while the namespace of the reservation exists, a repetition is answered with the
+  held reservation, so a client may send it again after a broken connection. Only the replay of
+  a reservation whose namespace lapsed or whose name was released is refused; with which reason
+  is open (ADR-030, open items).
 - **The held form.** A hub appends a statement with the lines `namespace` (for the reservation
   the ID that it assigns), `number` (from 1, the reservation first), `time`, `register` (the tip of
   `main` of the namespace repository whose register it checked) and `actor` (the human owner it

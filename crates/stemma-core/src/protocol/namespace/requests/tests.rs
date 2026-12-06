@@ -181,6 +181,19 @@ fn the_list_of_repositories_names_each_once_and_no_reserved_name() {
         Err(NamespaceProblem::Repeated)
     );
     assert_eq!(one("namespace", 1), Err(NamespaceProblem::Reserved));
+    // A repository stands once, under its current name.
+    assert_eq!(
+        RepositoryList::try_new(vec![one("a", 1).unwrap(), one("b", 1).unwrap()]),
+        Err(NamespaceProblem::Repeated)
+    );
+    let text = format!(
+        "repository a {0} public\nrepository b {0} private\n",
+        repository(1)
+    );
+    assert_eq!(
+        RepositoryList::parse(&message(&text)),
+        Err(namespace(3, NamespaceProblem::Repeated))
+    );
 }
 
 #[test]

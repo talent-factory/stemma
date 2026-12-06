@@ -25,7 +25,9 @@
 //! namespace ([`HttpTransport::namespace`]) signs in below `<hub>/api` and
 //! `<hub>/<namespace>/api` (`POST .../api/challenge`, `POST .../api/token`, ADR-030). The hub
 //! carries the requests of an account (STEMMA-341): `POST <hub>/api/account/bind`,
-//! `POST <hub>/api/account/remove-key`, and `POST <hub>/api/account/poll`. A request of another
+//! `POST <hub>/api/account/remove-key`, and `POST <hub>/api/account/poll`, and the reservation of
+//! a namespace, `POST <hub>/api/namespaces`; a namespace takes `POST` and `GET` of `statements`
+//! and `repositories` and `GET` of `overrides` below its prefix (STEMMA-360). A request of another
 //! role fails before anything is sent. A body is streamed in both directions
 //! through `Read`; the one body that the transport reads into memory
 //! is the token answer of a sign-in, up to its bound. The token of a sign-in travels as

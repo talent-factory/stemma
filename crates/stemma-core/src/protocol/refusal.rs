@@ -15,8 +15,8 @@
 //! `entry` is the hash of the last record entry of the name and `commit` is the commit of the
 //! reference; each of them is `-` where there is none.
 //!
-//! A refused update is one that the register, the policy, the write ownership, or the gate does
-//! not allow ([`Refused`]). Either the update as a whole is refused, with one `update` line, or
+//! A refused update is one that the register, the policy, the write ownership, the gate, or the
+//! freeze of the repository does not allow ([`Refused`]). Either the update as a whole is refused, with one `update` line, or
 //! references of it are, with one `ref` line each:
 //!
 //! ```text

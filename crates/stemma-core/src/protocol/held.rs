@@ -496,7 +496,8 @@ impl Range {
 }
 
 /// Why a hub does not accept a submitted statement (ADR-025): the rules of the local writer of
-/// phase 4, asked against the register at the tip of `main` and the state of the hub.
+/// phase 4, asked against the register at the tip of `main` and the state of the hub, and the
+/// freeze of the repository, which is data of the hub ([`Frozen`](Self::Frozen)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StatementRefusal {
