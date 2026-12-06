@@ -307,8 +307,8 @@ pub trait HubTransport: SignIn {
     ///
     /// [`TransportError::Request`] if `request` cannot be read, [`TransportError::Carrier`] if
     /// the carrier fails, and [`TransportError::NoAnswer`] if what comes back is no answer of the
-    /// other side. The request changes nothing on the hub until the human confirms it, so the
-    /// caller may start again.
+    /// other side. The request binds nothing until the human confirms it, so the caller may
+    /// start again.
     fn bind_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
         let _ = request;
         Err(not_carried("start the binding of a key to an account"))
@@ -332,8 +332,8 @@ pub trait HubTransport: SignIn {
     ///
     /// # Errors
     ///
-    /// As [`bind_account`](Self::bind_account). A poll changes nothing on the side of the
-    /// client, so the caller may poll again.
+    /// As [`bind_account`](Self::bind_account). A poll may complete the request on the hub, and
+    /// a poll after that answers the end again, so the caller may poll again.
     fn poll_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
         let _ = request;
         Err(not_carried("poll a request of an account"))

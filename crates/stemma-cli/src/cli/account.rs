@@ -7,7 +7,9 @@
 //! the code that the human confirms at the identity provider on standard error, polls at the
 //! interval of the hub, and prints the account on standard output. It needs no repository, takes
 //! no actor, and writes nothing: no configuration, no file, and no entry of a log. An interrupt
-//! (Ctrl-C) ends it with 130 and without effect; the open request on the hub expires.
+//! (Ctrl-C) ends it with 130; before the human confirms it has no effect, and the open request on
+//! the hub expires. After the confirmation the hub may finish at the next poll, and a new call says
+//! the state.
 //!
 //! Exit codes (chapter 12): 0 for a key that is bound or removed; 1 for a refusal of the hub,
 //! among them an expired code and a denied request, for a hub that gives no answer of the
@@ -16,7 +18,7 @@
 //! the hub refused: a later call can succeed.
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
@@ -123,7 +125,7 @@ impl DeviceFlow for Terminal {
         writeln!(
             io::stderr(),
             "To {} the key, open {} and enter the code {} (valid for {} s).\n\
-             Waiting for the confirmation; Ctrl-C ends the command without effect.",
+             Waiting for the confirmation; Ctrl-C before it ends the command without effect.",
             self.action,
             started.uri(),
             started.code(),
@@ -172,20 +174,22 @@ fn remove(args: RemoveKeyArgs, out: &mut dyn Write) -> Result<(), CliError> {
     write_out(out, &text)
 }
 
-/// The key of `remove-key`: an OpenSSH line, or a file. A text that begins as a key line (`ssh-` or
-/// `sk-`) is read as one, so that a key of another type or a damaged line is reported as such and
-/// not as a file that is missing; every other text names a file.
+/// The key of `remove-key`: a file that exists is read as a key file, whatever its name. Every
+/// other text that holds a space is read as an OpenSSH line, `<type> <base64>`, so that a key of
+/// another type or a damaged line is reported as such and not as a file that is missing; a text
+/// without a space names a file.
 fn read_key(text: &str) -> Result<PublicKey, NetworkError> {
+    let path = Path::new(text);
     let line = text.trim();
-    if line.starts_with("ssh-") || line.starts_with("sk-") {
-        return PublicKey::from_openssh(line).map_err(|error| {
-            NetworkError::refused(format!(
-                "the key `{}` cannot be read: {error}; nothing was sent",
-                line.escape_debug()
-            ))
-        });
+    if path.exists() || !line.contains(char::is_whitespace) {
+        return read_public_key(path);
     }
-    read_public_key(text.as_ref())
+    PublicKey::from_openssh(line).map_err(|error| {
+        NetworkError::refused(format!(
+            "the key `{}` is no file and cannot be read as a key line: {error}; nothing was sent",
+            line.escape_debug()
+        ))
+    })
 }
 
 /// The result, as people read it or as one JSON object.
@@ -234,8 +238,19 @@ fn sign_in_failure(error: &SignInError, transport: &HttpTransport) -> NetworkErr
 
 /// The failure of a binding or a removal. A refusal for a provider that the hub could not reach
 /// is code 6, as its status 502 is; every other refusal of an account is code 1.
+///
+/// A refusal of the hub and a code that could not be shown leave nothing changed. Every other
+/// failure may come after the human confirmed, when the hub may have finished at a poll whose
+/// answer was lost; the message says so.
 fn failure(error: &AccountError, transport: &HttpTransport) -> NetworkError {
-    let message = format!("{error}; nothing was changed");
+    let note = match error {
+        AccountError::Refused(_) | AccountError::Show(_) => "nothing was changed",
+        _ => {
+            "if the code was confirmed, the hub may have finished the request; a new call says \
+             the state"
+        }
+    };
+    let message = format!("{error}; {note}");
     match error {
         AccountError::Refused(ErrorMessage::AccountRefused(Refused::Provider)) => later(message),
         _ => by_status(message, transport),

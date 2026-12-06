@@ -295,10 +295,7 @@ fn the_end_of_the_other_request_is_unexpected() {
         &mut Recorded::default(),
     )
     .unwrap_err();
-    assert!(matches!(
-        error,
-        AccountError::Unexpected(PollAnswer::Removed(_))
-    ));
+    assert!(matches!(error, AccountError::RemovedInstead(_)));
     assert!(error.to_string().contains("where it was to be bound"));
 
     let mut transport = MemoryTransport::hub(Hub::new([Ok(PollAnswer::Bound(example_name()))]));
@@ -308,10 +305,7 @@ fn the_end_of_the_other_request_is_unexpected() {
         &mut Recorded::default(),
     )
     .unwrap_err();
-    assert!(matches!(
-        error,
-        AccountError::Unexpected(PollAnswer::Bound(_))
-    ));
+    assert!(matches!(error, AccountError::BoundInstead(_)));
     assert!(error.to_string().contains("where it was to be removed"));
 }
 

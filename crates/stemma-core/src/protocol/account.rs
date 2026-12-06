@@ -85,8 +85,8 @@ const LOOPBACK: [&str; 3] = ["127.0.0.1", "[::1]", "localhost"];
 pub enum AccountProblem {
     /// The name of an account is not a name ([`Name`]).
     Name(NameProblem),
-    /// The verification URI is not an absolute `https` address of visible ASCII of at most
-    /// [`MAX_URI_LEN`] bytes, or an `http` address towards a loopback host.
+    /// The verification URI is neither an absolute `https` address nor an `http` address towards
+    /// a loopback host, or is not visible ASCII of at most [`MAX_URI_LEN`] bytes.
     Uri,
     /// The user code is not visible ASCII of 1 to [`MAX_CODE_LEN`] bytes.
     Code,
@@ -100,8 +100,9 @@ impl fmt::Display for AccountProblem {
             Self::Name(problem) => write!(f, "the name of the account: {problem}"),
             Self::Uri => write!(
                 f,
-                "the verification URI is not an absolute `https` address (or `http` towards a \
-                 loopback host) of visible ASCII of at most {MAX_URI_LEN} bytes"
+                "the verification URI is neither an absolute `https` address nor an `http` \
+                 address towards a loopback host, or is not visible ASCII of at most \
+                 {MAX_URI_LEN} bytes"
             ),
             Self::Code => write!(
                 f,
@@ -659,7 +660,7 @@ impl fmt::Display for Refused {
             Self::NameTaken(name) => write!(f, "the account name {name} is taken"),
             Self::NameDiffers(name) => write!(
                 f,
-                "the account of this human at the identity provider is {name}, not the name given"
+                "the account of this human on the hub is {name}, not the name given"
             ),
             Self::KeyElsewhere => f.write_str("the key is bound to another account"),
             Self::NotBound => f.write_str("the key is bound to no account of this human"),

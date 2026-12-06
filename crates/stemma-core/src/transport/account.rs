@@ -6,7 +6,8 @@
 //!
 //! The procedure writes nothing: no file, no configuration, and no entry of a log. An end before
 //! the human confirms (an interrupt of the command) leaves nothing behind; the open request on the
-//! hub expires.
+//! hub expires. Once the human has confirmed, the hub may bind or remove the key at the next poll,
+//! so an end after that point may leave the work done on the hub; a new call says the state.
 
 use std::error::Error;
 use std::fmt;
@@ -19,8 +20,9 @@ use crate::protocol::namespace::Name;
 use crate::protocol::{ErrorMessage, ParseError};
 
 /// The longest answer and the longest error message that the procedure reads, in bytes. It is the
-/// bound of the client for the answers of an account (ADR-023): the longest is the answer to a
-/// start, with a URI of at most 2048 bytes.
+/// bound of the client for the answers of an account (ADR-023). The longest message is the answer
+/// to a start, with a URI of at most 2048 bytes and a handle whose length the protocol leaves to
+/// the hub: an answer whose handle does not fit is refused as [`AccountError::TooLarge`].
 pub const MAX_ACCOUNT_MESSAGE: u64 = 16 * 1024;
 
 /// What the device flow needs from the caller: a way to show the human the answer to the start,
@@ -50,7 +52,8 @@ pub trait DeviceFlow {
 ///
 /// # Errors
 ///
-/// As [`remove_key`], and [`AccountError::Unexpected`] if a poll is answered with `removed`.
+/// As [`remove_key`], with [`AccountError::RemovedInstead`] in place of
+/// [`AccountError::BoundInstead`].
 pub fn bind_key(
     transport: &mut dyn HubTransport,
     start: &BindStart,
@@ -61,8 +64,8 @@ pub fn bind_key(
         .map_err(AccountError::Transport)?;
     let started = read_started(answer)?;
     match follow(transport, &started, flow)? {
-        PollAnswer::Bound(name) => Ok(name),
-        other => Err(AccountError::Unexpected(other)),
+        Done::Bound(name) => Ok(name),
+        Done::Removed(name) => Err(AccountError::RemovedInstead(name)),
     }
 }
 
@@ -79,10 +82,12 @@ pub fn bind_key(
 /// answers the start or a poll with an error (a refusal of the account, among them `expired`
 /// and `denied`, a blocked key, or a message that it cannot read), [`AccountError::Body`] and
 /// [`AccountError::TooLarge`] if an answer cannot be read to its end or is longer than
-/// [`MAX_ACCOUNT_MESSAGE`], [`AccountError::Answer`] and [`AccountError::Error`] if the reader of
-/// the answer or of the error refuses it, [`AccountError::Unexpected`] if a poll is answered
-/// with `bound`, and [`AccountError::Overdue`] if the hub still answers `pending` after the code
-/// expired.
+/// [`MAX_ACCOUNT_MESSAGE`], [`AccountError::ErrorBody`] and [`AccountError::ErrorTooLarge`] if
+/// the body of an error cannot be read to its end or is longer than that,
+/// [`AccountError::Answer`] and [`AccountError::Error`] if the reader of the answer or of the
+/// error refuses it, [`AccountError::Show`] if the answer to the start cannot be shown,
+/// [`AccountError::BoundInstead`] if a poll is answered with `bound`, and
+/// [`AccountError::Overdue`] if the hub still answers `pending` after the code expired.
 pub fn remove_key(
     transport: &mut dyn HubTransport,
     start: &RemovalStart,
@@ -93,9 +98,15 @@ pub fn remove_key(
         .map_err(AccountError::Transport)?;
     let started = read_started(answer)?;
     match follow(transport, &started, flow)? {
-        PollAnswer::Removed(name) => Ok(name),
-        other => Err(AccountError::Unexpected(other)),
+        Done::Removed(name) => Ok(name),
+        Done::Bound(name) => Err(AccountError::BoundInstead(name)),
     }
+}
+
+/// How the hub ended a binding or a removal: the answers to a poll other than `pending`.
+enum Done {
+    Bound(Name),
+    Removed(Name),
 }
 
 /// The answer to a start, or the error in its place.
@@ -108,14 +119,15 @@ fn read_started(answer: Answer<'_>) -> Result<Started, AccountError> {
 
 /// Shows the answer to a start and polls until the hub answers anything but `pending`. The first
 /// poll waits the interval of the start, and every later one the seconds of the `pending` before
-/// it, but no wait reaches past the expiry of the code, so a hub that names a wait of years does
-/// not hold the client. The waits are counted: a hub that still answers `pending` once they reach
+/// it, but no wait reaches past the expiry that the hub named in its answer to the start, so a
+/// wait that it names in a `pending` cannot hold the client longer than the code counts; the
+/// expiry itself is the hub's and is not bounded here. The waits are counted: a hub that still answers `pending` once they reach
 /// the expiry is overdue, since it answers `expired` then.
 fn follow(
     transport: &mut dyn HubTransport,
     started: &Started,
     flow: &mut dyn DeviceFlow,
-) -> Result<PollAnswer, AccountError> {
+) -> Result<Done, AccountError> {
     flow.show(started).map_err(AccountError::Show)?;
     let expires = Duration::from_secs(started.expires().get());
     let poll = Poll::new(started.handle().clone()).encode();
@@ -138,7 +150,8 @@ fn follow(
         match answer {
             PollAnswer::Pending(_) if waited >= expires => return Err(AccountError::Overdue),
             PollAnswer::Pending(seconds) => wait = Duration::from_secs(seconds.get()),
-            done => return Ok(done),
+            PollAnswer::Bound(name) => return Ok(Done::Bound(name)),
+            PollAnswer::Removed(name) => return Ok(Done::Removed(name)),
         }
     }
 }
@@ -194,9 +207,10 @@ pub enum AccountError {
     /// The answer to the start could not be shown to the human ([`DeviceFlow::show`]); no poll
     /// was sent.
     Show(io::Error),
-    /// A poll was answered with the end of the other request: `removed` to a binding or `bound`
-    /// to a removal.
-    Unexpected(PollAnswer),
+    /// A poll of a binding was answered with `removed`: the key was removed from this account.
+    RemovedInstead(Name),
+    /// A poll of a removal was answered with `bound`: the key is bound to this account.
+    BoundInstead(Name),
     /// The hub still answered `pending` after the code expired, where it answers `expired`.
     Overdue,
 }
@@ -212,7 +226,8 @@ impl AccountError {
             | Self::Answer(_)
             | Self::Refused(_)
             | Self::Error(_)
-            | Self::Unexpected(_)
+            | Self::RemovedInstead(_)
+            | Self::BoundInstead(_)
             | Self::Overdue => None,
         }
     }
@@ -242,20 +257,15 @@ impl fmt::Display for AccountError {
                 f,
                 "cannot show the address and the code of the identity provider: {error}"
             ),
-            Self::Unexpected(PollAnswer::Bound(name)) => write!(
+            Self::BoundInstead(name) => write!(
                 f,
                 "the hub answered that the key is bound to the account {name}, where it was to \
                  be removed"
             ),
-            Self::Unexpected(PollAnswer::Removed(name)) => write!(
+            Self::RemovedInstead(name) => write!(
                 f,
                 "the hub answered that the key is removed from the account {name}, where it was \
                  to be bound"
-            ),
-            // `follow` hands no `pending` over, so this arm names the slip of the procedure.
-            Self::Unexpected(PollAnswer::Pending(_)) => f.write_str(
-                "the procedure of the account ended at an answer `pending`, which it is to poll \
-                 again after",
             ),
             Self::Overdue => f.write_str(
                 "the hub still answers that the request is pending after its code expired",
@@ -273,7 +283,11 @@ impl Error for AccountError {
             Self::Body(error) | Self::ErrorBody(error) | Self::Show(error) => error.source(),
             Self::Answer(error) | Self::Error(error) => error.source(),
             Self::Refused(message) => message.source(),
-            Self::TooLarge | Self::ErrorTooLarge | Self::Unexpected(_) | Self::Overdue => None,
+            Self::TooLarge
+            | Self::ErrorTooLarge
+            | Self::RemovedInstead(_)
+            | Self::BoundInstead(_)
+            | Self::Overdue => None,
         }
     }
 }

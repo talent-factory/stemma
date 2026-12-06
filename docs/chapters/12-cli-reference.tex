@@ -4799,8 +4799,11 @@ Exit-Code 2: eine ungültige Adresse oder ein ungültiger Name.
 Exit-Code 6: ein Hub, der seinen Anbieter nicht erreicht (502, \type{provider}), beschäftigt ist
 (503) oder Anfragen begrenzt (429), und eine Anmeldung, die der Hub abgelehnt hat; ein späterer
 Aufruf kann gelingen.
-Exit-Code 130: Ctrl-C; die Bindung ist nicht geschehen, und der offene Ablauf auf dem Hub
-verfällt.
+Exit-Code 130: Ctrl-C.
+Vor der Bestätigung ist die Bindung nicht geschehen, und der offene Ablauf auf dem Hub verfällt;
+danach kann der Hub sie abgeschlossen haben.
+Dasselbe gilt für einen Fehler nach dem Start, der keine Ablehnung des Hubs ist: Die Meldung sagt
+dann, dass ein neuer Aufruf den Stand zeigt.
 
 {\bf Wiederholen.}
 Nach einem Fehler und nach Ctrl-C beginnt ein neuer Aufruf mit einem neuen Code.
@@ -4811,7 +4814,7 @@ nichts.
 $ stemma account bind https://hub.example --key ~/.ssh/id_ed25519 --name daniel
 To bind the key, open https://id.example.org/device and enter the code WDJB-MJHT (valid for
 900 s).
-Waiting for the confirmation; Ctrl-C ends the command without effect.
+Waiting for the confirmation; Ctrl-C before it ends the command without effect.
 Bound the key SHA256:Xq3v... to the account daniel on https://hub.example
 \stoptyping
 
@@ -4857,7 +4860,8 @@ Schlüssel, der sich weder als Zeile noch als Datei lesen lässt (dann sendet de
 und ein Hub, der nicht erreichbar ist oder keine Antwort des Protokolls gibt.
 Exit-Code 2: eine ungültige Adresse.
 Exit-Code 6: wie bei \type{account bind}, ohne die Anmeldung.
-Exit-Code 130: Ctrl-C; der Schlüssel bleibt im Konto.
+Exit-Code 130: Ctrl-C; vor der Bestätigung bleibt der Schlüssel im Konto, danach kann der Hub
+ihn entfernt haben.
 
 {\bf Wiederholen.}
 Nach einem Fehler und nach Ctrl-C beginnt ein neuer Aufruf mit einem neuen Code.
@@ -4868,7 +4872,7 @@ mehr.
 $ stemma account remove-key https://hub.example ~/.ssh/old_laptop.pub
 To remove the key, open https://id.example.org/device and enter the code QPTX-LKWN (valid for
 900 s).
-Waiting for the confirmation; Ctrl-C ends the command without effect.
+Waiting for the confirmation; Ctrl-C before it ends the command without effect.
 Removed the key SHA256:9fLm... from the account daniel on https://hub.example
 \stoptyping
 

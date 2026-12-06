@@ -14,8 +14,8 @@
 //! the ref update and the record entry that answers it as a receipt (ADR-025), and, in the
 //! module [`sign_in`], the three messages of the sign-in (ADR-024); the module [`refusal`] holds
 //! the reasons for which a ref update is not accepted. The module [`account`] holds the messages
-//! of the device flow that binds a key to an account of a hub and removes one (ADR-030). The module [`held`] holds a statement as
-//! a hub keeps it, the range by which a reader asks for statements or the record, and the
+//! of the device flow that binds a key to an account of a hub and removes one (ADR-030). The
+//! module [`held`] holds a statement as a hub keeps it, the range by which a reader asks for statements or the record, and the
 //! reasons for which a statement is not accepted (ADR-025). The object stream
 //! is binary and begins with the same first line ([`ObjectStreamWriter`], [`ObjectStreamReader`]).
 //! There are no capabilities and no optional fields: from the first release that carries the

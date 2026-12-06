@@ -531,7 +531,7 @@ impl SignIn for HttpTransport {
 
 // The accounts of a hub (STEMMA-341): the start of a binding with the token, the start of a
 // removal and the poll without it. A failure of the identity provider is 502 with the error
-// `account-refused` and the reason `provider`, which `classify` reads as an error like any 5xx.
+// `account-refused` and the reason `provider`, which `classify` reads as `Status::BadGateway`.
 impl HubTransport for HttpTransport {
     fn bind_account(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
         self.request(Endpoint::AccountBind, Method::Post(request))

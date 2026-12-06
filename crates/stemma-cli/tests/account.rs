@@ -498,12 +498,41 @@ fn a_key_line_of_another_type_is_reported_as_such_and_nothing_is_sent() {
     );
     assert_eq!(result.code, 1, "{}", result.stderr);
     assert!(
-        result.stderr.contains("cannot be read"),
+        result.stderr.contains("cannot be read as a key line"),
         "{}",
         result.stderr
     );
-    assert!(!result.stderr.contains("key file"), "{}", result.stderr);
     assert!(hub.received().is_empty());
+    // A type without the prefix `ssh-` is a key line as well.
+    let result = run(
+        Dir::new().path(),
+        &[
+            "account",
+            "remove-key",
+            &hub.address,
+            "ecdsa-sha2-nistp256 AAAAE2VjZHNh",
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("cannot be read as a key line"),
+        "{}",
+        result.stderr
+    );
+    assert!(hub.received().is_empty());
+}
+
+#[test]
+fn a_key_file_is_read_whatever_its_name() {
+    let hub = Hub::start(|_| vec![started(), answer(PollAnswer::Removed(daniel()))]);
+    let place = Dir::new();
+    std::fs::create_dir(place.path().join("ssh-keys")).unwrap();
+    std::fs::write(place.path().join("ssh-keys/old.pub"), format!("{KEY}\n")).unwrap();
+    let result = run(
+        place.path(),
+        &["account", "remove-key", &hub.address, "ssh-keys/old.pub"],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
 }
 
 #[test]

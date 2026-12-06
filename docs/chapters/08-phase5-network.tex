@@ -2765,8 +2765,10 @@ mit seinen Wartezeiten und der Transport über HTTP, dazu die beiden Befehle
 (\in{Abschnitt}[sec:cli-account]).
 Die Verbindung zum Anbieter baut stemma-hub.
 Die Befehle schreiben nichts: keine Konfiguration, keine Datei und keinen Eintrag eines Logs.
-Bricht der Mensch einen Befehl mit Ctrl-C ab, bleibt nichts zurück, und der offene Ablauf auf dem
-Hub verfällt.
+Bricht der Mensch einen Befehl vor der Bestätigung mit Ctrl-C ab, bleibt nichts zurück, und der
+offene Ablauf auf dem Hub verfällt.
+Nach der Bestätigung kann der Hub den Ablauf bei der nächsten Frage abschliessen, auch wenn der
+Klon die Antwort nicht mehr liest; ein neuer Aufruf zeigt dann den Stand.
 
 \section[sec:threat-model]{Was ein Hub nicht verhindert}
 
