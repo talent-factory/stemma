@@ -72,8 +72,15 @@ use crate::protocol::anchor::AnchorsRequest;
 mod sign_in;
 // The accounts of a hub (ADR-030, STEMMA-341).
 mod account;
+// The requests of a client to a namespace (ADR-030, STEMMA-322).
+mod namespace;
 
 pub use account::{bind_key, remove_key, AccountError, DeviceFlow, MAX_ACCOUNT_MESSAGE};
+pub use namespace::{
+    act_on_namespace, create_repository, namespace_overrides, namespace_repositories,
+    namespace_state, reserve_namespace, submit_namespace_statement, NamespaceError, NamespaceView,
+    MAX_NAMESPACE_MESSAGE,
+};
 pub use sign_in::{sign_in, SignInError, MAX_SIGN_IN_MESSAGE};
 
 /// The body of an answer, as a stream. It borrows the transport, so one request runs at a time.

@@ -7,7 +7,8 @@ the two prefixes of the path space, the trait `SignIn` with the sign-in below ev
 and `NamespaceTransport` without further methods, the roles of the in-memory transport and of
 `HttpTransport`, and the frame of the two error families without reasons (see "As built"). The
 requests and the reasons of an account (decisions 15 to 18) are built on the side of the client
-(STEMMA-341), and so are those of a namespace (decisions 6 to 14, STEMMA-360).
+(STEMMA-341), and so are those of a namespace (decisions 6 to 14, STEMMA-360) with their
+commands (STEMMA-322).
 
 ## Context
 
@@ -284,6 +285,29 @@ The requests of a namespace (STEMMA-360):
   `error-namespace-refused`, `error-namespace-refused-count`, `error-namespace-renamed`,
   `error-refused-frozen`, `error-statement-refused-frozen`, and `error-too-large-namespace`.
 
+The commands of a namespace (STEMMA-322):
+
+- `stemma_core::transport` holds the procedure of the client over any `HubTransport` or
+  `NamespaceTransport`: `reserve_namespace`, `submit_namespace_statement`, `namespace_state`
+  (reads the whole list and folds it), `act_on_namespace`, `create_repository`,
+  `namespace_repositories`, and `namespace_overrides`, with `NamespaceError`. An act of an owner
+  reads the list, signs with `after` equal to its last number, asks `NamespaceState::admit`, and
+  sends nothing that the fold refuses. The procedure checks that the hub holds the statement
+  that was sent (a reservation as number 1), and that every held statement of an answer carries
+  the same key of the hub; whether that key is the key of the hub is not checked, because no
+  remote pins a key for a namespace.
+- The commands `stemma namespace reserve`, `create`, `list`, `overrides`, `show`, `grant`,
+  `withdraw`, `rename`, `rename-repository`, `delete`, `restore`, `freeze`, `unfreeze`, and
+  `private-only` (chapter 12). Each takes the hub and the namespace as arguments, `--key` for the
+  key that signs in and signs (optional for `list` and `overrides`), `--ca-file`, and `--json`.
+  A repository is named by its name and found in the list of repositories; `restore` takes the
+  ID, because the list leaves deleted repositories out. The exit code is 0 on success, 1 on a
+  refusal, a hidden or renamed namespace, or a statement that the fold does not admit, 2 for a
+  usage error, and 6 for `stale`, 503, 429, 502, and a token that the hub no longer accepts. No
+  configuration is written, and a renamed namespace is reported with its new name.
+- Not built, because no statement and no request is decided for them: the release of an old
+  name (open item below) and a change of the visibility of an existing repository.
+
 ## Consequences
 
 - A client reaches every request of phase 5 through three kinds of address, each of which it can
@@ -306,5 +330,7 @@ The requests of a namespace (STEMMA-360):
       was released, while the hub still holds its hash (ADR-027, "Why the reservation has a
       time"). A repetition while the namespace exists is answered with the held reservation
       (decision 10); `window` refuses a replay outside the window. Not decided.
+- [ ] A change of the visibility of an existing repository: neither a statement nor a request
+      carries it (ADR-027 names "private only", which only restricts). Not decided.
 - [ ] The status of a reason that names another status than 403 is set by the slice that adds
       the reason; so far only `provider` (502) is decided.

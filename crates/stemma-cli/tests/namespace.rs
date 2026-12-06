@@ -1,0 +1,835 @@
+//! Process tests of the commands of `namespace` (STEMMA-322) against a scripted hub on a loopback
+//! socket: it answers each request with the next step of its script, which may build the answer
+//! from the request, and records what the client sent. The hub seals the statements it accepts
+//! with a key that `ssh-keygen` makes for the test. The fixture is written for these tests with
+//! the standard library; the end-to-end tests against a real hub live in stemma-hub (ADR-022).
+
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use common::{run, Dir};
+use stemma_core::change::ChangeId;
+use stemma_core::object::{Commit, CommitId, Tree};
+use stemma_core::protocol::namespace::{
+    CreatedRepository, HeldNamespaceStatement, ListedRepository, Name, NamespaceBody, NamespaceId,
+    NamespaceLines, NamespaceStatement, NewRepository, Refused, RepositoryList, SignedBy,
+    Visibility,
+};
+use stemma_core::protocol::record::HubAddress;
+use stemma_core::protocol::sign_in::{Challenge, Nonce, Token, TokenAnswer};
+use stemma_core::protocol::{ErrorMessage, Reason, RepositoryId};
+use stemma_core::register::Identity;
+use stemma_core::signature::SshKeygen;
+use stemma_core::Actor;
+
+const MESSAGE: &str = "application/vnd.stemma.message";
+const ERROR: &str = "application/vnd.stemma.error";
+
+/// One answer: the status line, the media type (empty for none), and the body.
+type Reply = (&'static str, &'static str, Vec<u8>);
+
+/// One step of the script: the answer to the request that the hub received.
+type Step = Box<dyn FnOnce(&Received) -> Reply + Send>;
+
+/// One request as the hub received it.
+#[derive(Debug, Clone)]
+struct Received {
+    method: String,
+    path: String,
+    bearer: bool,
+    body: Vec<u8>,
+}
+
+/// The scripted hub: it answers each connection with the next step and closes it.
+struct Hub {
+    address: String,
+    received: Arc<Mutex<Vec<Received>>>,
+}
+
+impl Hub {
+    /// Starts the hub with a script that `steps` builds from its address.
+    fn start(steps: impl FnOnce(&HubAddress) -> Vec<Step>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let script = steps(&HubAddress::try_new(address.clone()).unwrap());
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&received);
+        thread::spawn(move || {
+            for (step, stream) in script.into_iter().zip(listener.incoming()) {
+                let Ok(stream) = stream else { return };
+                let request = read_request(&stream);
+                log.lock().unwrap().push(request.clone());
+                let (status, kind, bytes) = step(&request);
+                let mut head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n", bytes.len());
+                if !kind.is_empty() {
+                    head.push_str(&format!("Content-Type: {kind}\r\n"));
+                }
+                head.push_str("Connection: close\r\n\r\n");
+                let mut stream = stream;
+                stream.write_all(head.as_bytes()).unwrap();
+                stream.write_all(&bytes).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+        Self { address, received }
+    }
+
+    fn received(&self) -> Vec<Received> {
+        self.received.lock().unwrap().clone()
+    }
+
+    fn paths(&self) -> Vec<(String, String, bool)> {
+        self.received()
+            .into_iter()
+            .map(|r| (r.method, r.path, r.bearer))
+            .collect()
+    }
+}
+
+/// Reads one request with a body of a fixed length or in chunks.
+fn read_request(stream: &std::net::TcpStream) -> Received {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let mut parts = line.split_whitespace();
+    let (method, path) = (
+        parts.next().unwrap_or("").to_owned(),
+        parts.next().unwrap_or("").to_owned(),
+    );
+    let (mut length, mut bearer, mut chunked) = (0usize, false, false);
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).unwrap();
+        if header == "\r\n" || header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap_or(0);
+            }
+            if name.eq_ignore_ascii_case("authorization") {
+                bearer = value.trim().starts_with("Bearer ");
+            }
+            if name.eq_ignore_ascii_case("transfer-encoding") {
+                chunked = value.trim() == "chunked";
+            }
+        }
+    }
+    let mut body = Vec::new();
+    if chunked {
+        loop {
+            let mut size = String::new();
+            reader.read_line(&mut size).unwrap();
+            let size = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
+            let mut chunk = vec![0; size + 2];
+            reader.read_exact(&mut chunk).unwrap();
+            if size == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..size]);
+        }
+    } else {
+        body.resize(length, 0);
+        reader.read_exact(&mut body).unwrap();
+    }
+    Received {
+        method,
+        path,
+        bearer,
+        body,
+    }
+}
+
+/// A step that answers `reply` whatever the request.
+fn always(reply: Reply) -> Step {
+    Box::new(move |_| reply)
+}
+
+fn message(bytes: Vec<u8>) -> Reply {
+    ("200 OK", MESSAGE, bytes)
+}
+
+fn refused(status: &'static str, error: ErrorMessage) -> Reply {
+    (status, ERROR, error.encode())
+}
+
+/// The two steps of a sign-in.
+fn sign_in(hub: &HubAddress) -> [Step; 2] {
+    let challenge = Challenge::new(hub.clone(), Nonce::try_new([7; 16]).unwrap());
+    let token = TokenAnswer::new(
+        Token::try_new("dG9rZW4tb2YtdGhlLWh1Yg").unwrap(),
+        600.try_into().unwrap(),
+    );
+    [
+        always(message(challenge.encode())),
+        always(message(token.encode())),
+    ]
+}
+
+/// Makes an Ed25519 key pair in `dir` with `ssh-keygen` and returns the path of the private key.
+/// `None` if `ssh-keygen` is not on the path (the test is skipped, unless
+/// STEMMA_REQUIRE_SSH_KEYGEN is set).
+fn generate_key(dir: &Path, name: &str) -> Option<String> {
+    let file = dir.join(name);
+    let made = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&file)
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !made {
+        assert!(
+            std::env::var_os("STEMMA_REQUIRE_SSH_KEYGEN").is_none(),
+            "STEMMA_REQUIRE_SSH_KEYGEN is set, but `ssh-keygen` does not work"
+        );
+        eprintln!("SKIPPED: `ssh-keygen` is not on the path");
+        return None;
+    }
+    Some(file.to_str().unwrap().to_owned())
+}
+
+/// The keys of a test: the owner who runs the commands and the hub that seals.
+struct Keys {
+    dir: Dir,
+    owner: String,
+    hub: String,
+}
+
+fn keys() -> Option<Keys> {
+    let dir = Dir::new();
+    let owner = generate_key(dir.path(), "daniel")?;
+    let hub = generate_key(dir.path(), "hub")?;
+    Some(Keys { dir, owner, hub })
+}
+
+fn name(text: &str) -> Name {
+    Name::try_new(text).unwrap()
+}
+
+fn id() -> NamespaceId {
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90".parse().unwrap()
+}
+
+fn repository_id(byte: u8) -> RepositoryId {
+    RepositoryId::from_bytes([byte; 16])
+}
+
+/// A commit for the `register` line of the hub.
+fn register() -> CommitId {
+    let tree = Tree::try_new(Vec::new()).unwrap().id();
+    let author = Actor::human("daniel").unwrap();
+    Commit::try_new(
+        tree,
+        Vec::new(),
+        ChangeId::generate().unwrap(),
+        author,
+        0,
+        "register",
+    )
+    .unwrap()
+    .id()
+}
+
+/// Seals `statement` as number `number` with the key file of the hub.
+fn seal(statement: NamespaceStatement, number: u64, hub_key: &str) -> HeldNamespaceStatement {
+    let signed_by = if matches!(statement.body(), NamespaceBody::Reservation { .. }) {
+        SignedBy::Account
+    } else {
+        SignedBy::Owner {
+            register: register(),
+            actor: Identity::human("daniel").unwrap(),
+        }
+    };
+    let lines = NamespaceLines {
+        namespace: id(),
+        number,
+        time: 1_764_000_000,
+        signed_by,
+    };
+    HeldNamespaceStatement::seal(statement, lines, &SshKeygen::new(hub_key)).unwrap()
+}
+
+/// The held reservation of `course-2026` on `hub`, signed by `key`.
+fn reservation(hub: &HubAddress, key: &str) -> HeldNamespaceStatement {
+    let body = NamespaceBody::Reservation {
+        name: name("course-2026"),
+        account: name("daniel"),
+        time: 1_764_000_000,
+    };
+    let statement = NamespaceStatement::sign(hub.clone(), body, &SshKeygen::new(key)).unwrap();
+    seal(statement, 1, key)
+}
+
+/// A step that answers the list of the statements: the reservation alone.
+fn statements(hub: &HubAddress, keys: &Keys) -> Step {
+    always(message(reservation(hub, &keys.hub).encode()))
+}
+
+/// A step that seals the submitted statement as number `number`.
+fn accept(number: u64, hub_key: String) -> Step {
+    Box::new(move |request: &Received| {
+        let statement = NamespaceStatement::parse(&request.body).unwrap();
+        message(seal(statement, number, &hub_key).encode())
+    })
+}
+
+fn listed() -> RepositoryList {
+    RepositoryList::try_new(vec![
+        ListedRepository::try_new(
+            name("exercise-1"),
+            repository_id(0x01),
+            Visibility::Private,
+            None,
+        )
+        .unwrap(),
+        ListedRepository::try_new(
+            name("exercise-2"),
+            repository_id(0x02),
+            Visibility::Public,
+            Some(Reason::try_new("the exam runs until 12:00").unwrap()),
+        )
+        .unwrap(),
+    ])
+    .unwrap()
+}
+
+#[test]
+fn list_without_a_key_asks_the_namespace_without_a_token() {
+    let hub = Hub::start(|_| vec![always(message(listed().encode()))]);
+    let result = run(
+        Dir::new().path(),
+        &["namespace", "list", &hub.address, "course-2026"],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        format!(
+            "exercise-1 {} private\nexercise-2 {} public frozen: the exam runs until 12:00\n",
+            repository_id(0x01),
+            repository_id(0x02)
+        )
+    );
+    assert_eq!(
+        hub.paths(),
+        [(
+            "GET".to_owned(),
+            "/course-2026/api/repositories".to_owned(),
+            false
+        )]
+    );
+}
+
+#[test]
+fn list_prints_one_json_object() {
+    let hub = Hub::start(|_| vec![always(message(listed().encode()))]);
+    let result = run(
+        Dir::new().path(),
+        &["namespace", "list", &hub.address, "course-2026", "--json"],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        format!(
+            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\"repositories\":[\
+             {{\"name\":\"exercise-1\",\"id\":\"{}\",\"visibility\":\"private\",\"frozen\":null}},\
+             {{\"name\":\"exercise-2\",\"id\":\"{}\",\"visibility\":\"public\",\
+             \"frozen\":\"the exam runs until 12:00\"}}]}}\n",
+            hub.address,
+            repository_id(0x01),
+            repository_id(0x02)
+        )
+    );
+}
+
+#[test]
+fn a_hidden_or_renamed_namespace_ends_with_1_and_says_so() {
+    let hub = Hub::start(|_| vec![always(refused("404 Not Found", ErrorMessage::NotReadable))]);
+    let result = run(
+        Dir::new().path(),
+        &["namespace", "list", &hub.address, "course-2026"],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the namespace does not exist or may not be read with this sign-in"),
+        "{}",
+        result.stderr
+    );
+
+    let hub = Hub::start(|_| {
+        vec![always(refused(
+            "404 Not Found",
+            ErrorMessage::NamespaceRenamed(name("course-2027")),
+        ))]
+    });
+    let result = run(
+        Dir::new().path(),
+        &["namespace", "overrides", &hub.address, "course-2026"],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the namespace is now called course-2027"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(result.stdout, "");
+}
+
+#[test]
+fn a_busy_hub_ends_with_6() {
+    let hub = Hub::start(|_| vec![always(("503 Service Unavailable", "", Vec::new()))]);
+    let result = run(
+        Dir::new().path(),
+        &["namespace", "list", &hub.address, "course-2026"],
+    );
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("a later call can succeed"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn overrides_of_an_empty_list_say_so_without_a_second_request() {
+    let hub = Hub::start(|_| vec![always(message(Vec::new()))]);
+    let result = run(
+        Dir::new().path(),
+        &["namespace", "overrides", &hub.address, "course-2026"],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("has no owner override"),
+        "{}",
+        result.stdout
+    );
+    assert_eq!(hub.received().len(), 1);
+    assert_eq!(hub.received()[0].path, "/course-2026/api/overrides");
+}
+
+#[test]
+fn grant_signs_in_reads_the_list_and_submits_after_its_last_statement() {
+    let Some(keys) = keys() else { return };
+    let hub_key = keys.hub.clone();
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(statements(hub, &keys));
+        steps.push(accept(2, hub_key));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "grant",
+            &hub.address,
+            "course-2026",
+            "student-1",
+            "create",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        format!(
+            "Granted the right create in course-2026 to the account student-1\n\
+             Held by {} as statement 2\n",
+            hub.address
+        )
+    );
+    let paths: Vec<_> = hub
+        .paths()
+        .into_iter()
+        .map(|(method, path, bearer)| format!("{method} {path} {bearer}"))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "POST /course-2026/api/challenge false",
+            "POST /course-2026/api/token false",
+            "GET /course-2026/api/statements true",
+            "POST /course-2026/api/statements true",
+        ]
+    );
+    let submitted = NamespaceStatement::parse(&hub.received()[3].body).unwrap();
+    let NamespaceBody::Act {
+        namespace, after, ..
+    } = submitted.body()
+    else {
+        panic!("an act");
+    };
+    assert_eq!((*namespace, *after), (id(), 1));
+}
+
+#[test]
+fn a_stale_statement_ends_with_6_and_a_refusal_with_1() {
+    let Some(keys) = keys() else { return };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(statements(hub, &keys));
+        steps.push(always(refused(
+            "403 Forbidden",
+            ErrorMessage::NamespaceRefused(Refused::Stale {
+                last: 2.try_into().unwrap(),
+            }),
+        )));
+        steps
+    });
+    let args = |hub: &Hub| {
+        vec![
+            "namespace".to_owned(),
+            "private-only".to_owned(),
+            hub.address.clone(),
+            "course-2026".to_owned(),
+            "on".to_owned(),
+            "--key".to_owned(),
+            keys.owner.clone(),
+        ]
+    };
+    let owned = args(&hub);
+    let argv: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let result = run(keys.dir.path(), &argv);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("another owner submitted a statement first"),
+        "{}",
+        result.stderr
+    );
+
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(refused(
+            "403 Forbidden",
+            ErrorMessage::NamespaceRefused(Refused::NotOwner {
+                register: register(),
+            }),
+        )));
+        steps
+    });
+    let owned = args(&hub);
+    let argv: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let result = run(keys.dir.path(), &argv);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("nothing was changed"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn freeze_finds_the_repository_by_its_name_and_names_the_reason() {
+    let Some(keys) = keys() else { return };
+    let hub_key = keys.hub.clone();
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(listed().encode())));
+        steps.push(statements(hub, &keys));
+        steps.push(accept(2, hub_key));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "freeze",
+            &hub.address,
+            "course-2026",
+            "exercise-1",
+            "--reason",
+            "the exam begins",
+            "--key",
+            &keys.owner,
+            "--json",
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        format!(
+            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\
+             \"statement\":\"repository-freeze\",\"number\":2,\"repository\":\"{}\"}}\n",
+            hub.address,
+            repository_id(0x01)
+        )
+    );
+    let submitted = NamespaceStatement::parse(&hub.received()[4].body).unwrap();
+    assert!(
+        String::from_utf8(submitted.encode())
+            .unwrap()
+            .contains("reason the exam begins\n"),
+        "{submitted:?}"
+    );
+}
+
+#[test]
+fn a_repository_that_the_list_does_not_name_sends_no_statement() {
+    let Some(keys) = keys() else { return };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(listed().encode())));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "delete",
+            &hub.address,
+            "course-2026",
+            "exercise-9",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("lists no repository exercise-9 for this sender"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(hub.received().len(), 3);
+}
+
+#[test]
+fn a_second_grant_of_the_same_right_is_not_sent() {
+    let Some(keys) = keys() else { return };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        // The list holds the grant already.
+        let first = reservation(hub, &keys.hub);
+        let body = NamespaceBody::Act {
+            namespace: id(),
+            after: 1,
+            act: stemma_core::protocol::namespace::Act::Grant {
+                account: name("student-1"),
+                right: stemma_core::protocol::namespace::Right::Read,
+            },
+        };
+        let grant =
+            NamespaceStatement::sign(hub.clone(), body, &SshKeygen::new(&keys.owner)).unwrap();
+        let mut list = first.encode();
+        list.extend(seal(grant, 2, &keys.hub).encode());
+        steps.push(always(message(list)));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "grant",
+            &hub.address,
+            "course-2026",
+            "student-1",
+            "read",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("nothing was sent"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(hub.received().len(), 3);
+}
+
+#[test]
+fn create_sends_a_private_repository_unless_public_is_asked() {
+    let Some(keys) = keys() else { return };
+    let created = CreatedRepository::new(repository_id(0x07));
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(created.encode())));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "create",
+            &hub.address,
+            "course-2026",
+            "exercise-3",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.starts_with(&format!(
+            "Created the private repository course-2026/exercise-3 ({}) on {}\n",
+            repository_id(0x07),
+            hub.address
+        )),
+        "{}",
+        result.stdout
+    );
+    let received = hub.received();
+    assert_eq!(received[2].path, "/course-2026/api/repositories");
+    assert!(received[2].bearer);
+    assert_eq!(
+        received[2].body,
+        NewRepository::try_new(name("exercise-3"), Visibility::Private)
+            .unwrap()
+            .encode()
+    );
+
+    // A refusal of the hub names its reason.
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(refused(
+            "403 Forbidden",
+            ErrorMessage::NamespaceRefused(Refused::PrivateOnly),
+        )));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "create",
+            &hub.address,
+            "course-2026",
+            "exercise-3",
+            "--public",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("private repositories only"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn reserve_signs_in_at_the_hub_and_sends_the_reservation() {
+    let Some(keys) = keys() else { return };
+    let hub_key = keys.hub.clone();
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(accept(1, hub_key));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "reserve",
+            &hub.address,
+            "course-2026",
+            "--account",
+            "daniel",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.starts_with(&format!(
+            "Reserved the namespace course-2026 ({}) on {} for the account daniel\n",
+            id(),
+            hub.address
+        )),
+        "{}",
+        result.stdout
+    );
+    let paths: Vec<_> = hub.paths().into_iter().map(|(_, path, _)| path).collect();
+    assert_eq!(paths, ["/api/challenge", "/api/token", "/api/namespaces"]);
+}
+
+#[test]
+fn show_prints_the_state_by_the_fold() {
+    let Some(keys) = keys() else { return };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(statements(hub, &keys));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "show",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.starts_with(&format!(
+            "namespace course-2026 ({}) on {}, signed by the hub key SHA256:",
+            id(),
+            hub.address
+        )),
+        "{}",
+        result.stdout
+    );
+    assert!(
+        result
+            .stdout
+            .contains("reserved by the account daniel; 1 statement; private only: off\n"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[test]
+fn invalid_names_and_a_freeze_without_a_reason_are_usage_errors() {
+    let place = Dir::new();
+    for args in [
+        &["namespace", "list", "https://hub.example", "Course"][..],
+        &["namespace", "list", "hub.example", "course"][..],
+        &[
+            "namespace",
+            "freeze",
+            "https://hub.example",
+            "course",
+            "exercise-1",
+            "--key",
+            "id",
+        ][..],
+        &[
+            "namespace",
+            "grant",
+            "https://hub.example",
+            "course",
+            "student-1",
+            "write",
+            "--key",
+            "id",
+        ][..],
+        &[
+            "namespace",
+            "restore",
+            "https://hub.example",
+            "course",
+            "exercise-1",
+            "--key",
+            "id",
+        ][..],
+    ] {
+        let result = run(place.path(), args);
+        assert_eq!(result.code, 2, "{args:?}: {}", result.stderr);
+    }
+}

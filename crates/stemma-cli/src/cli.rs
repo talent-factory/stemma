@@ -87,6 +87,8 @@ use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 mod account;
 // The report on what a key did on a hub (STEMMA-314).
 mod activity;
+// The commands above a repository (STEMMA-322).
+mod namespace;
 // The commands of the anchors (STEMMA-313).
 mod anchors;
 mod network;
@@ -221,6 +223,14 @@ enum Command {
     Account {
         #[command(subcommand)]
         command: account::AccountCommand,
+    },
+    // The commands above a repository (ADR-027, ADR-030, STEMMA-322).
+    /// Reserve a namespace on a hub, create and list its repositories, and, as an owner of the
+    /// namespace, grant rights and rename, delete, restore, or freeze repositories; needs no
+    /// repository and writes nothing
+    Namespace {
+        #[command(subcommand)]
+        command: namespace::NamespaceCommand,
     },
 }
 
@@ -1957,6 +1967,9 @@ fn run(cli: Cli, out: &mut dyn Write) -> Result<ExitCode, CliError> {
         Command::Push(args) => push::push(args, out).map(|()| ExitCode::SUCCESS),
         Command::Activity(args) => activity::activity(args, out).map(|()| ExitCode::SUCCESS),
         Command::Account { command } => account::account(command, out).map(|()| ExitCode::SUCCESS),
+        Command::Namespace { command } => {
+            namespace::namespace(command, out).map(|()| ExitCode::SUCCESS)
+        }
         Command::Worktree {
             command: WorktreeCommand::Add(args),
         } => worktree_add(args, out).map(|()| ExitCode::SUCCESS),
