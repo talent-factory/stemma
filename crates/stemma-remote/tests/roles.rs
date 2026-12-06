@@ -14,9 +14,9 @@ use stemma_core::protocol::namespace::Name;
 use stemma_core::protocol::record::HubAddress;
 use stemma_core::protocol::sign_in::{Challenge, Nonce, Token, TokenAnswer};
 use stemma_core::signature::{self, PublicKey, SignError, Signature, Signer};
-use stemma_core::transport::{sign_in, Transport, TransportError};
-use stemma_remote::{ClientError, HttpTransport, Timeouts};
-use support::{message, Action, Responder, REPOSITORY_PATH};
+use stemma_core::transport::{sign_in, HubTransport, Transport, TransportError};
+use stemma_remote::{ClientError, HttpTransport, Status, Timeouts, ERROR_MEDIA_TYPE};
+use support::{example, message, response, Action, Responder, REPOSITORY_PATH};
 
 /// A signer with a key from a fixed seed, so the test needs no key file and no `ssh-keygen`.
 struct Seeded(PrivateKey);
@@ -159,4 +159,123 @@ fn a_hub_with_http_towards_another_host_is_refused_for_every_role() {
             "{error:?}"
         );
     }
+}
+
+// The accounts of a hub (ADR-030, STEMMA-341).
+
+/// Reads an answer to its end, and says whether it is a message.
+fn read_all(answer: stemma_core::transport::Answer<'_>) -> (bool, Vec<u8>) {
+    use stemma_core::transport::Answer;
+    let (is_message, mut body) = match answer {
+        Answer::Message(body) => (true, body),
+        Answer::Error(body) => (false, body),
+    };
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut body, &mut bytes).unwrap();
+    (is_message, bytes)
+}
+
+#[test]
+fn the_requests_of_an_account_lie_below_api_account_and_only_the_binding_carries_the_token() {
+    let started = example("account-started");
+    let pending = example("account-pending");
+    let bound = example("account-bound");
+    let responder = Responder::start_with(|address| {
+        let hub = HubAddress::try_new(address.strip_suffix(REPOSITORY_PATH).unwrap()).unwrap();
+        vec![
+            Action::Respond(message(&challenge_for(&hub))),
+            Action::Respond(message(&token_answer())),
+            Action::Respond(message(started)),
+            Action::Respond(message(pending)),
+            Action::Respond(message(started)),
+            Action::Respond(message(bound)),
+        ]
+    });
+    let hub = hub_of(&responder);
+    let mut transport = HttpTransport::hub(&hub, None, Timeouts::DEFAULT).unwrap();
+    let key = Seeded::new();
+    sign_in(&mut transport, &hub, &key.public(), &key).unwrap();
+    let bind = example("account-bind");
+    let removal = example("account-remove-key");
+    let poll = example("account-poll");
+    // The transport holds a token from here on, and sends it with the binding alone.
+    assert_eq!(
+        read_all(transport.bind_account(&mut &bind[..]).unwrap()),
+        (true, started.to_vec())
+    );
+    assert_eq!(
+        read_all(transport.poll_account(&mut &poll[..]).unwrap()),
+        (true, pending.to_vec())
+    );
+    assert_eq!(
+        read_all(transport.remove_key(&mut &removal[..]).unwrap()),
+        (true, started.to_vec())
+    );
+    assert_eq!(
+        read_all(transport.poll_account(&mut &poll[..]).unwrap()),
+        (true, bound.to_vec())
+    );
+    let requests = &responder.requests()[2..];
+    let sent: Vec<_> = requests
+        .iter()
+        .map(|request| {
+            (
+                request.method.as_str(),
+                request.path.as_str(),
+                request.header("authorization").is_some(),
+                request.body.as_slice(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("POST", "/api/account/bind", true, bind),
+            ("POST", "/api/account/poll", false, poll),
+            ("POST", "/api/account/remove-key", false, removal),
+            ("POST", "/api/account/poll", false, poll),
+        ]
+    );
+}
+
+#[test]
+fn a_failure_of_the_identity_provider_is_a_502_whose_error_is_handed_over() {
+    let error = example("error-account-refused-provider");
+    let responder = Responder::start(vec![Action::Respond(response(
+        502,
+        &[("Content-Type", ERROR_MEDIA_TYPE)],
+        error,
+    ))]);
+    let hub = hub_of(&responder);
+    let mut transport = HttpTransport::hub(&hub, None, Timeouts::DEFAULT).unwrap();
+    let removal = example("account-remove-key");
+    assert_eq!(
+        read_all(transport.remove_key(&mut &removal[..]).unwrap()),
+        (false, error.to_vec())
+    );
+    assert_eq!(transport.last_status(), Some(&Status::BadGateway));
+}
+
+#[test]
+fn a_transport_of_another_role_sends_no_request_of_an_account() {
+    let responder = Responder::start(vec![]);
+    let hub = hub_of(&responder);
+    let namespace = Name::try_new("talent-factory").unwrap();
+    let address = format!("{}{REPOSITORY_PATH}", hub.as_str());
+    for mut transport in [
+        HttpTransport::namespace(&hub, &namespace, None, Timeouts::DEFAULT).unwrap(),
+        HttpTransport::new(&support::remote(&address, None), Timeouts::DEFAULT).unwrap(),
+    ] {
+        for error in [
+            transport.bind_account(&mut &b"x"[..]).unwrap_err(),
+            transport.remove_key(&mut &b"x"[..]).unwrap_err(),
+            transport.poll_account(&mut &b"x"[..]).unwrap_err(),
+        ] {
+            let TransportError::Carrier(io) = &error else {
+                panic!("expected a failure of the carrier, got {error:?}");
+            };
+            assert_eq!(io.kind(), io::ErrorKind::Unsupported, "{error}");
+        }
+    }
+    assert!(responder.requests().is_empty(), "a request was sent");
 }

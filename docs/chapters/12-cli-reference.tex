@@ -284,8 +284,9 @@ Ein anderes Exit-Code 3, etwa bei einem \type{commit}, der nur einen Zeiger bewe
 schreibt kein Objekt, denn es gibt noch kein Ergebnis.
 Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass der Befehl
 gelang; es entscheidet der Exit-Code.
-Die Befehle \type{remote}, \type{clone}, \type{fetch}, \type{push}, \type{op anchor}
-und \type{activity} schreiben mit \type{--json} ebenfalls JSON; ihre Abschnitte nennen die Felder.
+Die Befehle \type{remote}, \type{clone}, \type{fetch}, \type{push}, \type{op anchor},
+\type{activity} und \type{account} schreiben mit \type{--json} ebenfalls JSON; ihre Abschnitte
+nennen die Felder.
 Die übrigen Befehle haben keine JSON-Form; sie folgt mit den Schnittstellen der Phase 6.
 
 {\bf Exit-Codes.} Ein Skript kann sich auf diese Werte verlassen.
@@ -4740,6 +4741,139 @@ Moves of `main` that rested on them:
   44 at 1800000044 by human mia: heads/main e6d3b2bcdb12 -> 0b7d55e1a2c9, evidence
   5c20f1d9e8a3, on 3a9e01c4d2f7
 Nothing was changed; a revert or a purge is for the humans to decide.
+\stoptyping
+
+\section[sec:cli-account]{account bind}
+
+Bindet einen Schlüssel an ein Konto eines Hubs (ADR-024, ADR-030).
+Der Mensch bestätigt die Bindung beim Identitätsanbieter des Hubs mit einem Code, den der Befehl
+zeigt (\in{Abschnitt}[sec:account-keys]).
+Der Befehl braucht kein Repository und keinen Akteur.
+
+\starttyping
+stemma account bind HUB --key SCHLÜSSELDATEI [--name NAME] [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf HUB:} Die Adresse des Hubs, mit der seine Remotes beginnen, etwa
+\type{https://hub.example}: \type{https://}, oder \type{http://} zu einer Loopback-Adresse.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel, der gebunden wird.
+Mit ihm meldet sich der Befehl an, über \type{ssh-keygen -Y sign}: der private Schlüssel, dessen
+öffentlicher in \type{SCHLÜSSELDATEI.pub} liegt, oder der öffentliche, wenn ein
+\type{ssh-agent} den privaten hält.
+\item {\bf \type{--name} NAME:} Der Name des Kontos.
+Die erste Bindung eines Menschen braucht ihn; später darf er fehlen und muss sonst der Name des
+Kontos sein.
+Ein Name besteht aus \type{a-z}, \type{0-9} und dem Bindestrich im Inneren, 1 bis 64 Zeichen.
+\item {\bf \type{--ca-file} DATEI:} Eine Datei mit PEM-Zertifikaten, deren Wurzeln für diesen
+Hub die eingebauten ersetzen; ein absoluter Pfad.
+\item {\bf \type{--json}:} Schreibt das Ergebnis als ein JSON-Objekt.
+\stopitemize
+
+{\bf Vorbedingungen.}
+Ein Hub mit Identitätsanbieter, ein Browser für den Menschen und \type{ssh-keygen} für die
+Anmeldung.
+
+{\bf Verhalten.}
+Der Befehl meldet sich unter \type{HUB/api} an und sendet den Start der Bindung mit dem Token.
+Er schreibt die Adresse des Anbieters und den Code auf die Fehlerausgabe, mit der Gültigkeit des
+Codes in Sekunden.
+Dann fragt er den Hub in dem Abstand, den der Hub nennt, bis der Hub den Schlüssel gebunden hat
+oder ablehnt.
+Er schreibt nichts: keine Konfiguration, keine Datei und keinen Eintrag eines Logs.
+Ist der Schlüssel schon im eigenen Konto, gelingt der Befehl wie eine neue Bindung.
+
+{\bf Textform.}
+Eine Zeile \type{Bound the key <Fingerabdruck> to the account <Konto> on <Hub>}.
+{\bf JSON-Form.}
+\type{schema}, \type{hub}, \type{state} (\type{bound}), \type{account}, \type{key} und
+\type{fingerprint}.
+
+{\bf Fehler.}
+Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund (\in{Tabelle}[tab:account-refused]),
+darunter ein abgelaufener Code (\type{expired}) und eine Ablehnung beim Anbieter
+(\type{denied}), ein gesperrter Schlüssel, eine Schlüsseldatei, die sich nicht lesen lässt, ein
+Hub, der nicht erreichbar ist oder keine Antwort des Protokolls gibt, und ein Hub, der nach dem
+Ablauf des Codes noch \type{pending} antwortet.
+Exit-Code 2: eine ungültige Adresse oder ein ungültiger Name.
+Exit-Code 6: ein Hub, der seinen Anbieter nicht erreicht (502, \type{provider}), beschäftigt ist
+(503) oder Anfragen begrenzt (429), und eine Anmeldung, die der Hub abgelehnt hat; ein späterer
+Aufruf kann gelingen.
+Exit-Code 130: Ctrl-C.
+Vor der Bestätigung ist die Bindung nicht geschehen, und der offene Ablauf auf dem Hub verfällt;
+danach kann der Hub sie abgeschlossen haben.
+Dasselbe gilt für einen Fehler nach dem Start, der keine Ablehnung des Hubs ist: Die Meldung sagt
+dann, dass ein neuer Aufruf den Stand zeigt.
+
+{\bf Wiederholen.}
+Nach einem Fehler und nach Ctrl-C beginnt ein neuer Aufruf mit einem neuen Code.
+Nach Erfolg bindet ein neuer Aufruf denselben Schlüssel noch einmal an dasselbe Konto und ändert
+nichts.
+
+\starttyping
+$ stemma account bind https://hub.example --key ~/.ssh/id_ed25519 --name daniel
+To bind the key, open https://id.example.org/device and enter the code WDJB-MJHT (valid for
+900 s).
+Waiting for the confirmation; Ctrl-C before it ends the command without effect.
+Bound the key SHA256:Xq3v... to the account daniel on https://hub.example
+\stoptyping
+
+\section{account remove-key}
+
+Entfernt einen Schlüssel aus seinem Konto auf einem Hub, auch einen verlorenen (ADR-024, ADR-030).
+Der Befehl meldet sich nicht an; den Menschen weist der Identitätsanbieter nach.
+
+\starttyping
+stemma account remove-key HUB SCHLÜSSEL [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf HUB:} wie bei \type{account bind}.
+\item {\bf SCHLÜSSEL:} Der öffentliche Schlüssel, entweder als Zeile \type{ssh-ed25519 <Base64>}
+oder als Datei, die ihn hält; hält die Datei den privaten Schlüssel, liest der Befehl
+\type{SCHLÜSSEL.pub}.
+Signiert wird damit nichts.
+\item {\bf \type{--ca-file} DATEI}, {\bf \type{--json}:} wie bei \type{account bind}.
+\stopitemize
+
+{\bf Vorbedingungen.}
+Ein Hub mit Identitätsanbieter und ein Browser für den Menschen, dessen Konto den Schlüssel
+hält.
+
+{\bf Verhalten.}
+Der Befehl sendet den Start der Entfernung ohne Token an den Pfad
+\type{account/remove-key} unter \type{HUB/api}, zeigt Adresse und Code auf der Fehlerausgabe
+und fragt den Hub wie \type{account bind}, bis der Hub den Schlüssel entfernt hat oder ablehnt.
+Er schreibt nichts.
+Ein Remote, der den Schlüssel für die Anmeldung nutzt, bleibt wie er ist; was der Schlüssel in
+einem Repository darf, regelt weiter dessen Register.
+
+{\bf Textform.}
+Eine Zeile \type{Removed the key <Fingerabdruck> from the account <Konto> on <Hub>}.
+{\bf JSON-Form.}
+Wie bei \type{account bind}, mit \type{state} \type{removed}.
+
+{\bf Fehler.}
+Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-bound} für einen
+Schlüssel, der in keinem Konto dieses Menschen steht, \type{expired} und \type{denied}, ein
+Schlüssel, der sich weder als Zeile noch als Datei lesen lässt (dann sendet der Befehl nichts),
+und ein Hub, der nicht erreichbar ist oder keine Antwort des Protokolls gibt.
+Exit-Code 2: eine ungültige Adresse.
+Exit-Code 6: wie bei \type{account bind}, ohne die Anmeldung.
+Exit-Code 130: Ctrl-C; vor der Bestätigung bleibt der Schlüssel im Konto, danach kann der Hub
+ihn entfernt haben.
+
+{\bf Wiederholen.}
+Nach einem Fehler und nach Ctrl-C beginnt ein neuer Aufruf mit einem neuen Code.
+Nach Erfolg endet ein neuer Aufruf mit \type{not-bound}, denn der Schlüssel steht in keinem Konto
+mehr.
+
+\starttyping
+$ stemma account remove-key https://hub.example ~/.ssh/old_laptop.pub
+To remove the key, open https://id.example.org/device and enter the code QPTX-LKWN (valid for
+900 s).
+Waiting for the confirmation; Ctrl-C before it ends the command without effect.
+Removed the key SHA256:9fLm... from the account daniel on https://hub.example
 \stoptyping
 
 \stopappendices

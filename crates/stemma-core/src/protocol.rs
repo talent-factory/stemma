@@ -13,8 +13,9 @@
 //! fetch request ([`FetchRequest`]), the error ([`ErrorMessage`]), and, in the module [`record`],
 //! the ref update and the record entry that answers it as a receipt (ADR-025), and, in the
 //! module [`sign_in`], the three messages of the sign-in (ADR-024); the module [`refusal`] holds
-//! the reasons for which a ref update is not accepted. The module [`held`] holds a statement as
-//! a hub keeps it, the range by which a reader asks for statements or the record, and the
+//! the reasons for which a ref update is not accepted. The module [`account`] holds the messages
+//! of the device flow that binds a key to an account of a hub and removes one (ADR-030). The
+//! module [`held`] holds a statement as a hub keeps it, the range by which a reader asks for statements or the record, and the
 //! reasons for which a statement is not accepted (ADR-025). The object stream
 //! is binary and begins with the same first line ([`ObjectStreamWriter`], [`ObjectStreamReader`]).
 //! There are no capabilities and no optional fields: from the first release that carries the
@@ -1200,8 +1201,9 @@ impl Error for ErrorMessageError {}
 /// ```
 ///
 /// The two families above the repository, `namespace-refused` and `account-refused` (ADR-030),
-/// share the line `refused`: the word of the reason, a space, and its facts, `-` for none. This
-/// version knows no reason of either family yet, so their readers refuse every such line.
+/// share the line `refused`: the word of the reason, a space, and its facts, `-` for none. The
+/// reasons of `account-refused` are those of [`account::Refused`] (STEMMA-341); this version knows
+/// no reason of `namespace-refused` yet, so its reader refuses every such line.
 ///
 /// `unsupported-version` is the one message that is read across versions: its form is the same
 /// under every number, and its first line carries the highest version that its sender speaks, so
@@ -1406,7 +1408,10 @@ impl ErrorMessage {
     ///
     /// `namespace-refused` and `account-refused` also refuse a `refused` line that is not a word
     /// of the reason, a space, and facts that are not empty ([`Malformed::Fields`]), and a reason
-    /// that this version does not know, which is every reason so far ([`Malformed::Refusal`]).
+    /// that this version does not know ([`Malformed::Refusal`]), which is every reason of
+    /// `namespace-refused` so far. `account-refused` also refuses facts that are not those of its
+    /// reason: `-` where the reason has none ([`Malformed::Fields`]), and a name that is no name
+    /// ([`ParseError::Account`]).
     ///
     /// `stale` and `refused` also refuse a `ref` line that does not come after the one before it
     /// in the order of the qualified names, a name, a hash, a commit, an address, a repository
@@ -1827,6 +1832,14 @@ pub enum ParseError {
         /// The rule.
         reason: namespace::NamespaceProblem,
     },
+    // The accounts of a hub (ADR-030, STEMMA-341).
+    /// A rule of a message of an account is broken ([`account`]).
+    Account {
+        /// Number of the line.
+        line: usize,
+        /// The rule.
+        reason: account::AccountProblem,
+    },
 }
 
 impl fmt::Display for ParseError {
@@ -1862,6 +1875,8 @@ impl fmt::Display for ParseError {
             Self::Anchor { line, reason } => write!(f, "line {line}: {reason}"),
             // The statements of a namespace (STEMMA-298).
             Self::Namespace { line, reason } => write!(f, "line {line}: {reason}"),
+            // The accounts of a hub (STEMMA-341).
+            Self::Account { line, reason } => write!(f, "line {line}: {reason}"),
         }
     }
 }
@@ -1890,6 +1905,8 @@ impl Error for ParseError {
             Self::Anchor { .. } => None,
             // The statements of a namespace (STEMMA-298).
             Self::Namespace { .. } => None,
+            // The accounts of a hub (STEMMA-341).
+            Self::Account { .. } => None,
         }
     }
 }
@@ -2429,6 +2446,19 @@ pub mod examples {
         /// A statement of a namespace as a hub holds it
         /// ([`HeldNamespaceStatement`](super::namespace::HeldNamespaceStatement)).
         HeldNamespaceStatement,
+        // The accounts of a hub (ADR-030, STEMMA-341).
+        /// The start of a binding ([`BindStart`](super::account::BindStart)).
+        BindStart,
+        /// The start of a removal ([`RemovalStart`](super::account::RemovalStart)).
+        RemovalStart,
+        /// The answer to the start of a binding or a removal
+        /// ([`Started`](super::account::Started)). The handle of the example is one that no hub
+        /// issued.
+        Started,
+        /// A poll ([`Poll`](super::account::Poll)).
+        Poll,
+        /// The answer to a poll ([`PollAnswer`](super::account::PollAnswer)).
+        PollAnswer,
     }
 
     /// One example message.
@@ -2526,6 +2556,17 @@ pub mod examples {
         // The bounds and the blocked keys of a hub (STEMMA-354).
         example!("error-too-large", Error),
         example!("error-key-blocked", Error),
+        // The accounts of a hub (ADR-030, STEMMA-341).
+        example!("account-bind", BindStart),
+        example!("account-bind-unnamed", BindStart),
+        example!("account-remove-key", RemovalStart),
+        example!("account-started", Started),
+        example!("account-poll", Poll),
+        example!("account-pending", PollAnswer),
+        example!("account-bound", PollAnswer),
+        example!("account-removed", PollAnswer),
+        example!("error-account-refused", Error),
+        example!("error-account-refused-provider", Error),
     ];
 }
 

@@ -827,6 +827,11 @@ nur der Hub kennt, gibt es nicht.
 Für alles, was ein Repository ändert, zählt allein das Register.
 Das Konto braucht es nur oberhalb des Repositorys: um eines anzulegen, für einen Namespace und um
 ohne Eintrag im Register zu lesen.
+Den Menschen hinter einem Konto weist ein Identitätsanbieter nach, bei dem sich der Hub als Client
+anmeldet.
+Ein Schlüssel kommt mit \type{stemma account bind} an ein Konto und geht mit
+\type{stemma account remove-key} davon weg; beide bestätigt der Mensch beim Identitätsanbieter
+(\in{Abschnitt}[sec:account-keys]).
 Ein Agent hat kein Konto.
 Er handelt in jedem Repository, dessen Register ihn nennt, und nirgends sonst; auch ein Lauf in
 der CI ist ein Agent mit einem Eintrag im Register.
@@ -2493,10 +2498,10 @@ Ein Namespace reservieren, darin ein Repository anlegen, seine Erklärungen lese
 Schlüssel an ein Konto des Hubs binden betrifft aber kein einzelnes Repository.
 Für diese Anfragen gibt es zwei weitere Adressen, eine für den Hub als Ganzes und eine je
 Namespace, jede mit ihrer eigenen Anmeldung (ADR-030).
-Gebaut sind im Kern und im Klon die beiden Präfixe der Pfade, die Anmeldung unter jeder Adresse
-und der Rahmen der Fehler; die Seite des Hubs gehört zu stemma-hub.
-Die Anfragen selbst und die Gründe ihrer Ablehnung kommen mit den Teilen für Namespaces und für
-Konten.
+Gebaut sind im Kern und im Klon die beiden Präfixe der Pfade, die Anmeldung unter jeder Adresse,
+der Rahmen der Fehler und die Anfragen eines Kontos mit ihren Gründen der Ablehnung; die Seite
+des Hubs gehört zu stemma-hub.
+Die Anfragen eines Namespace und ihre Gründe kommen mit dem Teil für Namespaces.
 
 \subsection{Der Raum der Pfade}
 
@@ -2515,7 +2520,7 @@ dessen Rumpf eine Nachricht des Kerns ist.
 Es gibt keine Query und weder \type{PUT} noch \type{DELETE}, sodass der Transport keinen Wert
 ausserhalb einer Nachricht schreibt und jeder Wert auf der Leitung nur eine Form hat.
 Die Tabelle zeigt die entschiedenen Pfade (\in{Tabelle}[tab:above-requests]); gebaut sind
-bisher nur die beiden Anfragen der Anmeldung.
+bisher die beiden Anfragen der Anmeldung und die drei Anfragen eines Kontos.
 
 \startplacetable[title={Die Anfragen oberhalb des Repositorys},
 reference=tab:above-requests]
@@ -2586,8 +2591,8 @@ gilt.
 Eine Anfrage, die nicht zur Rolle gehört, etwa die Liste der Referenzen über einen Transport für
 den Hub, scheitert, bevor etwas gesendet wird, über HTTP wie im Speicher.
 Der Transport im Speicher, mit dem die Tests den Hub nachbilden, behält den Schlüssel, der die
-Challenge signiert hat; die Anfragen, die die Teile für Namespaces und Konten hinzufügen, geben
-ihn der Gegenseite mit, nie das Token (ADR-022).
+Challenge signiert hat; jede Anfrage, die das Token trägt, gibt ihn der Gegenseite mit, nie das
+Token (ADR-022).
 Damit sieht sie dasselbe wie ein Hub über HTTP, der das Token nur liest, um den Schlüssel zu
 finden.
 
@@ -2611,8 +2616,9 @@ ablehnt, \type{not-readable}, \type{key-blocked} und \type{too-large}, dazu die 
 Rumpf.
 Eine Familie wächst um Gründe, nicht um Arten, und ein neuer Grund ist nach der ersten
 Veröffentlichung eine neue Protokollversion.
-Der strenge Leser lehnt einen Grund ab, den er nicht kennt; noch kennt er keinen, die Gründe
-kommen mit den Anfragen.
+Der strenge Leser lehnt einen Grund ab, den er nicht kennt.
+Die Gründe von \type{account-refused} kennt er (\in{Abschnitt}[sec:account-keys]), die von
+\type{namespace-refused} kommen mit den Anfragen eines Namespace.
 
 \startinfobox
 {\bf Ein Namespace ist verborgen wie ein privates Repository.}
@@ -2626,6 +2632,143 @@ prüft der Hub vor allem, was ein Repository oder einen Namen verraten würde.
 Nur die Reservierung kann mit \type{name-taken} einen Namen verraten, und das nur den Konten,
 die der Hub als Ersteller führt.
 \stopinfobox
+
+\subsection[sec:account-keys]{Ein Schlüssel an einem Konto}
+
+Ein Konto ist ein Name mit Schlüsseln, ohne eigenes Geheimnis (\in{Abschnitt}[sec:hub-auth]).
+Wer einen Schlüssel an ein Konto bindet, muss zweierlei zeigen: dass er den Schlüssel hält und
+welcher Mensch er ist.
+Das Erste zeigt die Anmeldung, das Zweite der Identitätsanbieter des Hubs.
+Ein Befehl auf der Kommandozeile hat keinen Browser und keine Adresse, an die der Anbieter
+zurückleiten könnte.
+Deshalb läuft die Bindung über den Ablauf für Geräte ohne Browser (Device Authorization Grant,
+RFC 8628), den der Hub als Client seines Anbieters führt (ADR-024).
+Der Klon spricht nie mit dem Anbieter und sieht nie eines seiner Tokens.
+
+\startitemize[n]
+\item Der Klon meldet sich mit dem Schlüssel an und sendet mit dem Token den Start an
+\type{<Hub>/api/account/bind}.
+Gebunden wird der Schlüssel des Tokens.
+\item Der Hub beginnt den Ablauf beim Anbieter und antwortet mit einer Adresse, einem Code, der
+Wartezeit bis zur ersten Frage, der Gültigkeit des Codes und einem Handle.
+\item Der Klon zeigt Adresse und Code auf der Standardfehlerausgabe.
+Der Mensch öffnet die Adresse in einem Browser, meldet sich beim Anbieter an und gibt den Code
+ein.
+\item Der Klon fragt mit dem Handle bei \type{<Hub>/api/account/poll} nach, bis der Hub
+antwortet, dass er den Schlüssel gebunden hat, oder ablehnt.
+\stopitemize
+
+Das Handle ist ein Wert des Hubs, den der Klon nur zurückgibt.
+Dahinter hält der Hub im Speicher den Code des Geräts, den der Anbieter ausgegeben hat, den
+Schlüssel, den Namen und die Gültigkeit; der Code des Geräts verlässt den Hub nie.
+Startet der Hub neu, sind offene Bindungen verloren, und die nächste Frage endet mit
+\type{expired}.
+Das Handle beweist nichts, denn den Menschen weist erst der Anbieter nach; trotzdem erscheint es
+wie das Token in keiner Ausgabe.
+Die Nachrichten sehen so aus, mit gekürztem Handle:
+
+\starttyping
+stemma-protocol 1                     der Start einer Bindung
+name daniel
+
+stemma-protocol 1                     die Antwort des Hubs
+uri https://id.example.org/device
+code WDJB-MJHT
+interval 5
+expires 900
+handle c3RlbW1hLWV4YW1w...
+
+stemma-protocol 1                     eine Frage
+handle c3RlbW1hLWV4YW1w...
+
+stemma-protocol 1                     die Antwort: pending, bound oder removed
+pending 5
+\stoptyping
+
+Die erste Bindung eines Menschen legt sein Konto an und muss den Namen nennen, nach den Regeln
+für Namen (\in{Abschnitt}[sec:namespaces]).
+Eine spätere Bindung darf statt des Namens \type{-} senden und nimmt das Konto des Menschen;
+nennt sie einen Namen, muss es dieser sein.
+Ein Schlüssel gehört auf einem Hub zu höchstens einem Konto.
+Wartet der Anbieter auf die Bestätigung, antwortet der Hub mit \type{pending} und den Sekunden
+bis zur nächsten Frage.
+Verlangt der Anbieter, langsamer zu fragen, rechnet der Hub das in diese Sekunden ein, sodass
+der Klon nur einer Zahl folgt.
+Keine Wartezeit reicht über den Ablauf des Codes hinaus, auch wenn der Hub eine längere nennt.
+Erhält der Klon bei der Frage am Ablauf noch \type{pending}, bricht er ab, denn ein Hub antwortet
+dann mit \type{expired}.
+
+Einen Schlüssel entfernt \type{<Hub>/api/account/remove-key}.
+Der Start nennt den Schlüssel und trägt kein Token, denn ein verlorener Schlüssel kann sich nicht
+mehr anmelden.
+Den Menschen weist wieder der Anbieter nach, und der Hub entfernt den Schlüssel aus dem Konto
+dieses Menschen.
+Steht der Schlüssel im Konto eines anderen Menschen oder in keinem, lehnt der Hub mit
+\type{not-bound} ab und verrät nicht, welcher Fall vorliegt.
+Ein Schlüssel, den der Betreiber gesperrt hat, wird nicht gebunden, darf aber entfernt werden.
+Auch die Fragen tragen kein Token: Sie nennen nur das Handle.
+
+Die Gründe von \type{account-refused} gelten mit 403, ausser \type{provider} mit 502
+(\in{Tabelle}[tab:account-refused]).
+Ein ungültiger Name ist keine Ablehnung des Kontos, sondern der Fehler \type{malformed} mit 400.
+Gründe, die vom Menschen beim Anbieter abhängen, kommen erst bei einer Frage; \type{no-provider}
+und \type{provider} kann der Hub schon auf den Start geben.
+
+\startplacetable[title={Die Gründe von \type{account-refused}},reference=tab:account-refused]
+\startxtable[frame=off,option=stretch]
+\startxrow[topframe=on,bottomframe=on]
+\startxcell[width=0.3\textwidth] {\bf Grund} \stopxcell
+\startxcell {\bf Bedeutung} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{name-missing -} \stopxcell
+\startxcell Die erste Bindung eines Menschen nennt keinen Namen. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{name-taken <Name>} \stopxcell
+\startxcell Ein anderer Mensch hält ein Konto dieses Namens. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{name-differs <Konto>} \stopxcell
+\startxcell Der Mensch hat schon ein Konto, und es heisst anders. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{key-elsewhere -} \stopxcell
+\startxcell Der Schlüssel gehört zum Konto eines anderen Menschen (nur beim Binden). \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{not-bound -} \stopxcell
+\startxcell Der Schlüssel steht in keinem Konto dieses Menschen (nur beim Entfernen). \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{expired -} \stopxcell
+\startxcell Der Code ist abgelaufen, oder der Hub kennt das Handle nicht mehr. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{denied -} \stopxcell
+\startxcell Der Mensch hat beim Anbieter abgelehnt. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{no-provider -} \stopxcell
+\startxcell Der Hub hat keinen Identitätsanbieter. \stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{provider -} \stopxcell
+\startxcell Der Hub erreicht seinen Anbieter nicht (502); ein späterer Aufruf kann gelingen.
+\stopxcell
+\stopxrow
+\stopxtable
+\stopplacetable
+
+Gebaut sind im Kern die Nachrichten mit ihren strengen Lesern, die Gründe, der Ablauf des Klons
+mit seinen Wartezeiten und der Transport über HTTP, dazu die beiden Befehle
+(\in{Abschnitt}[sec:cli-account]).
+Die Verbindung zum Anbieter baut stemma-hub.
+Die Befehle schreiben nichts: keine Konfiguration, keine Datei und keinen Eintrag eines Logs.
+Bricht der Mensch einen Befehl vor der Bestätigung mit Ctrl-C ab, bleibt nichts zurück, und der
+offene Ablauf auf dem Hub verfällt.
+Nach der Bestätigung kann der Hub den Ablauf bei der nächsten Frage abschliessen, auch wenn der
+Klon die Antwort nicht mehr liest; ein neuer Aufruf zeigt dann den Stand.
 
 \section[sec:threat-model]{Was ein Hub nicht verhindert}
 

@@ -277,10 +277,13 @@ pub fn protocol(input: &[u8]) {
                     limit: *limit,
                 }),
                 ErrorMessage::KeyBlocked => Ok(ErrorMessage::KeyBlocked),
-                // The error families above the repository (STEMMA-363): no reason is known yet,
-                // so the reader takes none.
+                // The error families above the repository (STEMMA-363): no reason of a namespace
+                // is known yet, so the reader takes none.
                 ErrorMessage::NamespaceRefused(refusal) => match *refusal {},
-                ErrorMessage::AccountRefused(refusal) => match *refusal {},
+                // The accounts of a hub (STEMMA-341): a name is built again from its text.
+                ErrorMessage::AccountRefused(refusal) => Ok(ErrorMessage::AccountRefused(
+                    rebuilt_account_refusal(refusal),
+                )),
             };
             assert_eq!(
                 rebuilt.as_ref(),
@@ -298,6 +301,8 @@ pub fn protocol(input: &[u8]) {
     protocol_anchor(input, &check_refusal);
     // The statements of a namespace (STEMMA-298).
     protocol_namespace(input, &check_refusal);
+    // The accounts of a hub (STEMMA-341).
+    protocol_account(input, &check_refusal);
     let stream = ObjectStreamReader::new(input, PROTOCOL_MAX_OBJECT_LEN).and_then(|mut reader| {
         let mut writer = ObjectStreamWriter::new(Vec::new()).expect("a vector takes every byte");
         loop {
@@ -838,6 +843,85 @@ fn protocol_sign_in(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::Parse
     }
 }
 
+// The accounts of a hub (ADR-030, STEMMA-341).
+
+/// A reason of `account-refused`, built again from the text of its name.
+fn rebuilt_account_refusal(
+    refusal: &crate::protocol::account::Refused,
+) -> crate::protocol::account::Refused {
+    use crate::protocol::account::Refused;
+    let name = |name: &crate::protocol::namespace::Name| {
+        crate::protocol::namespace::Name::try_new(name.as_str())
+            .expect("the reader took a name that the writer refuses")
+    };
+    match refusal {
+        Refused::NameTaken(taken) => Refused::NameTaken(name(taken)),
+        Refused::NameDiffers(own) => Refused::NameDiffers(name(own)),
+        other => other.clone(),
+    }
+}
+
+/// The readers of the messages of an account. A value that a reader accepts is built again from
+/// the text of its parts, so a reader that takes a part that its type refuses is a finding.
+fn protocol_account(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::ParseError)) {
+    use crate::protocol::account::{
+        BindStart, Handle, Poll, PollAnswer, RemovalStart, Started, UserCode, VerificationUri,
+    };
+    use crate::protocol::namespace::Name;
+    let name = |name: &Name| {
+        Name::try_new(name.as_str()).expect("the reader took a name that the writer refuses")
+    };
+    let handle = |handle: &Handle| {
+        Handle::try_new(handle.expose()).expect("the reader took a handle that the writer refuses")
+    };
+    match BindStart::parse(input) {
+        Ok(start) => {
+            assert_eq!(start.encode(), input, "a second spelling was accepted");
+            assert_eq!(BindStart::new(start.name().map(name)), start);
+        }
+        Err(error) => check_refusal(&error),
+    }
+    match RemovalStart::parse(input) {
+        Ok(start) => assert_eq!(start.encode(), input, "a second spelling was accepted"),
+        Err(error) => check_refusal(&error),
+    }
+    match Started::parse(input) {
+        Ok(started) => {
+            assert_eq!(started.encode(), input, "a second spelling was accepted");
+            let rebuilt = Started::new(
+                VerificationUri::try_new(started.uri().as_str())
+                    .expect("the reader took a URI that the writer refuses"),
+                UserCode::try_new(started.code().as_str())
+                    .expect("the reader took a code that the writer refuses"),
+                started.interval(),
+                started.expires(),
+                handle(started.handle()),
+            );
+            assert_eq!(rebuilt, started, "the reader and the writer disagree");
+        }
+        Err(error) => check_refusal(&error),
+    }
+    match Poll::parse(input) {
+        Ok(poll) => {
+            assert_eq!(poll.encode(), input, "a second spelling was accepted");
+            assert_eq!(Poll::new(handle(poll.handle())), poll);
+        }
+        Err(error) => check_refusal(&error),
+    }
+    match PollAnswer::parse(input) {
+        Ok(answer) => {
+            assert_eq!(answer.encode(), input, "a second spelling was accepted");
+            let rebuilt = match &answer {
+                PollAnswer::Pending(seconds) => PollAnswer::Pending(*seconds),
+                PollAnswer::Bound(account) => PollAnswer::Bound(name(account)),
+                PollAnswer::Removed(account) => PollAnswer::Removed(name(account)),
+            };
+            assert_eq!(rebuilt, answer, "the reader and the writer disagree");
+        }
+        Err(error) => check_refusal(&error),
+    }
+}
+
 /// The byte that separates the three texts of an input of [`merge_lines`].
 pub const MERGE_SEPARATOR: u8 = 0x1e;
 
@@ -983,6 +1067,12 @@ pub(crate) mod tests {
                     // The statements of a namespace (STEMMA-298).
                     || crate::protocol::namespace::NamespaceStatement::parse(b).is_ok()
                     || crate::protocol::namespace::HeldNamespaceStatement::parse(b).is_ok()
+                    // The accounts of a hub (STEMMA-341).
+                    || crate::protocol::account::BindStart::parse(b).is_ok()
+                    || crate::protocol::account::RemovalStart::parse(b).is_ok()
+                    || crate::protocol::account::Started::parse(b).is_ok()
+                    || crate::protocol::account::Poll::parse(b).is_ok()
+                    || crate::protocol::account::PollAnswer::parse(b).is_ok()
                     || Statement::parse(b).is_ok()
                     || Challenge::parse(b).is_ok()
                     || SignedChallenge::parse(b).is_ok()

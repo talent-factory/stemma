@@ -308,7 +308,7 @@ type Row = (u16, &'static [(&'static str, &'static str)], Status);
 #[test]
 fn every_status_of_the_table_hands_its_error_over_with_its_class() {
     let error = example("error-malformed");
-    let table: [Row; 12] = [
+    let table: [Row; 13] = [
         (400, &[], Status::Malformed),
         (401, &[("WWW-Authenticate", "Bearer")], Status::SignInNeeded),
         (403, &[], Status::Forbidden),
@@ -322,6 +322,8 @@ fn every_status_of_the_table_hands_its_error_over_with_its_class() {
             &[("Retry-After", "5")],
             Status::RateLimited(Some(Duration::from_secs(5))),
         ),
+        // The accounts of a hub (ADR-030, STEMMA-341): a failure of the identity provider.
+        (502, &[], Status::BadGateway),
         (
             503,
             &[("Retry-After", "30")],
@@ -329,7 +331,7 @@ fn every_status_of_the_table_hands_its_error_over_with_its_class() {
         ),
         // Outside the table, an error message is still handed over, with the plain code.
         (401, &[], Status::Other(401)),
-        (502, &[], Status::Other(502)),
+        (500, &[], Status::Other(500)),
     ];
     let actions = table
         .iter()

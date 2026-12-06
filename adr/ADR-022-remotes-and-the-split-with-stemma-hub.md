@@ -6,7 +6,7 @@ The bare repository is implemented (STEMMA-284, ADR-009), and so are the trait `
 its first two requests and the in-memory `Transport` (STEMMA-287, see "The shape of `Transport`");
 the other slices are children of STEMMA-15. The traits of the requests above the repository and
 the sign-in as a trait of its own were added by ADR-030 (STEMMA-363, see "The roles above the
-repository").
+repository"), and `HubTransport` got the three requests of an account (STEMMA-341).
 
 ## Context
 
@@ -85,15 +85,19 @@ transport, so the transport reads the one message that holds it:
 
 The roles above the repository (ADR-030, STEMMA-363). The two requests of the sign-in form the
 trait `SignIn`, and three traits extend it: `Transport` for one repository, `HubTransport` for
-the hub as a whole, and `NamespaceTransport` for one namespace. The last two have no further
-method until the slices of a namespace and of an account add their requests, with the rules
-above. `transport::sign_in` takes any of the three. The in-memory transport is opened for one
+the hub as a whole, and `NamespaceTransport` for one namespace. `HubTransport` carries the three
+requests of an account (STEMMA-341): `bind_account`, `remove_key`, and `poll_account`, each with
+a body that fails as `Unsupported` for a transport written before them; their procedure is
+`transport::bind_key` and `transport::remove_key`. `NamespaceTransport` has no further method
+until the slice of a namespace adds its requests, with the rules above. `transport::sign_in`
+takes any of the three. The in-memory transport is opened for one
 role, with a side for each (`OtherSide`, `HubSide`, `NamespaceSide`), and the role decides which
 part of the side answers the sign-in. It keeps the key of the signed challenge that its token was
-issued for, beside the token. A side of a hub or of a namespace will receive that key as
-`Option<&PublicKey>` with each request that the slices add, never the token: a hub over HTTP
-reads the token only to learn the key, and the in-memory side learns the same. A transport opened
-for a hub or a namespace refuses the requests of a repository, in memory as over HTTP.
+issued for, beside the token. A side of a hub or of a namespace receives that key as
+`Option<&PublicKey>` with each request that carries the token, never the token: a hub over HTTP
+reads the token only to learn the key, and the in-memory side learns the same. A request that
+carries no token, as the removal of a key and the poll of an account (ADR-030, decision 15), gets
+no key. A transport refuses the requests of another role, in memory as over HTTP.
 
 Rejected for the sign-in: a caller that reads the token answer and hands the token to the
 transport (the token would pass through code that prints and logs, and the trait would name it),

@@ -319,7 +319,7 @@ fn parse_fingerprint(text: &str) -> Result<KeyFingerprint, String> {
     })
 }
 
-fn parse_ca_file(text: &str) -> Result<CaFile, String> {
+pub(super) fn parse_ca_file(text: &str) -> Result<CaFile, String> {
     CaFile::try_new(text).map_err(|error| error.to_string())
 }
 
@@ -460,7 +460,7 @@ pub(super) fn hub_address(config: &RemoteConfig) -> Result<HubAddress, NetworkEr
 
 /// The public key of a key file: the file itself if it holds a public key, and otherwise the
 /// file with `.pub` appended.
-fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
+pub(super) fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
     let read = |path: &Path| {
         std::fs::read_to_string(path).map_err(|error| {
             NetworkError::refused(format!(

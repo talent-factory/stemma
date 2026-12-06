@@ -217,6 +217,8 @@ this table and to `GLOSSARY.md` (the English domain glossary) in the same pull r
 | Objektstrom | Paket, Pack | The body of a fetch or an upload: whole objects, ancestors first, without deltas (ADR-023) |
 | Upload | Hochladen (as a noun) | The first step of a push: the object stream goes to the hub, which stores it unnamed |
 | Konto | Benutzerkonto, Login | A name on a hub with public keys and no secret of its own (ADR-024) |
+| Identitätsanbieter | Login-Anbieter, IdP | The OIDC service that proves the human behind an account to the hub (ADR-024) |
+| Handle | Gerätecode, Sitzung | The value of the hub that a client polls a binding or a removal of a key with (ADR-030) |
 | Anmeldung | Login, Sign-in | The signed challenge that yields a token, once per command (ADR-024) |
 | Challenge | Herausforderung | The nonce of the hub that the key of the sender signs (ADR-024) |
 | Token | Sitzung; Beweis (a token is none) | The short-lived credential of the hub that says which key speaks (ADR-024) |

@@ -286,6 +286,24 @@ fn written(example_name: &str) -> Vec<u8> {
         }
         .encode(),
         "error-key-blocked" => ErrorMessage::KeyBlocked.encode(),
+        // The accounts of a hub (ADR-030, STEMMA-341).
+        "account-bind" => account::tests::example_bind().encode(),
+        "account-bind-unnamed" => account::BindStart::new(None).encode(),
+        "account-remove-key" => account::RemovalStart::new(key(0)).encode(),
+        "account-started" => account::tests::example_started().encode(),
+        "account-poll" => account::Poll::new(account::tests::example_handle()).encode(),
+        "account-pending" => {
+            account::PollAnswer::Pending(std::num::NonZeroU64::new(5).unwrap()).encode()
+        }
+        "account-bound" => account::PollAnswer::Bound(account::tests::example_name()).encode(),
+        "account-removed" => account::PollAnswer::Removed(account::tests::example_name()).encode(),
+        "error-account-refused" => ErrorMessage::AccountRefused(account::Refused::NameTaken(
+            account::tests::example_name(),
+        ))
+        .encode(),
+        "error-account-refused-provider" => {
+            ErrorMessage::AccountRefused(account::Refused::Provider).encode()
+        }
         other if other.starts_with("namespace-statement-") => {
             let kind = namespace::NamespaceKind::ALL
                 .into_iter()
@@ -340,6 +358,14 @@ fn round_trips(message: Message, bytes: &[u8]) -> bool {
         Message::HeldNamespaceStatement => {
             namespace::HeldNamespaceStatement::parse(bytes).is_ok_and(|m| m.encode() == bytes)
         }
+        // The accounts of a hub (STEMMA-341).
+        Message::BindStart => account::BindStart::parse(bytes).is_ok_and(|m| m.encode() == bytes),
+        Message::RemovalStart => {
+            account::RemovalStart::parse(bytes).is_ok_and(|m| m.encode() == bytes)
+        }
+        Message::Started => account::Started::parse(bytes).is_ok_and(|m| m.encode() == bytes),
+        Message::Poll => account::Poll::parse(bytes).is_ok_and(|m| m.encode() == bytes),
+        Message::PollAnswer => account::PollAnswer::parse(bytes).is_ok_and(|m| m.encode() == bytes),
     }
 }
 
@@ -387,6 +413,11 @@ fn every_example_is_refused_by_the_readers_of_the_other_messages() {
         Message::AnchorsRequest,
         Message::NamespaceStatement,
         Message::HeldNamespaceStatement,
+        Message::BindStart,
+        Message::RemovalStart,
+        Message::Started,
+        Message::Poll,
+        Message::PollAnswer,
     ];
     for example in examples::ALL {
         for other in all {
@@ -2393,35 +2424,34 @@ fn the_frame_of_an_error_family_reads_the_reason_and_the_rest_as_its_facts() {
 }
 
 #[test]
-fn an_error_family_above_the_repository_knows_no_reason_yet() {
+fn the_namespace_family_knows_no_reason_yet() {
     let at = |line, reason| ParseError::Malformed { line, reason };
-    for kind in ["namespace-refused", "account-refused"] {
-        let refused = |rest: &str| {
-            ErrorMessage::parse(format!("stemma-protocol 1\nerror {kind}\n{rest}").as_bytes())
-                .unwrap_err()
-        };
-        for line in [
-            "refused not-owner b3:00",
-            "refused redundant -",
-            "refused expired -",
-            "refused provider -",
-            "refused - -",
-        ] {
-            assert_eq!(
-                refused(&format!("{line}\n")),
-                at(3, Malformed::Refusal),
-                "{kind}: {line}"
-            );
-        }
-        // The shape of the frame is checked before the reason.
-        assert_eq!(refused(""), at(3, Malformed::Expected("refused")), "{kind}");
-        assert_eq!(refused("refused x\n"), at(3, Malformed::Fields), "{kind}");
+    // The reasons of an account (STEMMA-341) are tested in `account::tests`.
+    let refused = |rest: &str| {
+        ErrorMessage::parse(
+            format!("stemma-protocol 1\nerror namespace-refused\n{rest}").as_bytes(),
+        )
+        .unwrap_err()
+    };
+    for line in [
+        "refused not-owner b3:00",
+        "refused redundant -",
+        "refused expired -",
+        "refused - -",
+    ] {
         assert_eq!(
-            refused("reason x y\n"),
-            at(3, Malformed::Expected("refused")),
-            "{kind}"
+            refused(&format!("{line}\n")),
+            at(3, Malformed::Refusal),
+            "{line}"
         );
     }
+    // The shape of the frame is checked before the reason.
+    assert_eq!(refused(""), at(3, Malformed::Expected("refused")));
+    assert_eq!(refused("refused x\n"), at(3, Malformed::Fields));
+    assert_eq!(
+        refused("reason x y\n"),
+        at(3, Malformed::Expected("refused"))
+    );
     assert_eq!(
         Malformed::Refusal.to_string(),
         "the reason of the refusal is not one that this version knows"

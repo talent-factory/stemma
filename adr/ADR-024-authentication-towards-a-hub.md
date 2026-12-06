@@ -11,7 +11,10 @@ without the register"). The answer to a blocked key, the error `key-blocked`, wa
 STEMMA-354 (see "A blocked key"). STEMMA-352 narrowed the limit on a web interface of the hub
 to an interface that approves or changes anything in a repository or its settings, after the
 author decided on 2026-11-30 (STEMMA-339) that a read-only web interface is left to stemma-hub
-(see "An authentication at the hub never replaces a proof").
+(see "An authentication at the hub never replaces a proof"). STEMMA-308 decided on 2026-11-30
+that a key is bound to an account and removed from it through the device flow of the identity
+provider, and STEMMA-341 built its messages, requests and commands on the side of the client
+(ADR-030, decisions 15 to 18; see "Binding a key to an account").
 
 ## Context
 
@@ -228,6 +231,32 @@ Rejected: a 401 (the client would sign in again and meet the same block), a 403 
 the block (it is a matter between the operator and the holder of the key, and would make the
 error a channel of the operator inside protocol 1).
 
+### Binding a key to an account
+
+A key is bound to an account of the hub, and removed from it, through the OAuth 2.0 Device
+Authorization Grant (RFC 8628) that the hub runs as a confidential OIDC client of its identity
+provider (STEMMA-308). The messages, the paths and the reasons of a refusal are those of ADR-030
+(decisions 15 to 18); the hub defines no protocol (ADR-022).
+
+- **Bind.** The client signs in with the key as for every request, which proves that it holds
+  the key, and sends the start of a binding with the token to `POST <hub>/api/account/bind`. The
+  key to bind is the key of the token. The hub starts the device authorization at its provider
+  and answers with the verification URI, the user code, the interval, the expiry, and a handle of
+  its own. The client shows the URI and the code and polls with the handle until the hub has the
+  ID token of the provider, has checked its claims, and has bound the key. The first binding of a
+  subject of the provider names the account (the rule of names of ADR-027); a later one may omit
+  the name and must not name another.
+- **Remove.** The start of a removal names the key and carries no token, so that a lost key can
+  be removed. The provider proves the human, and the hub removes the key from the account of
+  that subject; a key in the account of another subject, or in none, is `not-bound`.
+- The client never sees or stores a token of the provider, and the device code never leaves the
+  hub: the client holds the handle alone. A key belongs to at most one account on a hub.
+- A blocked key (see "A blocked key") is refused before a binding and may still be removed.
+
+Rejected: a browser flow with a redirect to the client (a command line has no address to redirect
+to), and a client that speaks to the provider itself (the client would hold a token of the
+provider, and every client would need the configuration of the provider of each hub).
+
 ### An agent has no account
 
 An agent is a register entry only. It acts in every repository whose register names it and
@@ -326,5 +355,9 @@ the low ones only.
       of the HTTP transport sets its bound.
 - [ ] The token is not wiped from memory when the transport is dropped. It lives for minutes,
       and a process that reads the memory of the command reads the key file as well (ADR-003).
-- [ ] The steps by which an account is created and a key is bound through the identity provider.
+- [x] The steps by which an account is created and a key is bound through the identity provider.
       It belongs to stemma-hub.
+      Decided in STEMMA-308 and built on the side of the client in STEMMA-341: the device flow
+      of RFC 8628, which the hub runs; see "Binding a key to an account" and ADR-030 (decisions
+      15 to 18). The first binding of a subject creates its account. The connection of the
+      endpoints to the provider belongs to stemma-hub.
