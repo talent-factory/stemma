@@ -295,16 +295,20 @@ The commands of a namespace (STEMMA-322):
   sends nothing that the fold refuses. The procedure checks that the hub holds the statement
   that was sent (a reservation as number 1), and that every held statement of an answer carries
   the same key of the hub; whether that key is the key of the hub is not checked, because no
-  remote pins a key for a namespace.
+  remote pins a key for a namespace. An error of the reading before an act is
+  `NamespaceError::List` and means that nothing was sent, so that a command can tell it from a
+  failure after the submission.
 - The commands `stemma namespace reserve`, `create`, `list`, `overrides`, `show`, `grant`,
   `withdraw`, `rename`, `rename-repository`, `delete`, `restore`, `freeze`, `unfreeze`, and
   `private-only` (chapter 12). Each takes the hub and the namespace as arguments, `--key` for the
   key that signs in and signs (optional for `list` and `overrides`), `--ca-file`, and `--json`.
   A repository is named by its name and found in the list of repositories; `restore` takes the
-  ID, because the list leaves deleted repositories out. The exit code is 0 on success, 1 on a
-  refusal, a hidden or renamed namespace, or a statement that the fold does not admit, 2 for a
-  usage error, and 6 for `stale`, 503, 429, 502, and a token that the hub no longer accepts. No
-  configuration is written, and a renamed namespace is reported with its new name.
+  ID, because the list leaves deleted repositories out. The exit code is 0 on success; 1 on a
+  refusal, a hidden or renamed namespace, a statement that the fold does not admit or that
+  cannot be signed, an unreadable key, and an answer that is no message of the protocol; 2 for a
+  usage error, among them an invalid or reserved new name; and 6 for `stale`, 503, 429, 502, a
+  refused sign-in, and a token that the hub no longer accepts. No configuration is written, and
+  a renamed namespace is reported with its new name.
 - Not built, because no statement and no request is decided for them: the release of an old
   name (open item below) and a change of the visibility of an existing repository.
 

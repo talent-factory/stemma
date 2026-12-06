@@ -2663,8 +2663,10 @@ der Repositories; ein gelöschtes Repository fehlt dort, und \type{restore} nimm
 die \type{show} nennt.
 Hat ein anderer Owner dazwischen eingereicht, lehnt der Hub mit \type{stale} ab, und ein neuer
 Aufruf liest die Liste neu (Exit-Code 6).
+Scheitert schon das Lesen der Liste, sendet der Befehl nichts.
 Bricht die Verbindung nach dem Senden ab, kann der Hub die Erklärung trotzdem halten;
-\type{show} zeigt den Stand, und dieselbe Erklärung noch einmal einzureichen ist sicher.
+\type{show} zeigt den Stand, und ein neuer Aufruf ist sicher, denn er liest die Liste neu und
+sendet nichts, was die Faltung schon enthält.
 
 \startinfobox
 {\bf Was die Befehle nicht prüfen.}

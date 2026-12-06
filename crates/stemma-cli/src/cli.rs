@@ -225,9 +225,10 @@ enum Command {
         command: account::AccountCommand,
     },
     // The commands above a repository (ADR-027, ADR-030, STEMMA-322).
-    /// Reserve a namespace on a hub, create and list its repositories, and, as an owner of the
-    /// namespace, grant rights and rename, delete, restore, or freeze repositories; needs no
-    /// repository and writes nothing
+    /// Reserve a namespace on a hub, create its repositories, list them and their owner
+    /// overrides, and, as an owner of the namespace, show its state, grant and withdraw rights,
+    /// rename it, rename, delete, restore, freeze, and unfreeze repositories, and set "private
+    /// only"; needs no repository and writes nothing
     Namespace {
         #[command(subcommand)]
         command: namespace::NamespaceCommand,

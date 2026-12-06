@@ -151,10 +151,12 @@ pub fn namespace_state(
 ///
 /// # Errors
 ///
-/// The errors of [`namespace_state`], [`NamespaceError::Sign`] if `act` breaks a rule of a
-/// statement or the signer fails, [`NamespaceError::Admit`] if the fold does not admit it,
-/// [`NamespaceError::HubKeys`] if the held statement is signed by another key than the list,
-/// and the errors of [`submit_namespace_statement`]. Another owner who submitted a statement
+/// [`NamespaceError::List`] with the error of [`namespace_state`] if the list cannot be read or
+/// folded, [`NamespaceError::Sign`] if `act` breaks a rule of a statement or the signer fails, and
+/// [`NamespaceError::Admit`] if the fold does not admit it; in these three cases nothing was
+/// sent. After the submission: the errors of [`submit_namespace_statement`], and
+/// [`NamespaceError::HeldByOtherKey`] if the hub holds the statement under another key than the
+/// one that signed the list. Another owner who submitted a statement
 /// between the reading and the submission makes the hub refuse this one as `stale`; a new call
 /// reads the list again.
 pub fn act_on_namespace(
@@ -163,7 +165,8 @@ pub fn act_on_namespace(
     act: Act,
     signer: &dyn Signer,
 ) -> Result<(HeldNamespaceStatement, NamespaceView), NamespaceError> {
-    let view = namespace_state(transport, hub)?;
+    let view =
+        namespace_state(transport, hub).map_err(|error| NamespaceError::List(Box::new(error)))?;
     let body = NamespaceBody::Act {
         namespace: view.state.id(),
         after: view.state.last(),
@@ -176,7 +179,7 @@ pub fn act_on_namespace(
         .map_err(NamespaceError::Admit)?;
     let held = submit_namespace_statement(transport, &statement)?;
     if held.hub_key() != view.hub_key {
-        return Err(NamespaceError::HubKeys);
+        return Err(NamespaceError::HeldByOtherKey(held.number()));
     }
     Ok((held, view))
 }
@@ -265,7 +268,8 @@ fn refused(body: Body<'_>) -> NamespaceError {
             Err(error) => NamespaceError::Error(error),
         },
         Err(NamespaceError::Body(error)) => NamespaceError::ErrorBody(error),
-        Err(_) => NamespaceError::ErrorTooLarge,
+        Err(NamespaceError::TooLarge) => NamespaceError::ErrorTooLarge,
+        Err(other) => other,
     }
 }
 
@@ -301,6 +305,12 @@ pub enum NamespaceError {
     Fold(FoldError),
     /// The held statements of an answer are not all signed by one key of the hub.
     HubKeys,
+    /// The list of the statements could not be read or folded before an act of an owner, with
+    /// the error of [`namespace_state`]; nothing was sent.
+    List(Box<NamespaceError>),
+    /// The hub holds the statement, under this number, but signed it with another key than the
+    /// list that the statement follows.
+    HeldByOtherKey(u64),
     /// The statement cannot be signed: a value breaks a rule, or the signer fails.
     Sign(NamespaceSealError),
     /// The fold of the list does not admit the statement; nothing was sent.
@@ -318,14 +328,31 @@ impl NamespaceError {
         match self {
             Self::Transport(error) => error.io_error(),
             Self::Body(error) | Self::ErrorBody(error) => Some(error),
+            Self::List(error) => error.io_error(),
             _ => None,
         }
     }
 
-    /// Whether nothing reached the hub: the statement was not sent, because it could not be
-    /// signed, the fold refused it, or the procedure was given a statement of the wrong kind.
+    /// Whether no statement reached the hub: the list before it could not be read or folded,
+    /// the statement could not be signed, the fold refused it, or the procedure was given a
+    /// statement of the wrong kind. Every other error comes from the request itself, which may
+    /// have reached the hub.
     pub fn nothing_sent(&self) -> bool {
-        matches!(self, Self::Sign(_) | Self::Admit(_) | Self::Kind)
+        matches!(
+            self,
+            Self::List(_) | Self::Sign(_) | Self::Admit(_) | Self::Kind
+        )
+    }
+
+    /// Whether the hub answered the request with an error: one that the reader took
+    /// ([`Refused`](Self::Refused)), or one whose body could not be read or was too long. The
+    /// hub then did not do what was asked. Every other error leaves that open, except those of
+    /// [`nothing_sent`](Self::nothing_sent).
+    pub fn hub_refused(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused(_) | Self::Error(_) | Self::ErrorBody(_) | Self::ErrorTooLarge
+        )
     }
 }
 
@@ -361,6 +388,12 @@ impl fmt::Display for NamespaceError {
             Self::HubKeys => f.write_str(
                 "the statements of the namespace are not all signed by one key of the hub",
             ),
+            Self::List(error) => write!(f, "{error}"),
+            Self::HeldByOtherKey(number) => write!(
+                f,
+                "the hub holds the statement as number {number}, but signed it with another key \
+                 than the list of the namespace"
+            ),
             Self::Sign(error) => write!(f, "cannot sign the statement: {error}"),
             Self::Admit(refusal) => write!(
                 f,
@@ -387,9 +420,11 @@ impl Error for NamespaceError {
             Self::Refused(message) => message.source(),
             Self::Fold(error) => error.source(),
             Self::Sign(error) => error.source(),
+            Self::List(error) => error.source(),
             Self::TooLarge
             | Self::ErrorTooLarge
             | Self::HubKeys
+            | Self::HeldByOtherKey(_)
             | Self::Admit(_)
             | Self::Kind
             | Self::Changed => None,

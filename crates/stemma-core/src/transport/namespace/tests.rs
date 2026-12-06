@@ -300,7 +300,46 @@ fn a_held_statement_of_another_key_of_the_hub_is_refused() {
     };
     let mut transport = MemoryTransport::namespace(hub_side);
     let error = act_on_namespace(&mut transport, &hub(), grant_act(), &owner()).unwrap_err();
-    assert!(matches!(error, NamespaceError::HubKeys), "{error:?}");
+    assert!(
+        matches!(error, NamespaceError::HeldByOtherKey(2)),
+        "{error:?}"
+    );
+    assert!(!error.nothing_sent());
+}
+
+#[test]
+fn a_list_that_cannot_be_read_before_an_act_sends_nothing() {
+    let hub_side = Hub::reserved();
+    hub_side
+        .held
+        .borrow_mut()
+        .push(seal(grant(1), 2, &Seeded::new(0x49)));
+    let mut transport = MemoryTransport::namespace(hub_side);
+    let error = act_on_namespace(&mut transport, &hub(), grant_act(), &owner()).unwrap_err();
+    assert!(
+        matches!(&error, NamespaceError::List(inner) if matches!(**inner, NamespaceError::HubKeys)),
+        "{error:?}"
+    );
+    assert!(error.nothing_sent());
+    assert!(!error.hub_refused());
+    assert_eq!(*transport.side().submitted.borrow(), 0);
+}
+
+#[test]
+fn a_reservation_held_under_another_number_is_refused() {
+    struct Late;
+    impl HubSide for Late {
+        fn reserve_namespace(
+            &self,
+            reservation: &NamespaceStatement,
+            _signed_in: Option<&PublicKey>,
+        ) -> Result<HeldNamespaceStatement, Refusal> {
+            Ok(seal(reservation.clone(), 2, &hub_key()))
+        }
+    }
+    let mut transport = MemoryTransport::hub(Late);
+    let error = reserve_namespace(&mut transport, &reservation()).unwrap_err();
+    assert!(matches!(error, NamespaceError::Changed), "{error:?}");
 }
 
 #[test]
@@ -354,8 +393,12 @@ fn a_refusal_of_the_hub_is_reported_with_its_message() {
         );
         let error = namespace_repositories(&mut transport).unwrap_err();
         assert!(matches!(error, NamespaceError::Refused(_)), "{error:?}");
+        // The refusal comes at the reading of the list, so nothing was sent.
         let error = act_on_namespace(&mut transport, &hub(), grant_act(), &owner()).unwrap_err();
-        assert!(matches!(error, NamespaceError::Refused(_)), "{error:?}");
-        assert!(!error.nothing_sent());
+        assert!(
+            matches!(&error, NamespaceError::List(inner) if inner.hub_refused()),
+            "{error:?}"
+        );
+        assert!(error.nothing_sent());
     }
 }

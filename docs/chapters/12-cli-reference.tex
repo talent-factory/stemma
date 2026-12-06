@@ -4924,8 +4924,9 @@ Hinweis auf den Push des Namespace-Repositorys.
 Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund (\in{Tabelle}[tab:namespace-refused]),
 darunter \type{name-taken}, \type{account}, \type{not-creator}, \type{window} und
 \type{count namespaces}, ein gesperrter Schlüssel, eine Schlüsseldatei, die sich nicht lesen
-lässt, und ein Hub, der nicht erreichbar ist oder keine Antwort des Protokolls gibt.
-Exit-Code 2: eine ungültige Adresse oder ein ungültiger Name.
+lässt oder nicht signiert, ein Hub, der unter dieser Adresse keine Reservierungen nimmt (404),
+und ein Hub, der nicht erreichbar ist oder keine Antwort des Protokolls gibt.
+Exit-Code 2: eine ungültige Adresse oder ein ungültiger oder reservierter Name.
 Exit-Code 6: ein Hub, der beschäftigt ist (503), Anfragen begrenzt (429) oder als Gateway
 scheitert (502), eine Anmeldung, die der Hub abgelehnt hat, und ein Token, das er nicht mehr
 annimmt; ein späterer Aufruf kann gelingen.
@@ -4933,7 +4934,10 @@ annimmt; ein späterer Aufruf kann gelingen.
 {\bf Wiederholen.}
 Jeder Aufruf signiert eine neue Reservierung mit einer neuen Zeit.
 Hält der Hub den Namen schon für dieses Konto, lehnt er die neue mit \type{name-taken} ab;
-nach einem Abbruch zeigt das, dass die erste angekommen ist.
+nach einem Abbruch zeigt das, dass die erste angekommen ist, und die Meldung des Abbruchs sagt
+es.
+\type{namespace show} hilft hier noch nicht: Vor dem ersten Push des Namespace-Repositorys hat
+der Namespace keinen Owner, der die Liste lesen darf.
 
 \starttyping
 $ stemma namespace reserve https://hub.example course-2026 --account daniel \
@@ -4983,7 +4987,7 @@ Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-creator
 \type{name-taken}, \type{private-only} und \type{count repositories}, ein Namespace, den der
 Absender nicht sieht (404), ein umbenannter Namespace mit seinem neuen Namen, und die Fehler
 von \type{namespace reserve}.
-Exit-Code 2: eine ungültige Adresse oder ein ungültiger Name.
+Exit-Code 2: eine ungültige Adresse oder ein ungültiger oder reservierter Name.
 Exit-Code 6: wie bei \type{namespace reserve}.
 
 {\bf Wiederholen.}
@@ -5116,7 +5120,7 @@ Immer sicher.
 \starttyping
 $ stemma namespace show https://hub.example course-2026 --key ~/.ssh/id_ed25519
 namespace course-2026 (a1b2...) on https://hub.example, signed by the hub key SHA256:Hk2...
-reserved by the account daniel; 4 statements; private only: off
+reserved by the account daniel; 3 statements; private only: off
 grant student-1 create
 repository 0f3c... frozen: the exam runs until 12:00
 \stoptyping
@@ -5167,21 +5171,30 @@ Ein Satz, der sagt, was geschah, etwa
 
 {\bf Fehler.}
 Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-owner},
-\type{no-main}, \type{redundant}, \type{deleted}, \type{name-taken} und
-\type{unknown-repository}; eine Erklärung, die schon die Faltung ablehnt (dann sendet der Befehl
-nichts); ein Namespace, den der Absender nicht sieht, und ein umbenannter Namespace; und die
-Fehler von \type{namespace reserve}.
-Exit-Code 2: eine ungültige Adresse, ein ungültiger Name oder ein unbekanntes Recht.
+\type{no-main}, \type{redundant}, \type{name-taken} und \type{unknown-repository}
+(\type{deleted} nur, wenn ein anderer Owner das Repository zwischen dem Lesen und dem Einreichen
+gelöscht hat); eine Erklärung, die schon die Faltung ablehnt oder die sich nicht signieren lässt
+(dann sendet der Befehl sie nicht); ein Namespace, den der Absender nicht sieht, und ein
+umbenannter Namespace; eine Antwort, deren gehaltene Erklärung ein anderer Schlüssel signiert hat
+als die Liste; und die Fehler von \type{namespace reserve}.
+Exit-Code 2: eine ungültige Adresse, ein ungültiger oder als neuer Name reservierter Name oder
+ein unbekanntes Recht.
 Exit-Code 6: \type{stale}, wenn ein anderer Owner dazwischen eingereicht hat; ein neuer Aufruf
 liest die Liste neu.
-Dazu ein Hub, der beschäftigt ist oder Anfragen begrenzt, und eine abgelehnte Anmeldung.
-Bricht die Verbindung nach dem Senden ab, kann der Hub die Erklärung halten; die Meldung sagt
-das, und \type{namespace show} zeigt den Stand.
+Dazu, wie bei \type{namespace reserve}, ein Hub, der beschäftigt ist (503), Anfragen begrenzt
+(429) oder als Gateway scheitert (502), eine abgelehnte Anmeldung und ein Token, das der Hub
+nicht mehr annimmt.
+Die Meldung sagt, ob die Erklärung den Hub erreicht haben kann: Scheitert schon das Lesen der
+Liste, sendet der Befehl sie nicht.
+Bricht die Verbindung nach dem Senden ab, kann der Hub sie halten, und \type{namespace show}
+zeigt den Stand.
 
 {\bf Wiederholen.}
-Nach einer Ablehnung und nach Exit-Code 6 ist ein neuer Aufruf sicher.
+Nach einer Ablehnung und nach Exit-Code 6 ist ein neuer Aufruf sicher: Er liest die Liste neu
+und signiert eine neue Erklärung.
 Nach Erfolg lehnt die Faltung dieselbe Erklärung als \type{redundant} ab, und der Befehl sendet
-nichts.
+nichts; das gilt für \type{grant}, \type{withdraw}, \type{restore}, \type{freeze},
+\type{unfreeze} und \type{private-only}.
 
 \starttyping
 $ stemma namespace grant https://hub.example course-2026 student-1 create \
@@ -5210,10 +5223,13 @@ der Repositories (\type{namespace list}).
 \item Die übrigen Argumente wie bei \type{namespace grant}.
 \stopitemize
 
-Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie bei \type{namespace grant}.
+Vorbedingungen, Verhalten, JSON-Form und Fehler wie bei \type{namespace grant}.
 Nennt die Liste der Repositories den Namen nicht, endet der Befehl mit Exit-Code 1 und sendet
 keine Erklärung.
 Die Textform nennt die neue Adresse.
+Ein zweiter Aufruf nach Erfolg endet mit Exit-Code 1: \type{rename-repository} findet den alten
+Namen nicht mehr in der Liste, und \type{rename} erhält unter dem alten Namen
+\type{namespace-renamed} mit dem neuen.
 
 \starttyping
 $ stemma namespace rename-repository https://hub.example course-2026 exercise-1 task-1 \
@@ -5243,7 +5259,9 @@ stemma namespace restore HUB NAMESPACE REPOSITORY_ID --key SCHLÜSSELDATEI
 \item Die übrigen Argumente wie bei \type{namespace grant}.
 \stopitemize
 
-Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie bei \type{namespace grant}.
+Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie bei \type{namespace grant},
+ausser dass ein zweites \type{delete} nach Erfolg mit Exit-Code 1 endet, weil die Liste der
+Repositories das gelöschte nicht mehr nennt.
 Ein Einfrieren bleibt über das Löschen und Wiederherstellen hinweg bestehen.
 
 \starttyping

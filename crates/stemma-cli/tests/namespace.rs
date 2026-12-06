@@ -16,9 +16,9 @@ use common::{run, Dir};
 use stemma_core::change::ChangeId;
 use stemma_core::object::{Commit, CommitId, Tree};
 use stemma_core::protocol::namespace::{
-    CreatedRepository, HeldNamespaceStatement, ListedRepository, Name, NamespaceBody, NamespaceId,
-    NamespaceLines, NamespaceStatement, NewRepository, Refused, RepositoryList, SignedBy,
-    Visibility,
+    Act, CreatedRepository, HeldNamespaceStatement, ListedRepository, Name, NamespaceBody,
+    NamespaceId, NamespaceLines, NamespaceStatement, NewRepository, Refused, RepositoryList, Right,
+    SignedBy, Visibility,
 };
 use stemma_core::protocol::record::HubAddress;
 use stemma_core::protocol::sign_in::{Challenge, Nonce, Token, TokenAnswer};
@@ -521,6 +521,29 @@ fn a_stale_statement_ends_with_6_and_a_refusal_with_1() {
     let owned = args(&hub);
     let argv: Vec<&str> = owned.iter().map(String::as_str).collect();
     let result = run(keys.dir.path(), &argv);
+    // The hub refuses already the reading of the list, so no statement was sent.
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("nothing was sent"),
+        "{}",
+        result.stderr
+    );
+
+    // A refusal of the statement itself changed nothing.
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(statements(hub, &keys));
+        steps.push(always(refused(
+            "403 Forbidden",
+            ErrorMessage::NamespaceRefused(Refused::NotOwner {
+                register: register(),
+            }),
+        )));
+        steps
+    });
+    let owned = args(&hub);
+    let argv: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let result = run(keys.dir.path(), &argv);
     assert_eq!(result.code, 1, "{}", result.stderr);
     assert!(
         result.stderr.contains("nothing was changed"),
@@ -615,9 +638,9 @@ fn a_second_grant_of_the_same_right_is_not_sent() {
         let body = NamespaceBody::Act {
             namespace: id(),
             after: 1,
-            act: stemma_core::protocol::namespace::Act::Grant {
+            act: Act::Grant {
                 account: name("student-1"),
-                right: stemma_core::protocol::namespace::Right::Read,
+                right: Right::Read,
             },
         };
         let grant =
@@ -821,6 +844,24 @@ fn invalid_names_and_a_freeze_without_a_reason_are_usage_errors() {
         ][..],
         &[
             "namespace",
+            "create",
+            "https://hub.example",
+            "course",
+            "api",
+            "--key",
+            "id",
+        ][..],
+        &[
+            "namespace",
+            "rename",
+            "https://hub.example",
+            "course",
+            "namespace",
+            "--key",
+            "id",
+        ][..],
+        &[
+            "namespace",
             "restore",
             "https://hub.example",
             "course",
@@ -832,4 +873,319 @@ fn invalid_names_and_a_freeze_without_a_reason_are_usage_errors() {
         let result = run(place.path(), args);
         assert_eq!(result.code, 2, "{args:?}: {}", result.stderr);
     }
+}
+
+/// A list of four statements: the reservation, a grant of `read` to `student-1`, a freeze of the
+/// repository 0x01, and a deletion of the repository 0x03.
+fn course(hub: &HubAddress, keys: &Keys) -> Vec<u8> {
+    let acts = [
+        Act::Grant {
+            account: name("student-1"),
+            right: Right::Read,
+        },
+        Act::Freeze {
+            repository: repository_id(0x01),
+            reason: "the exam runs until 12:00".to_owned(),
+        },
+        Act::Deletion {
+            repository: repository_id(0x03),
+        },
+    ];
+    let mut list = reservation(hub, &keys.hub).encode();
+    for (index, act) in acts.into_iter().enumerate() {
+        let after = index as u64 + 1;
+        let body = NamespaceBody::Act {
+            namespace: id(),
+            after,
+            act,
+        };
+        let statement =
+            NamespaceStatement::sign(hub.clone(), body, &SshKeygen::new(&keys.owner)).unwrap();
+        list.extend(seal(statement, after + 1, &keys.hub).encode());
+    }
+    list
+}
+
+#[test]
+fn each_act_of_an_owner_sends_the_act_of_its_command() {
+    let Some(keys) = keys() else { return };
+    let restored = repository_id(0x03).to_string();
+    let cases: [(&[&str], bool, Act, &str); 5] = [
+        (
+            &["withdraw", "student-1", "read"],
+            false,
+            Act::Withdrawal {
+                account: name("student-1"),
+                right: Right::Read,
+            },
+            "Withdrew the right read in course-2026 from the account student-1\n",
+        ),
+        (
+            &["rename", "course-2027"],
+            false,
+            Act::NamespaceRename {
+                name: name("course-2027"),
+            },
+            "Renamed the namespace course-2026 to course-2027; its address is now ",
+        ),
+        (
+            &["rename-repository", "exercise-1", "task-1"],
+            true,
+            Act::RepositoryRename {
+                repository: repository_id(0x01),
+                name: name("task-1"),
+            },
+            "Renamed course-2026/exercise-1 (",
+        ),
+        (
+            &["unfreeze", "exercise-1"],
+            true,
+            Act::Lifting {
+                repository: repository_id(0x01),
+            },
+            "Lifted the freeze of course-2026/exercise-1 (",
+        ),
+        (
+            &["restore", &restored],
+            false,
+            Act::Restoration {
+                repository: repository_id(0x03),
+            },
+            "Restored the repository ",
+        ),
+    ];
+    for (words, by_name, act, text) in cases {
+        let hub_key = keys.hub.clone();
+        let hub = Hub::start(|hub| {
+            let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+            if by_name {
+                steps.push(always(message(listed().encode())));
+            }
+            steps.push(always(message(course(hub, &keys))));
+            steps.push(accept(5, hub_key));
+            steps
+        });
+        let mut args = vec!["namespace", words[0], hub.address.as_str(), "course-2026"];
+        args.extend_from_slice(&words[1..]);
+        args.extend_from_slice(&["--key", &keys.owner]);
+        let result = run(keys.dir.path(), &args);
+        assert_eq!(result.code, 0, "{words:?}: {}", result.stderr);
+        assert!(
+            result.stdout.starts_with(text),
+            "{words:?}: {}",
+            result.stdout
+        );
+        assert!(
+            result
+                .stdout
+                .ends_with(&format!("Held by {} as statement 5\n", hub.address)),
+            "{}",
+            result.stdout
+        );
+        let received = hub.received();
+        let submitted = NamespaceStatement::parse(&received.last().unwrap().body).unwrap();
+        let NamespaceBody::Act {
+            after, act: sent, ..
+        } = submitted.body()
+        else {
+            panic!("an act");
+        };
+        assert_eq!((*after, sent), (4, &act), "{words:?}");
+    }
+}
+
+#[test]
+fn show_prints_grants_and_repositories_and_one_json_object() {
+    let Some(keys) = keys() else { return };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(course(hub, &keys))));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "show",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let lines: Vec<&str> = result.stdout.lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "reserved by the account daniel; 4 statements; private only: off".to_owned(),
+            "grant student-1 read".to_owned(),
+            format!(
+                "repository {} frozen: the exam runs until 12:00",
+                repository_id(0x01)
+            ),
+            format!("repository {} deleted", repository_id(0x03)),
+        ]
+    );
+
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(course(hub, &keys))));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "show",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+            "--json",
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.contains(&format!(
+            "\"namespace\":\"course-2026\",\"id\":\"{}\",\"names\":[\"course-2026\"],\
+             \"account\":\"daniel\",\"statements\":4,\"private_only\":false,\
+             \"grants\":[{{\"account\":\"student-1\",\"rights\":[\"read\"]}}],\
+             \"repositories\":[{{\"id\":\"{}\",\"names\":[],\"deleted\":false,\
+             \"frozen\":\"the exam runs until 12:00\"}},{{\"id\":\"{}\",\"names\":[],\
+             \"deleted\":true,\"frozen\":null}}]}}\n",
+            id(),
+            repository_id(0x01),
+            repository_id(0x03)
+        )),
+        "{}",
+        result.stdout
+    );
+}
+
+#[test]
+fn a_failure_before_the_statement_is_sent_says_so_and_one_after_it_does_not() {
+    let Some(keys) = keys() else { return };
+    let private_only = |hub: &Hub| {
+        run(
+            keys.dir.path(),
+            &[
+                "namespace",
+                "private-only",
+                &hub.address,
+                "course-2026",
+                "on",
+                "--key",
+                &keys.owner,
+            ],
+        )
+    };
+    // The reading of the list fails: no statement was sent.
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(("503 Service Unavailable", "", Vec::new())));
+        steps
+    });
+    let result = private_only(&hub);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("nothing was sent"),
+        "{}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains("may hold"), "{}", result.stderr);
+
+    // The submission fails: the hub may hold the statement.
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(statements(hub, &keys));
+        steps.push(always(("503 Service Unavailable", "", Vec::new())));
+        steps
+    });
+    let result = private_only(&hub);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("the hub may hold the statement"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(hub.received()[3].method, "POST");
+
+    // The hub holds it under another key than the list.
+    let other = generate_key(keys.dir.path(), "other").unwrap();
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(statements(hub, &keys));
+        steps.push(accept(2, other));
+        steps
+    });
+    let result = private_only(&hub);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("holds the statement as number 2"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn a_failed_reservation_says_how_to_learn_its_state() {
+    let Some(keys) = keys() else { return };
+    let reserve = |hub: &Hub| {
+        run(
+            keys.dir.path(),
+            &[
+                "namespace",
+                "reserve",
+                &hub.address,
+                "course-2026",
+                "--account",
+                "daniel",
+                "--key",
+                &keys.owner,
+            ],
+        )
+    };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(("503 Service Unavailable", "", Vec::new())));
+        steps
+    });
+    let result = reserve(&hub);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("a new call is refused with `name-taken`"),
+        "{}",
+        result.stderr
+    );
+
+    let hub = Hub::start(|_| vec![always(("404 Not Found", "", Vec::new()))]);
+    let result = reserve(&hub);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the hub takes no reservations at this address"),
+        "{}",
+        result.stderr
+    );
+
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(refused(
+            "403 Forbidden",
+            ErrorMessage::NamespaceRefused(Refused::NameTaken(name("course-2026"))),
+        )));
+        steps
+    });
+    let result = reserve(&hub);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(result.stderr.contains("is taken"), "{}", result.stderr);
+    assert!(
+        result.stderr.contains("nothing was changed"),
+        "{}",
+        result.stderr
+    );
 }

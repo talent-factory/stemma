@@ -12,10 +12,12 @@
 //!
 //! Exit codes (chapter 12): 0 for a request that the hub answered as asked; 1 for a refusal of
 //! the hub, a namespace that the sender does not see or that was renamed, a statement that the
-//! list of the namespace does not admit, a hub that gives no answer of the protocol, and a key
-//! that cannot be read; 6 for a statement that another owner overtook (`stale`), a hub that is
-//! busy (503) or limits the requests (429), and a token that the hub refused: a later call can
-//! succeed.
+//! list of the namespace does not admit or that cannot be signed, a repository name that the list
+//! of repositories does not name, a hub that gives no answer of the protocol, and a key that
+//! cannot be read; 2 for a usage error, among them an invalid or reserved name; 6 for a statement
+//! that another owner overtook (`stale`), a hub that is busy (503), limits the requests (429), or
+//! fails as a gateway (502), a sign-in that the hub refused, and a token that it no longer
+//! accepts: a later call can succeed.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -121,7 +123,7 @@ pub(super) struct ReserveArgs {
     hub: HubArgs,
 
     /// The name of the namespace to reserve
-    #[arg(value_name = "NAME", value_parser = parse_name)]
+    #[arg(value_name = "NAME", value_parser = parse_new_name)]
     name: Name,
 
     /// The account that reserves it; KEY_FILE is one of its keys
@@ -138,7 +140,7 @@ pub(super) struct CreateArgs {
     at: At,
 
     /// The name of the new repository
-    #[arg(value_name = "REPOSITORY", value_parser = parse_name)]
+    #[arg(value_name = "REPOSITORY", value_parser = parse_new_name)]
     repository: Name,
 
     /// Make the repository public; without it, it is private
@@ -210,7 +212,7 @@ pub(super) struct RenameArgs {
     at: At,
 
     /// The new name of the namespace
-    #[arg(value_name = "NEW_NAME", value_parser = parse_name)]
+    #[arg(value_name = "NEW_NAME", value_parser = parse_new_name)]
     name: Name,
 
     #[command(flatten)]
@@ -227,7 +229,7 @@ pub(super) struct RenameRepositoryArgs {
     repository: Name,
 
     /// The new name of the repository
-    #[arg(value_name = "NEW_NAME", value_parser = parse_name)]
+    #[arg(value_name = "NEW_NAME", value_parser = parse_new_name)]
     name: Name,
 
     #[command(flatten)]
@@ -307,6 +309,15 @@ fn parse_name(text: &str) -> Result<Name, String> {
     Name::try_new(text).map_err(|error| error.to_string())
 }
 
+/// A new name of a namespace or a repository, which is no reserved name (ADR-027).
+fn parse_new_name(text: &str) -> Result<Name, String> {
+    let name = parse_name(text)?;
+    if name.is_reserved() {
+        return Err(format!("`{name}` is a reserved name"));
+    }
+    Ok(name)
+}
+
 fn parse_id(text: &str) -> Result<RepositoryId, String> {
     text.parse::<RepositoryId>()
         .map_err(|error| error.to_string())
@@ -373,6 +384,10 @@ pub(super) fn namespace(command: NamespaceCommand, out: &mut dyn Write) -> Resul
 
 // Opening and signing in.
 
+/// What a 404 means below the prefix of the hub and below the prefix of a namespace.
+const NO_HUB: &str = "the hub takes no reservations at this address";
+const NO_NAMESPACE: &str = "the namespace does not exist or may not be read with this sign-in";
+
 fn unsent(error: impl std::fmt::Display) -> NetworkError {
     NetworkError::refused(format!("{error}; nothing was sent"))
 }
@@ -396,10 +411,11 @@ fn signed_in(
     transport: &mut HttpTransport,
     hub: &HubAddress,
     key: &PathBuf,
+    not_found: &str,
 ) -> Result<PublicKey, NetworkError> {
     let public = read_public_key(key)?;
     sign_in(transport, hub, &public, &SshKeygen::new(key))
-        .map_err(|error| sign_in_failure(&error, transport))?;
+        .map_err(|error| sign_in_failure(&error, transport, not_found))?;
     Ok(public)
 }
 
@@ -422,9 +438,9 @@ fn reserve(args: ReserveArgs, out: &mut dyn Write) -> Result<(), CliError> {
         NamespaceStatement::sign(args.hub.hub.clone(), body, &SshKeygen::new(&args.key.key))
             .map_err(|error| unsent(format!("cannot sign the reservation: {error}")))?;
     let mut transport = open_hub(&args.hub)?;
-    signed_in(&mut transport, &args.hub.hub, &args.key.key)?;
+    signed_in(&mut transport, &args.hub.hub, &args.key.key, NO_HUB)?;
     let held = reserve_namespace(&mut transport, &reservation)
-        .map_err(|error| failure(&error, &transport, Sent::Statement))?;
+        .map_err(|error| failure(&error, &transport, Sent::Reservation))?;
     let hub = &args.hub.hub;
     let text = if args.hub.json {
         format!(
@@ -464,7 +480,12 @@ fn create(args: CreateArgs, out: &mut dyn Write) -> Result<(), CliError> {
         ))
     })?;
     let mut transport = open_namespace(&args.at)?;
-    signed_in(&mut transport, &args.at.hub.hub, &args.key.key)?;
+    signed_in(
+        &mut transport,
+        &args.at.hub.hub,
+        &args.key.key,
+        NO_NAMESPACE,
+    )?;
     let id = create_repository(&mut transport, &request)
         .map_err(|error| failure(&error, &transport, Sent::Request))?;
     let (hub, namespace) = (&args.at.hub.hub, &args.at.namespace);
@@ -492,7 +513,7 @@ fn create(args: CreateArgs, out: &mut dyn Write) -> Result<(), CliError> {
 fn reader(args: &ReadArgs) -> Result<HttpTransport, NetworkError> {
     let mut transport = open_namespace(&args.at)?;
     if let Some(key) = &args.key {
-        signed_in(&mut transport, &args.at.hub.hub, key)?;
+        signed_in(&mut transport, &args.at.hub.hub, key, NO_NAMESPACE)?;
     }
     Ok(transport)
 }
@@ -576,8 +597,7 @@ fn overrides(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
         let id = statement.body().repository();
         let id_text = id.map(|id| id.to_string()).unwrap_or_default();
         let stemma_core::protocol::statement::Body::Override(body) = statement.body() else {
-            // The reader of the list takes owner overrides only.
-            continue;
+            unreachable!("the reader of the list takes owner overrides only");
         };
         let name = name_of(id);
         items.push(format!(
@@ -623,7 +643,12 @@ fn overrides(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
 /// `namespace show`: the state of the namespace by the fold of its statements.
 fn show(args: OwnerArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut transport = open_namespace(&args.at)?;
-    signed_in(&mut transport, &args.at.hub.hub, &args.key.key)?;
+    signed_in(
+        &mut transport,
+        &args.at.hub.hub,
+        &args.key.key,
+        NO_NAMESPACE,
+    )?;
     let view = namespace_state(&mut transport, &args.at.hub.hub)
         .map_err(|error| failure(&error, &transport, Sent::Read))?;
     write_out(out, &state_text(&args.at, &view))
@@ -735,7 +760,7 @@ fn repository_act(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let mut transport = open_namespace(at)?;
-    signed_in(&mut transport, &at.hub.hub, &key.key)?;
+    signed_in(&mut transport, &at.hub.hub, &key.key, NO_NAMESPACE)?;
     let listed = namespace_repositories(&mut transport)
         .map_err(|error| failure(&error, &transport, Sent::Read))?;
     let id = listed
@@ -763,7 +788,7 @@ fn repository_act(
 /// An act of an owner that names no repository by its name.
 fn owner_act(at: &At, key: &SigningKey, act: Act, out: &mut dyn Write) -> Result<(), CliError> {
     let mut transport = open_namespace(at)?;
-    signed_in(&mut transport, &at.hub.hub, &key.key)?;
+    signed_in(&mut transport, &at.hub.hub, &key.key, NO_NAMESPACE)?;
     act_with(at, key, transport, Target::Namespace, act, out)
 }
 
@@ -838,11 +863,14 @@ fn act_text(at: &At, target: &Target<'_>, held: &HeldNamespaceStatement) -> Stri
 // The failures.
 
 /// What a failed request may have done on the hub.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Sent {
     /// A read, which changes nothing.
     Read,
-    /// A statement, which the hub may hold although its answer was lost.
+    /// A reservation, which the hub may hold although its answer was lost.
+    Reservation,
+    /// A statement of an owner after the list that it follows, which the hub may hold although
+    /// its answer was lost.
     Statement,
     /// The creation of a repository, which the hub may have done although its answer was lost.
     Request,
@@ -857,23 +885,42 @@ fn later(message: String) -> NetworkError {
 }
 
 /// The failure of a sign-in.
-fn sign_in_failure(error: &SignInError, transport: &HttpTransport) -> NetworkError {
+fn sign_in_failure(
+    error: &SignInError,
+    transport: &HttpTransport,
+    not_found: &str,
+) -> NetworkError {
     let message = format!("the sign-in failed: {error}; nothing was changed");
     match (error, transport.last_status()) {
         // A 401 to the signed challenge is a refused sign-in (ADR-024), and a new one can succeed.
         (SignInError::Token(_), Some(Status::SignInNeeded)) => later(message),
-        _ => by_status(message, transport),
+        _ => by_status(message, transport, not_found),
     }
 }
 
-/// The failure of a request of a namespace. A refusal of the hub, and a statement that was not
-/// sent, leave nothing changed; a statement that another owner overtook (`stale`) can succeed
-/// on a new call, which reads the list again: code 6. Every other failure after a statement or
-/// a creation was sent may come after the hub did it, and the message says so.
+/// The failure of a request of a namespace. Whether anything changed on the hub depends on the
+/// phase: a read changes nothing, a request that the hub answered with an error did nothing, and
+/// a statement that was not sent (the list before it could not be read, it could not be signed,
+/// or the fold refused it) reached nothing. Every other failure after a reservation, a statement,
+/// or a creation was sent may come after the hub did it, and the message says how to learn the
+/// state. A statement that another owner overtook (`stale`) can succeed on a new call, which
+/// reads the list again: code 6.
 fn failure(error: &NamespaceError, transport: &HttpTransport, sent: Sent) -> NetworkError {
+    // The refusal of the hub at the reading of the list before an act is reported as such.
+    let cause = match error {
+        NamespaceError::List(inner) => inner.as_ref(),
+        other => other,
+    };
     let note = match (error, sent) {
-        (NamespaceError::Refused(_), _) | (_, Sent::Read) => "nothing was changed",
+        (_, Sent::Read) => "nothing was changed",
+        (NamespaceError::HeldByOtherKey(_), _) => {
+            "compare the key of the hub on a second channel before you trust the list"
+        }
         _ if error.nothing_sent() => "nothing was sent",
+        _ if error.hub_refused() => "nothing was changed",
+        (_, Sent::Reservation) => {
+            "the hub may hold the reservation; if it does, a new call is refused with `name-taken`"
+        }
         (_, Sent::Statement) => {
             "the hub may hold the statement; `stemma namespace show` says the state"
         }
@@ -883,21 +930,27 @@ fn failure(error: &NamespaceError, transport: &HttpTransport, sent: Sent) -> Net
         }
     };
     let message = format!("{error}; {note}");
-    match error {
+    let not_found = if sent == Sent::Reservation {
+        NO_HUB
+    } else {
+        NO_NAMESPACE
+    };
+    match cause {
         NamespaceError::Refused(ErrorMessage::NamespaceRefused(Refused::Stale { .. })) => later(
             format!("{message}; another owner submitted a statement first"),
         ),
         NamespaceError::Refused(ErrorMessage::NamespaceRenamed(name)) => NetworkError::refused(
             format!("{message}; the namespace is now called {name}; call it by the new name"),
         ),
-        _ => by_status(message, transport),
+        _ => by_status(message, transport, not_found),
     }
 }
 
-/// The failure with what the status of the last answer adds (ADR-023): a hub that is busy,
-/// limits the requests, or no longer accepts the token is code 6, a redirect, a missing sign-in,
-/// and a 404 are said as such, and everything else is code 1.
-fn by_status(message: String, transport: &HttpTransport) -> NetworkError {
+/// The failure with what the status of the last answer adds (ADR-023): a hub that is busy (503),
+/// limits the requests (429), fails as a gateway (502), or no longer accepts the token is code
+/// 6; a redirect, a missing sign-in, and a 404 (with `not_found`, what it means at this prefix)
+/// are said as such, and everything else is code 1.
+fn by_status(message: String, transport: &HttpTransport, not_found: &str) -> NetworkError {
     match transport.last_status() {
         Some(Status::Busy(_) | Status::RateLimited(_) | Status::BadGateway) => later(message),
         Some(Status::SignInNeeded) if transport.holds_token() => later(format!(
@@ -909,9 +962,7 @@ fn by_status(message: String, transport: &HttpTransport) -> NetworkError {
         Some(Status::Redirect(..)) => {
             NetworkError::refused(format!("{message}; check the address of the hub"))
         }
-        Some(Status::NotFound) => NetworkError::refused(format!(
-            "{message}; the namespace does not exist or may not be read with this sign-in"
-        )),
+        Some(Status::NotFound) => NetworkError::refused(format!("{message}; {not_found}")),
         _ => NetworkError::refused(message),
     }
 }
