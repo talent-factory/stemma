@@ -5,11 +5,11 @@
 <text x="20" y="40" font-size="12" fill="#64748B"></text>
 <rect x="20" y="56" width="240" height="56" rx="4" fill="#FFFFFF" stroke="#2F7D32" stroke-width="1.5"/>
 <text x="30" y="74" font-size="12" font-weight="bold" fill="#2F7D32">Branch main</text>
-<text x="30" y="92" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:8ca6…0cd7</text>
+<text x="30" y="92" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:11ff…015e</text>
 <rect x="20" y="128" width="240" height="72" rx="4" fill="#FFFFFF" stroke="#B45309" stroke-width="1.5"/>
 <text x="30" y="146" font-size="12" font-weight="bold" fill="#B45309">Working-Copy-Commit</text>
 <text x="30" y="164" font-size="12" font-family="Courier, monospace" fill="#0F172A">Elternteil</text>
-<text x="30" y="180" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:8ca6…0cd7</text>
+<text x="30" y="180" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:11ff…015e</text>
 <rect x="20" y="216" width="240" height="56" rx="4" fill="#FFFFFF" stroke="#2B6CB0" stroke-width="1.5"/>
 <text x="30" y="234" font-size="12" font-weight="bold" fill="#2B6CB0">Arbeitsverzeichnis</text>
 <text x="30" y="252" font-size="12" font-family="Courier, monospace" fill="#0F172A">main.rs</text>
@@ -18,11 +18,11 @@
 <text x="290" y="40" font-size="12" fill="#64748B">Einträge 18 und 19</text>
 <rect x="290" y="56" width="240" height="56" rx="4" fill="#FFFFFF" stroke="#2F7D32" stroke-width="1.5"/>
 <text x="300" y="74" font-size="12" font-weight="bold" fill="#2F7D32">Branch main</text>
-<text x="300" y="92" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:d791…d510</text>
+<text x="300" y="92" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:db0a…bfb4</text>
 <rect x="290" y="128" width="240" height="72" rx="4" fill="#FFFFFF" stroke="#B45309" stroke-width="1.5"/>
 <text x="300" y="146" font-size="12" font-weight="bold" fill="#B45309">Working-Copy-Commit</text>
 <text x="300" y="164" font-size="12" font-family="Courier, monospace" fill="#0F172A">Elternteil</text>
-<text x="300" y="180" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:8ca6…0cd7</text>
+<text x="300" y="180" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:11ff…015e</text>
 <rect x="290" y="216" width="240" height="56" rx="4" fill="#FFFFFF" stroke="#2B6CB0" stroke-width="1.5"/>
 <text x="300" y="234" font-size="12" font-weight="bold" fill="#2B6CB0">Arbeitsverzeichnis</text>
 <text x="300" y="252" font-size="12" font-family="Courier, monospace" fill="#0F172A">main.rs</text>
@@ -34,11 +34,11 @@
 <text x="560" y="40" font-size="12" fill="#64748B">Eintrag 20 (<tspan font-family="Courier, monospace">switch</tspan>)</text>
 <rect x="560" y="56" width="240" height="56" rx="4" fill="#FFFFFF" stroke="#2F7D32" stroke-width="1.5"/>
 <text x="570" y="74" font-size="12" font-weight="bold" fill="#2F7D32">Branch main</text>
-<text x="570" y="92" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:d791…d510</text>
+<text x="570" y="92" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:db0a…bfb4</text>
 <rect x="560" y="128" width="240" height="72" rx="4" fill="#FFFFFF" stroke="#B45309" stroke-width="1.5"/>
 <text x="570" y="146" font-size="12" font-weight="bold" fill="#B45309">Working-Copy-Commit</text>
 <text x="570" y="164" font-size="12" font-family="Courier, monospace" fill="#0F172A">Elternteil</text>
-<text x="570" y="180" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:d791…d510</text>
+<text x="570" y="180" font-size="12" font-family="Courier, monospace" fill="#0F172A">b3:db0a…bfb4</text>
 <rect x="560" y="216" width="240" height="56" rx="4" fill="#FFFFFF" stroke="#2B6CB0" stroke-width="1.5"/>
 <text x="570" y="234" font-size="12" font-weight="bold" fill="#2B6CB0">Arbeitsverzeichnis</text>
 <text x="570" y="252" font-size="12" font-family="Courier, monospace" fill="#0F172A">lib.rs, main.rs</text>
