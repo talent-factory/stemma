@@ -230,8 +230,8 @@ The slice of the accounts (STEMMA-341):
   other facts are `Malformed::Fields`. The protocol names no status; `Refused::Provider` travels
   with 502, every other reason with 403 (ADR-023).
 - `HubTransport` has `bind_account`, `remove_key`, and `poll_account`, and `HubSide` the three
-  answers. A side receives the key of the token for a binding only, since the removal and the
-  poll carry no token; `MemoryTransport` refuses the three on a transport of another role.
+  answers. Among the requests of an account, a side receives the key of the token for a binding
+  only, since the removal and the poll carry no token; `MemoryTransport` refuses the three on a transport of another role.
 - `transport::bind_key` and `transport::remove_key` are the procedure of the client: the start,
   one call of `DeviceFlow::show`, and polls with the handle, each after `DeviceFlow::wait`, the
   interval first and the seconds of each `pending` after it, each cut at the expiry that the hub

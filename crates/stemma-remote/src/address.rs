@@ -371,6 +371,15 @@ mod tests {
         assert!(!Endpoint::Challenge.carries_token());
         assert!(!Endpoint::Token.carries_token());
         assert!(Endpoint::Refs.carries_token());
+        // The requests of a namespace carry the token if one is held (STEMMA-360).
+        for endpoint in [
+            Endpoint::Namespaces,
+            Endpoint::NamespaceStatements,
+            Endpoint::Repositories,
+            Endpoint::Overrides,
+        ] {
+            assert!(endpoint.carries_token(), "{endpoint:?}");
+        }
     }
 
     #[test]

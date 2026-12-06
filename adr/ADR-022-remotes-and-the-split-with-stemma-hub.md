@@ -6,7 +6,8 @@ The bare repository is implemented (STEMMA-284, ADR-009), and so are the trait `
 its first two requests and the in-memory `Transport` (STEMMA-287, see "The shape of `Transport`");
 the other slices are children of STEMMA-15. The traits of the requests above the repository and
 the sign-in as a trait of its own were added by ADR-030 (STEMMA-363, see "The roles above the
-repository"), and `HubTransport` got the three requests of an account (STEMMA-341).
+repository"), `HubTransport` got the three requests of an account (STEMMA-341), and both
+traits got the requests of a namespace (STEMMA-360).
 
 ## Context
 
