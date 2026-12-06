@@ -1,5 +1,8 @@
-//! Stemma remote: the HTTP client that implements the trait
-//! [`Transport`](stemma_core::transport::Transport) of the core (ADR-022, ADR-028).
+//! Stemma remote: the HTTP client that implements the traits
+//! [`Transport`](stemma_core::transport::Transport),
+//! [`HubTransport`](stemma_core::transport::HubTransport), and
+//! [`NamespaceTransport`](stemma_core::transport::NamespaceTransport) of the core (ADR-022,
+//! ADR-028, ADR-030).
 //!
 //! The crate holds I/O and nothing else. The core writes every request and reads every answer
 //! with the types of [`stemma_core::protocol`], except the token answer of a sign-in, which the
@@ -18,8 +21,11 @@
 //! `POST <repo>/objects`, which answers 204 once its objects are durable, and the anchor of a
 //! log to `POST <repo>/anchors` (STEMMA-317). The anchors that the hub holds for one log are
 //! read with `POST <repo>/anchors/log`, with the request that names the log as its body
-//! (STEMMA-313). A body is streamed in both directions through
-//! `Read`; the one body that the transport reads into memory
+//! (STEMMA-313). A transport opened for the hub as a whole ([`HttpTransport::hub`]) or for one
+//! namespace ([`HttpTransport::namespace`]) has the sign-in alone so far, below `<hub>/api` and
+//! `<hub>/<namespace>/api` (`POST .../api/challenge`, `POST .../api/token`, ADR-030); a request
+//! of a repository fails there before anything is sent. A body is streamed in both directions
+//! through `Read`; the one body that the transport reads into memory
 //! is the token answer of a sign-in, up to its bound. The token of a sign-in travels as
 //! `Authorization: Bearer <token>` with every request but the two of the sign-in.
 //!

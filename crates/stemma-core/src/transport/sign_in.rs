@@ -1,13 +1,14 @@
-//! The sign-in of a client at a hub (ADR-024), over any [`Transport`]: the one place that holds
-//! the order of its two requests. The rule that a challenge for another address is not signed
-//! stands in [`Challenge::answer`], through which this procedure signs.
+//! The sign-in of a client at a hub (ADR-024), over any transport ([`SignIn`]): the one place that
+//! holds the order of its two requests, for a repository, a hub, and a namespace alike (ADR-030).
+//! The rule that a challenge for another address is not signed stands in [`Challenge::answer`],
+//! through which this procedure signs.
 
 use std::error::Error;
 use std::fmt;
 use std::io::{self, Read};
 use std::time::Duration;
 
-use super::{Answer, Body, SignedIn, Transport, TransportError};
+use super::{Answer, Body, SignIn, SignedIn, TransportError};
 use crate::protocol::record::HubAddress;
 use crate::protocol::sign_in::{AnswerError, Challenge};
 use crate::protocol::{ErrorMessage, ParseError};
@@ -23,8 +24,12 @@ pub const MAX_SIGN_IN_MESSAGE: u64 = 64 * 1024;
 /// answer. Afterwards the transport holds a token for the requests that follow; the caller gets
 /// its lifetime, counted from the answer of the hub, and never the token.
 ///
-/// `called` is the address under which the client calls the hub, the part of the address of the
-/// remote before the namespace, and `key` is the public key that `signer` signs with. The signer
+/// The transport may be opened for a repository, for the hub, or for a namespace
+/// ([`Transport`](super::Transport), [`HubTransport`](super::HubTransport),
+/// [`NamespaceTransport`](super::NamespaceTransport)): the hub answers the sign-in below each of
+/// them with the same messages (ADR-030). `called` is the address under which the client calls
+/// the hub, the part of the address of the remote before the namespace, for every role alike, and
+/// `key` is the public key that `signer` signs with. The signer
 /// is asked once, and only for a challenge that names `called` ([`Challenge::answer`]).
 ///
 /// A sign-in writes nothing: no file and no entry of a log. It can be repeated, and a command
@@ -43,7 +48,7 @@ pub const MAX_SIGN_IN_MESSAGE: u64 = 64 * 1024;
 /// `key`. The transport holds a new token only if the result is `Ok`; after an error it holds
 /// the token of an earlier sign-in, which may have run out, or none.
 pub fn sign_in(
-    transport: &mut dyn Transport,
+    transport: &mut dyn SignIn,
     called: &HubAddress,
     key: &PublicKey,
     signer: &dyn Signer,

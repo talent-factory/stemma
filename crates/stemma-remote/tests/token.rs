@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use stemma_core::protocol::sign_in::{Token, TokenAnswer};
-use stemma_core::transport::{Answer, SignedIn, Transport, TransportError};
+use stemma_core::transport::{Answer, SignIn, SignedIn, Transport, TransportError};
 use stemma_remote::{HttpTransport, Timeouts, ERROR_MEDIA_TYPE};
 use support::{example, message, response, Action, Responder, REPOSITORY_PATH};
 

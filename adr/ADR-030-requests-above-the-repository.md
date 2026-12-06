@@ -1,0 +1,236 @@
+# ADR-030: Requests above the repository
+
+**Status:** Accepted for phase 5. Decided by the author on 2026-12-05 in the review of STEMMA-360
+(the requests of a namespace) and STEMMA-341 (the accounts of a hub), which were cut into a
+shared slice and two slices on top of it (decision 19). The shared slice is built (STEMMA-363):
+the two prefixes of the path space, the trait `SignIn` with the sign-in below every prefix, the traits `HubTransport`
+and `NamespaceTransport` without further methods, the roles of the in-memory transport and of
+`HttpTransport`, and the frame of the two error families without reasons (see "As built"). The
+requests and the reasons of a namespace (decisions 6 to 14) and of an account (decisions 15
+to 18) follow in their slices.
+
+## Context
+
+The protocol of ADR-023 speaks to one repository: every endpoint lies below
+`<hub>/<namespace>/<repository>`, and the sign-in lies there too, so that a client knows one
+address. Phase 5 needs requests that name no repository. ADR-027 names the requests of a
+namespace (reserving a namespace, creating a repository, submitting and reading the statements of
+a namespace, the list of its repositories and of its owner overrides) and reserves the name `api`
+for them, and ADR-024 binds a key to an account of the hub through the device flow of RFC 8628.
+ADR-023 leaves the methods and the paths of these requests to the slices that build them, and the
+hub may not define protocol (ADR-022). So the two slices need one path space, one way to sign in,
+one form of their errors, and one shape of the traits of the core before either can be built.
+
+ADR-022 left open how the other side learns which key speaks: the in-memory transport kept the
+token and handed it to no side, because no request of the repository needed a sender.
+
+## Decision
+
+### The path space
+
+1. **Two prefixes.** Requests to the hub as a whole lie below `<hub>/api/`, and requests to one
+   namespace below `<hub>/<namespace>/api/`. The paths of a repository stay
+   `<hub>/<namespace>/<repository>/...` (ADR-023). `api` is a reserved name for namespaces and
+   repositories alike (ADR-027), so no namespace is called `api` and no repository is called
+   `api`, and the three spaces do not collide.
+2. **Names in the path, IDs in the signed body.** A path names a namespace or a repository by its
+   name only. An ID stands only in the signed body of a request. The hub checks that the IDs of
+   the body match the names of the path, and a mismatch is a typed error of the family of the
+   request.
+3. **The sign-in below each prefix.** `POST .../api/challenge` and `POST .../api/token` carry the
+   messages of ADR-024 unchanged. The `hub` line of the challenge is `<hub>`, the address under
+   which the client calls the hub, for every prefix alike. The hub answers both requests without
+   looking whether the namespace exists, as it does below a repository (ADR-023, rule 1).
+4. **Methods.** A read without parameters is a `GET` without a body. Everything else is a `POST`
+   whose body is a message of the core. There is no query, no `PUT`, and no `DELETE`.
+
+| Request | Meaning | Decision |
+|---|---|---|
+| `POST <hub>/api/challenge`, `POST <hub>/api/token` | The sign-in for the requests of the hub | 3 |
+| `POST <hub>/<ns>/api/challenge`, `POST <hub>/<ns>/api/token` | The sign-in for the requests of a namespace | 3 |
+| `POST <hub>/api/namespaces` | The reservation of a namespace | 10 |
+| `POST <hub>/<ns>/api/statements` | Submitting a statement of the namespace | 10 |
+| `GET <hub>/<ns>/api/statements` | The whole list of the statements, to owners only | 10 |
+| `POST <hub>/<ns>/api/repositories` | Creating a repository | 8 |
+| `GET <hub>/<ns>/api/repositories` | The readable repositories of the namespace | 11 |
+| `GET <hub>/<ns>/api/overrides` | The owner overrides of readable repositories | 12 |
+| `POST <hub>/api/account/bind` | Starting to bind the key of the token to an account | 15 |
+| `POST <hub>/api/account/remove-key` | Starting to remove a key from its account | 15 |
+| `POST <hub>/api/account/poll` | Asking for the state of a binding or a removal | 15 |
+
+Rejected: the sign-in only below a repository (a client that creates its first repository or
+reserves a namespace has no repository to sign in below), a sign-in at the root of the hub alone
+(the reason of ADR-023 against it stays: below a proxy with a path prefix the client would have
+to find the root, while every prefix here is the address that the client calls, extended by
+names it knows), IDs in the path (the client would have to know them before it asks, and two
+spellings of one request would exist), and a query (the client would write a second form of a
+value beside the message, as ADR-023 rejects for the range).
+
+### The error families
+
+5. **Two families.** A request of a namespace that the hub refuses is answered with
+   `error namespace-refused`, and one of an account with `error account-refused`. Each carries one
+   line `refused <reason> <facts>`: the word of the reason, a space, and its facts, `-` for none.
+   The status is 403 unless a reason names another. Errors that cut across the requests keep
+   their own kinds: `malformed`, `unsupported-version`, `not-readable`, `key-blocked`,
+   `too-large`, and a 401 without a body.
+
+```text
+stemma-protocol 1                     stemma-protocol 1
+error namespace-refused               error account-refused
+refused <reason> <facts>              refused <reason> <facts>
+```
+
+Rejected: one kind per reason (dozens of kinds with the same line and the same action of the
+client), and one family for both (the reasons of an account and of a namespace share nothing,
+and a client of one would have to know the reasons of the other).
+
+### The requests of a namespace
+
+6. **Reasons of `namespace-refused` for the statements of an owner:** `hub <called>`,
+   `namespace <id>`, `kind <kind>` (in place of the reasons `Reservation` and `Account` of the
+   fold), `stale <last>`, `redundant -`, `deleted <repository ID>`, `name-taken <name>`,
+   `not-owner <commit>`, `no-main -`, and `unknown-repository <id>`. `not-owner` is checked
+   before anything that would reveal a repository or a name.
+7. **Frozen.** A ref update to a frozen repository is refused with the new reason
+   `update frozen <reason>` in `error refused`, and a statement with `frozen <reason>` in
+   `statement-refused`, both with 403. The hub checks it after the right to read and before the
+   register.
+8. **Creating a repository.** `POST <hub>/<ns>/api/repositories` carries a token and no
+   signature. The body is `name <repository>` and `visibility public|private`, and the answer is
+   `repository <ID>` with 200. An owner of the namespace and an account with the right `create`
+   may create one. The refusals are `not-creator -`, `name-taken`, `private-only -`, and
+   `count repositories <limit>`. An invalid or reserved name is `malformed` with 400. A repetition
+   by the same account with the same visibility, before the repository has a `main`, answers the
+   same ID.
+9. **A namespace is hidden like a private repository.** A sender that is no owner, has no grant,
+   and may read no repository of the namespace gets 401 without a token and 404 with
+   `not-readable` with one, the same answer as for a namespace that is missing or has lapsed. The
+   reasons of `namespace-refused` come only after that check. `name-taken` at a reservation
+   reveals names to the creators that the hub lists, and that is accepted.
+10. **Statements.** A statement is submitted with `POST <hub>/<ns>/api/statements`, and the
+    answer is the statement as the hub holds it; a repetition returns the held one. The
+    reservation goes to `POST <hub>/api/namespaces`, because the namespace has no name on the
+    hub before it. `GET <hub>/<ns>/api/statements` returns the whole list, without a range, to
+    owners only; others get `not-owner`.
+11. **The list of repositories.** `GET <hub>/<ns>/api/repositories` returns lines
+    `repository <name> <ID> public|private`, sorted by name, each followed directly by
+    `frozen <reason>` when the repository is frozen. It lists the repositories that the sender
+    may read, without deleted ones, without old names, and without the namespace repository. An
+    empty list is valid. The strict reader refuses a wrong order, a repetition, and a `frozen`
+    line that follows no repository.
+12. **The list of owner overrides.** `GET <hub>/<ns>/api/overrides` returns the held statements
+    of the kind owner-override one after another, with no new format, sorted by repository ID
+    and then by number, for readable repositories only. The list stays empty until the hub
+    accepts overrides.
+13. **Reservations and counts.** A reservation is refused with 403 and the reasons `kind`, `hub`,
+    `account <name>` (one reason for a missing account and an inactive key), `not-creator -`,
+    `window <hub time in seconds>`, `name-taken`, and `count namespaces <limit>`. `key-blocked`
+    comes first. A count in general is `count repositories|namespaces <limit>` with 403. The
+    bytes of a namespace are a new bound `namespace` of `too-large` with 413, sent only after the
+    right to write is checked (ADR-023).
+14. **A renamed namespace.** The old name answers the requests of the namespace with a new kind
+    `namespace-renamed` and the line `name <namespace>`, with 404, and only to a sender who sees
+    the namespace. The paths of a repository below the old name answer with the existing
+    `renamed` and the whole new path.
+
+### The requests of an account
+
+15. **Paths.** `POST <hub>/api/account/bind` carries a token, and the key to bind is the key of
+    the token. `POST <hub>/api/account/remove-key` carries no token, so that a lost key can be
+    removed. `POST <hub>/api/account/poll` carries no token and the handle alone. The hub issues
+    an opaque handle by the character rule of the token and maps it in memory to the device code,
+    the key, the name, and the expiry. The device code never leaves the hub. The handle has no
+    `Display` and no `Debug` output. A restart of the hub loses the open bindings.
+16. **Messages.** The start of a binding is `name <account>|-`, and the start of a removal is
+    `key ssh-ed25519 <base64>`. The answer to a start has the lines `uri`, `code`, `interval`,
+    `expires`, and `handle`. A poll is `handle <h>`, and its answer is `pending <seconds>` (the
+    hub absorbs a `slow_down` of the provider), `bound <account>`, or `removed <account>`. The
+    URI is an absolute `https` address (`http` towards a loopback address for tests) of visible
+    ASCII, at most 2048 bytes. The code is visible ASCII of 1 to 64 bytes. The numbers start
+    from 1. There is no `verification_uri_complete`.
+17. **Reasons of `account-refused` (403):** `name-missing -`, `name-taken <name>`,
+    `name-differs <own account>`, `key-elsewhere -` (binding only), `not-bound -` (removal; it
+    covers a foreign account and no account), `expired -` (also an unknown handle), `denied -`,
+    and `no-provider -`; `provider -` travels with 502. A reason that depends on the subject of
+    the provider comes at the poll; `no-provider` and `provider` may come at the start. An
+    invalid name is `malformed` with 400. `key-blocked` comes first on a binding, and a blocked
+    key may still be removed. Binding a key that is already active in the own account answers
+    `bound`.
+18. **Commands.** `stemma account bind <hub> --key <key> [--name <name>]` and
+    `stemma account remove-key <hub> <key>` (a file or an OpenSSH line, not signed). They print
+    the URI and the code on standard error, poll at the interval, and end with `bound` or
+    `removed`. Ctrl-C aborts without effect. The JSON output follows ADR-018. The exit code is 0
+    on success, 1 on a refusal (also `expired` and `denied`), and 6 on `provider` or 503. No
+    configuration is written.
+
+### The traits of the core
+
+19. **One trait per role, and the sign-in as a trait of its own.** Beside `Transport`, which
+    speaks to a repository, stand `HubTransport` and `NamespaceTransport`. The two requests of
+    the sign-in, `challenge` and `answer_challenge`, form the trait `SignIn`, which all three
+    extend, and `transport::sign_in` takes any of them, so that the rule "sign only for the
+    called address" stands in one place. The in-memory transport plays every role, with a side
+    for each (`OtherSide`, `HubSide`, `NamespaceSide`); a side of a hub or a namespace receives
+    the key that signed in as `Option<&PublicKey>`, never the token. `HttpTransport` is opened
+    for one of the three roles.
+
+The cut: the shared slice first (this ADR, `SignIn`, the empty traits, the prefixes over HTTP,
+the frame of the error families, the path space in chapter 8), then the slices of a namespace
+and of an account in parallel. The documents that the two slices amend are ADR-023 (mapping,
+error kinds, the status table with 502), ADR-025 (frozen), ADR-027 (endpoints), ADR-024 (the
+flow of an account), and ADR-022 (the traits).
+
+Rejected for the traits: more methods on `Transport` (a transport to a repository would carry
+requests that have no repository, and a caller could send them to the path of one), a
+`MemoryTransport` that hands the token to its side (the side would learn a secret that a hub
+over HTTP reads only to find the key, and the in-memory hub would differ from the real one), and
+a separate sign-in procedure per role (the rule of the address would stand three times).
+
+## As built
+
+The shared slice (STEMMA-363):
+
+- `stemma_core::transport::SignIn` holds `challenge` and `answer_challenge`, and `Transport`,
+  `HubTransport`, and `NamespaceTransport` extend it. `HubTransport` and `NamespaceTransport`
+  have no further method yet. `sign_in` takes `&mut dyn SignIn`.
+- `MemoryTransport` is opened for a repository (`new`, with an `OtherSide`), for a hub (`hub`,
+  with a `HubSide`), or for a namespace (`namespace`, with a `NamespaceSide`). The role decides
+  which part of the side answers the sign-in. The transport keeps the key of the signed
+  challenge that its token was issued for, beside the token, and changes it with the token
+  (`signed_in`); the methods that the two slices add to `HubSide` and `NamespaceSide` take it.
+  Opened for a hub or a namespace, it refuses every request of a repository with a failure of
+  the carrier of the kind `Unsupported`, as `HttpTransport` does, so that a test in memory meets
+  the same contract as a client over HTTP.
+- `HttpTransport::hub` and `HttpTransport::namespace` open a transport below `<hub>/api` and
+  `<hub>/<namespace>/api`, with the rules of address, CA file, and proxy of `HttpTransport::new`.
+  A request of a repository on a transport of another role fails with a failure of the carrier of
+  the kind `Unsupported`, and nothing is sent.
+- `ErrorMessage::NamespaceRefused` and `ErrorMessage::AccountRefused` carry the types
+  `protocol::namespace::Refused` and `protocol::account::Refused`. Both have no value yet: the
+  writer of the frame and its reader exist. The reader refuses a `refused` line without a reason
+  or without facts with `Malformed::Fields`, and every other one with `Malformed::Refusal`,
+  because no reason is known. The slices add the reasons as variants of
+  these types; the fold of a namespace keeps its own `NamespaceRefusal` until the slice of a
+  namespace maps it (decision 6).
+
+## Consequences
+
+- A client reaches every request of phase 5 through three kinds of address, each of which it can
+  form from the address of the hub and the names it knows.
+- The hub serves the sign-in below every prefix, with no state between the two requests, as it
+  does below a repository.
+- A new request above the repository adds a method to `HubTransport` or `NamespaceTransport`, a
+  path below its prefix, and its messages; the transports and the sign-in stay.
+- The error families grow by reasons, not by kinds. A reason is a change of the message and so of
+  the protocol version after its first release (ADR-023).
+- A hub that restarts loses the bindings of accounts that are not finished; the client polls into
+  `expired` and starts again.
+
+## Open items
+
+- [ ] Lines of the list of statements for non-owners: a sender that is no owner might see the
+      statements that concern its own account (decision 10). Not decided.
+- [ ] The release of an old name of a namespace or a repository (ADR-027). Not decided.
+- [ ] The status of a reason that names another status than 403 is set by the slice that adds
+      the reason; so far only `provider` (502) is decided.

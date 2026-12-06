@@ -7,10 +7,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use stemma_core::protocol::namespace::Name;
+use stemma_core::protocol::record::HubAddress;
 use stemma_core::protocol::sign_in::{Token, TokenAnswer};
-use stemma_core::remote::RemoteConfig;
+use stemma_core::remote::{CaFile, RemoteConfig};
 use stemma_core::transport::{
-    Answer, Body, SignedIn, Transport, TransportError, MAX_SIGN_IN_MESSAGE,
+    Answer, Body, HubTransport, NamespaceTransport, SignIn, SignedIn, Transport, TransportError,
+    MAX_SIGN_IN_MESSAGE,
 };
 use ureq::config::AutoHeaderValue;
 use ureq::http::{header, HeaderMap, Response, Version};
@@ -137,14 +140,22 @@ impl Error for ClientError {
     }
 }
 
-/// The [`Transport`] over HTTP/1.1 to one repository on a hub (ADR-022, ADR-023, ADR-028).
+/// The transport over HTTP/1.1 to a hub (ADR-022, ADR-023, ADR-028), opened for one repository
+/// ([`Transport`]), for the hub as a whole ([`HubTransport`]), or for one namespace
+/// ([`NamespaceTransport`]) (ADR-030).
 ///
-/// It is made from the configuration of a remote: its address and its CA file. Making it opens
-/// no connection; every request opens one or reuses one that an earlier request left open after
-/// its answer was read to the end. A request returns when the head of the answer has arrived,
-/// and the body is read by the caller; a body that ends before its length, or before the last
-/// chunk, gives an error of its reader. An answer whose body has neither a length nor chunks is no
-/// answer, because its end could not be told from a cut.
+/// It is opened for a repository from the configuration of a remote, its address and its CA file
+/// ([`new`](Self::new)), and for the hub or a namespace from the address of the hub and a CA file
+/// ([`hub`](Self::hub), [`namespace`](Self::namespace)). The endpoints of a repository lie below
+/// its address, those of the hub below `<hub>/api`, and those of a namespace below
+/// `<hub>/<namespace>/api`; the sign-in lies below each of the three ([`SignIn`]). A request of
+/// another role than the one the transport was opened for fails with
+/// [`TransportError::Carrier`] of the kind [`Unsupported`](io::ErrorKind::Unsupported), and
+/// nothing is sent. Opening it opens no connection; every request opens one or reuses one that
+/// an earlier request left open after its answer was read to the end. A request returns when the
+/// head of the answer has arrived, and the body is read by the caller; a body that ends before
+/// its length, or before the last chunk, gives an error of its reader. An answer whose body has
+/// neither a length nor chunks is no answer, because its end could not be told from a cut.
 ///
 /// A request body is sent to its end before the answer is read. A hub that answers early, such
 /// as with 413 for an upload that is too large, and closes the connection, leaves a failure of
@@ -199,7 +210,47 @@ impl HttpTransport {
     pub fn new(remote: &RemoteConfig, timeouts: Timeouts) -> Result<Self, ClientError> {
         let base = Base::new(&remote.address)
             .ok_or_else(|| ClientError::PlainHttp(remote.address.as_str().to_owned()))?;
-        let tls = tls::config(remote.ca_file.as_ref().map(|file| file.as_path()))?;
+        Self::open(base, remote.ca_file.as_ref(), timeouts)
+    }
+
+    /// A transport to the hub at `hub` as a whole (ADR-030), with these timeouts, not signed in.
+    /// Its endpoints lie below `<hub>/api`.
+    ///
+    /// The rules for the address, the CA file, and the proxy are those of [`new`](Self::new).
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    pub fn hub(
+        hub: &HubAddress,
+        ca_file: Option<&CaFile>,
+        timeouts: Timeouts,
+    ) -> Result<Self, ClientError> {
+        let base = Base::hub(hub).ok_or_else(|| ClientError::PlainHttp(hub.as_str().to_owned()))?;
+        Self::open(base, ca_file, timeouts)
+    }
+
+    /// A transport to the namespace `namespace` on the hub at `hub` (ADR-030), with these
+    /// timeouts, not signed in. Its endpoints lie below `<hub>/<namespace>/api`.
+    ///
+    /// The rules for the address, the CA file, and the proxy are those of [`new`](Self::new).
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    pub fn namespace(
+        hub: &HubAddress,
+        namespace: &Name,
+        ca_file: Option<&CaFile>,
+        timeouts: Timeouts,
+    ) -> Result<Self, ClientError> {
+        let base = Base::namespace(hub, namespace)
+            .ok_or_else(|| ClientError::PlainHttp(hub.as_str().to_owned()))?;
+        Self::open(base, ca_file, timeouts)
+    }
+
+    fn open(base: Base, ca_file: Option<&CaFile>, timeouts: Timeouts) -> Result<Self, ClientError> {
+        let tls = tls::config(ca_file.map(CaFile::as_path))?;
         let builder = Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -256,6 +307,17 @@ impl HttpTransport {
         method: Method<'_>,
     ) -> Result<Response<ureq::Body>, TransportError> {
         self.last_status = None;
+        if !endpoint.belongs_to(self.base.role()) {
+            // Checked before anything is sent: the hub serves no such path (ADR-030).
+            return Err(TransportError::Carrier(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "this transport is opened for {}, which has no endpoint `{}`",
+                    self.base.role().describe(),
+                    endpoint.name()
+                ),
+            )));
+        }
         // Only this request reads the flag; an answer of the protocol to it sets it again.
         let compress = std::mem::take(&mut self.hub_accepts_zstd);
         let url = self.base.url(endpoint);
@@ -426,21 +488,8 @@ enum Method<'r> {
     Post(&'r mut dyn Read),
 }
 
-impl Transport for HttpTransport {
-    fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.request(Endpoint::Refs, Method::Get)
-    }
-
-    fn fetch(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.request(Endpoint::Fetch, Method::Post(request))
-    }
-
-    fn ref_update(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
-        self.request(Endpoint::Refs, Method::Post(request))
-    }
-
-    // The sign-in (ADR-024).
-
+// The sign-in (ADR-024), below the address of every role (ADR-030).
+impl SignIn for HttpTransport {
     fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
         self.request(Endpoint::Challenge, Method::PostEmpty)
     }
@@ -475,6 +524,26 @@ impl Transport for HttpTransport {
         let lifetime = answer.lifetime();
         self.token = Some(answer.into_token());
         Ok(SignedIn::Accepted(lifetime))
+    }
+}
+
+// The roles above the repository (ADR-030, STEMMA-363): the sign-in alone so far.
+
+impl HubTransport for HttpTransport {}
+
+impl NamespaceTransport for HttpTransport {}
+
+impl Transport for HttpTransport {
+    fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Refs, Method::Get)
+    }
+
+    fn fetch(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Fetch, Method::Post(request))
+    }
+
+    fn ref_update(&mut self, request: &mut dyn Read) -> Result<Answer<'_>, TransportError> {
+        self.request(Endpoint::Refs, Method::Post(request))
     }
 
     // The statements on a hub (ADR-025, STEMMA-326). The range of a reading request travels as

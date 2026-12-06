@@ -2330,3 +2330,100 @@ fn the_error_of_a_blocked_key_has_no_further_line() {
     );
     assert!(blocked.to_string().contains("ask the operator of the hub"));
 }
+
+// The error families above the repository (ADR-030, STEMMA-363).
+
+#[test]
+fn an_error_family_above_the_repository_is_written_with_one_refused_line() {
+    assert_eq!(
+        super::encode_family("namespace-refused", "redundant", "-"),
+        "stemma-protocol 1\nerror namespace-refused\nrefused redundant -\n"
+    );
+    assert_eq!(
+        super::encode_family("account-refused", "name-taken", "daniel"),
+        "stemma-protocol 1\nerror account-refused\nrefused name-taken daniel\n"
+    );
+}
+
+/// A reader of a reason that takes every word and every facts, so that the frame can be read
+/// before a family knows its reasons.
+fn any_reason(_: usize, reason: &str, facts: &str) -> Result<(String, String), ParseError> {
+    Ok((reason.to_owned(), facts.to_owned()))
+}
+
+/// Reads the lines after the line of the kind with the reader of the frame.
+fn read_frame(rest: &str) -> Result<(String, String), ParseError> {
+    let bytes = format!("stemma-protocol 1\nerror namespace-refused\n{rest}");
+    let (_, after) = read_version(bytes.as_bytes()).unwrap();
+    let mut lines = Lines::after_first_line(bytes.as_bytes(), after).unwrap();
+    lines.take("error").unwrap();
+    super::read_family(&mut lines, any_reason)
+}
+
+#[test]
+fn the_frame_of_an_error_family_reads_the_reason_and_the_rest_as_its_facts() {
+    let at = |line, reason| ParseError::Malformed { line, reason };
+    assert_eq!(
+        read_frame("refused stale 7\n").unwrap(),
+        ("stale".to_owned(), "7".to_owned())
+    );
+    // The facts are the rest of the line, as for `statement-refused`; the reason reads them.
+    assert_eq!(
+        read_frame("refused count repositories 20\n").unwrap(),
+        ("count".to_owned(), "repositories 20".to_owned())
+    );
+    assert_eq!(read_frame(""), Err(at(3, Malformed::Expected("refused"))));
+    // An empty reason or empty facts: the frame refuses them, since `-` stands for no facts.
+    for line in [
+        "refused redundant\n",
+        "refused redundant \n",
+        "refused  -\n",
+        "refused \n",
+    ] {
+        assert_eq!(read_frame(line), Err(at(3, Malformed::Fields)), "{line:?}");
+    }
+    assert_eq!(
+        read_frame("refused redundant -"),
+        Err(at(3, Malformed::CutOff))
+    );
+    assert_eq!(
+        read_frame("refused redundant -\nrefused redundant -\n"),
+        Err(at(4, Malformed::Unexpected))
+    );
+}
+
+#[test]
+fn an_error_family_above_the_repository_knows_no_reason_yet() {
+    let at = |line, reason| ParseError::Malformed { line, reason };
+    for kind in ["namespace-refused", "account-refused"] {
+        let refused = |rest: &str| {
+            ErrorMessage::parse(format!("stemma-protocol 1\nerror {kind}\n{rest}").as_bytes())
+                .unwrap_err()
+        };
+        for line in [
+            "refused not-owner b3:00",
+            "refused redundant -",
+            "refused expired -",
+            "refused provider -",
+            "refused - -",
+        ] {
+            assert_eq!(
+                refused(&format!("{line}\n")),
+                at(3, Malformed::Refusal),
+                "{kind}: {line}"
+            );
+        }
+        // The shape of the frame is checked before the reason.
+        assert_eq!(refused(""), at(3, Malformed::Expected("refused")), "{kind}");
+        assert_eq!(refused("refused x\n"), at(3, Malformed::Fields), "{kind}");
+        assert_eq!(
+            refused("reason x y\n"),
+            at(3, Malformed::Expected("refused")),
+            "{kind}"
+        );
+    }
+    assert_eq!(
+        Malformed::Refusal.to_string(),
+        "the reason of the refusal is not one that this version knows"
+    );
+}

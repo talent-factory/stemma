@@ -542,6 +542,8 @@ Eine Anfrage über einer Grenze des Empfängers beantwortet \type{too-large} mit
 und \type{limit} mit ihrem Wert in Bytes.
 Einen Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat, beantwortet
 \type{key-blocked} ohne weitere Zeile (ADR-024).
+Die Ablehnungen oberhalb des Repositorys sind zwei Familien, \type{namespace-refused} und
+\type{account-refused}, mit einer Zeile \type{refused} (\in{Abschnitt}[sec:above-repository]).
 
 Für jede Nachricht gilt die Regel der strengen Leser (\in{Abschnitt}[sec:strict-readers]):
 Der Leser nimmt nur an, was der Schreiber schreibt.
@@ -553,6 +555,8 @@ Die genauen Formate stehen in ADR-023; die Beispielnachrichten liegen im Kern
 Die Adresse eines Remote ist die Adresse des Repositorys,
 \type{<Hub>/<Namespace>/<Repository>}, und alle Endpunkte liegen darunter
 (\in{Tabelle}[tab:hub-requests]).
+Die Anfragen, die kein Repository betreffen, liegen unter \type{<Hub>/api/} und
+\type{<Hub>/<Namespace>/api/} (\in{Abschnitt}[sec:above-repository]).
 
 \startplacetable[title={Die Anfragen eines Klons an ein Repository auf dem Hub},
 reference=tab:hub-requests]
@@ -2479,6 +2483,148 @@ Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, daru
 die Repositories mit ihren Namen beim Anlegen und die Freigabe eines alten Namens.
 Bis eine Erklärung einen Namen freigibt, bleibt er in der Liste besetzt.
 Dass ein genanntes Repository im Namespace existiert, prüft der Hub selbst.
+\stopinfobox
+
+\section[sec:above-repository]{Anfragen oberhalb des Repositorys}
+
+Das Protokoll spricht bisher mit einem Repository: Jede Anfrage liegt unter seiner Adresse,
+auch die Anmeldung.
+Ein Namespace reservieren, darin ein Repository anlegen, seine Erklärungen lesen oder einen
+Schlüssel an ein Konto des Hubs binden betrifft aber kein einzelnes Repository.
+Für diese Anfragen gibt es zwei weitere Adressen, eine für den Hub als Ganzes und eine je
+Namespace, jede mit ihrer eigenen Anmeldung (ADR-030).
+Gebaut sind im Kern und im Klon die beiden Präfixe der Pfade, die Anmeldung unter jeder Adresse
+und der Rahmen der Fehler; die Seite des Hubs gehört zu stemma-hub.
+Die Anfragen selbst und die Gründe ihrer Ablehnung kommen mit den Teilen für Namespaces und für
+Konten.
+
+\subsection{Der Raum der Pfade}
+
+Unter der Adresse eines Hubs liegen drei Arten von Pfaden.
+Anfragen an den Hub als Ganzes beginnen mit \type{<Hub>/api/}, Anfragen an einen Namespace mit
+\type{<Hub>/<Namespace>/api/}, und die Anfragen eines Repositorys bleiben unter
+\type{<Hub>/<Namespace>/<Repository>/}.
+Weil \type{api} für Namespaces und Repositories reserviert ist (\in{Abschnitt}[sec:namespaces]),
+heisst kein Namespace und kein Repository so, und die drei Räume überschneiden sich nicht.
+
+Ein Pfad nennt einen Namespace oder ein Repository nur beim Namen.
+Eine ID steht nur im signierten Rumpf einer Anfrage, und der Hub prüft, dass sie zum Namen im
+Pfad passt; weicht sie ab, antwortet er mit einem typisierten Fehler.
+Eine lesende Anfrage ohne Angaben ist ein \type{GET} ohne Rumpf, jede andere ein \type{POST},
+dessen Rumpf eine Nachricht des Kerns ist.
+Es gibt keine Query und weder \type{PUT} noch \type{DELETE}, sodass der Transport keinen Wert
+ausserhalb einer Nachricht schreibt und jeder Wert auf der Leitung nur eine Form hat.
+Die Tabelle zeigt die entschiedenen Pfade (\in{Tabelle}[tab:above-requests]); gebaut sind
+bisher nur die beiden Anfragen der Anmeldung.
+
+\startplacetable[title={Die Anfragen oberhalb des Repositorys},
+reference=tab:above-requests]
+\startxtable[frame=off,option=stretch]
+\startxrow[topframe=on,bottomframe=on]
+\startxcell[width=0.4\textwidth] {\bf Anfrage} \stopxcell
+\startxcell {\bf Bedeutung} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{POST .../api/challenge} \stopxcell
+\startxcell Die Challenge, unter \type{<Hub>} und unter \type{<Hub>/<Namespace>}. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{POST .../api/token} \stopxcell
+\startxcell Die signierte Antwort; der Hub antwortet mit einem Token. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{POST <Hub>/api/namespaces} \stopxcell
+\startxcell Die Reservierung eines Namespace. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{POST <Hub>/<Namespace>/api/statements} \stopxcell
+\startxcell Eine Erklärung des Namespace einreichen. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{GET <Hub>/<Namespace>/api/statements} \stopxcell
+\startxcell Die ganze Liste der Erklärungen, nur für Owner. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{POST <Hub>/<Namespace>/api/repositories} \stopxcell
+\startxcell Ein Repository anlegen; die Antwort ist seine ID. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{GET <Hub>/<Namespace>/api/repositories} \stopxcell
+\startxcell Die Repositories des Namespace, die der Absender lesen darf. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{GET <Hub>/<Namespace>/api/overrides} \stopxcell
+\startxcell Die Owner-Overrides der lesbaren Repositories. \stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{POST <Hub>/api/account/...} \stopxcell
+\startxcell Einen Schlüssel an ein Konto binden oder davon entfernen: \type{bind},
+\type{remove-key} und \type{poll}. \stopxcell
+\stopxrow
+\stopxtable
+\stopplacetable
+
+\subsection{Die Anmeldung unter jeder Adresse}
+
+Die Anmeldung läuft unter jeder der drei Adressen mit denselben Nachrichten
+(\in{Abschnitt}[sec:hub-auth]).
+Die Zeile \type{hub} der Challenge nennt immer die Adresse des Hubs, wie der Klon sie aufruft,
+auch unter einem Namespace.
+Der Hub soll beide Anfragen beantworten, ohne nachzusehen, ob der Namespace existiert, wie er
+es unter einem Repository tut.
+
+\startitemize[n]
+\item Der Klon öffnet einen Transport für eine Rolle: ein Repository, den Hub oder einen
+Namespace.
+Die Rolle legt die Adresse fest, unter der alle Anfragen des Transports liegen.
+\item Er meldet sich mit demselben Ablauf an wie bei einem Repository; der Kern hält ihn an
+einer Stelle, sodass die Regel, nur für die aufgerufene Adresse zu signieren, für alle Rollen
+gilt.
+\item Das Token bleibt im Transport und geht mit den folgenden Anfragen derselben Rolle mit.
+\stopitemize
+
+Eine Anfrage, die nicht zur Rolle gehört, etwa die Liste der Referenzen über einen Transport für
+den Hub, scheitert, bevor etwas gesendet wird, über HTTP wie im Speicher.
+Der Transport im Speicher, mit dem die Tests den Hub nachbilden, behält den Schlüssel, der die
+Challenge signiert hat; die Anfragen, die die Teile für Namespaces und Konten hinzufügen, geben
+ihn der Gegenseite mit, nie das Token (ADR-022).
+Damit sieht sie dasselbe wie ein Hub über HTTP, der das Token nur liest, um den Schlüssel zu
+finden.
+
+\subsection{Die Familien der Fehler}
+
+Lehnt der Hub eine Anfrage an einen Namespace ab, antwortet er mit dem Fehler
+\type{namespace-refused}, bei einer Anfrage eines Kontos mit \type{account-refused}.
+Beide tragen eine Zeile \type{refused <Grund> <Angaben>}: das Wort des Grundes, ein Leerzeichen
+und die Angaben dazu, \type{-} für keine.
+Der Status ist 403, ausser ein Grund nennt einen anderen.
+
+\starttyping
+stemma-protocol 1
+error namespace-refused
+refused <Grund> <Angaben>
+\stoptyping
+
+Fehler, die alle Anfragen betreffen, bleiben eigene Arten.
+Das sind \type{malformed} und \type{unsupported-version} für eine Nachricht, die der Leser
+ablehnt, \type{not-readable}, \type{key-blocked} und \type{too-large}, dazu die Antwort 401 ohne
+Rumpf.
+Eine Familie wächst um Gründe, nicht um Arten, und ein neuer Grund ist nach der ersten
+Veröffentlichung eine neue Protokollversion.
+Der strenge Leser lehnt einen Grund ab, den er nicht kennt; noch kennt er keinen, die Gründe
+kommen mit den Anfragen.
+
+\startinfobox
+{\bf Ein Namespace ist verborgen wie ein privates Repository.}
+Entschieden ist, und mit dem Teil für Namespaces gebaut wird:
+Wer kein Owner ist, kein Recht im Namespace hat und kein Repository darin lesen darf, erhält
+ohne Token 401 und mit Token 404 mit dem Fehler \type{not-readable}.
+Dieselbe Antwort erhält er für einen Namespace, der fehlt oder abgelaufen ist, sodass auch der
+Rumpf nicht verrät, dass es den Namespace gibt.
+Die Gründe von \type{namespace-refused} kommen erst nach dieser Prüfung, und \type{not-owner}
+prüft der Hub vor allem, was ein Repository oder einen Namen verraten würde.
+Nur die Reservierung kann mit \type{name-taken} einen Namen verraten, und das nur den Konten,
+die der Hub als Ersteller führt.
 \stopinfobox
 
 \section[sec:threat-model]{Was ein Hub nicht verhindert}

@@ -513,6 +513,19 @@ impl<'a> After<'a> {
     }
 }
 
+impl crate::transport::SignIn for After<'_> {
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.wire.challenge()
+    }
+
+    fn answer_challenge(
+        &mut self,
+        request: &mut dyn io::Read,
+    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
+        self.wire.answer_challenge(request)
+    }
+}
+
 impl Transport for After<'_> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
         self.wire.refs()
@@ -549,17 +562,6 @@ impl Transport for After<'_> {
         } else {
             Answer::Error(body)
         })
-    }
-
-    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.wire.challenge()
-    }
-
-    fn answer_challenge(
-        &mut self,
-        request: &mut dyn io::Read,
-    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
-        self.wire.answer_challenge(request)
     }
 
     fn upload(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {

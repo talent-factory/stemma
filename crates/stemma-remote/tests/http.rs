@@ -8,7 +8,7 @@ use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
 use stemma_core::protocol::{Bound, ErrorMessage};
-use stemma_core::transport::{Answer, Transport, TransportError};
+use stemma_core::transport::{Answer, SignIn, Transport, TransportError};
 use stemma_remote::{
     ClientError, HttpTransport, Status, Timeouts, ERROR_MEDIA_TYPE, MESSAGE_MEDIA_TYPE,
 };

@@ -76,6 +76,12 @@ pub struct Responder {
 impl Responder {
     /// A responder without TLS, at `http://127.0.0.1:<port>/talent-factory/stemma`.
     pub fn start(actions: Vec<Action>) -> Self {
+        Self::run(|_| actions, None, "127.0.0.1")
+    }
+
+    /// A responder without TLS as [`start`](Self::start), whose actions are made from its
+    /// address, for an answer that names the address, such as a challenge.
+    pub fn start_with(actions: impl FnOnce(&str) -> Vec<Action>) -> Self {
         Self::run(actions, None, "127.0.0.1")
     }
 
@@ -83,13 +89,19 @@ impl Responder {
     /// `https://127.0.0.1:<port>/talent-factory/stemma`. The certificate names the address as well
     /// as `localhost`; the address keeps the client from trying `::1` first.
     pub fn start_tls(actions: Vec<Action>) -> Self {
-        Self::run(actions, Some(server_config()), "127.0.0.1")
+        Self::run(|_| actions, Some(server_config()), "127.0.0.1")
     }
 
-    fn run(actions: Vec<Action>, tls: Option<Arc<rustls::ServerConfig>>, host: &str) -> Self {
+    fn run(
+        actions: impl FnOnce(&str) -> Vec<Action>,
+        tls: Option<Arc<rustls::ServerConfig>>,
+        host: &str,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
         let port = listener.local_addr().unwrap().port();
         let scheme = if tls.is_some() { "https" } else { "http" };
+        let address = format!("{scheme}://{host}:{port}{REPOSITORY_PATH}");
+        let actions = actions(&address);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&requests);
         thread::spawn(move || {
@@ -116,10 +128,7 @@ impl Responder {
                 });
             }
         });
-        Self {
-            address: format!("{scheme}://{host}:{port}{REPOSITORY_PATH}"),
-            requests,
-        }
+        Self { address, requests }
     }
 
     /// The address of the repository.

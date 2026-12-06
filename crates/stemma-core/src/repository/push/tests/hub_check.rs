@@ -195,6 +195,19 @@ struct CutRecord<'a> {
     keep: usize,
 }
 
+impl crate::transport::SignIn for CutRecord<'_> {
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.wire.challenge()
+    }
+
+    fn answer_challenge(
+        &mut self,
+        request: &mut dyn io::Read,
+    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
+        self.wire.answer_challenge(request)
+    }
+}
+
 impl Transport for CutRecord<'_> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
         self.wire.refs()
@@ -206,17 +219,6 @@ impl Transport for CutRecord<'_> {
 
     fn ref_update(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
         self.wire.ref_update(request)
-    }
-
-    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.wire.challenge()
-    }
-
-    fn answer_challenge(
-        &mut self,
-        request: &mut dyn io::Read,
-    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
-        self.wire.answer_challenge(request)
     }
 
     fn record(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
@@ -365,6 +367,19 @@ struct PushInBetween<'a> {
     wire: &'a mut Wire,
 }
 
+impl crate::transport::SignIn for PushInBetween<'_> {
+    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
+        self.wire.challenge()
+    }
+
+    fn answer_challenge(
+        &mut self,
+        request: &mut dyn io::Read,
+    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
+        self.wire.answer_challenge(request)
+    }
+}
+
 impl Transport for PushInBetween<'_> {
     fn refs(&mut self) -> Result<Answer<'_>, TransportError> {
         self.wire.refs()
@@ -376,17 +391,6 @@ impl Transport for PushInBetween<'_> {
 
     fn ref_update(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {
         self.wire.ref_update(request)
-    }
-
-    fn challenge(&mut self) -> Result<Answer<'_>, TransportError> {
-        self.wire.challenge()
-    }
-
-    fn answer_challenge(
-        &mut self,
-        request: &mut dyn io::Read,
-    ) -> Result<crate::transport::SignedIn<'_>, TransportError> {
-        self.wire.answer_challenge(request)
     }
 
     fn record(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {

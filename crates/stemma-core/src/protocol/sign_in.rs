@@ -39,7 +39,7 @@
 //! written to no file and to no log, it has no `Display` form, and its `Debug` form does not show
 //! it. No error of this module quotes a token. The message of the token answer is read by the
 //! transport, which keeps the token and hands the caller the lifetime alone
-//! ([`Transport::answer_challenge`](crate::transport::Transport::answer_challenge)).
+//! ([`SignIn::answer_challenge`](crate::transport::SignIn::answer_challenge)).
 //!
 //! A refused sign-in has no kind of error (ADR-024, "A refused sign-in"): a signed challenge
 //! that cannot be read is answered with 400 and the error `malformed`, also one whose

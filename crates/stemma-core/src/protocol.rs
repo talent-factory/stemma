@@ -1193,7 +1193,15 @@ impl Error for ErrorMessageError {}
 /// error too-large                               error key-blocked
 /// bound object|request|quota
 /// limit <bytes>
+///
+/// stemma-protocol 1                             stemma-protocol 1
+/// error namespace-refused                       error account-refused
+/// refused <reason> <facts>                      refused <reason> <facts>
 /// ```
+///
+/// The two families above the repository, `namespace-refused` and `account-refused` (ADR-030),
+/// share the line `refused`: the word of the reason, a space, and its facts, `-` for none. This
+/// version knows no reason of either family yet, so their readers refuse every such line.
 ///
 /// `unsupported-version` is the one message that is read across versions: its form is the same
 /// under every number, and its first line carries the highest version that its sender speaks, so
@@ -1253,6 +1261,14 @@ pub enum ErrorMessage {
     /// block. It answers only a sender that proved the key, by a signed challenge or by a token,
     /// and only for that key; it says nothing about a repository.
     KeyBlocked,
+    // The error families above the repository (ADR-030, STEMMA-363).
+    /// A request to a namespace is refused (ADR-030). Carries the typed reason
+    /// ([`namespace::Refused`]). Travels with 403 unless the reason names another
+    /// status.
+    NamespaceRefused(namespace::Refused),
+    /// A request of an account is refused (ADR-030). Carries the typed reason
+    /// ([`account::Refused`]). Travels with 403 unless the reason names another status.
+    AccountRefused(account::Refused),
 }
 
 /// The bound that a request exceeds ([`ErrorMessage::TooLarge`]). A new bound is a change of
@@ -1347,6 +1363,15 @@ impl ErrorMessage {
                 bound.name()
             ),
             Self::KeyBlocked => format!("{}error key-blocked\n", first_line(VERSION)),
+            // The error families above the repository (STEMMA-363).
+            Self::NamespaceRefused(refusal) => {
+                let (reason, facts) = refusal.encode();
+                encode_family("namespace-refused", reason, &facts)
+            }
+            Self::AccountRefused(refusal) => {
+                let (reason, facts) = refusal.encode();
+                encode_family("account-refused", reason, &facts)
+            }
         }
         .into_bytes()
     }
@@ -1378,6 +1403,10 @@ impl ErrorMessage {
     ///
     /// `too-large` also refuses a `bound` line that names no [`Bound`], and a `limit` line that
     /// is not a decimal number of bytes without a sign or a leading zero (`0` alone is one).
+    ///
+    /// `namespace-refused` and `account-refused` also refuse a `refused` line that is not a word
+    /// of the reason, a space, and facts that are not empty ([`Malformed::Fields`]), and a reason
+    /// that this version does not know, which is every reason so far ([`Malformed::Refusal`]).
     ///
     /// `stale` and `refused` also refuse a `ref` line that does not come after the one before it
     /// in the order of the qualified names, a name, a hash, a commit, an address, a repository
@@ -1467,6 +1496,13 @@ impl ErrorMessage {
                 lines.end()?;
                 Ok(Self::KeyBlocked)
             }
+            // The error families above the repository (STEMMA-363).
+            Some((_, "namespace-refused")) => {
+                read_family(&mut lines, namespace::Refused::parse).map(Self::NamespaceRefused)
+            }
+            Some((_, "account-refused")) => {
+                read_family(&mut lines, account::Refused::parse).map(Self::AccountRefused)
+            }
             Some((line, _)) => Err(malformed(line, Malformed::UnknownError)),
             None => Err(malformed(lines.line, Malformed::Expected("error"))),
         }
@@ -1531,11 +1567,47 @@ impl fmt::Display for ErrorMessage {
                 "the hub has blocked the key of this sign-in; ask the operator of the hub, a new \
                  sign-in with the same key does not help",
             ),
+            // The error families above the repository (STEMMA-363).
+            Self::NamespaceRefused(refusal) => refusal.fmt(f),
+            Self::AccountRefused(refusal) => refusal.fmt(f),
         }
     }
 }
 
 impl Error for ErrorMessage {}
+
+// The error families above the repository (ADR-030, STEMMA-363).
+
+/// Writes an error of a family above the repository: the first line, the line of its kind, and
+/// the line `refused <reason> <facts>`.
+fn encode_family(kind: &str, reason: &str, facts: &str) -> String {
+    // The rules of the line, which the reader holds the other side to: a reason of one word,
+    // facts on the same line, and `-` for none.
+    debug_assert!(!reason.is_empty() && !reason.contains([' ', '\n']));
+    debug_assert!(!facts.is_empty() && !facts.contains('\n'));
+    format!(
+        "{}error {kind}\nrefused {reason} {facts}\n",
+        first_line(VERSION)
+    )
+}
+
+/// Reads the line `refused <reason> <facts>` of an error of a family above the repository, after
+/// the line of its kind, to the end of the message. `parse` reads the word of the reason and its
+/// facts; the facts are the rest of the line after the first space. An empty reason and empty
+/// facts are refused here, because `-` stands for no facts ([`Malformed::Fields`]).
+fn read_family<T>(
+    lines: &mut Lines<'_>,
+    parse: fn(usize, &str, &str) -> Result<T, ParseError>,
+) -> Result<T, ParseError> {
+    let (line, value) = lines.require("refused")?;
+    let (reason, facts) = value
+        .split_once(' ')
+        .filter(|(reason, facts)| !reason.is_empty() && !facts.is_empty())
+        .ok_or(malformed(line, Malformed::Fields))?;
+    let refusal = parse(line, reason, facts)?;
+    lines.end()?;
+    Ok(refusal)
+}
 
 impl From<&ParseError> for ErrorMessage {
     /// The answer to a message that a reader of this module refused: the versions spoken here
@@ -1593,6 +1665,10 @@ pub enum Malformed {
     // The bounds of a hub (STEMMA-354).
     /// The `bound` line of a `too-large` names no bound that this version knows.
     Bound,
+    // The error families above the repository (ADR-030, STEMMA-363).
+    /// The `refused` line of a `namespace-refused` or an `account-refused` names a reason that
+    /// this version does not know.
+    Refusal,
 }
 
 impl fmt::Display for Malformed {
@@ -1629,6 +1705,10 @@ impl fmt::Display for Malformed {
             ),
             // The bounds of a hub (STEMMA-354).
             Self::Bound => f.write_str("the bound is not one that this version knows"),
+            // The error families above the repository (STEMMA-363).
+            Self::Refusal => {
+                f.write_str("the reason of the refusal is not one that this version knows")
+            }
         }
     }
 }
@@ -2465,6 +2545,8 @@ pub mod anchor;
 
 // The statements of a namespace (ADR-027, STEMMA-298).
 pub mod namespace;
+// The accounts of a hub (ADR-030, STEMMA-363).
+pub mod account;
 // The rename of a repository (ADR-027, STEMMA-329).
 pub use namespace::RepositoryPath;
 

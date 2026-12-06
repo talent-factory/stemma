@@ -145,7 +145,8 @@ pub const MAX_NAME_LEN: usize = 64;
 /// The fixed name of the namespace repository of every namespace (ADR-027).
 pub const NAMESPACE_REPOSITORY: &str = "namespace";
 
-/// The name that is kept for endpoints of later versions (ADR-027).
+/// The name that is kept for endpoints of later versions (ADR-027): the prefix of the requests
+/// above the repository, `<hub>/api/` and `<hub>/<namespace>/api/` (ADR-030).
 pub const LATER_ENDPOINTS: &str = "api";
 
 /// The reserved names, for namespaces and repositories alike (ADR-027): the endpoints of
@@ -1861,6 +1862,41 @@ pub fn fold(
     }
     Ok(state)
 }
+
+// The error family of a namespace (ADR-030, STEMMA-363).
+
+/// Why a hub refuses a request to a namespace: the reason of an `error namespace-refused`
+/// (ADR-030), which carries it on the line `refused <reason> <facts>`, with the status 403 unless
+/// a reason names another.
+///
+/// This version knows no reason yet, so the type has no value: the reader of the error refuses
+/// every line `refused` with [`Malformed::Refusal`], and nothing is written. The slice of the
+/// requests of a namespace adds the reasons (ADR-030, decisions 6, 8 and 13), among them those of
+/// the fold ([`NamespaceRefusal`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Refused {}
+
+impl Refused {
+    /// The word of the reason and its facts, as the line `refused` carries them.
+    pub(super) fn encode(&self) -> (&'static str, String) {
+        match *self {}
+    }
+
+    /// Reads the word of a reason and its facts of the line `line`.
+    pub(super) fn parse(line: usize, reason: &str, facts: &str) -> Result<Self, ParseError> {
+        let _ = (reason, facts);
+        Err(malformed(line, Malformed::Refusal))
+    }
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {}
+    }
+}
+
+impl Error for Refused {}
 
 #[cfg(test)]
 pub(crate) mod tests;
