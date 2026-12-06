@@ -90,6 +90,12 @@ fn every_reason() -> Vec<(Refused, String)> {
             },
             "window 1764000000".to_owned(),
         ),
+        // The release of an old name (STEMMA-364).
+        (Refused::Lapsed, "lapsed -".to_owned()),
+        (
+            Refused::NotOldName(name("exercises")),
+            "not-old-name exercises".to_owned(),
+        ),
     ]
 }
 
@@ -134,6 +140,7 @@ fn the_reader_refuses_an_unknown_reason_and_facts_out_of_rule() {
         "no-main --",
         "not-creator 1",
         "private-only on",
+        "lapsed 1",
     ] {
         assert_eq!(refused(line), at(Malformed::Fields), "{line}");
     }
@@ -169,6 +176,12 @@ fn the_reader_refuses_an_unknown_reason_and_facts_out_of_rule() {
     assert_eq!(refused("window 01"), namespace(NamespaceProblem::Time));
     assert_eq!(
         refused("name-taken Exercise"),
+        namespace(NamespaceProblem::Name(
+            super::super::NameProblem::Character(0)
+        ))
+    );
+    assert_eq!(
+        refused("not-old-name Exercises"),
         namespace(NamespaceProblem::Name(
             super::super::NameProblem::Character(0)
         ))

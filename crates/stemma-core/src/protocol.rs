@@ -2634,6 +2634,13 @@ pub mod examples {
         example!("error-refused-frozen", Error),
         example!("error-statement-refused-frozen", Error),
         example!("error-too-large-namespace", Error),
+        // The release of an old name and the visibility of a repository (ADR-030, STEMMA-364).
+        example!("namespace-statement-name-release", NamespaceStatement),
+        example!("statement-visibility", Statement),
+        example!("error-namespace-refused-not-old-name", Error),
+        example!("error-namespace-refused-lapsed", Error),
+        example!("error-statement-refused-private-only", Error),
+        example!("error-statement-refused-previous", Error),
     ];
 }
 

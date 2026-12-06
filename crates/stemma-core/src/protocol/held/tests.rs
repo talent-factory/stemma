@@ -176,6 +176,11 @@ fn every_refusal_round_trips_through_the_error_message() {
         StatementRefusal::Unreachable(commit(3)),
         StatementRefusal::Policy(Reason::try_new("the policy is missing").unwrap()),
         StatementRefusal::Frozen(Reason::try_new("the exam runs").unwrap()),
+        // The visibility of a repository (STEMMA-364).
+        StatementRefusal::Previous(None),
+        StatementRefusal::Previous(Some(example(StatementKind::Visibility).hash())),
+        StatementRefusal::Unchanged,
+        StatementRefusal::PrivateOnly,
     ];
     for refusal in refusals {
         let message = ErrorMessage::StatementRefused(refusal);
@@ -194,6 +199,9 @@ fn every_refusal_round_trips_through_the_error_message() {
         "stemma-protocol 1\nerror statement-refused\n",
         "stemma-protocol 1\nerror statement-refused\nrefused no-pull -\nrefused no-pull -\n",
         "stemma-protocol 1\nerror not-readable\nreason x\n",
+        "stemma-protocol 1\nerror statement-refused\nrefused previous b3:00\n",
+        "stemma-protocol 1\nerror statement-refused\nrefused unchanged public\n",
+        "stemma-protocol 1\nerror statement-refused\nrefused private-only on\n",
     ] {
         assert!(ErrorMessage::parse(case.as_bytes()).is_err(), "{case}");
     }

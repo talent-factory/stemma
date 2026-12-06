@@ -335,6 +335,23 @@ fn written(example_name: &str) -> Vec<u8> {
             limit: 10 * 1024 * 1024 * 1024,
         }
         .encode(),
+        // The release of an old name and the visibility of a repository (STEMMA-364).
+        "error-namespace-refused-not-old-name" => ErrorMessage::NamespaceRefused(
+            namespace::Refused::NotOldName(namespace::Name::try_new("exercise-1").unwrap()),
+        )
+        .encode(),
+        "error-namespace-refused-lapsed" => {
+            ErrorMessage::NamespaceRefused(namespace::Refused::Lapsed).encode()
+        }
+        "error-statement-refused-private-only" => {
+            ErrorMessage::StatementRefused(held::StatementRefusal::PrivateOnly).encode()
+        }
+        "error-statement-refused-previous" => {
+            ErrorMessage::StatementRefused(held::StatementRefusal::Previous(Some(
+                statement::tests::example(statement::StatementKind::Visibility).hash(),
+            )))
+            .encode()
+        }
         other if other.starts_with("namespace-statement-") => {
             let kind = namespace::NamespaceKind::ALL
                 .into_iter()

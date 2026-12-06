@@ -106,13 +106,13 @@ mod unreachable;
 mod verdict;
 mod worktree;
 
-pub use accept::{AcceptContext, AcceptError, RecordDestination, RecordStep};
+pub use accept::{AcceptContext, AcceptError, CurrentVisibility, RecordDestination, RecordStep};
 // The report on what a key did on a hub (STEMMA-314).
 pub use activity::{ActivityError, KeyActivity, KeyMove, RestedMove, MAX_RECORD};
 // The second entry of the accepting operation (STEMMA-299).
 pub use accept::{
-    held_in, record_in, statements_of_open_pulls, RangeError, ReadAccess, StatementDestination,
-    StatementError,
+    held_in, last_visibility, record_in, statements_of_open_pulls, RangeError, ReadAccess,
+    StatementDestination, StatementError,
 };
 // The anchors of a log (STEMMA-300).
 use crate::protocol::anchor::LogId;

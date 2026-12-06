@@ -1,7 +1,8 @@
 //! `namespace`: the commands above a repository (ADR-027, ADR-030, STEMMA-322). An account
 //! reserves a namespace and creates repositories in it; an owner of the namespace grants and
 //! withdraws rights, renames, deletes, restores, and freezes repositories, renames the namespace,
-//! and sets "private only"; a reader lists the repositories and the owner overrides.
+//! releases an old name, and sets "private only"; a reader lists the repositories and the owner
+//! overrides.
 //!
 //! Each command wires the HTTP client of `stemma-remote` to the procedures of the core
 //! (`transport::reserve_namespace`, `transport::act_on_namespace`, and the others). It needs no
@@ -82,6 +83,9 @@ pub(super) enum NamespaceCommand {
     /// Set or clear "private only": the hub then treats every repository of the namespace as
     /// private and makes none public
     PrivateOnly(PrivateOnlyArgs),
+    /// Release an old name of a namespace, or with `--repository` of one of its repositories:
+    /// the old name no longer answers with the new one and is free at once
+    Release(ReleaseArgs),
 }
 
 /// The hub, its CA file, and the form of the output.
@@ -307,6 +311,25 @@ pub(super) struct PrivateOnlyArgs {
     key: SigningKey,
 }
 
+#[derive(Debug, Args)]
+pub(super) struct ReleaseArgs {
+    #[command(flatten)]
+    at: At,
+
+    /// The old name to release: an earlier name of the namespace, or with `--repository` an
+    /// earlier name of that repository; never the current one
+    #[arg(value_name = "OLD_NAME", value_parser = parse_name)]
+    name: Name,
+
+    /// The current name of the repository whose old name is released; without it, the old name
+    /// is one of the namespace
+    #[arg(long, value_name = "REPOSITORY", value_parser = parse_name)]
+    repository: Option<Name>,
+
+    #[command(flatten)]
+    key: SigningKey,
+}
+
 fn parse_hub(text: &str) -> Result<HubAddress, String> {
     HubAddress::try_new(text).map_err(|error| error.to_string())
 }
@@ -393,6 +416,25 @@ pub(super) fn namespace(command: NamespaceCommand, out: &mut dyn Write) -> Resul
                 on: matches!(args.setting, Setting::On),
             };
             owner_act(&args.at, &args.key, act, out)
+        }
+        NamespaceCommand::Release(args) => {
+            let name = args.name;
+            match &args.repository {
+                None => {
+                    let act = Act::NameRelease {
+                        repository: None,
+                        name,
+                    };
+                    owner_act(&args.at, &args.key, act, out)
+                }
+                Some(current) => {
+                    let act = move |id| Act::NameRelease {
+                        repository: Some(id),
+                        name,
+                    };
+                    repository_act(&args.at, &args.key, current, act, out)
+                }
+            }
         }
     }
 }
@@ -538,22 +580,42 @@ fn reader(args: &ReadArgs) -> Result<HttpTransport, NetworkError> {
     Ok(transport)
 }
 
-/// `namespace list`: the readable repositories.
+/// `namespace list`: the readable repositories. The list names the own visibility of each
+/// (ADR-030, decision 22); where it names a public one and the sender signed in, the command reads
+/// the statements of the namespace as well, to say whether "private only" makes it act as
+/// private. Only owners read them, so for every other sender that stays unknown.
 fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut transport = reader(&args)?;
     let listed = namespace_repositories(&mut transport)
         .map_err(|error| failure(&error, &transport, Sent::Read))?;
     let at = &args.at;
+    let any_public = listed
+        .repositories()
+        .iter()
+        .any(|repository| repository.visibility() == Visibility::Public);
+    let private_only = if args.key.is_some() && any_public {
+        private_only_of(&mut transport, at)?
+    } else {
+        None
+    };
+    let acts_as_private =
+        |visibility: Visibility| visibility == Visibility::Public && private_only == Some(true);
     let text = if at.hub.json {
         let items: Vec<String> = listed
             .repositories()
             .iter()
             .map(|repository| {
                 format!(
-                    "{{\"name\":{},\"id\":{},\"visibility\":{},\"frozen\":{}}}",
+                    "{{\"name\":{},\"id\":{},\"visibility\":{},\"acts_as_private\":{},\
+                     \"frozen\":{}}}",
                     quote(repository.name().as_str()),
                     quote(&repository.id().to_string()),
                     quote(repository.visibility().name()),
+                    match (repository.visibility(), private_only) {
+                        (Visibility::Private, _) => "false".to_owned(),
+                        (Visibility::Public, None) => "null".to_owned(),
+                        (Visibility::Public, Some(on)) => on.to_string(),
+                    },
                     repository
                         .frozen()
                         .map_or_else(|| "null".to_owned(), |reason| quote(reason.as_str()))
@@ -561,9 +623,11 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
             })
             .collect();
         format!(
-            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"repositories\":[{}]}}\n",
+            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"private_only\":{},\
+             \"repositories\":[{}]}}\n",
             quote(at.hub.address.as_str()),
             quote(at.namespace.as_str()),
+            private_only.map_or_else(|| "null".to_owned(), |on| on.to_string()),
             items.join(",")
         )
     } else if listed.repositories().is_empty() {
@@ -580,6 +644,9 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
                 repository.id(),
                 repository.visibility()
             ));
+            if acts_as_private(repository.visibility()) {
+                text.push_str(" (acts as private: private only)");
+            }
             if let Some(reason) = repository.frozen() {
                 text.push_str(&format!(" frozen: {}", reason.as_str()));
             }
@@ -588,6 +655,19 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
         text
     };
     write_out(out, &text)
+}
+
+/// Whether the namespace has "private only", by the fold of its statements, or `None` for a
+/// sender that is no owner, whom the hub refuses the list with `not-owner` (ADR-030, decision 10).
+/// Every other failure fails the command, as the reading of the list of repositories does.
+fn private_only_of(transport: &mut HttpTransport, at: &At) -> Result<Option<bool>, NetworkError> {
+    match namespace_state(transport, &at.hub.address, &at.namespace) {
+        Ok(view) => Ok(Some(view.state().is_private_only())),
+        Err(NamespaceError::Refused(ErrorMessage::NamespaceRefused(Refused::NotOwner {
+            ..
+        }))) => Ok(None),
+        Err(error) => Err(failure(&error, transport, Sent::Read)),
+    }
 }
 
 /// `namespace overrides`: the owner overrides of the readable repositories, each with the name
@@ -699,10 +779,17 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
                     .iter()
                     .map(|name| quote(name.as_str()))
                     .collect();
+                let released: Vec<String> = repository
+                    .released()
+                    .iter()
+                    .map(|name| quote(name.as_str()))
+                    .collect();
                 format!(
-                    "{{\"id\":{},\"names\":[{}],\"deleted\":{},\"frozen\":{}}}",
+                    "{{\"id\":{},\"names\":[{}],\"released\":[{}],\"deleted\":{},\
+                     \"frozen\":{}}}",
                     quote(&id.to_string()),
                     names.join(","),
+                    released.join(","),
                     repository.is_deleted(),
                     repository.frozen().map_or_else(|| "null".to_owned(), quote)
                 )
@@ -713,15 +800,21 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
             .iter()
             .map(|name| quote(name.as_str()))
             .collect();
+        let released: Vec<String> = state
+            .released()
+            .iter()
+            .map(|name| quote(name.as_str()))
+            .collect();
         return format!(
             "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"hub_key\":{},\"namespace\":{},\"id\":{},\
-             \"names\":[{}],\"account\":{},\"statements\":{},\"private_only\":{},\
-             \"grants\":[{}],\"repositories\":[{}]}}\n",
+             \"names\":[{}],\"released\":[{}],\"account\":{},\"statements\":{},\
+             \"private_only\":{},\"grants\":[{}],\"repositories\":[{}]}}\n",
             quote(at.hub.address.as_str()),
             quote(&hub_key),
             quote(state.name().as_str()),
             quote(&state.id().to_string()),
             names.join(","),
+            released.join(","),
             quote(state.account().as_str()),
             state.last(),
             state.is_private_only(),
@@ -743,6 +836,9 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
         ),
         if state.is_private_only() { "on" } else { "off" }
     );
+    for name in state.released() {
+        text.push_str(&format!("released {name}\n"));
+    }
     for (account, rights) in state.grants() {
         let rights: Vec<&str> = rights.iter().map(|right| right.name()).collect();
         text.push_str(&format!("grant {account} {}\n", rights.join(" ")));
@@ -759,6 +855,9 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
             text.push_str(&format!(" frozen: {reason}"));
         }
         text.push('\n');
+        for name in repository.released() {
+            text.push_str(&format!("released {name} of repository {id}\n"));
+        }
     }
     text
 }
@@ -840,9 +939,9 @@ fn act_text(at: &At, target: &Target<'_>, held: &HeldNamespaceStatement) -> Stri
             .map_or_else(|| "null".to_owned(), |id| quote(&id.to_string()));
         // The new name of a rename and the reason of a freeze, as the text form says them.
         let name = match act {
-            Act::NamespaceRename { name } | Act::RepositoryRename { name, .. } => {
-                quote(name.as_str())
-            }
+            Act::NamespaceRename { name }
+            | Act::RepositoryRename { name, .. }
+            | Act::NameRelease { name, .. } => quote(name.as_str()),
             _ => "null".to_owned(),
         };
         let reason = match act {
@@ -887,6 +986,17 @@ fn act_text(at: &At, target: &Target<'_>, held: &HeldNamespaceStatement) -> Stri
         Act::PrivateOnly { on } => format!(
             "Set private only in {namespace} to {}",
             if *on { "on" } else { "off" }
+        ),
+        Act::NameRelease {
+            repository: None,
+            name,
+        } => format!(
+            "Released the old name {name} of the namespace {namespace}; it no longer answers \
+             with the new name and is free at once"
+        ),
+        Act::NameRelease { name, .. } => format!(
+            "Released the old name {name} of {repository}; it no longer answers with the new \
+             name and is free at once"
         ),
     };
     format!("{what}\nHeld by {hub} as statement {}\n", held.number())

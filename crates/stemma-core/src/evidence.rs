@@ -210,6 +210,8 @@ pub fn fold(placed: &[Placed], merges: &[Merge]) -> Evidence {
                 // A purge is evidence for a move of `main` on a hub, not for a pull request
                 // (STEMMA-310).
                 Body::Purge(_) => {}
+                // The visibility is data of a hub, not evidence (STEMMA-364).
+                Body::Visibility(_) => {}
             },
         }
     }

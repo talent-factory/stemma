@@ -17,7 +17,9 @@ use crate::policy;
 use crate::protocol::held::HeldProblem;
 use crate::protocol::record::tests::Seeded;
 use crate::protocol::record::{HubAddress, Move, RefUpdatePayload};
-use crate::protocol::statement::{Approval, Checked, Closing, Opening, OwnerOverride};
+use crate::protocol::statement::{
+    Approval, Checked, Closing, Opening, OwnerOverride, StatementKind,
+};
 use crate::protocol::{ParseError, RepositoryId, VERSION};
 use crate::register::{self, Role};
 use crate::store::ObjectStore;
@@ -150,6 +152,8 @@ struct Hub {
     time: Cell<i64>,
     access: Cell<ReadAccess>,
     also: Cell<Option<&'static str>>,
+    /// The visibility that the hub passes for a visibility statement (STEMMA-364).
+    visibility: Cell<Option<CurrentVisibility>>,
     /// The keys that the list of references names (STEMMA-325).
     keys: crate::protocol::record::HubKeys,
 }
@@ -167,6 +171,7 @@ impl Hub {
             time: Cell::new(START),
             access: Cell::new(ReadAccess::Granted),
             also: Cell::new(None),
+            visibility: Cell::new(None),
             keys: keys_of(&hub_key()),
         }
     }
@@ -192,13 +197,16 @@ impl Hub {
         let signer = hub_key();
         let mut record = self.record.borrow_mut();
         let mut statements = self.statements.borrow_mut();
-        let context = AcceptContext::new(
+        let mut context = AcceptContext::new(
             &hub,
             repository_id(),
             &mut *record,
             self.time.get(),
             &signer,
         );
+        if let Some(visibility) = self.visibility.get() {
+            context = context.with_visibility(visibility);
+        }
         let also: Box<dyn Authorizer> = match self.also.get() {
             Some(denied) => Box::new(Deny(denied)),
             None => Box::new(AllowAll),
@@ -1265,3 +1273,150 @@ fn held_statements_out_of_the_order_of_the_hub_are_damage() {
 
 // The fetch that brings the statements of the hub into a clone (STEMMA-325).
 mod fetch;
+
+// The visibility of a repository (ADR-030, decision 22, STEMMA-364).
+
+fn visibility(
+    visibility: Visibility,
+    previous: Option<StatementHash>,
+    signer: &Seeded,
+) -> Statement {
+    signed(
+        Body::Visibility(crate::protocol::statement::VisibilityChange::new(
+            Some(repository_id()),
+            visibility,
+            previous,
+        )),
+        signer,
+    )
+}
+
+/// Tells the hub of `wire` the own visibility of the repository and "private only".
+fn set_visibility(wire: &Wire, own: Visibility, private_only: bool) {
+    wire.side()
+        .visibility
+        .set(Some(CurrentVisibility { own, private_only }));
+}
+
+#[test]
+fn a_hub_without_the_visibility_refuses_a_visibility_statement_as_its_kind() {
+    let mut started = started();
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Public, None, &daniel())
+        ),
+        StatementRefusal::Kind(StatementKind::Visibility)
+    );
+}
+
+#[test]
+fn a_human_owner_changes_the_visibility_after_the_last_visibility_statement() {
+    let mut started = started();
+    set_visibility(&started.wire, Visibility::Private, false);
+    // A member is no owner, and a key that the register does not hold signs nothing.
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Public, None, &mia())
+        ),
+        StatementRefusal::NotOwner
+    );
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Public, None, &stranger())
+        ),
+        StatementRefusal::Key {
+            register: started.root
+        }
+    );
+    // The repository is private already.
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Private, None, &daniel())
+        ),
+        StatementRefusal::Unchanged
+    );
+    // The first statement names no previous one.
+    let invented = visibility(Visibility::Private, None, &mia()).hash();
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Public, Some(invented), &daniel())
+        ),
+        StatementRefusal::Previous(None)
+    );
+    let public = visibility(Visibility::Public, None, &daniel());
+    let held = submit(&mut started.wire, &public).unwrap();
+    assert_eq!(held.number(), 1);
+    assert_eq!(held.actor(), &human("daniel"));
+    // A repetition is answered with the held statement, even after the hub changed its data.
+    set_visibility(&started.wire, Visibility::Public, false);
+    assert_eq!(submit(&mut started.wire, &public).unwrap(), held);
+    // A later statement names the last one; an old one is refused with the last one.
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Private, None, &daniel())
+        ),
+        StatementRefusal::Previous(Some(held.hash()))
+    );
+    let private = visibility(Visibility::Private, Some(held.hash()), &daniel());
+    let second = submit(&mut started.wire, &private).unwrap();
+    assert_eq!(second.number(), 2);
+    let all = read_held(&read_range(&mut started.wire, Range::all(), false).unwrap()).unwrap();
+    assert_eq!(last_visibility(&all), Some(second.hash()));
+    // Every visibility statement reaches a clone with a fetch.
+    let record = read_record(&read_range(&mut started.wire, Range::all(), true).unwrap()).unwrap();
+    let store = started.wire.side().repository.objects();
+    assert_eq!(
+        statements_of_open_pulls(&all, &record, &register_of(), store),
+        [held, second]
+    );
+}
+
+#[test]
+fn private_only_refuses_a_change_to_public_and_allows_one_to_private() {
+    let mut started = started();
+    set_visibility(&started.wire, Visibility::Private, true);
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Public, None, &daniel())
+        ),
+        StatementRefusal::PrivateOnly
+    );
+    // A public repository acts as private under the setting, and may be made private.
+    set_visibility(&started.wire, Visibility::Public, true);
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Public, None, &daniel())
+        ),
+        StatementRefusal::Unchanged
+    );
+    let private = visibility(Visibility::Private, None, &daniel());
+    assert!(submit(&mut started.wire, &private).is_ok());
+}
+
+#[test]
+fn a_visibility_statement_for_another_repository_is_refused_before_the_lock() {
+    let mut started = started();
+    set_visibility(&started.wire, Visibility::Private, false);
+    let elsewhere = signed(
+        Body::Visibility(crate::protocol::statement::VisibilityChange::new(
+            None,
+            Visibility::Public,
+            None,
+        )),
+        &daniel(),
+    );
+    assert_eq!(
+        refused(&mut started.wire, &elsewhere),
+        StatementRefusal::Repository {
+            id: repository_id()
+        }
+    );
+}

@@ -25,6 +25,7 @@ use std::error::Error;
 use std::fmt;
 use std::io::{self, Read};
 
+use super::accept::last_visibility;
 use super::fetch::read_ref_list;
 use super::pull::pull_of;
 use super::{FetchError, PullError, Repository};
@@ -32,13 +33,15 @@ use crate::evidence::Placed;
 use crate::object::CommitId;
 use crate::oplog::OperationName;
 use crate::protocol::held::{read_held, HeldParseError, HeldStatement, Range, StatementRefusal};
-use crate::protocol::record::HubKeys;
-use crate::protocol::statement::{Body, Statement, StatementHash, StatementKind};
+use crate::protocol::namespace::Visibility;
+use crate::protocol::record::{HubKeys, SealError};
+use crate::protocol::statement::{Body, Statement, StatementHash, StatementKind, VisibilityChange};
 use crate::protocol::{ErrorMessage, ParseError, RepositoryId};
 use crate::pull::PullName;
 use crate::refs::RefError;
 use crate::register::Register;
 use crate::remote::{HubKeyError, RemoteConfig, RemoteError, RemoteName};
+use crate::signature::Signer;
 use crate::statements::{SetError, MAX_STATEMENT_LEN};
 use crate::transport::{Answer, Body as AnswerBody, Transport, TransportError};
 use crate::{Actor, Authorizer, Decision};
@@ -156,7 +159,7 @@ impl Repository {
             Body::Approval(approval) => approval.pull() == id,
             Body::Closing(closing) => closing.pull() == id,
             Body::Check(check) => heads.contains(&check.commit()),
-            Body::Override(_) | Body::Purge(_) => false,
+            Body::Override(_) | Body::Purge(_) | Body::Visibility(_) => false,
         };
         let mut found: Vec<Statement> = Vec::new();
         for placed in &placed {
@@ -283,26 +286,61 @@ impl Repository {
             .map_err(SubmitError::Refs)?;
         authorize(READ, remote, actor, authorizer)?;
         let config = self.config_of(remote)?;
-        let list = read_ref_list(transport).map_err(|error| SubmitError::List(Box::new(error)))?;
-        let keys = config.hub_keys(&list).map_err(SubmitError::HubKey)?;
-        let range = Range::all().encode();
-        let answer = transport
-            .statements(&mut range.as_slice())
-            .map_err(SubmitError::Transport)?;
-        let bytes = match answer {
-            Answer::Message(body) => read_bounded(body, MAX_HELD_LIST)?,
-            Answer::Error(body) => return Err(SubmitError::Refused(error_of(body)?)),
-        };
-        let held = read_held(&bytes).map_err(SubmitError::Held)?;
-        for statement in &held {
-            if statement.statement().body().repository() != Some(config.repository) {
-                return Err(SubmitError::NotOfRemote(statement.hash()));
-            }
-            if !signed_by_hub(statement, &keys) {
-                return Err(SubmitError::WrongHubKey(statement.hash()));
-            }
-        }
-        Ok(held)
+        read_all_held(&config, transport).map(|(held, _)| held)
+    }
+
+    // The visibility of a repository (ADR-030, decision 22, STEMMA-364).
+
+    /// Sets the visibility of the repository of the remote `remote` on its hub: reads the
+    /// statements that the hub holds, as [`held_statements`](Self::held_statements) does, signs
+    /// a visibility statement with `signer` that names the last held visibility statement as
+    /// its previous one ([`last_visibility`]), submits it through `transport`, and returns the
+    /// answer of the hub. The authorizer is asked for `submit` with the target `remote <name>`.
+    /// The held statement must be the submitted one and carry a signature of the key of the hub
+    /// at its time. The caller signs in on `transport` first: the hub takes the statement from a
+    /// sender that may read the repository.
+    ///
+    /// Nothing is written into the clone: the statement is not put into the set, and the held
+    /// one reaches the clone with the next fetch. A refusal of the hub is an answer, as for
+    /// [`submit_statements`](Self::submit_statements); `previous` names the last visibility
+    /// statement that the hub holds when another one came in between, and a new call signs after
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`held_statements`](Self::held_statements) for the reading, with
+    /// [`SubmitError::HubKey`] also for a configuration that pinned no key of the hub;
+    /// [`SubmitError::Sign`] if the statement cannot be signed; and once the statement was sent,
+    /// [`SubmitError::Sent`] with [`SubmitError::Transport`], [`SubmitError::Body`],
+    /// [`SubmitError::TooLarge`], [`SubmitError::Answer`], [`SubmitError::Refused`] for an error
+    /// of the hub other than a refused statement, [`SubmitError::NotSubmitted`], or
+    /// [`SubmitError::WrongHubKey`]: the hub may hold the statement then.
+    pub fn submit_visibility(
+        &self,
+        remote: &RemoteName,
+        visibility: Visibility,
+        signer: &dyn Signer,
+        transport: &mut dyn Transport,
+        actor: &Actor,
+        authorizer: &dyn Authorizer,
+    ) -> Result<Submission, SubmitError> {
+        self.require_oplog("set the visibility of a repository")
+            .map_err(SubmitError::Refs)?;
+        authorize(SUBMIT, remote, actor, authorizer)?;
+        let config = self.config_of(remote)?;
+        config.pinned_key().map_err(SubmitError::HubKey)?;
+        let (held, keys) = read_all_held(&config, transport)?;
+        let change =
+            VisibilityChange::new(Some(config.repository), visibility, last_visibility(&held));
+        let statement = Statement::sign(Body::Visibility(change), signer)
+            .map_err(|error| SubmitError::Sign(Box::new(error)))?;
+        let outcome = submit_one(&statement, transport, &keys)
+            .map_err(|error| SubmitError::Sent(Box::new(error)))?;
+        Ok(Submission {
+            hash: statement.hash(),
+            kind: statement.kind(),
+            outcome,
+        })
     }
 
     /// The configuration of the remote `remote`.
@@ -311,6 +349,35 @@ impl Repository {
             .map_err(SubmitError::Remote)?
             .ok_or_else(|| SubmitError::NoSuchRemote(remote.clone()))
     }
+}
+
+/// Reads the list of references and every statement that the hub of `config` holds, and checks
+/// them as [`Repository::held_statements`] says. Returns the held statements and the keys of the
+/// hub.
+fn read_all_held(
+    config: &RemoteConfig,
+    transport: &mut dyn Transport,
+) -> Result<(Vec<HeldStatement>, HubKeys), SubmitError> {
+    let list = read_ref_list(transport).map_err(|error| SubmitError::List(Box::new(error)))?;
+    let keys = config.hub_keys(&list).map_err(SubmitError::HubKey)?;
+    let range = Range::all().encode();
+    let answer = transport
+        .statements(&mut range.as_slice())
+        .map_err(SubmitError::Transport)?;
+    let bytes = match answer {
+        Answer::Message(body) => read_bounded(body, MAX_HELD_LIST)?,
+        Answer::Error(body) => return Err(SubmitError::Refused(error_of(body)?)),
+    };
+    let held = read_held(&bytes).map_err(SubmitError::Held)?;
+    for statement in &held {
+        if statement.statement().body().repository() != Some(config.repository) {
+            return Err(SubmitError::NotOfRemote(statement.hash()));
+        }
+        if !signed_by_hub(statement, &keys) {
+            return Err(SubmitError::WrongHubKey(statement.hash()));
+        }
+    }
+    Ok((held, keys))
 }
 
 /// Asks the authorizer for `operation` with the target `remote <name>`.
@@ -449,6 +516,13 @@ pub enum SubmitError {
     WrongHubKey(StatementHash),
     /// The hub answered with a held statement of another repository.
     NotOfRemote(StatementHash),
+    // The visibility of a repository (STEMMA-364).
+    /// The visibility statement could not be signed: the signer failed, or its signature does not
+    /// verify. Nothing was sent.
+    Sign(Box<SealError>),
+    /// The submission of a visibility statement failed after the statement was sent, so the hub
+    /// may hold it. Carries why.
+    Sent(Box<SubmitError>),
     /// A request failed after the hub had answered to the statements before it.
     After {
         /// The answers so far.
@@ -476,7 +550,8 @@ impl SubmitError {
             Self::List(error) => error.io_error(),
             Self::Transport(error) => error.io_error(),
             Self::Body(error) => Some(error),
-            Self::After { source, .. } => source.io_error(),
+            Self::Sign(error) => error.io_error(),
+            Self::Sent(source) | Self::After { source, .. } => source.io_error(),
             _ => None,
         }
     }
@@ -498,7 +573,7 @@ impl SubmitError {
                 FetchError::Body(error) => broke_off(error),
                 _ => false,
             },
-            Self::After { source, .. } => source.is_unreachable(),
+            Self::Sent(source) | Self::After { source, .. } => source.is_unreachable(),
             _ => false,
         }
     }
@@ -564,6 +639,11 @@ impl fmt::Display for SubmitError {
                 "the hub holds statement {hash} of another repository than the one of the \
                  remote"
             ),
+            Self::Sign(error) => write!(f, "cannot sign the statement: {error}"),
+            Self::Sent(source) => write!(
+                f,
+                "{source}, after the statement was sent, so the hub may hold it"
+            ),
             Self::After { submitted, source } => write!(
                 f,
                 "{source}, after the hub had answered {} statement{}",
@@ -587,7 +667,8 @@ impl Error for SubmitError {
             Self::Body(error) => Some(error),
             Self::Answer(error) => Some(error),
             Self::Held(error) => Some(error),
-            Self::After { source, .. } => Some(source.as_ref()),
+            Self::Sign(error) => Some(error.as_ref()),
+            Self::Sent(source) | Self::After { source, .. } => Some(source.as_ref()),
             _ => None,
         }
     }

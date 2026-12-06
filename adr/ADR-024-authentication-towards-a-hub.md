@@ -279,6 +279,15 @@ built: it needs a clock in a proof and a chain behind the sponsor. The hub issue
 - The visibility is a setting of the repository on the hub, changed only by an owner according to
   the register of `main`. It does not stand in `.stemma-policy`, because the core cannot enforce
   reading locally.
+- A change of the visibility is a signed statement `visibility` of a human owner by the register
+  at the tip of `main` (ADR-025, ADR-030, decision 22). A namespace cannot make a repository
+  public; "private only" only restricts (ADR-027).
+- The right to read is checked at the start of each request, and a response that is already
+  streaming when the visibility changes finishes. The next request of a sender without the right
+  gets 401 without a token and 404 with `not-readable` with one, as for a missing repository,
+  with no hint of the change. Readers with a right (the register of `main`, a grant `read`, the
+  owners of the namespace) go on, and their tokens stay valid. The protocol does not change for
+  it (ADR-030, decision 22).
 
 Rejected: reading that is always authenticated (no public project or course material on the hub),
 and everything readable anonymously.

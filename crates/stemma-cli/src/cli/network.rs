@@ -119,13 +119,13 @@ pub(super) struct Common {
         value_name = "DIR",
         default_value = "."
     )]
-    repository: PathBuf,
+    pub(super) repository: PathBuf,
 
     /// Who runs the command: `human <id>` or
     /// `agent <id> model=<model> session=<session> sponsor=<sponsor>`; required unless the
     /// environment sets STEMMA_ACTOR (`remote list` ignores it)
     #[arg(long, env = ACTOR_ENV, value_name = "ACTOR")]
-    actor: Option<OsString>,
+    pub(super) actor: Option<OsString>,
 }
 
 /// The key of a sign-in.
@@ -182,6 +182,10 @@ pub(super) enum RemoteCommand {
     /// Check the record of ref updates of the hub: its chains, the signatures of the hub, and
     /// every receipt of this log
     Verify(super::anchors::RemoteVerifyArgs),
+    // The visibility of a repository (STEMMA-364).
+    /// Make the repository of a remote public or private on its hub, as a human owner by the
+    /// register at the tip of `main`
+    Visibility(super::visibility::RemoteVisibilityArgs),
 }
 
 #[derive(Debug, Args)]
@@ -392,9 +396,31 @@ pub(super) fn connect_noting(
     key: Option<&Path>,
     note: &str,
 ) -> Result<HttpTransport, Unconnected> {
+    connect_as(config, key, note, config.sign_in)
+}
+
+// The visibility of a repository (STEMMA-364).
+
+/// [`connect`] that signs in with `key` whether or not the remote asks for a sign-in, for a
+/// request that only a reader with a right may make, such as a visibility statement.
+pub(super) fn connect_signed_in(
+    config: &RemoteConfig,
+    key: &Path,
+    note: &str,
+) -> Result<HttpTransport, Unconnected> {
+    connect_as(config, Some(key), note, true)
+}
+
+/// Opens the transport of the remote and signs in if `sign_in` says so.
+fn connect_as(
+    config: &RemoteConfig,
+    key: Option<&Path>,
+    note: &str,
+    sign_in_now: bool,
+) -> Result<HttpTransport, Unconnected> {
     let mut transport = HttpTransport::new(config, Timeouts::DEFAULT)
         .map_err(|error| NetworkError::refused(format!("{error}{note}")))?;
-    if config.sign_in {
+    if sign_in_now {
         let key = key.ok_or_else(|| {
             NetworkError::refused(format!(
                 "the remote asks for a sign-in: pass `--key KEY_FILE`{note}"
@@ -648,6 +674,7 @@ pub(super) fn remote(command: RemoteCommand, out: &mut dyn Write) -> Result<(), 
         RemoteCommand::Remove(args) => remote_remove(args, out),
         RemoteCommand::Pin(args) => remote_pin(args, out),
         RemoteCommand::Verify(args) => super::anchors::remote_verify(args, out),
+        RemoteCommand::Visibility(args) => super::visibility::remote_visibility(args, out),
     }
 }
 

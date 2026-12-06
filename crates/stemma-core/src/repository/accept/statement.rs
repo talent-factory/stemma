@@ -14,7 +14,9 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use super::{AcceptContext, AcceptError, Lock, Record, RecordDestination, RecordStep};
+use super::{
+    AcceptContext, AcceptError, CurrentVisibility, Lock, Record, RecordDestination, RecordStep,
+};
 use crate::allowed::Allowed;
 use crate::evidence::{self, Evidence, Merge, Placed};
 use crate::history::{self, HistoryError, Parents};
@@ -24,6 +26,7 @@ use crate::oplog::{OperationName, CHECK, PR_APPROVE, PR_CLOSE, PR_OPEN, PURGE};
 use crate::protocol::held::{
     read_held, HeldParseError, HeldStatement, HubLines, Range, StatementRefusal,
 };
+use crate::protocol::namespace::Visibility;
 use crate::protocol::record::{read_record, HubKeys, RecordEntry, RecordParseError, SealError};
 use crate::protocol::statement::{Body, Statement, StatementHash};
 use crate::protocol::{ErrorMessage, QualifiedName, Reason};
@@ -668,8 +671,9 @@ fn evidence_of(
 /// of their numbers: those of the open pull requests (the openings, the approvals that name
 /// them, and the checks of their heads) and every closing. A closing ends a pull request that
 /// a clone may hold from an earlier fetch, and the set of a clone only grows, so without it the
-/// clone would keep the pull request open. The rest is history that the clone does not need for
-/// a verdict. A statement that lies before the entry of a purge and names a commit that the
+/// clone would keep the pull request open. Every visibility statement comes along as well
+/// (ADR-030, decision 22): it is how a clone learns the visibility that the owners set. The rest
+/// is history that the clone does not need for a verdict. A statement that lies before the entry of a purge and names a commit that the
 /// purge removed is not selected; where the store of the clone fails, none that lies before a
 /// purge and names a commit is.
 ///
@@ -696,6 +700,7 @@ pub fn statements_of_open_pulls(
             Body::Approval(approval) => open.iter().any(|pull| pull.id() == approval.pull()),
             Body::Closing(_) => true,
             Body::Check(checked) => open.iter().any(|pull| *pull.head() == checked.commit()),
+            Body::Visibility(_) => true,
             Body::Override(_) | Body::Purge(_) => false,
         })
         .cloned()
@@ -717,7 +722,9 @@ pub(crate) fn merges_of_record(
     merges
 }
 
-/// The operation that the authorizer is asked for a statement, and its target.
+/// The operation that the authorizer is asked for a statement, and its target. `None` for a kind
+/// that asks no authorizer: an owner override, which the hub refuses, and a visibility
+/// statement, whose rule is the human owner alone.
 fn operation_of(statement: &Statement) -> Option<(&'static str, String)> {
     match statement.body() {
         Body::Opening(opening) => Some((PR_OPEN, opening.branch().as_str().to_owned())),
@@ -727,7 +734,17 @@ fn operation_of(statement: &Statement) -> Option<(&'static str, String)> {
         Body::Override(_) => None,
         // The purge of `main` on a hub (STEMMA-310).
         Body::Purge(_) => Some((PURGE, TARGET.to_owned())),
+        // The visibility of a repository (STEMMA-364).
+        Body::Visibility(_) => None,
     }
+}
+
+/// The hash of the last visibility statement among `held`, or `None` if there is none.
+pub fn last_visibility(held: &[HeldStatement]) -> Option<StatementHash> {
+    held.iter()
+        .rev()
+        .find(|held| matches!(held.statement().body(), Body::Visibility(_)))
+        .map(HeldStatement::hash)
 }
 
 /// Everything that the rules of a statement read, under the lock.
@@ -739,6 +756,8 @@ struct State<'a> {
     identity: Identity,
     evidence: Evidence,
     now: i64,
+    held: &'a [HeldStatement],
+    visibility: Option<CurrentVisibility>,
 }
 
 impl Repository {
@@ -775,6 +794,14 @@ impl Repository {
     ///   owner;
     /// - **a purge** (STEMMA-310): the signer is a human owner, and `main` is at the old tip. The
     ///   authorizer is asked for `purge`. The ref update that names the purge asks the rest.
+    /// - **a visibility statement** (STEMMA-364): the context names the visibility
+    ///   ([`AcceptContext::with_visibility`]), else the kind is refused; the signer is a human
+    ///   owner ([`StatementRefusal::NotOwner`]); `previous` names the last visibility statement
+    ///   that the hub holds ([`StatementRefusal::Previous`]); the visibility is not the own one
+    ///   already ([`StatementRefusal::Unchanged`]); and a change to public is refused while the
+    ///   namespace has "private only" ([`StatementRefusal::PrivateOnly`]). No authorizer is
+    ///   asked. A freeze is data of the hub, which refuses a statement to a frozen repository
+    ///   before it calls this method.
     ///
     /// A statement that lies before the entry of a purge and names a commit that the purge
     /// removed no longer counts.
@@ -833,8 +860,9 @@ impl Repository {
         if !statement.is_signed() {
             return Err(StatementRefusal::Unsigned.into());
         }
-        let Some((operation, target)) = operation_of(statement) else {
-            return Err(StatementRefusal::Kind(statement.kind()).into());
+        let operation = match statement.body() {
+            Body::Visibility(_) if context.visibility.is_some() => None,
+            _ => Some(operation_of(statement).ok_or(StatementRefusal::Kind(statement.kind()))?),
         };
         // Nothing but the form was judged so far. The lock is held from here on and opens no
         // write: a statement moves no reference, unless an earlier update is completed.
@@ -874,14 +902,16 @@ impl Repository {
         let verified = register
             .verify_statement_key(statement)
             .ok_or(StatementRefusal::Key { register: tip })?;
-        let operation = OperationName::try_new(operation).expect("the operation is a name");
-        let mode = Mode::Enforcing(register.clone());
-        let authorizer = RegisterAuthorizer::new(&mode, Some(&verified));
         let actor = verified.actor();
-        if Allowed::ask(&authorizer, actor, &operation, &target).is_none()
-            || Allowed::ask(also, actor, &operation, &target).is_none()
-        {
-            return Err(StatementRefusal::Denied(operation).into());
+        if let Some((operation, target)) = operation {
+            let operation = OperationName::try_new(operation).expect("the operation is a name");
+            let mode = Mode::Enforcing(register.clone());
+            let authorizer = RegisterAuthorizer::new(&mode, Some(&verified));
+            if Allowed::ask(&authorizer, actor, &operation, &target).is_none()
+                || Allowed::ask(also, actor, &operation, &target).is_none()
+            {
+                return Err(StatementRefusal::Denied(operation).into());
+            }
         }
 
         let state = State {
@@ -892,6 +922,8 @@ impl Repository {
             identity: Identity::of(actor),
             evidence,
             now: context.time,
+            held: &held,
+            visibility: context.visibility,
         };
         self.judge(statement, &state)?;
 
@@ -1002,6 +1034,27 @@ impl Repository {
                 }
                 if purge.old_tip() != state.tip {
                     return Err(StatementRefusal::Head(Some(state.tip)).into());
+                }
+                Ok(())
+            }
+            // The visibility of a repository (STEMMA-364): a human owner, after the last
+            // visibility statement, with a change that "private only" allows.
+            Body::Visibility(change) => {
+                let Some(current) = state.visibility else {
+                    return Err(StatementRefusal::Kind(statement.kind()).into());
+                };
+                if !state.register.is_owner(state.verified.actor()) {
+                    return Err(StatementRefusal::NotOwner.into());
+                }
+                let last = last_visibility(state.held);
+                if change.previous() != last {
+                    return Err(StatementRefusal::Previous(last).into());
+                }
+                if change.visibility() == current.own {
+                    return Err(StatementRefusal::Unchanged.into());
+                }
+                if change.visibility() == Visibility::Public && current.private_only {
+                    return Err(StatementRefusal::PrivateOnly.into());
                 }
                 Ok(())
             }

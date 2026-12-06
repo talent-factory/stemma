@@ -840,6 +840,11 @@ Ob ein Repository öffentlich ist, gilt je Repository, und die Voreinstellung is
 Ein öffentliches Repository wird ohne Anmeldung gelesen, ein privates von den Akteuren seines
 Registers und von den Konten, denen der Namespace das Lesen gewährt.
 Auf eine Anfrage ohne Leserecht antwortet ein privates Repository wie eines, das es nicht gibt.
+Die Sichtbarkeit ändert ein menschlicher Owner des Registers an der Spitze von \type{main} mit
+einer signierten Erklärung (\in{Abschnitt}[sec:release-visibility]).
+Das Recht zu lesen prüft der Hub zu Beginn jeder Anfrage: Eine Antwort, die schon fliesst, läuft
+zu Ende, und erst die nächste Anfrage eines Absenders ohne Recht erhält 401 oder 404 mit
+\type{not-readable}, ohne Hinweis auf die Änderung.
 Schreiben ist immer angemeldet.
 Der Hub nimmt nur Repositories mit Register an: Der offene Modus bleibt ein lokaler Zustand, und
 der erste Push muss ein Register bringen, das den Schlüssel der Anfrage als Owner führt.
@@ -1475,7 +1480,8 @@ Ein Hub sieht keinen Eintrag dieses Logs, denn es kann ein Geheimnis enthalten, 
 entfernt.
 Die Belege bekommen deshalb eine eigene, tragbare Form: die signierte Erklärung.
 Die Eröffnung eines Pull Requests, eine Freigabe, ein Prüfergebnis, das Schliessen, ein
-Owner-Override und der Purge von \type{main} sind je ein Typ von Beweis.
+Owner-Override, der Purge von \type{main} und die Sichtbarkeit des Repositorys sind je ein Typ
+von Beweis.
 Eine Erklärung bindet das Repository, den Pull Request und die Commits, aber keine Nummer, keine
 Kette und keine Zeit eines Klons.
 
@@ -1533,7 +1539,7 @@ Ref-Update und liest die Erklärungen, die er hält.
 Eine Erklärung, die er schon hält, beantwortet er mit ihren alten Zeilen.
 \item Der Schlüssel muss ein aktiver Schlüssel des Registers an der Spitze von \type{main} sein,
 und der Authorizer muss \type{pr-open}, \type{pr-approve}, \type{pr-close} oder \type{check}
-erlauben.
+erlauben; eine Erklärung der Sichtbarkeit fragt keinen Authorizer.
 \item Dann gelten die Regeln der Art.
 Eine Eröffnung kommt, wo eine Lease gilt, vom Schreibinhaber, dessen Lease noch läuft;
 der Branch steht auf dem Hub am Kopf der Eröffnung, hat keinen offenen Pull Request,
@@ -1543,6 +1549,8 @@ ihn eröffnet, einen seiner Commits geschrieben oder ihn als Erster unter eine R
 hat, gibt ihn nicht frei.
 Ein Prüfergebnis nennt nur Commits, die ein Branch oder ein Tag erreicht.
 Schliessen darf der Eröffner oder ein Owner.
+Die Sichtbarkeit setzt nur ein menschlicher Owner, nach der letzten Erklärung der Sichtbarkeit,
+die der Hub hält (\in{Abschnitt}[sec:release-visibility]).
 \item Der Hub hängt seine Zeilen an: eine laufende Nummer, seine Zeit, den Commit von
 \type{main}, dessen Register er benutzt hat, die Nummer des letzten Eintrags der Aufzeichnung
 und die Identität, die das Register für den Schlüssel nennt.
@@ -2439,8 +2447,8 @@ Ein Kontoname folgt derselben Regel in einem eigenen Namensraum und reserviert n
 
 Was ein Owner des Namespace oberhalb der Repositories tut, ist eine signierte Erklärung, kein
 Commit: Gewähren und Entziehen von \type{create} und \type{read}, Umbenennen eines Repositorys
-und des Namespace, Löschen und Wiederherstellen, Einfrieren mit einem Grund und Aufheben, und
-\quotation{nur privat}.
+und des Namespace, Löschen und Wiederherstellen, Einfrieren mit einem Grund und Aufheben,
+\quotation{nur privat} und das Freigeben eines alten Namens.
 Die erste Erklärung jedes Namespace ist die Reservierung, die ein Schlüssel des Kontos
 mit der Zeit des Clients signiert, bevor der Namespace eine ID hat.
 Jede Erklärung ist ein Beweis eines eigenen Typs und bindet die Adresse des Hubs; jede ausser
@@ -2455,8 +2463,9 @@ menschlichen Owners ist.
 \item Er prüft, dass die Erklärung auf den letzten Stand folgt und etwas ändert, hängt sie mit
 seinen Zeilen an (Nummer, Zeit, der Register-Commit und der Owner) und signiert beides.
 \item Der Zustand des Namespace ist die Faltung dieser Liste in der Reihenfolge des Hubs:
-sein Name, die gewährten Rechte je Konto, \quotation{nur privat}, und je Repository seine
-neuen Namen, ob es gelöscht und ob es eingefroren ist.
+sein Name, die gewährten Rechte je Konto, \quotation{nur privat}, die freigegebenen alten Namen,
+und je Repository seine neuen und seine freigegebenen Namen, ob es gelöscht und ob es eingefroren
+ist.
 \stopitemize
 
 Die Faltung ist eine reine Funktion über die Liste (\type{protocol::namespace::fold}).
@@ -2478,17 +2487,18 @@ Eine Erklärung, die nichts ändert, lehnt der Hub ab, etwa eine zweite Gewähru
 Ein gelöschtes Repository lässt sich nur wiederherstellen, nicht umbenennen, einfrieren oder
 entsperren.
 Ein Name, den eine Erklärung der Liste schon vergeben hat, bleibt besetzt, je in seinem
-Namensraum: der des Namespace für sich und der seiner Repositories für sich.
+Namensraum: der des Namespace für sich und der seiner Repositories für sich, bis eine Freigabe
+ihn löst (\in{Abschnitt}[sec:release-visibility]).
 Die Reservierung hat keine Zeile \type{after}, denn sie steht vor der Liste.
 Ihre Zeit macht zwei Reservierungen desselben Namens zu zwei Texten: Der Hub soll sie nur in
 einem Fenster um seine eigene Zeit annehmen und eine ablehnen, deren Hash er schon hält; das
 entsteht mit dem Hub.
 Solange der Namespace einer gehaltenen Reservierung besteht, beantwortet der Hub ihre
-Wiederholung mit der gehaltenen, damit ein Klon nach einem Abbruch neu senden kann.
+Wiederholung mit der gehaltenen, damit ein Klon nach einem Abbruch neu senden kann; ist der
+Namespace verfallen, lehnt er sie mit \type{lapsed} ab.
 Ein wiederhergestelltes Repository bleibt eingefroren, bis ein Owner die Sperre aufhebt.
-Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, darunter die Konten,
-die Repositories mit ihren Namen beim Anlegen und die Freigabe eines alten Namens.
-Bis eine Erklärung einen Namen freigibt, bleibt er in der Liste besetzt.
+Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, darunter die Konten
+und die Repositories mit ihren Namen und ihrer Sichtbarkeit beim Anlegen.
 Dass ein genanntes Repository im Namespace existiert, prüft der Hub selbst.
 \stopinfobox
 
@@ -2595,10 +2605,20 @@ Repositories. \stopxcell
 \startxcell Eine Zahl des Hubs ist erreicht: Repositories je Namespace oder Namespaces je Konto.
 \stopxcell
 \stopxrow
-\startxrow[bottomframe=on]
+\startxrow
 \startxcell \type{account <Name>}, \type{window <Sekunden>} \stopxcell
 \startxcell Bei der Reservierung: Kein Konto dieses Namens hält den Schlüssel aktiv, oder ihre
 Zeit liegt ausserhalb des Fensters um die Zeit des Hubs, die der Grund nennt. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{lapsed -} \stopxcell
+\startxcell Der Hub hält die Reservierung, und ihr Namespace ist verfallen; geprüft gleich nach
+\type{window}. \stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{not-old-name <Name>} \stopxcell
+\startxcell Die Freigabe nennt den aktuellen Namen oder einen, der nie ein Name des Namespace
+oder des Repositorys war. \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
@@ -2617,6 +2637,95 @@ mit \type{renamed} und dem ganzen neuen Pfad.
 Überschreiten die Bytes aller Repositories eines Namespace dessen Grenze, antwortet der Hub mit
 \type{too-large} und \type{bound namespace}, mit 413 und erst, nachdem er das Recht zu schreiben
 geprüft hat.
+\stopinfobox
+
+\subsection[sec:release-visibility]{Alte Namen freigeben und die Sichtbarkeit ändern}
+
+Nach einer Umbenennung bleibt der alte Name besetzt und antwortet mit dem neuen, damit Klone mit
+der alten Adresse den Weg finden.
+Irgendwann soll der Name wieder frei sein, und ein Repository, das privat angelegt wurde, soll
+öffentlich werden oder umgekehrt.
+Beides ist eine signierte Erklärung: das Freigeben eine Erklärung des Namespace, die
+Sichtbarkeit eine Erklärung des Repositorys (ADR-030, Entscheide 20 bis 23).
+
+{\bf Einen alten Namen freigeben.}
+
+\startitemize[n]
+\item Ein Owner des Namespace signiert eine Erklärung \type{name-release} nach der letzten
+Erklärung der Liste.
+Sie nennt genau einen alten Namen: \type{name <alter Name>} für einen des Namespace, dazu
+\type{repository <ID>} für einen eines Repositorys.
+\item Die Faltung lehnt den aktuellen Namen ab und einen Namen, den die Liste dem Namespace nie
+gegeben hat oder den eine Umbenennung einem anderen Repository gab (\type{not-old-name}), ebenso
+einen schon freigegebenen (\type{redundant}) und ein gelöschtes Repository (\type{deleted}).
+\item Der Hub nimmt die Erklärung auf demselben Weg an wie jede andere des Namespace.
+Den Namen eines Repositorys beim Anlegen kennt nur er; einen Namen, der nie einer des
+Repositorys war, lehnt er selbst mit \type{not-old-name} ab.
+\item Ab der gehaltenen Erklärung antwortet der alte Name wie ein fehlender, mit 401 ohne Token
+und mit 404 und \type{not-readable} mit einem; \type{renamed} und \type{namespace-renamed}
+enden.
+\stopitemize
+
+Der Name ist sofort frei, ohne Wartezeit: im Namespace für das Anlegen und das Umbenennen, auf
+dem Hub für die Reservierung durch jedes Konto, das der Hub reservieren lässt.
+Die Faltung nimmt ihn aus den besetzten Namen und führt ihn als freigegeben, für den Namespace
+oder für das Repository, und \type{namespace show} nennt ihn.
+Gibt eine spätere Umbenennung den Namen wieder, ist er nicht mehr freigegeben.
+
+\startinfobox
+{\bf Wer einen freigegebenen Namen übernimmt.}
+Ein anderes Repository kann einen freigegebenen Namen sofort tragen.
+Ein Klon, dessen Remote noch den alten Namen nennt, schickt ihm trotzdem nichts: Er hat die ID
+des Repositorys festgehalten und lehnt eine Liste der Referenzen mit einer anderen ID ab, und
+jedes Ref-Update bindet die ID.
+Die Reservierung eines Namespace beantwortet der Hub mit der gehaltenen, solange ihr Namespace
+besteht, auch umbenannt und mit freigegebenem altem Namen.
+Ist er verfallen, lehnt der Hub ihre Wiederholung mit \type{lapsed} ab, gleich nach
+\type{window}.
+\stopinfobox
+
+{\bf Die Sichtbarkeit ändern.}
+Die Sichtbarkeit ist eine Einstellung des Repositorys auf dem Hub
+(\in{Abschnitt}[sec:hub-auth]).
+Ändern darf sie nur ein menschlicher Owner des Registers an der Spitze von \type{main}, kein
+Agent, innerhalb eines Namespace und ausserhalb.
+
+\startitemize[n]
+\item Der Owner liest die Erklärungen des Repositorys und signiert eine Erklärung
+\type{visibility} mit der Zeile \type{visibility public} oder \type{visibility private} und der
+Zeile \type{previous}: dem Hash der letzten Erklärung der Sichtbarkeit, die der Hub hält, oder
+\type{-} für die erste.
+\item Er reicht sie am Endpunkt der Erklärungen des Repositorys ein.
+\item Der Hub prüft Signatur und Schlüssel wie bei jeder Erklärung.
+Dann prüft er, dass ein menschlicher Owner signiert hat (\type{not-owner}), dass
+\type{previous} die letzte Erklärung der Sichtbarkeit nennt (\type{previous}), dass sich etwas
+ändert (\type{unchanged}) und, wenn das Repository öffentlich werden soll, dass sein Namespace
+nicht \quotation{nur privat} verlangt (\type{private-only}).
+\item Er hält die Erklärung in der Liste des Repositorys, die jeder Leser sieht, und der nächste
+Fetch bringt sie in den Klon.
+\stopitemize
+
+Die Zeile \type{previous} macht die Erklärung zur Änderung genau eines Standes, wie \type{after}
+bei den Erklärungen eines Namespace: Eine alte Erklärung, die jemand nach einer späteren noch
+einmal einreicht, nennt einen alten Stand und wird abgelehnt.
+Dieselbe Erklärung noch einmal beantwortet der Hub mit der gehaltenen.
+Die letzte Erklärung der Sichtbarkeit sucht die annehmende Operation unter der Sperre selbst in
+den Erklärungen, die der Hub hält; die eigene Sichtbarkeit des Repositorys und
+\quotation{nur privat} übergibt ihr der Hub (\type{CurrentVisibility}).
+
+\startinfobox
+{\bf Sichtbarkeit und nur privat.}
+Ein Namespace kann ein Repository nicht öffentlich machen; \quotation{nur privat} schränkt nur
+ein.
+Solange es gilt, lehnt der Hub den Wechsel zu öffentlich ab, den Wechsel zu privat nie.
+Ein Repository, dessen eigene Sichtbarkeit öffentlich ist, gilt dann als privat und ist wieder
+öffentlich, sobald \quotation{nur privat} aufgehoben wird.
+Die Liste der Repositories nennt die eigene Sichtbarkeit, in ihrem bisherigen Format;
+\type{namespace list} sagt einem Owner, dass ein öffentliches Repository unter
+\quotation{nur privat} als privat gilt.
+Wird ein Repository privat, läuft eine Antwort, die schon fliesst, zu Ende; erst die nächste
+Anfrage eines Absenders ohne Recht scheitert.
+Leser mit einem Recht lesen weiter, und ihre Tokens bleiben gültig.
 \stopinfobox
 
 \subsection[sec:namespace-commands]{Ein Kurs an der Kommandozeile}
@@ -2642,6 +2751,10 @@ hinzu und pusht wie in \in{Abschnitt}[sec:push-command]; ohne \type{--public} is
 \item Während der Prüfung friert die Lehrperson ein Repository mit einem Grund ein und hebt das
 Einfrieren danach mit \type{unfreeze} auf.
 \item Am Ende liest sie die Owner-Overrides des Kurses und den Stand des Namespace.
+\item Für das nächste Jahr benennt sie den Kurs in \type{course-2027} um und gibt den alten
+Namen frei; eine Studentin macht ihr Repository in ihrem Klon mit
+\type{stemma remote visibility} öffentlich, solange der Kurs nicht \quotation{nur privat}
+verlangt.
 \stopitemize
 
 \starttyping
@@ -2652,6 +2765,9 @@ stemma namespace freeze https://hub.example course-2026 exercise-1 \
     --reason "the exam runs until 12:00" --key KEY
 stemma namespace overrides https://hub.example course-2026 --key KEY
 stemma namespace show https://hub.example course-2026 --key KEY
+stemma namespace rename https://hub.example course-2026 course-2027 --key KEY
+stemma namespace release https://hub.example course-2027 course-2026 --key KEY
+stemma remote visibility origin public --key KEY
 \stoptyping
 
 Eine Erklärung eines Owners folgt immer auf die letzte, die er gesehen hat.
@@ -2676,9 +2792,12 @@ Sie prüfen, dass alle gehaltenen Erklärungen einer Antwort denselben Schlüsse
 \type{show} nennt seinen Fingerabdruck.
 Eine Umbenennung meldet der Befehl mit dem neuen Namen; Remotes, die den alten Namen tragen,
 ändert er nicht.
-Ein alter Name lässt sich noch nicht freigeben, und die Sichtbarkeit eines bestehenden
-Repositorys lässt sich noch nicht ändern: Für beides gibt es weder eine Erklärung noch eine
-Anfrage (\in{Abschnitt}[sec:phase5-open]).
+\type{remote visibility} meldet sich immer an, auch bei einem Remote ohne Anmeldung, liest die
+Erklärungen des Hubs und signiert nach der letzten der Sichtbarkeit.
+Die gehaltene Antwort prüft der Befehl gegen den festgehaltenen Schlüssel des Hubs und die ID
+des Repositorys; im Klon schreibt er nichts, die Erklärung kommt mit dem nächsten Fetch.
+Hat ein anderer Owner die Sichtbarkeit dazwischen geändert, lehnt der Hub mit \type{previous} ab,
+und ein neuer Aufruf liest die Erklärungen neu (Exit-Code 6).
 \stopinfobox
 
 \section[sec:above-repository]{Anfragen oberhalb des Repositorys}
@@ -3092,9 +3211,6 @@ Geht ein Hub verloren, geht die Aufzeichnung verloren und kein Objekt.
 und Anker und der Befehle eines Namespace.
 \type{remote}, \type{clone} und \type{fetch} sind gebaut (\in{Abschnitt}[sec:network-commands]),
 die Befehle eines Namespace ebenso (\in{Abschnitt}[sec:namespace-commands]).
-\item Ein alter Name eines Namespace oder eines Repositorys lässt sich nicht freigeben, und die
-Sichtbarkeit eines bestehenden Repositorys lässt sich nicht ändern: Weder die Erklärung noch die
-Anfrage dafür ist entschieden (ADR-027, ADR-030).
 \item Ein beschäftigter Hub (503) endet mit Exit-Code 6; die begrenzte Zahl von Wiederholungen,
 die ADR-023 dem Client gibt, ist nicht gebaut, und ein Skript wiederholt selbst.
 Jeder Teil entsteht mit seiner Umsetzung (\in{Kapitel}[chap:cli]).

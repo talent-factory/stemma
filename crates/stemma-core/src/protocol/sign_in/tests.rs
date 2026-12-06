@@ -423,6 +423,7 @@ fn other_kinds() -> Vec<PayloadKind> {
         | PayloadKind::PullClosing
         | PayloadKind::OwnerOverride
         | PayloadKind::Purge
+        | PayloadKind::Visibility
         | PayloadKind::Challenge
         | PayloadKind::FormerKeys
         | PayloadKind::HeldStatement
@@ -439,6 +440,7 @@ fn other_kinds() -> Vec<PayloadKind> {
         | PayloadKind::RepositoryFreeze
         | PayloadKind::FreezeLifting
         | PayloadKind::PrivateOnly
+        | PayloadKind::NameRelease
         | PayloadKind::HeldNamespaceStatement => kind,
     };
     vec![
@@ -452,6 +454,7 @@ fn other_kinds() -> Vec<PayloadKind> {
         known(PayloadKind::CheckResult),
         known(PayloadKind::PullClosing),
         known(PayloadKind::Purge),
+        known(PayloadKind::Visibility),
         known(PayloadKind::OwnerOverride),
         known(PayloadKind::FormerKeys),
         known(PayloadKind::HeldStatement),
@@ -468,6 +471,7 @@ fn other_kinds() -> Vec<PayloadKind> {
         known(PayloadKind::RepositoryFreeze),
         known(PayloadKind::FreezeLifting),
         known(PayloadKind::PrivateOnly),
+        known(PayloadKind::NameRelease),
         known(PayloadKind::HeldNamespaceStatement),
     ]
 }
