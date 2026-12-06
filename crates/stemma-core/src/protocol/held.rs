@@ -544,7 +544,8 @@ pub enum StatementRefusal {
     /// The closer is neither the opener nor an owner.
     NotCloser,
     // The purge of `main` on a hub (STEMMA-310).
-    /// The signer of a purge is not a human owner by the register at the tip of `main`.
+    /// The signer of a purge or of a visibility statement is not a human owner by the register at
+    /// the tip of `main`.
     NotOwner,
     /// A commit that the statement names is reached by no branch and no tag of the hub. Carries
     /// the first such commit.

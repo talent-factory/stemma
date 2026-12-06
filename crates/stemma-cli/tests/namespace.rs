@@ -1871,7 +1871,20 @@ fn remote_visibility_ends_with_1_for_a_refusal_and_6_for_a_later_statement() {
             1,
             "has that visibility already",
         ),
-        (StatementRefusal::Previous(None), 6, "a later call"),
+        (
+            StatementRefusal::Previous(None),
+            1,
+            "the statements of the hub went back",
+        ),
+        (
+            StatementRefusal::Previous(Some(
+                "b3:7e250d7dc625f59493d35286172f438b64d0eb9d8c5560a82e50cf0f5229121f"
+                    .parse()
+                    .unwrap(),
+            )),
+            6,
+            "a later call",
+        ),
     ] {
         let refs = refs_of(&keys);
         let (clone, _hub) = clone_with_remote(&keys, |hub| {
@@ -1901,6 +1914,62 @@ fn remote_visibility_ends_with_1_for_a_refusal_and_6_for_a_later_statement() {
         assert!(result.stderr.contains(said), "{}", result.stderr);
         assert!(result.stdout.is_empty(), "{}", result.stdout);
     }
+    // A hub that holds another statement than the one it was sent may hold the one sent as well.
+    let refs = refs_of(&keys);
+    let hub_key = keys.hub.clone();
+    let owner = keys.owner.clone();
+    let (clone, _hub) = clone_with_remote(&keys, |hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(refs)));
+        steps.push(always(message(Vec::new())));
+        steps.push(Box::new(move |_: &Received| {
+            let other = stemma_core::protocol::statement::Statement::sign(
+                stemma_core::protocol::statement::Body::Visibility(
+                    stemma_core::protocol::statement::VisibilityChange::new(
+                        Some(visible()),
+                        Visibility::Private,
+                        None,
+                    ),
+                ),
+                &SshKeygen::new(&owner),
+            )
+            .unwrap();
+            let lines = stemma_core::protocol::held::HubLines {
+                number: 1,
+                time: 1_764_000_000,
+                register: register(),
+                record: 1,
+                actor: Identity::human("daniel").unwrap(),
+            };
+            let held = stemma_core::protocol::held::HeldStatement::seal(
+                other,
+                lines,
+                &SshKeygen::new(&hub_key),
+            )
+            .unwrap();
+            message(held.encode())
+        }));
+        steps
+    });
+    let result = run(
+        clone.path(),
+        &[
+            "remote",
+            "visibility",
+            "origin",
+            "public",
+            "--key",
+            &keys.owner,
+            "--actor",
+            common::ACTOR,
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("so the hub may hold it"),
+        "{}",
+        result.stderr
+    );
     // A visibility other than public or private is a usage error.
     let clone = common::repository();
     let result = run(
@@ -1978,7 +2047,218 @@ fn list_says_that_a_public_repository_acts_as_private_for_an_owner() {
     let result = run(keys.dir.path(), &args);
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
-        result.stdout.contains("\"private_only\":null,"),
+        result.stdout.contains("\"private_only\":null,")
+            && result
+                .stdout
+                .contains("\"visibility\":\"public\",\"acts_as_private\":null,"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[test]
+fn list_as_owner_names_private_only_in_json_and_asks_nothing_more_without_a_public_repository() {
+    let Some(keys) = keys() else { return };
+    let statements_with = |hub: &HubAddress, keys: &Keys, on: bool| {
+        let body = NamespaceBody::Act {
+            namespace: id(),
+            after: 1,
+            act: Act::PrivateOnly { on },
+        };
+        let statement =
+            NamespaceStatement::sign(hub.clone(), body, &SshKeygen::new(&keys.owner)).unwrap();
+        let mut list = reservation(hub, &keys.hub).encode();
+        list.extend(seal(statement, 2, &keys.hub).encode());
+        list
+    };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(listed().encode())));
+        steps.push(always(message(statements_with(hub, &keys, true))));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "list",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+            "--json",
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("\"private_only\":true,"),
+        "{}",
+        result.stdout
+    );
+    assert!(
+        result
+            .stdout
+            .contains("\"visibility\":\"private\",\"acts_as_private\":false,")
+            && result
+                .stdout
+                .contains("\"visibility\":\"public\",\"acts_as_private\":true,"),
+        "{}",
+        result.stdout
+    );
+    // A list of private repositories alone needs no second request.
+    let private = RepositoryList::try_new(vec![ListedRepository::try_new(
+        name("exercise-1"),
+        repository_id(0x01),
+        Visibility::Private,
+        None,
+    )
+    .unwrap()])
+    .unwrap();
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(private.encode())));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "list",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(hub.received().len(), 3);
+    // A failure of the second reading, other than `not-owner`, fails the command.
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(listed().encode())));
+        steps.push(always(("503 Service Unavailable", "", Vec::new())));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "list",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(result.stdout.is_empty(), "{}", result.stdout);
+}
+
+#[test]
+fn show_names_released_names_of_the_namespace_and_a_repository_in_json() {
+    let Some(keys) = keys() else { return };
+    let hub = Hub::start(|hub| {
+        let acts = [
+            Act::NameRelease {
+                repository: None,
+                name: name("course-2026"),
+            },
+            Act::NameRelease {
+                repository: Some(repository_id(0x01)),
+                name: name("exercise-0"),
+            },
+        ];
+        let mut list = renamed_course(hub, &keys);
+        for (index, act) in acts.into_iter().enumerate() {
+            let after = index as u64 + 2;
+            let body = NamespaceBody::Act {
+                namespace: id(),
+                after,
+                act,
+            };
+            let statement =
+                NamespaceStatement::sign(hub.clone(), body, &SshKeygen::new(&keys.owner)).unwrap();
+            list.extend(seal(statement, after + 1, &keys.hub).encode());
+        }
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(list.clone())));
+        steps.extend(sign_in(hub));
+        steps.push(always(message(list)));
+        steps
+    });
+    let args = [
+        "namespace",
+        "show",
+        &hub.address,
+        "course-2027",
+        "--key",
+        &keys.owner,
+    ];
+    let result = run(keys.dir.path(), &args);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.ends_with(&format!(
+            "released exercise-0 of repository {}\n",
+            repository_id(0x01)
+        )),
+        "{}",
+        result.stdout
+    );
+    let mut json = args.to_vec();
+    json.push("--json");
+    let result = run(keys.dir.path(), &json);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.contains(
+            "\"names\":[\"course-2026\",\"course-2027\"],\"released\":[\"course-2026\"],"
+        ),
+        "{}",
+        result.stdout
+    );
+    assert!(
+        result.stdout.contains(&format!(
+            "{{\"id\":\"{}\",\"names\":[],\"released\":[\"exercise-0\"],",
+            repository_id(0x01)
+        )),
+        "{}",
+        result.stdout
+    );
+}
+
+#[test]
+fn list_says_when_private_only_stays_unknown_to_a_signed_in_sender() {
+    let Some(keys) = keys() else { return };
+    // Without a register of the namespace repository, the hub answers `no-main`.
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(listed().encode())));
+        steps.push(always(refused(
+            "403 Forbidden",
+            ErrorMessage::NamespaceRefused(Refused::NoMain),
+        )));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "list",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result
+            .stdout
+            .ends_with("private only: unknown; only owners read the statements of the namespace\n"),
+        "{}",
+        result.stdout
+    );
+    assert!(
+        !result.stdout.contains("acts as private"),
         "{}",
         result.stdout
     );

@@ -74,6 +74,14 @@ impl NetworkError {
         }
     }
 
+    /// The error with `context` before its message, and its code.
+    pub(super) fn in_context(self, context: &str) -> Self {
+        Self {
+            message: format!("{context}: {}", self.message),
+            code: self.code,
+        }
+    }
+
     pub(super) fn incomplete(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -411,7 +419,7 @@ pub(super) fn connect_signed_in(
     connect_as(config, Some(key), note, true)
 }
 
-/// Opens the transport of the remote and signs in if `sign_in` says so.
+/// Opens the transport of the remote and signs in if `sign_in_now` says so.
 fn connect_as(
     config: &RemoteConfig,
     key: Option<&Path>,

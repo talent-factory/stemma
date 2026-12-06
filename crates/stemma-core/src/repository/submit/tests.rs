@@ -911,6 +911,17 @@ fn only_a_failure_of_the_carrier_or_of_a_body_is_an_unreachable_hub() {
         source: Box::new(SubmitError::Transport(carrier())),
     };
     assert!(after.is_unreachable());
+    // A visibility statement that was sent before the carrier failed (STEMMA-364).
+    assert!(SubmitError::Sent(Box::new(SubmitError::Transport(carrier()))).is_unreachable());
+    assert!(
+        !SubmitError::Sent(Box::new(SubmitError::NotSubmitted(record_hash()))).is_unreachable()
+    );
+    let sent = SubmitError::Sent(Box::new(SubmitError::Body(io::Error::other("broke off"))));
+    assert!(sent.io_error().is_some());
+    assert!(
+        sent.to_string().contains("so the hub may hold it"),
+        "{sent}"
+    );
 }
 
 fn record_hash() -> StatementHash {

@@ -673,9 +673,9 @@ fn evidence_of(
 /// a clone may hold from an earlier fetch, and the set of a clone only grows, so without it the
 /// clone would keep the pull request open. Every visibility statement comes along as well
 /// (ADR-030, decision 22): it is how a clone learns the visibility that the owners set. The rest
-/// is history that the clone does not need for a verdict. A statement that lies before the entry of a purge and names a commit that the
-/// purge removed is not selected; where the store of the clone fails, none that lies before a
-/// purge and names a commit is.
+/// is history that the clone does not need for a verdict. A statement that lies before the entry
+/// of a purge and names a commit that the purge removed is not selected; where the store of the
+/// clone fails, none that lies before a purge and names a commit is.
 ///
 /// `held` and `record` are what the hub answered to the two reading requests from number 1 on,
 /// `register` is the one at the tip of `main`, and `store` the store of the clone; both name

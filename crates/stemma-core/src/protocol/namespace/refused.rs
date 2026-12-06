@@ -175,8 +175,10 @@ impl Refused {
     /// `not-owner`, `no-main`, and `not-old-name`. The other reasons come from data of the hub,
     /// which builds them itself: `unknown-repository`, `not-creator`, `private-only`, `count`,
     /// `account`, `window`, and `lapsed`, and `not-old-name` for a name of a repository that the
-    /// fold does not know and that was never one of the repository. So do the refusals of a reservation, before the namespace has a state: a
-    /// reservation for another hub is `hub`, and another kind sent as a reservation is `kind`.
+    /// fold does not know: the current name of a repository that no rename changed, and a name
+    /// that was never one of the repository. So do the refusals of a reservation, before the
+    /// namespace has a state: a reservation for another hub is `hub`, and another kind sent as a
+    /// reservation is `kind`.
     pub fn of_statement(
         refusal: &NamespaceRefusal,
         state: &NamespaceState,

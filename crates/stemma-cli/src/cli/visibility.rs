@@ -9,11 +9,12 @@
 //! reaches it with the next fetch.
 //!
 //! Exit codes (chapter 12): 0 when the hub holds the statement; 1 for a refusal of the hub
-//! (`private-only`, `unchanged`, `key`, `not-owner`, `no-main`, `frozen`), a renamed repository,
-//! and a hub that cannot be reached or gives no answer of the protocol; 2 for a usage error; 5 for
-//! damage of the configuration of the remote; 6 for `previous`, when another owner changed the
-//! visibility first, for a hub that is busy (503), limits the requests (429), or fails as a
-//! gateway (502), and for a sign-in that the hub refused: a later call can succeed.
+//! (`private-only`, `unchanged`, `key`, `not-owner`, `no-main`, `frozen`, and `previous -`, which
+//! says that the statements of the hub went back), a renamed repository, a statement that cannot
+//! be signed, and a hub that cannot be reached or gives no answer of the protocol; 2 for a usage
+//! error; 5 for damage of the configuration of the remote; 6 for `previous <hash>`, when another
+//! owner changed the visibility first, for a hub that is busy (503), limits the requests (429), or
+//! fails as a gateway (502), and for a sign-in that the hub refused: a later call can succeed.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -97,18 +98,26 @@ pub(super) fn remote_visibility(
             &AllowAll,
         )
         .map_err(|error| {
+            // The message of `Sent` says what a new call shows; a rename adds what was left
+            // undone.
             let nothing = match error {
-                SubmitError::Sent(_) => {
-                    "the hub may hold the statement; a new call is refused with `unchanged` if it \
-                     does"
-                }
-                _ => "nothing was sent",
+                SubmitError::Sent(_) => "the hub may hold the statement",
+                _ => "nothing was changed",
             };
             hub_error(&error, &args.remote, &config.address, &transport, nothing)
         })?;
     let held = match submission.outcome {
         Outcome::Held(held) => held,
-        Outcome::Refused(refusal @ StatementRefusal::Previous(_)) => {
+        // The hub holds no visibility statement although the reading named one: its statements
+        // went back, which no other owner causes and no later call mends.
+        Outcome::Refused(refusal @ StatementRefusal::Previous(None)) => {
+            return Err(NetworkError::refused(format!(
+                "{refusal}; the statements of the hub went back since they were read, and \
+                 nothing was changed"
+            ))
+            .into())
+        }
+        Outcome::Refused(refusal @ StatementRefusal::Previous(Some(_))) => {
             return Err(NetworkError::of_kind(
                 format!(
                     "{refusal}; another owner changed the visibility first, and nothing was \

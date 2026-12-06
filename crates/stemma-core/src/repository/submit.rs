@@ -310,11 +310,12 @@ impl Repository {
     ///
     /// The errors of [`held_statements`](Self::held_statements) for the reading, with
     /// [`SubmitError::HubKey`] also for a configuration that pinned no key of the hub;
-    /// [`SubmitError::Sign`] if the statement cannot be signed; and once the statement was sent,
-    /// [`SubmitError::Sent`] with [`SubmitError::Transport`], [`SubmitError::Body`],
-    /// [`SubmitError::TooLarge`], [`SubmitError::Answer`], [`SubmitError::Refused`] for an error
-    /// of the hub other than a refused statement, [`SubmitError::NotSubmitted`], or
-    /// [`SubmitError::WrongHubKey`]: the hub may hold the statement then.
+    /// [`SubmitError::Sign`] if the statement cannot be signed; for the submission
+    /// [`SubmitError::Refused`] for an error of the hub other than a refused statement, which
+    /// says that the hub did not take it; and [`SubmitError::Sent`] with
+    /// [`SubmitError::Transport`], [`SubmitError::Body`], [`SubmitError::TooLarge`],
+    /// [`SubmitError::Answer`], [`SubmitError::NotSubmitted`], or [`SubmitError::WrongHubKey`]
+    /// for a failure after the statement was sent, when the hub may hold it.
     pub fn submit_visibility(
         &self,
         remote: &RemoteName,
@@ -334,8 +335,12 @@ impl Repository {
             VisibilityChange::new(Some(config.repository), visibility, last_visibility(&held));
         let statement = Statement::sign(Body::Visibility(change), signer)
             .map_err(|error| SubmitError::Sign(Box::new(error)))?;
-        let outcome = submit_one(&statement, transport, &keys)
-            .map_err(|error| SubmitError::Sent(Box::new(error)))?;
+        // An error message of the hub says that it did not take the statement; every other
+        // failure after the request left leaves it open whether the hub holds it.
+        let outcome = submit_one(&statement, transport, &keys).map_err(|error| match error {
+            SubmitError::Refused(_) => error,
+            other => SubmitError::Sent(Box::new(other)),
+        })?;
         Ok(Submission {
             hash: statement.hash(),
             kind: statement.kind(),
@@ -520,8 +525,9 @@ pub enum SubmitError {
     /// The visibility statement could not be signed: the signer failed, or its signature does not
     /// verify. Nothing was sent.
     Sign(Box<SealError>),
-    /// The submission of a visibility statement failed after the statement was sent, so the hub
-    /// may hold it. Carries why.
+    /// The submission of a visibility statement failed after the statement was sent, and no
+    /// error message of the hub says that it did not take it, so the hub may hold it. Carries
+    /// why.
     Sent(Box<SubmitError>),
     /// A request failed after the hub had answered to the statements before it.
     After {
@@ -642,7 +648,8 @@ impl fmt::Display for SubmitError {
             Self::Sign(error) => write!(f, "cannot sign the statement: {error}"),
             Self::Sent(source) => write!(
                 f,
-                "{source}, after the statement was sent, so the hub may hold it"
+                "{source}, after the statement was sent, so the hub may hold it; a new call is \
+                 refused with `unchanged` if it does"
             ),
             Self::After { submitted, source } => write!(
                 f,

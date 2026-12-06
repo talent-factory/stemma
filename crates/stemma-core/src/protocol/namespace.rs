@@ -642,8 +642,9 @@ pub enum Act {
     // The release of an old name (ADR-030, STEMMA-364).
     /// Releases an earlier name of the namespace (`repository` is `None`) or of a repository, so
     /// that the old name no longer answers `renamed` and is free at once (ADR-030, decision 20).
-    /// The name is not checked against the reserved names: a reserved name was never a name, and
-    /// the fold refuses it as no old name.
+    /// The name is not checked against the reserved names: a reserved name was never a name. The
+    /// fold refuses one of the namespace as no old name; one of a repository it does not know, so
+    /// the hub refuses it.
     NameRelease {
         /// The repository whose old name is released, or `None` for an old name of the
         /// namespace.
@@ -1622,7 +1623,8 @@ impl RepositoryState {
     }
 
     /// The old names of the repository that a release freed, in the order of the releases. A
-    /// later rename that gives such a name again takes it off this list.
+    /// later rename of this repository that gives such a name again takes it off this list; a
+    /// rename of another repository to it leaves it here, as the record of the release.
     pub fn released(&self) -> &[Name] {
         &self.released
     }

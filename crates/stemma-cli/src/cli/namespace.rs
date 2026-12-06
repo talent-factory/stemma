@@ -652,21 +652,32 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
             }
             text.push('\n');
         }
+        if args.key.is_some() && any_public && private_only.is_none() {
+            text.push_str(
+                "private only: unknown; only owners read the statements of the namespace\n",
+            );
+        }
         text
     };
     write_out(out, &text)
 }
 
 /// Whether the namespace has "private only", by the fold of its statements, or `None` for a
-/// sender that is no owner, whom the hub refuses the list with `not-owner` (ADR-030, decision 10).
-/// Every other failure fails the command, as the reading of the list of repositories does.
+/// sender that is no owner, whom the hub refuses the list with `not-owner`, or with `no-main`
+/// while the namespace repository has no register (ADR-030, decision 10). Every other failure
+/// fails the command: a list that does not fold or mixes keys of the hub is no answer to pass
+/// over.
 fn private_only_of(transport: &mut HttpTransport, at: &At) -> Result<Option<bool>, NetworkError> {
     match namespace_state(transport, &at.hub.address, &at.namespace) {
         Ok(view) => Ok(Some(view.state().is_private_only())),
-        Err(NamespaceError::Refused(ErrorMessage::NamespaceRefused(Refused::NotOwner {
-            ..
-        }))) => Ok(None),
-        Err(error) => Err(failure(&error, transport, Sent::Read)),
+        // Both answer a sender that is no owner: without a register, no owner is known.
+        Err(NamespaceError::Refused(ErrorMessage::NamespaceRefused(
+            Refused::NotOwner { .. } | Refused::NoMain,
+        ))) => Ok(None),
+        Err(error) => Err(failure(&error, transport, Sent::Read).in_context(
+            "the statements of the namespace, read for \"private only\"; without `--key` the \
+             list is read without them",
+        )),
     }
 }
 

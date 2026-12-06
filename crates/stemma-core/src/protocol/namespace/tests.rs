@@ -1406,6 +1406,7 @@ fn a_released_old_name_of_a_repository_is_free_in_the_namespace() {
     );
     // The name at creation is data of the hub: a name that the list does not know passes.
     assert_eq!(state.admit(&act(after, release(one, "exercise-0"))), Ok(()));
+    // So does a repository that no statement named: whether it exists is data of the hub too.
     assert_eq!(
         state.admit(&act(after, release(Some(repository(7)), "draft"))),
         Ok(())
@@ -1445,6 +1446,29 @@ fn a_released_old_name_of_a_repository_is_free_in_the_namespace() {
         },
     );
     assert_eq!(state.admit(&taken), Ok(()));
+    // The repository itself may take its old name back: it is then no longer released, and a
+    // later release of it is no repetition.
+    let back = act(
+        after + 1,
+        Act::RepositoryRename {
+            repository: repository(1),
+            name: name("exercise-1"),
+        },
+    );
+    state.apply(&held(back, after + 2)).unwrap();
+    assert!(state.repositories()[&repository(1)].released().is_empty());
+    let away = act(
+        after + 2,
+        Act::RepositoryRename {
+            repository: repository(1),
+            name: name("exercise-2"),
+        },
+    );
+    state.apply(&held(away, after + 3)).unwrap();
+    assert_eq!(
+        state.admit(&act(after + 3, release(one, "exercise-1"))),
+        Ok(())
+    );
 }
 
 #[test]

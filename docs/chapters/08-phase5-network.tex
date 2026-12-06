@@ -2655,12 +2655,14 @@ Sichtbarkeit eine Erklärung des Repositorys (ADR-030, Entscheide 20 bis 23).
 Erklärung der Liste.
 Sie nennt genau einen alten Namen: \type{name <alter Name>} für einen des Namespace, dazu
 \type{repository <ID>} für einen eines Repositorys.
-\item Die Faltung lehnt den aktuellen Namen ab und einen Namen, den die Liste dem Namespace nie
-gegeben hat oder den eine Umbenennung einem anderen Repository gab (\type{not-old-name}), ebenso
-einen schon freigegebenen (\type{redundant}) und ein gelöschtes Repository (\type{deleted}).
+\item Die Faltung lehnt den aktuellen Namen ab, soweit sie ihn kennt, und einen Namen, den die
+Liste dem Namespace nie gegeben hat oder den eine Umbenennung einem anderen Repository gab
+(\type{not-old-name}), ebenso einen schon freigegebenen (\type{redundant}) und ein gelöschtes
+Repository (\type{deleted}).
 \item Der Hub nimmt die Erklärung auf demselben Weg an wie jede andere des Namespace.
-Den Namen eines Repositorys beim Anlegen kennt nur er; einen Namen, der nie einer des
-Repositorys war, lehnt er selbst mit \type{not-old-name} ab.
+Den Namen eines Repositorys beim Anlegen kennt nur er: Den heutigen Namen eines Repositorys, das
+nie umbenannt wurde, und einen Namen, der nie einer des Repositorys war, lehnt er selbst mit
+\type{not-old-name} ab.
 \item Ab der gehaltenen Erklärung antwortet der alte Name wie ein fehlender, mit 401 ohne Token
 und mit 404 und \type{not-readable} mit einem; \type{renamed} und \type{namespace-renamed}
 enden.
@@ -2670,7 +2672,8 @@ Der Name ist sofort frei, ohne Wartezeit: im Namespace für das Anlegen und das 
 dem Hub für die Reservierung durch jedes Konto, das der Hub reservieren lässt.
 Die Faltung nimmt ihn aus den besetzten Namen und führt ihn als freigegeben, für den Namespace
 oder für das Repository, und \type{namespace show} nennt ihn.
-Gibt eine spätere Umbenennung den Namen wieder, ist er nicht mehr freigegeben.
+Gibt eine spätere Umbenennung desselben Namespace oder Repositorys ihm den Namen wieder, ist er
+für dieses nicht mehr freigegeben.
 
 \startinfobox
 {\bf Wer einen freigegebenen Namen übernimmt.}

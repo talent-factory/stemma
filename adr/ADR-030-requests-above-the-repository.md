@@ -189,7 +189,7 @@ and a client of one would have to know the reasons of the other).
     it does not know pass, and the hub refuses it with `not-old-name` (necessary, not
     sufficient). The fold removes a released name from the taken names and keeps it as released
     for the namespace or the repository, so that the hub and `namespace show` see it; a later
-    rename that gives the name again takes it off that list.
+    rename of the same namespace or repository that gives the name again takes it off that list.
 21. **The replay of a reservation whose namespace lapsed.** The new reason `lapsed -` (403)
     refuses a reservation whose hash the hub holds while its namespace lapsed. The hub checks it
     right after `window`. While the namespace exists, renamed and with its old name released as
@@ -227,9 +227,10 @@ and a client of one would have to know the reasons of the other).
     visibility statement as `previous`, signs, and submits, and it checks the held answer against
     the pinned key of the hub and the repository ID. The held statement reaches the clone with the
     next fetch, and nothing else is written. Its exit codes: 0 on success; 1 for a refusal
-    (`private-only`, `unchanged`, `key`, `no-main`, `frozen`) and a renamed repository; 2 for a
-    usage error; 5 for damage of the configuration of the remote; 6 for `previous`, 503, 429, 502,
-    and a refused sign-in. Neither command writes a configuration.
+    (`private-only`, `unchanged`, `not-owner`, `key`, `no-main`, `frozen`), a renamed repository,
+    and a hub that cannot be reached; 2 for a usage error; 5 for damage of the configuration of
+    the remote; 6 for `previous`, 503, 429, 502, and a refused sign-in. Neither command writes a
+    configuration.
 
 Rejected: a request or a path of its own for the release (the statements endpoint of the
 namespace carries every act of an owner, and the fold judges it with the others), a waiting time
@@ -400,8 +401,8 @@ The release of an old name and the visibility of a repository (STEMMA-364):
   `NamespaceRefusal::NotOldName`, `Redundant`, and `Deleted` as decision 20 says, and lets a
   name of a repository pass that the list does not know. A name that a rename gave another
   repository is refused as no old name, because the name space of the repositories gives a name
-  once. A reserved name is read, as it was never a new name, and the fold refuses it as no old
-  name.
+  once. A reserved name is read, as it was never a new name; the fold refuses it as no old name
+  of the namespace, and for a repository the hub refuses it.
 - `namespace::Refused` gains `NotOldName` (`not-old-name <name>`) and `Lapsed` (`lapsed -`);
   `Refused::of_statement` maps `NotOldName` of the fold.
 - `StatementKind::Visibility` with the body `VisibilityChange` (`visibility`, `previous`) and
@@ -420,15 +421,21 @@ The release of an old name and the visibility of a repository (STEMMA-364):
 - `Repository::submit_visibility` is the procedure of the client: it reads the statements of
   the hub, signs after the last visibility statement, submits, and checks the held answer. A
   failure after the statement was sent is `SubmitError::Sent`, so that a command can say that the
-  hub may hold it.
+  hub may hold it; an error message of the hub is `SubmitError::Refused`, as the hub did not
+  take the statement.
+- `remote visibility` ends `previous -` with exit code 1, not 6: the hub holds no visibility
+  statement although the reading named one, so its statements went back, which no other owner
+  causes and no later call mends. A statement that cannot be signed is exit code 1 as well.
 - The commands `stemma namespace release` and `stemma remote visibility` (decision 23, chapter
   12). `namespace show` names the released names. `remote visibility` takes `-C` and `--actor` as
   the other commands of a remote do.
 - `namespace list` shows that a public repository acts as private (decision 22): where the list
   names a public repository and the sender signed in with `--key`, it reads the statements of
   the namespace and folds them for "private only". Only owners read them, so for a sender that
-  the hub refuses with `not-owner` the setting stays unknown (`null` in the JSON form) and the
-  list is printed as it is; every other failure of that reading fails the command.
+  the hub refuses with `not-owner`, or with `no-main` while the namespace repository has no
+  register, the setting stays unknown (`null` in the JSON form, a line that says so in the text
+  form) and the list is printed as it is; every other failure of that reading fails the command,
+  with a message that names the reading.
 - The checked-in examples are `namespace-statement-name-release`, `statement-visibility`,
   `error-namespace-refused-not-old-name`, `error-namespace-refused-lapsed`,
   `error-statement-refused-private-only`, and `error-statement-refused-previous`.

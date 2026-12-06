@@ -371,7 +371,7 @@ the hub answers them in its own repository.
 - **The release.** `Act::NameRelease` is the eleventh kind, submitted with the other statements
   of an owner. The fold keeps the released names of the namespace and of each repository and
   removes them from the taken names, so a later rename or creation may give the name again; a
-  rename that does takes it off the released names. `namespace::Refused` gains
+  rename of the same namespace or repository that does takes it off its released names. `namespace::Refused` gains
   `not-old-name <name>` and `lapsed -`. The command is `stemma namespace release` (chapter 12),
   and `namespace show` names the released names.
 - **The visibility.** A statement of the repository of the new kind `visibility` (ADR-025),
