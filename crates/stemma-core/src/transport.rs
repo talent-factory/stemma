@@ -371,8 +371,8 @@ pub trait HubTransport: SignIn {
 /// The methods follow the rules of [`Transport`], and each has a body that fails with
 /// [`TransportError::Carrier`] of the kind `Unsupported`, as those of [`HubTransport`] do. A
 /// namespace that the sender does not see is answered as a private repository is: 401 without a
-/// token, and [`ErrorMessage::NotReadable`] with one (decision 9). The old name of a renamed namespace is
-/// answered with [`ErrorMessage::NamespaceRenamed`] (decision 14).
+/// token, and [`ErrorMessage::NotReadable`] with one (decision 9). The old name of a renamed
+/// namespace is answered with [`ErrorMessage::NamespaceRenamed`] (decision 14).
 pub trait NamespaceTransport: SignIn {
     // The requests of a namespace (ADR-030, STEMMA-360).
 
