@@ -11,16 +11,17 @@
 //! its account, and an act against the owners in the register of the namespace repository. A
 //! renamed namespace is reported with its new name, and no configuration is changed (ADR-027).
 //!
-//! Exit codes (chapter 12): 0 for a request that the hub answered as asked; 1 for a refusal of
-//! the hub, a namespace that the sender does not see or that was renamed, a statement that the
-//! list of the namespace does not admit or that cannot be signed, a repository name that the list
-//! of repositories does not name, a list of the statements of a namespace by another name, a
-//! held statement that another key of the hub signed than the list or that it holds under
-//! another number than the expected one, a request for a challenge that the hub refused, a hub that cannot be reached or gives no
-//! answer of the protocol, and a key that cannot be read; 2 for a usage error, among them an
-//! invalid name or a reserved new name; 6 for a statement that another owner overtook (`stale`),
-//! a hub that is busy (503), limits the requests (429), or fails as a gateway (502), a sign-in
-//! that the hub refused, and a token that it no longer accepts: a later call can succeed.
+//! Exit codes (chapter 12): 0 for a request that the hub answered as asked; 1 for a refusal of the
+//! hub, a namespace that the sender does not see or that was renamed, a statement that the list of
+//! the namespace does not admit or that cannot be signed, a repository name that the list of
+//! repositories does not name, a list of the statements of a namespace by another name, a held
+//! statement that another key of the hub signed than the list or that it holds under another number
+//! than the expected one, a request for a challenge that the hub refused, a hub that cannot be
+//! reached or gives no answer of the protocol, and a key that cannot be read; 2 for a usage error,
+//! among them an invalid name, a reserved new name, and a reason of a freeze that breaks its rule;
+//! 6 for a statement that another owner overtook (`stale`), a hub that is busy (503), limits the
+//! requests (429), or fails as a gateway (502), a sign-in that the hub refused, and a token that it
+//! no longer accepts: a later call can succeed.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,8 +31,8 @@ use clap::{Args, Subcommand, ValueEnum};
 
 use stemma_core::failure::FailureKind;
 use stemma_core::protocol::namespace::{
-    Act, HeldNamespaceStatement, Name, NamespaceBody, NamespaceStatement, NewRepository, Refused,
-    RepositoryList, Right, Visibility,
+    is_reason, Act, HeldNamespaceStatement, Name, NamespaceBody, NamespaceProblem,
+    NamespaceStatement, NewRepository, Refused, RepositoryList, Right, Visibility,
 };
 use stemma_core::protocol::record::HubAddress;
 use stemma_core::protocol::{ErrorMessage, RepositoryId};
@@ -275,8 +276,9 @@ pub(super) struct FreezeArgs {
     #[arg(value_name = "REPOSITORY", value_parser = parse_name)]
     repository: Name,
 
-    /// The reason, which every reader of the repository sees: one line
-    #[arg(long, value_name = "TEXT")]
+    /// The reason, which every reader of the repository sees: one line of 1 to 1024 bytes,
+    /// without a control character or a line separator and without a space at its ends
+    #[arg(long, value_name = "TEXT", value_parser = parse_reason)]
     reason: String,
 
     #[command(flatten)]
@@ -320,6 +322,15 @@ fn parse_new_name(text: &str) -> Result<Name, String> {
         return Err(format!("`{name}` is a reserved name"));
     }
     Ok(name)
+}
+
+/// The reason of a freeze, checked before the command signs in.
+fn parse_reason(text: &str) -> Result<String, String> {
+    if is_reason(text) {
+        Ok(text.to_owned())
+    } else {
+        Err(NamespaceProblem::Reason.to_string())
+    }
 }
 
 fn parse_id(text: &str) -> Result<RepositoryId, String> {

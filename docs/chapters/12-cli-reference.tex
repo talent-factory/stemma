@@ -5186,8 +5186,8 @@ sieht, ein umbenannter Namespace und eine Liste, die einem Namespace mit einem a
 gehört (dann sendet der Befehl nichts); eine Antwort, deren gehaltene Erklärung ein anderer
 Schlüssel signiert hat als die Liste oder die der Hub unter einer anderen Nummer hält als der
 nach deren letzter; und die Fehler von \type{namespace reserve}.
-Exit-Code 2: eine ungültige Adresse, ein ungültiger oder als neuer Name reservierter Name oder
-ein unbekanntes Recht.
+Exit-Code 2: eine ungültige Adresse, ein ungültiger oder als neuer Name reservierter Name, ein
+unbekanntes Recht oder ein Grund eines Einfrierens, der die Regel bricht.
 Exit-Code 6: \type{stale}, wenn ein anderer Owner dazwischen eingereicht hat; ein neuer Aufruf
 liest die Liste neu.
 Dazu, wie bei \type{namespace reserve}, ein Hub, der beschäftigt ist (503), Anfragen begrenzt
@@ -5302,7 +5302,8 @@ Owner-Overrides.
 \stopitemize
 
 Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie bei \type{namespace grant};
-ein Grund, der die Regel bricht, endet mit Exit-Code 1, bevor die Erklärung gesendet wird.
+ein Grund, der die Regel bricht, ist ein Aufruffehler (Exit-Code 2), bevor sich der Befehl
+anmeldet.
 
 \starttyping
 $ stemma namespace freeze https://hub.example course-2026 exercise-1 \

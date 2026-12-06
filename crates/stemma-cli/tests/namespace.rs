@@ -887,6 +887,33 @@ fn invalid_names_and_a_freeze_without_a_reason_are_usage_errors() {
     }
 }
 
+#[test]
+fn a_reason_that_breaks_its_rule_is_a_usage_error_before_the_sign_in() {
+    // The address answers nothing: a command that tried to sign in would fail with 1.
+    for reason in ["", " leading space", "two\nlines", &"x".repeat(1025)] {
+        let result = run(
+            Dir::new().path(),
+            &[
+                "namespace",
+                "freeze",
+                "https://127.0.0.1:9",
+                "course",
+                "exercise-1",
+                "--reason",
+                reason,
+                "--key",
+                "id",
+            ],
+        );
+        assert_eq!(result.code, 2, "{reason:?}: {}", result.stderr);
+        assert!(
+            result.stderr.contains("the reason is one line"),
+            "{reason:?}: {}",
+            result.stderr
+        );
+    }
+}
+
 /// A list of four statements: the reservation, a grant of `read` to `student-1`, a freeze of the
 /// repository 0x01, and a deletion of the repository 0x03.
 fn course(hub: &HubAddress, keys: &Keys) -> Vec<u8> {

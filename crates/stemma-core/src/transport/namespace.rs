@@ -8,9 +8,9 @@
 //!   folds it into the state of the namespace, as the hub does.
 //! - [`act_on_namespace`] reads that list, signs an act of an owner after its last statement,
 //!   and submits it ([`submit_namespace_statement`], which sends a signed statement and checks
-//!   that the hub holds it): the grant and the withdrawal of a right, the rename of a repository or of
-//!   the namespace, the deletion and the restoration of a repository, the freeze and its
-//!   lifting, and "private only".
+//!   that the hub holds it): the grant and the withdrawal of a right, the rename of a
+//!   repository or of the namespace, the deletion and the restoration of a repository, the
+//!   freeze and its lifting, and "private only".
 //! - [`create_repository`], [`namespace_repositories`], and [`namespace_overrides`] create a
 //!   repository and read the two lists that a reader of the namespace may read.
 //!
@@ -55,7 +55,8 @@ pub const MAX_NAMESPACE_MESSAGE: u64 = 64 * 1024 * 1024;
 ///
 /// [`NamespaceError::Kind`] if `reservation` is no reservation (nothing is sent),
 /// [`NamespaceError::Changed`] if the hub holds another statement than the one sent,
-/// [`NamespaceError::Number`] if it holds it under another number than 1, and the errors of reading an answer that [`NamespaceError`] names.
+/// [`NamespaceError::Number`] if it holds it under another number than 1, and the errors of
+/// reading an answer that [`NamespaceError`] names.
 pub fn reserve_namespace(
     transport: &mut dyn HubTransport,
     reservation: &NamespaceStatement,
@@ -187,8 +188,9 @@ pub fn namespace_state(
 /// sent. After the submission: the errors of [`submit_namespace_statement`], and
 /// [`NamespaceError::HeldByOtherKey`] if the hub holds the statement under another key than the
 /// one that signed the list, and [`NamespaceError::Number`] if it holds it under another number
-/// than the one after the last of the list. Another owner who submitted a statement between the reading and the
-/// submission makes the hub refuse this one as `stale`; a new call reads the list again.
+/// than the one after the last of the list. Another owner who submitted a statement between the
+/// reading and the submission makes the hub refuse this one as `stale`; a new call reads the list
+/// again.
 pub fn act_on_namespace(
     transport: &mut dyn NamespaceTransport,
     hub: &HubAddress,
