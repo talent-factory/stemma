@@ -4925,6 +4925,7 @@ Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund (\in{Tabelle}[tab:namespace
 darunter \type{name-taken}, \type{account}, \type{not-creator}, \type{window} und
 \type{count namespaces}, ein gesperrter Schlüssel, eine Schlüsseldatei, die sich nicht lesen
 lässt oder nicht signiert, ein Hub, der unter dieser Adresse keine Reservierungen nimmt (404),
+eine Anfrage nach einer Challenge, die der Hub ablehnt, bevor ein Schlüssel gesendet ist (401),
 und ein Hub, der nicht erreichbar ist oder keine Antwort des Protokolls gibt.
 Exit-Code 2: eine ungültige Adresse oder ein ungültiger oder reservierter Name.
 Exit-Code 6: ein Hub, der beschäftigt ist (503), Anfragen begrenzt (429) oder als Gateway
@@ -4936,6 +4937,8 @@ Jeder Aufruf signiert eine neue Reservierung mit einer neuen Zeit.
 Hält der Hub den Namen schon für dieses Konto, lehnt er die neue mit \type{name-taken} ab;
 nach einem Abbruch zeigt das, dass die erste angekommen ist, und die Meldung des Abbruchs sagt
 es.
+Abgeschlossen wird eine gehaltene Reservierung mit dem ersten Push des Namespace-Repositorys,
+dessen Register den Schlüssel der Reservierung als Owner hält (ADR-027).
 \type{namespace show} hilft hier noch nicht: Vor dem ersten Push des Namespace-Repositorys hat
 der Namespace keinen Owner, der die Liste lesen darf.
 
@@ -5171,12 +5174,11 @@ Ein Satz, der sagt, was geschah, etwa
 
 {\bf Fehler.}
 Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-owner},
-\type{no-main}, \type{redundant}, \type{name-taken} und \type{unknown-repository}
-(\type{deleted} nur, wenn ein anderer Owner das Repository zwischen dem Lesen und dem Einreichen
-gelöscht hat); eine Erklärung, die schon die Faltung ablehnt oder die sich nicht signieren lässt
-(dann sendet der Befehl sie nicht); ein Namespace, den der Absender nicht sieht, und ein
-umbenannter Namespace; eine Antwort, deren gehaltene Erklärung ein anderer Schlüssel signiert hat
-als die Liste; und die Fehler von \type{namespace reserve}.
+\type{no-main} und \type{unknown-repository}; eine Erklärung, die schon die Faltung des Befehls
+ablehnt, etwa als \type{redundant}, \type{name-taken} oder \type{deleted}, oder die sich nicht
+signieren lässt (dann sendet der Befehl sie nicht); ein Namespace, den der Absender nicht
+sieht, und ein umbenannter Namespace; eine Antwort, deren gehaltene Erklärung ein anderer
+Schlüssel signiert hat als die Liste; und die Fehler von \type{namespace reserve}.
 Exit-Code 2: eine ungültige Adresse, ein ungültiger oder als neuer Name reservierter Name oder
 ein unbekanntes Recht.
 Exit-Code 6: \type{stale}, wenn ein anderer Owner dazwischen eingereicht hat; ein neuer Aufruf
@@ -5256,6 +5258,8 @@ stemma namespace restore HUB NAMESPACE REPOSITORY_ID --key SCHLÜSSELDATEI
 \item {\bf REPOSITORY:} wie bei \type{namespace rename-repository}.
 \item {\bf REPOSITORY\_ID:} Die ID des gelöschten Repositorys, 32 Hexadezimalziffern, wie
 \type{namespace show} sie nennt; die Liste der Repositories führt gelöschte nicht.
+Eine ID, die die Liste der Erklärungen nicht als gelöscht kennt, lehnt die Faltung als
+\type{redundant} ab, und der Befehl sendet nichts.
 \item Die übrigen Argumente wie bei \type{namespace grant}.
 \stopitemize
 

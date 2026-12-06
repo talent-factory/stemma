@@ -6,21 +6,23 @@
 //! Each command wires the HTTP client of `stemma-remote` to the procedures of the core
 //! (`transport::reserve_namespace`, `transport::act_on_namespace`, and the others). It needs no
 //! repository, takes no actor, and writes nothing: no configuration, no file, and no entry of a
-//! log. A statement is signed with the key of `--key`, which signs in as well; the hub checks it
-//! against the register of the namespace repository. A renamed namespace is reported with its
-//! new name, and no configuration is changed (ADR-027).
+//! log. Every command that is given `--key` signs in with it. A reservation and an act of an
+//! owner are signed with the same key: the hub checks a reservation against the active keys of
+//! its account, and an act against the owners in the register of the namespace repository. A
+//! renamed namespace is reported with its new name, and no configuration is changed (ADR-027).
 //!
 //! Exit codes (chapter 12): 0 for a request that the hub answered as asked; 1 for a refusal of
 //! the hub, a namespace that the sender does not see or that was renamed, a statement that the
 //! list of the namespace does not admit or that cannot be signed, a repository name that the list
-//! of repositories does not name, a hub that gives no answer of the protocol, and a key that
-//! cannot be read; 2 for a usage error, among them an invalid or reserved name; 6 for a statement
-//! that another owner overtook (`stale`), a hub that is busy (503), limits the requests (429), or
-//! fails as a gateway (502), a sign-in that the hub refused, and a token that it no longer
-//! accepts: a later call can succeed.
+//! of repositories does not name, a held statement that another key of the hub signed than the
+//! list, a request for a challenge that the hub refused, a hub that cannot be reached or gives no
+//! answer of the protocol, and a key that cannot be read; 2 for a usage error, among them an
+//! invalid name or a reserved new name; 6 for a statement that another owner overtook (`stale`),
+//! a hub that is busy (503), limits the requests (429), or fails as a gateway (502), a sign-in
+//! that the hub refused, and a token that it no longer accepts: a later call can succeed.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -108,11 +110,12 @@ pub(super) struct At {
     namespace: Name,
 }
 
-/// The key that signs in and signs the statement.
+/// The key that signs in and, for a reservation or an act of an owner, signs the statement.
 #[derive(Debug, Args)]
 pub(super) struct SigningKey {
-    /// The key file that signs in and signs, with `ssh-keygen -Y sign`: the private key, whose
-    /// public key is KEY_FILE.pub, or the public key if `ssh-agent` holds the private one
+    /// The key file that signs in and, for a reservation or an act of an owner, signs the
+    /// statement, with `ssh-keygen -Y sign`: the private key, whose public key is KEY_FILE.pub,
+    /// or the public key if `ssh-agent` holds the private one
     #[arg(long, value_name = "KEY_FILE")]
     key: PathBuf,
 }
@@ -384,8 +387,9 @@ pub(super) fn namespace(command: NamespaceCommand, out: &mut dyn Write) -> Resul
 
 // Opening and signing in.
 
-/// What a 404 means below the prefix of the hub and below the prefix of a namespace.
+/// What a 404 means below the prefix of the hub.
 const NO_HUB: &str = "the hub takes no reservations at this address";
+/// What a 404 means below the prefix of a namespace.
 const NO_NAMESPACE: &str = "the namespace does not exist or may not be read with this sign-in";
 
 fn unsent(error: impl std::fmt::Display) -> NetworkError {
@@ -410,7 +414,7 @@ fn open_namespace(at: &At) -> Result<HttpTransport, NetworkError> {
 fn signed_in(
     transport: &mut HttpTransport,
     hub: &HubAddress,
-    key: &PathBuf,
+    key: &Path,
     not_found: &str,
 ) -> Result<PublicKey, NetworkError> {
     let public = read_public_key(key)?;
@@ -421,7 +425,8 @@ fn signed_in(
 
 // The commands.
 
-/// `namespace reserve`: signs a reservation with the time of now and sends it.
+/// `namespace reserve`: signs a reservation with the time of now and sends it. Every call signs
+/// a new reservation, so a call after one that the hub holds is refused with `name-taken`.
 fn reserve(args: ReserveArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -655,8 +660,8 @@ fn show(args: OwnerArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 fn state_text(at: &At, view: &NamespaceView) -> String {
-    let state = &view.state;
-    let hub_key = view.hub_key.fingerprint().to_string();
+    let state = view.state();
+    let hub_key = view.hub_key().fingerprint().to_string();
     if at.hub.json {
         let grants: Vec<String> = state
             .grants()
@@ -884,7 +889,9 @@ fn later(message: String) -> NetworkError {
     )
 }
 
-/// The failure of a sign-in.
+/// The failure of a sign-in, which changed nothing: a 401 to the signed challenge is a refused
+/// sign-in, code 6; a 401 to the request for a challenge, before a key was sent, is code 1; every
+/// other failure is said as in [`by_status`].
 fn sign_in_failure(
     error: &SignInError,
     transport: &HttpTransport,
@@ -894,17 +901,23 @@ fn sign_in_failure(
     match (error, transport.last_status()) {
         // A 401 to the signed challenge is a refused sign-in (ADR-024), and a new one can succeed.
         (SignInError::Token(_), Some(Status::SignInNeeded)) => later(message),
+        (_, Some(Status::SignInNeeded)) => NetworkError::refused(format!(
+            "{message}; the hub refused the request for a challenge, before a key was sent"
+        )),
         _ => by_status(message, transport, not_found),
     }
 }
 
-/// The failure of a request of a namespace. Whether anything changed on the hub depends on the
-/// phase: a read changes nothing, a request that the hub answered with an error did nothing, and
-/// a statement that was not sent (the list before it could not be read, it could not be signed,
-/// or the fold refused it) reached nothing. Every other failure after a reservation, a statement,
-/// or a creation was sent may come after the hub did it, and the message says how to learn the
-/// state. A statement that another owner overtook (`stale`) can succeed on a new call, which
-/// reads the list again: code 6.
+/// The failure of a request of a namespace. The note says whether anything changed on the hub,
+/// in this order: a read changes nothing; a statement that the hub holds under another key than
+/// the list is held, and the note asks to compare the key of the hub; a statement that was not
+/// sent ([`NamespaceError::nothing_sent`]) reached nothing; a request that the hub answered with
+/// an error ([`NamespaceError::hub_refused`]) did nothing; every other failure after a
+/// reservation, a statement, or a creation was sent may come after the hub did it, and the note
+/// says how to learn the state. The exit code follows the cause, unwrapped from
+/// [`NamespaceError::List`]: a statement that another owner overtook (`stale`) is code 6, because
+/// a new call reads the list again; a renamed namespace is code 1 with its new name; everything
+/// else is said as in [`by_status`], with the meaning of a 404 for the prefix of `sent`.
 fn failure(error: &NamespaceError, transport: &HttpTransport, sent: Sent) -> NetworkError {
     // The refusal of the hub at the reading of the list before an act is reported as such.
     let cause = match error {
@@ -919,7 +932,9 @@ fn failure(error: &NamespaceError, transport: &HttpTransport, sent: Sent) -> Net
         _ if error.nothing_sent() => "nothing was sent",
         _ if error.hub_refused() => "nothing was changed",
         (_, Sent::Reservation) => {
-            "the hub may hold the reservation; if it does, a new call is refused with `name-taken`"
+            "the hub may hold the reservation; if it does, a new call is refused with \
+             `name-taken`, and the first push of the namespace repository with this key as an \
+             owner completes it"
         }
         (_, Sent::Statement) => {
             "the hub may hold the statement; `stemma namespace show` says the state"
@@ -947,9 +962,10 @@ fn failure(error: &NamespaceError, transport: &HttpTransport, sent: Sent) -> Net
 }
 
 /// The failure with what the status of the last answer adds (ADR-023): a hub that is busy (503),
-/// limits the requests (429), fails as a gateway (502), or no longer accepts the token is code
-/// 6; a redirect, a missing sign-in, and a 404 (with `not_found`, what it means at this prefix)
-/// are said as such, and everything else is code 1.
+/// limits the requests (429), fails as a gateway (502), or no longer accepts the token (a 401
+/// while a token is held) is code 6; a redirect, a 401 without a token, and a 404 (with
+/// `not_found`, what it means at this prefix) are code 1 with a hint of their own; everything
+/// else is code 1.
 fn by_status(message: String, transport: &HttpTransport, not_found: &str) -> NetworkError {
     match transport.last_status() {
         Some(Status::Busy(_) | Status::RateLimited(_) | Status::BadGateway) => later(message),

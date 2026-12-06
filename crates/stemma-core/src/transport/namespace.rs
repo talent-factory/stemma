@@ -7,7 +7,8 @@
 //! - [`namespace_state`] reads the whole list of the statements of a namespace (owners only) and
 //!   folds it into the state of the namespace, as the hub does.
 //! - [`act_on_namespace`] reads that list, signs an act of an owner after its last statement,
-//!   and submits it: the grant and the withdrawal of a right, the rename of a repository or of
+//!   and submits it ([`submit_namespace_statement`], which sends a signed statement and checks
+//!   that the hub holds it): the grant and the withdrawal of a right, the rename of a repository or of
 //!   the namespace, the deletion and the restoration of a repository, the freeze and its
 //!   lifting, and "private only".
 //! - [`create_repository`], [`namespace_repositories`], and [`namespace_overrides`] create a
@@ -99,15 +100,30 @@ pub fn submit_namespace_statement(
 }
 
 /// What a client learns from the list of the statements of a namespace: the list, its state by
-/// the fold, and the key of the hub that signed every held statement of it.
+/// the fold, and the key of the hub that signed every held statement of it. Only
+/// [`namespace_state`] makes one, so the three belong together.
 #[derive(Debug, Clone)]
 pub struct NamespaceView {
-    /// The held statements, in the order of the hub.
-    pub held: Vec<HeldNamespaceStatement>,
-    /// Their fold.
-    pub state: NamespaceState,
+    held: Vec<HeldNamespaceStatement>,
+    state: NamespaceState,
+    hub_key: PublicKey,
+}
+
+impl NamespaceView {
+    /// The held statements, in the order of the hub; never empty.
+    pub fn held(&self) -> &[HeldNamespaceStatement] {
+        &self.held
+    }
+
+    /// The fold of [`held`](Self::held).
+    pub fn state(&self) -> &NamespaceState {
+        &self.state
+    }
+
     /// The key that signed every held statement.
-    pub hub_key: PublicKey,
+    pub fn hub_key(&self) -> &PublicKey {
+        &self.hub_key
+    }
 }
 
 /// Reads the whole list of the statements of the namespace (owners only, ADR-030, decision 10)
@@ -146,8 +162,10 @@ pub fn namespace_state(
 ///
 /// A statement that the fold does not admit (a right granted twice, a freeze of a frozen
 /// repository, a name that the list gave before) is not sent: the hub would refuse it with the
-/// same reason. Whether a named repository exists is data of the hub, which refuses an unknown
-/// one with `unknown-repository`.
+/// same reason. The fold knows the repositories that statements of the list named: a restoration
+/// of one it does not know as deleted, and a lifting of one it does not know as frozen, are
+/// refused here as `redundant`. Whether another named repository exists is data of the hub,
+/// which refuses an unknown one with `unknown-repository`.
 ///
 /// # Errors
 ///
@@ -156,9 +174,8 @@ pub fn namespace_state(
 /// [`NamespaceError::Admit`] if the fold does not admit it; in these three cases nothing was
 /// sent. After the submission: the errors of [`submit_namespace_statement`], and
 /// [`NamespaceError::HeldByOtherKey`] if the hub holds the statement under another key than the
-/// one that signed the list. Another owner who submitted a statement
-/// between the reading and the submission makes the hub refuse this one as `stale`; a new call
-/// reads the list again.
+/// one that signed the list. Another owner who submitted a statement between the reading and the
+/// submission makes the hub refuse this one as `stale`; a new call reads the list again.
 pub fn act_on_namespace(
     transport: &mut dyn NamespaceTransport,
     hub: &HubAddress,
@@ -345,9 +362,11 @@ impl NamespaceError {
     }
 
     /// Whether the hub answered the request with an error: one that the reader took
-    /// ([`Refused`](Self::Refused)), or one whose body could not be read or was too long. The
-    /// hub then did not do what was asked. Every other error leaves that open, except those of
-    /// [`nothing_sent`](Self::nothing_sent).
+    /// ([`Refused`](Self::Refused)), or one whose body could not be parsed, could not be read, or
+    /// was too long. The hub then did not do what was asked. Every other error leaves that open,
+    /// except those of [`nothing_sent`](Self::nothing_sent). It does not look into
+    /// [`List`](Self::List), which is a read before anything was sent; a caller that wants the
+    /// refusal of that read unwraps it.
     pub fn hub_refused(&self) -> bool {
         matches!(
             self,

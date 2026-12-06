@@ -220,12 +220,12 @@ fn an_act_follows_the_last_held_statement_and_is_held_after_it() {
     let (held, before) = act_on_namespace(&mut transport, &hub(), grant_act(), &owner()).unwrap();
     assert_eq!(held.number(), 2);
     assert_eq!(held.statement(), &grant(1));
-    assert_eq!(before.state.last(), 1);
-    assert_eq!(before.hub_key, hub_key().public());
+    assert_eq!(before.state().last(), 1);
+    assert_eq!(before.hub_key(), &hub_key().public());
 
     let view = namespace_state(&mut transport, &hub()).unwrap();
-    assert_eq!(view.held.len(), 2);
-    assert!(view.state.is_granted(&name("student-1"), Right::Create));
+    assert_eq!(view.held().len(), 2);
+    assert!(view.state().is_granted(&name("student-1"), Right::Create));
 
     // The next act follows the grant.
     let withdrawal = Act::Withdrawal {
@@ -261,12 +261,54 @@ fn a_statement_of_another_owner_in_between_makes_the_act_stale() {
     let mut transport = MemoryTransport::namespace(hub_side);
     let act = Act::PrivateOnly { on: true };
     let error = act_on_namespace(&mut transport, &hub(), act, &owner()).unwrap_err();
+    // A refusal of the hub: the act did nothing.
+    assert!(error.hub_refused() && !error.nothing_sent());
     match error {
         NamespaceError::Refused(ErrorMessage::NamespaceRefused(Refused::Stale { last })) => {
             assert_eq!(last.get(), 2);
         }
         other => panic!("expected stale, got {other:?}"),
     }
+}
+
+#[test]
+fn a_restoration_of_a_repository_that_the_list_does_not_know_is_not_sent() {
+    let mut transport = MemoryTransport::namespace(Hub::reserved());
+    let act = Act::Restoration {
+        repository: "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f".parse().unwrap(),
+    };
+    let error = act_on_namespace(&mut transport, &hub(), act, &owner()).unwrap_err();
+    assert!(
+        matches!(error, NamespaceError::Admit(NamespaceRefusal::Redundant)),
+        "{error:?}"
+    );
+    assert_eq!(*transport.side().submitted.borrow(), 0);
+}
+
+#[test]
+fn an_error_answer_is_a_refusal_and_a_failed_answer_leaves_it_open() {
+    let unreadable = ErrorMessage::parse(b"no error message").unwrap_err();
+    for refusal in [
+        NamespaceError::Refused(ErrorMessage::NotReadable),
+        NamespaceError::Error(unreadable),
+        NamespaceError::ErrorBody(io::Error::other("cut")),
+        NamespaceError::ErrorTooLarge,
+    ] {
+        assert!(
+            refusal.hub_refused() && !refusal.nothing_sent(),
+            "{refusal:?}"
+        );
+    }
+    for open in [
+        NamespaceError::TooLarge,
+        NamespaceError::Body(io::Error::other("cut")),
+        NamespaceError::Changed,
+        NamespaceError::HeldByOtherKey(2),
+    ] {
+        assert!(!open.hub_refused() && !open.nothing_sent(), "{open:?}");
+    }
+    let unsent = NamespaceError::List(Box::new(NamespaceError::ErrorTooLarge));
+    assert!(unsent.nothing_sent() && !unsent.hub_refused());
 }
 
 #[test]

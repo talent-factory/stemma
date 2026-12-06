@@ -29,8 +29,11 @@ use stemma_core::Actor;
 
 const MESSAGE: &str = "application/vnd.stemma.message";
 const ERROR: &str = "application/vnd.stemma.error";
+/// Not a media type: the answer carries `WWW-Authenticate: Bearer` and no body (ADR-024).
+const BEARER: &str = "bearer";
 
-/// One answer: the status line, the media type (empty for none), and the body.
+/// One answer: the status line, the media type (empty for none, [`BEARER`] for a 401 that asks
+/// for a sign-in), and the body.
 type Reply = (&'static str, &'static str, Vec<u8>);
 
 /// One step of the script: the answer to the request that the hub received.
@@ -66,7 +69,9 @@ impl Hub {
                 log.lock().unwrap().push(request.clone());
                 let (status, kind, bytes) = step(&request);
                 let mut head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n", bytes.len());
-                if !kind.is_empty() {
+                if kind == BEARER {
+                    head.push_str("WWW-Authenticate: Bearer\r\n");
+                } else if !kind.is_empty() {
                     head.push_str(&format!("Content-Type: {kind}\r\n"));
                 }
                 head.push_str("Connection: close\r\n\r\n");
@@ -156,6 +161,11 @@ fn message(bytes: Vec<u8>) -> Reply {
 
 fn refused(status: &'static str, error: ErrorMessage) -> Reply {
     (status, ERROR, error.encode())
+}
+
+/// A 401 that asks for a sign-in.
+fn unauthorized() -> Reply {
+    ("401 Unauthorized", BEARER, Vec::new())
 }
 
 /// The two steps of a sign-in.
@@ -910,7 +920,7 @@ fn course(hub: &HubAddress, keys: &Keys) -> Vec<u8> {
 fn each_act_of_an_owner_sends_the_act_of_its_command() {
     let Some(keys) = keys() else { return };
     let restored = repository_id(0x03).to_string();
-    let cases: [(&[&str], bool, Act, &str); 5] = [
+    let cases: [(&[&str], bool, Act, &str); 6] = [
         (
             &["withdraw", "student-1", "read"],
             false,
@@ -936,6 +946,14 @@ fn each_act_of_an_owner_sends_the_act_of_its_command() {
                 name: name("task-1"),
             },
             "Renamed course-2026/exercise-1 (",
+        ),
+        (
+            &["delete", "exercise-2"],
+            true,
+            Act::Deletion {
+                repository: repository_id(0x02),
+            },
+            "Deleted course-2026/exercise-2 (",
         ),
         (
             &["unfreeze", "exercise-1"],
@@ -1126,6 +1144,11 @@ fn a_failure_before_the_statement_is_sent_says_so_and_one_after_it_does_not() {
         "{}",
         result.stderr
     );
+    assert!(
+        result.stderr.contains("compare the key of the hub"),
+        "{}",
+        result.stderr
+    );
 }
 
 #[test]
@@ -1188,4 +1211,181 @@ fn a_failed_reservation_says_how_to_learn_its_state() {
         "{}",
         result.stderr
     );
+}
+
+#[test]
+fn create_says_that_the_hub_may_have_created_after_a_lost_answer_and_sends_public() {
+    let Some(keys) = keys() else { return };
+    let create = |hub: &Hub, public: bool| {
+        let mut args = vec![
+            "namespace",
+            "create",
+            hub.address.as_str(),
+            "course-2026",
+            "exercise-3",
+            "--key",
+            keys.owner.as_str(),
+        ];
+        if public {
+            args.push("--public");
+        }
+        run(keys.dir.path(), &args)
+    };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(("503 Service Unavailable", "", Vec::new())));
+        steps
+    });
+    let result = create(&hub, false);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the hub may have created the repository"),
+        "{}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains("nothing was"), "{}", result.stderr);
+
+    let created = CreatedRepository::new(repository_id(0x07));
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(created.encode())));
+        steps
+    });
+    let result = create(&hub, true);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result
+            .stdout
+            .starts_with("Created the public repository course-2026/exercise-3 ("),
+        "{}",
+        result.stdout
+    );
+    assert_eq!(
+        hub.received()[2].body,
+        NewRepository::try_new(name("exercise-3"), Visibility::Public)
+            .unwrap()
+            .encode()
+    );
+}
+
+#[test]
+fn a_401_is_said_by_where_it_comes() {
+    let Some(keys) = keys() else { return };
+    let grant = |hub: &Hub| {
+        run(
+            keys.dir.path(),
+            &[
+                "namespace",
+                "grant",
+                &hub.address,
+                "course-2026",
+                "student-1",
+                "read",
+                "--key",
+                &keys.owner,
+            ],
+        )
+    };
+    // The request for a challenge: before a key was sent.
+    let hub = Hub::start(|_| vec![always(unauthorized())]);
+    let result = grant(&hub);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the hub refused the request for a challenge, before a key was sent"),
+        "{}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains("pass `--key"), "{}", result.stderr);
+
+    // The signed challenge: a refused sign-in, which a new one can mend.
+    let hub = Hub::start(|hub| {
+        let [challenge, _] = sign_in(hub);
+        vec![challenge, always(unauthorized())]
+    });
+    let result = grant(&hub);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("the sign-in failed"),
+        "{}",
+        result.stderr
+    );
+
+    // The list after the sign-in: the token is no longer accepted, and nothing was sent.
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(unauthorized()));
+        steps
+    });
+    let result = grant(&hub);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the hub no longer accepts the token of the sign-in"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("nothing was sent"),
+        "{}",
+        result.stderr
+    );
+
+    // A reader without a key is asked for one.
+    let hub = Hub::start(|_| vec![always(unauthorized())]);
+    let result = run(
+        Dir::new().path(),
+        &["namespace", "list", &hub.address, "course-2026"],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("pass `--key KEY_FILE`"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn a_namespace_renamed_before_an_act_sends_nothing_and_names_the_new_name() {
+    let Some(keys) = keys() else { return };
+    let hub = Hub::start(|hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(refused(
+            "404 Not Found",
+            ErrorMessage::NamespaceRenamed(name("course-2027")),
+        )));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "grant",
+            &hub.address,
+            "course-2026",
+            "student-1",
+            "read",
+            "--key",
+            &keys.owner,
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("the namespace is now called course-2027"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("nothing was sent"),
+        "{}",
+        result.stderr
+    );
+    // The sign-in and the list, and no submission.
+    assert_eq!(hub.received().len(), 3);
 }
