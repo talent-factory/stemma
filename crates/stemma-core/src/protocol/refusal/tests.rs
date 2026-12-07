@@ -25,7 +25,7 @@ fn reason(text: &str) -> Reason {
     Reason::try_new(text).unwrap()
 }
 
-fn refused(reference: &str, reason: RefusalReason) -> RefusedReference {
+pub(crate) fn refused(reference: &str, reason: RefusalReason) -> RefusedReference {
     RefusedReference::try_new(name(reference), reason).unwrap()
 }
 
@@ -33,7 +33,7 @@ fn branch(text: &str) -> BranchName {
     BranchName::try_new(text).unwrap()
 }
 
-fn references(references: Vec<RefusedReference>) -> ErrorMessage {
+pub(crate) fn references(references: Vec<RefusedReference>) -> ErrorMessage {
     ErrorMessage::Refused(Refused::References(
         RefusedReferences::try_new(references).unwrap(),
     ))
@@ -248,6 +248,11 @@ fn a_refusal_of_references_carries_every_reason_with_its_facts() {
             "bad-register line 2: not sorted",
         ),
         (RefusalReason::NotOwner, "not-owner -"),
+        // The founding commit (STEMMA-367).
+        (
+            RefusalReason::BadPolicy(reason("the commit holds no .stemma-namespace-policy")),
+            "bad-policy the commit holds no .stemma-namespace-policy",
+        ),
         (RefusalReason::Gate, "gate -"),
         // The owners that a namespace demands (ADR-027, STEMMA-311).
         (
@@ -281,6 +286,11 @@ fn a_reason_fits_its_reference_for_the_constructor_and_for_the_reader() {
             "heads/a",
             RefusalReason::BadRegister(reason("x")),
             "bad-register x",
+        ),
+        (
+            "tags/v1",
+            RefusalReason::BadPolicy(reason("x")),
+            "bad-policy x",
         ),
         ("heads/main", leased(), "leased human mia 7"),
         ("tags/v1", leased(), "leased human mia 7"),
@@ -512,6 +522,48 @@ fn a_frozen_update_carries_the_reason_of_the_freeze() {
     // The update as a whole and its references exclude each other.
     assert_eq!(
         parse("update frozen x\nref heads/a gate -\n"),
+        Err(at(4, Malformed::Unexpected))
+    );
+}
+
+// The rules of a namespace (STEMMA-367).
+
+#[test]
+fn a_namespace_whose_rules_cannot_be_told_is_answered_with_the_reason() {
+    let text = "the tip of `main` of the namespace repository has no .stemma-namespace-policy";
+    let refused = ErrorMessage::Refused(Refused::NamespaceRules(Reason::try_new(text).unwrap()));
+    let bytes = format!("stemma-protocol 1\nerror refused\nupdate namespace-rules {text}\n");
+    assert_eq!(refused.encode(), bytes.as_bytes());
+    assert_eq!(ErrorMessage::parse(bytes.as_bytes()), Ok(refused.clone()));
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "the rules of the namespace of the repository cannot be told: {text}; the owners of \
+             the namespace must repair its namespace policy"
+        )
+    );
+    // The reader is strict: a reason that breaks its rule, no reason, and a further line.
+    let parse = |rest: &str| {
+        ErrorMessage::parse(format!("stemma-protocol 1\nerror refused\n{rest}").as_bytes())
+    };
+    let at = |line, reason| ParseError::Malformed { line, reason };
+    assert_eq!(
+        parse("update namespace-rules\n"),
+        Err(at(3, Malformed::Fields))
+    );
+    for reason in ["", "a\u{2028}b", "a\u{7}b"] {
+        assert_eq!(
+            parse(&format!("update namespace-rules {reason}\n")),
+            Err(at(3, Malformed::Reason)),
+            "{reason:?}"
+        );
+    }
+    assert_eq!(
+        parse("update namespace-rules x\nupdate no-main -\n"),
+        Err(at(4, Malformed::Unexpected))
+    );
+    assert_eq!(
+        parse("update namespace-rules x\nref heads/a gate -\n"),
         Err(at(4, Malformed::Unexpected))
     );
 }

@@ -192,6 +192,8 @@ struct Hub {
     no_anchors: Cell<bool>,
     /// The namespace of the repository on the hub, whose policy the list names (ADR-027).
     namespace: RefCell<Option<crate::namespace::Namespace>>,
+    /// Whether the repository on the hub is a namespace repository (STEMMA-367).
+    namespace_repository: Cell<bool>,
     /// The seed of the current key of the hub, and its former keys with their ranges
     /// (STEMMA-313): [`Hub::rotate`] changes the key.
     seed: Cell<u8>,
@@ -219,6 +221,7 @@ impl Hub {
             before_update: RefCell::new(None),
             no_anchors: Cell::new(false),
             namespace: RefCell::new(None),
+            namespace_repository: Cell::new(false),
             seed: Cell::new(2),
             former: RefCell::default(),
         }
@@ -279,6 +282,9 @@ impl Hub {
                 .with_statements(&mut *statements);
         if let Some(namespace) = namespace.as_ref() {
             context = context.with_namespace(namespace);
+        }
+        if self.namespace_repository.get() {
+            context = context.with_namespace_repository();
         }
         self.repository.accept_ref_update(update, context)
     }

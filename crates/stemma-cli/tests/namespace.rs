@@ -789,6 +789,16 @@ fn reserve_signs_in_at_the_hub_and_sends_the_reservation() {
         "{}",
         result.stdout
     );
+    // The founding commit: its three files, and that the hub refuses a first push without one.
+    for line in [
+        "The commit of the first push holds:\n",
+        "  .stemma-actors/register   the register, with the key of the reservation as an owner\n",
+        "  .stemma-policy            the policy of the namespace repository\n",
+        "  .stemma-namespace-policy  the namespace policy",
+        "The hub refuses a first push without one of them.\n",
+    ] {
+        assert!(result.stdout.contains(line), "{line}: {}", result.stdout);
+    }
     let paths: Vec<_> = hub.paths().into_iter().map(|(_, path, _)| path).collect();
     assert_eq!(paths, ["/api/challenge", "/api/token", "/api/namespaces"]);
 }

@@ -142,6 +142,10 @@ struct Hub {
     repository: Repository,
     record: RefCell<MemoryRecord>,
     time: Cell<i64>,
+    /// Whether the repository is a namespace repository (STEMMA-367).
+    namespace_repository: Cell<bool>,
+    /// Whether a first push skips the check of the founding commit (STEMMA-367).
+    unchecked_founding: Cell<bool>,
 }
 
 impl Hub {
@@ -154,6 +158,8 @@ impl Hub {
             repository,
             record: RefCell::default(),
             time: Cell::new(START),
+            namespace_repository: Cell::new(false),
+            unchecked_founding: Cell::new(false),
         }
     }
 
@@ -166,13 +172,19 @@ impl Hub {
         let hub = address();
         let signer = hub_key();
         let mut record = self.record.borrow_mut();
-        let context = AcceptContext::new(
+        let mut context = AcceptContext::new(
             &hub,
             repository_id(),
             &mut *record,
             self.time.get(),
             &signer,
         );
+        if self.namespace_repository.get() {
+            context = context.with_namespace_repository();
+        }
+        if self.unchecked_founding.get() {
+            context = context.with_unchecked_founding();
+        }
         self.repository
             .accept_ref_update_with(update, context, also)
     }
@@ -499,6 +511,142 @@ fn the_first_push_is_refused_unless_its_register_holds_the_key_as_an_owner() {
         )]
     );
     unchanged(&wire, &[], &[("heads/main", None)]);
+}
+
+// The founding commit (STEMMA-367).
+
+/// The reason of a first push that is refused for its policy.
+fn bad_policy(answer: Result<RecordEntry, ErrorMessage>) -> String {
+    match &refused(answer)[..] {
+        [(main, RefusalReason::BadPolicy(reason))] if main == "heads/main" => {
+            reason.as_str().to_owned()
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_first_push_without_a_policy_that_can_be_used_is_refused() {
+    let mut wire = wire();
+    let register = register_text();
+    // Without `.stemma-policy` the gate would refuse every later move of `main`.
+    let without = wire
+        .side()
+        .commit(&[(register::FILE, &register), ("a.txt", "one\n")], vec![]);
+    let moved = to(&mut wire, "heads/main", Some(without));
+    let reason = bad_policy(push(&mut wire, &daniel(), vec![moved]));
+    assert!(reason.contains("has no .stemma-policy"), "{reason}");
+
+    // A policy that its reader refuses, and a directory in the place of the file.
+    for files in [
+        vec![
+            (register::FILE, register.as_str()),
+            (policy::FILE_NAME, "stemma-policy 9\n"),
+        ],
+        vec![
+            (register::FILE, register.as_str()),
+            (".stemma-policy/a", "stemma-policy 1\n"),
+        ],
+    ] {
+        let commit = wire.side().commit(&files, vec![]);
+        let moved = to(&mut wire, "heads/main", Some(commit));
+        let reason = bad_policy(push(&mut wire, &daniel(), vec![moved]));
+        assert!(
+            reason.contains(".stemma-policy in the base commit"),
+            "{reason}"
+        );
+    }
+    unchanged(&wire, &[], &[("heads/main", None)]);
+
+    // The register is judged first: a stranger learns nothing about the policy.
+    let moved = to(&mut wire, "heads/main", Some(without));
+    assert_eq!(
+        refused(push(&mut wire, &stranger(), vec![moved])),
+        [("heads/main".to_owned(), RefusalReason::NotOwner)]
+    );
+}
+
+#[test]
+fn a_first_push_into_a_namespace_repository_needs_a_namespace_policy() {
+    let mut wire = wire();
+    wire.side().namespace_repository.set(true);
+    let register = register_text();
+    let founding = |namespace: Option<&'static str>| {
+        let mut files = vec![
+            (register::FILE, register.as_str()),
+            (policy::FILE_NAME, POLICY),
+        ];
+        files.extend(namespace.map(|text| (policy::NAMESPACE_FILE_NAME, text)));
+        files
+    };
+
+    // Without the file.
+    let without = wire.side().commit(&founding(None), vec![]);
+    let moved = to(&mut wire, "heads/main", Some(without));
+    assert_eq!(
+        bad_policy(push(&mut wire, &daniel(), vec![moved])),
+        "the commit holds no .stemma-namespace-policy"
+    );
+
+    // With a file that its reader refuses: the demand needs the format 2.
+    let invalid = wire.side().commit(
+        &founding(Some("stemma-policy 1\ndemand-namespace-owners\n")),
+        vec![],
+    );
+    let moved = to(&mut wire, "heads/main", Some(invalid));
+    let reason = bad_policy(push(&mut wire, &daniel(), vec![moved]));
+    assert!(
+        reason.contains(".stemma-namespace-policy of the namespace repository is not valid"),
+        "{reason}"
+    );
+
+    unchanged(&wire, &[], &[("heads/main", None)]);
+
+    // A minimal founding commit: the register, the policy, and the namespace policy.
+    let demanding = "stemma-policy 2\ndemand-namespace-owners\n";
+    let founded = wire.side().commit(&founding(Some(demanding)), vec![]);
+    let moved = to(&mut wire, "heads/main", Some(founded));
+    push(&mut wire, &daniel(), vec![moved]).unwrap();
+    let namespace = wire.side().repository.namespace().unwrap();
+    assert_eq!(namespace.commit(), founded);
+    assert_eq!(namespace.owners().len(), 1);
+}
+
+#[test]
+fn a_namespace_policy_that_the_store_cannot_return_is_damage_of_the_hub() {
+    let wire = wire();
+    let register = register_text();
+    let lost = "stemma-policy 2\nlevel 3 grading/\n";
+    let tip = wire.side().commit(
+        &[
+            (register::FILE, register.as_str()),
+            (policy::FILE_NAME, POLICY),
+            (policy::NAMESPACE_FILE_NAME, lost),
+        ],
+        vec![],
+    );
+    // The blob of the namespace policy is lost after the connectivity check.
+    let store = wire.side().repository.objects();
+    let blob = store.put_blob(&Blob::new(lost)).unwrap();
+    fs::remove_file(store.object_path(&blob.object_id())).unwrap();
+
+    let error = wire
+        .side()
+        .repository
+        .namespace_usable(&tip, "the merge")
+        .unwrap_err();
+    assert!(
+        matches!(error, AcceptError::Namespace { damaged: true, .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.answer(), None);
+    assert_eq!(error.kind(), FailureKind::Damaged);
+    assert!(
+        error
+            .to_string()
+            .starts_with("cannot read the namespace of the new tip of `main`: "),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1033,7 +1181,7 @@ fn only_a_bare_repository_accepts_a_ref_update() {
         format!("{context:?}"),
         format!(
             "AcceptContext {{ hub: HubAddress({ADDRESS:?}), repository: RepositoryId({REPOSITORY}), \
-             time: {START}, namespace: None, visibility: None, .. }}"
+             time: {START}, namespace: None, visibility: None, namespace_repository: false, .. }}"
         )
     );
     let error = repository.accept_ref_update(&update, context).unwrap_err();
@@ -1428,7 +1576,9 @@ fn an_empty_directory_that_holds_a_name_is_cleared() {
 #[test]
 fn a_branch_of_another_actor_waits_for_a_policy_that_can_be_used() {
     let mut wire = wire();
-    // The first push needs a register and no policy.
+    // A repository that a hub founded before the founding commit was checked: the first push
+    // brought a register and no policy.
+    wire.side().unchecked_founding.set(true);
     let root = wire
         .side()
         .commit(&[(register::FILE, &register_text())], vec![]);

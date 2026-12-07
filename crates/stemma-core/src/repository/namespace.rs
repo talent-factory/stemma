@@ -21,7 +21,10 @@ use std::path::{Path, PathBuf};
 use super::{raise_format, PolicyError, Repository, FORMAT_VERSION};
 use crate::fault;
 use crate::namespace::{KeptNamespace, KeptNamespaceError, Namespace, MAX_KEPT_LEN};
+use crate::object::CommitId;
 use crate::policy::{self, Policy};
+use crate::protocol::refusal::Refused;
+use crate::protocol::Reason;
 use crate::pull::TARGET;
 use crate::refs::{BranchName, RefError};
 use crate::register::{ModeError, Register};
@@ -62,6 +65,21 @@ impl Repository {
             .branch(&main)
             .map_err(NamespaceError::Refs)?
             .ok_or(NamespaceError::NoMain)?;
+        self.namespace_at(tip)
+    }
+
+    // The founding commit of a namespace (STEMMA-367).
+
+    /// The namespace that `tip` would set as the tip of `main` of a namespace repository, read
+    /// as [`namespace`](Self::namespace) reads it. The accepting operation asks it of every new
+    /// tip of `main` of a namespace repository, so that no accepted update leaves a namespace
+    /// whose rules cannot be told.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`namespace`](Self::namespace) but [`NamespaceError::NoMain`] and
+    /// [`NamespaceError::Refs`].
+    pub(crate) fn namespace_at(&self, tip: CommitId) -> Result<Namespace, NamespaceError> {
         let policy = self
             .policy_file_at(&tip, policy::NAMESPACE_FILE_NAME)
             .map_err(NamespaceError::Policy)?
@@ -267,6 +285,49 @@ impl fmt::Display for NamespaceError {
             }
             Self::NoOwner => crate::namespace::NoDemandedOwner.fmt(f),
             Self::Refs(error) => write!(f, "cannot read `{TARGET}`: {error}"),
+        }
+    }
+}
+
+// The class of an error of the namespace (STEMMA-367).
+
+impl NamespaceError {
+    /// Whether the error is a failure of the hub (its storage or its file system) rather than a
+    /// fault of the data of the namespace repository. A failure may pass with a later call, and
+    /// a hub answers it as its own failure. A fault of the data stays until the owners of the
+    /// namespace repair the namespace repository, and a hub answers it with
+    /// [`refused`](Self::refused).
+    ///
+    /// A failure: [`Refs`](Self::Refs), a [`Policy`](Self::Policy) whose objects cannot be read
+    /// ([`PolicyError::Unreadable`]), and a [`Register`](Self::Register) whose objects cannot be
+    /// read or are missing from the store. Every other variant is a fault of the data: no `main`,
+    /// no file, a file that is not valid, no register or one that is not valid, and no owner that
+    /// a demand could ask for.
+    pub fn is_failure(&self) -> bool {
+        match self {
+            Self::Refs(_) => true,
+            Self::Policy(error) => !matches!(
+                error,
+                PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)
+            ),
+            Self::Register(error) => !matches!(
+                error,
+                ModeError::Parse(_) | ModeError::NotRegisterFile | ModeError::RegisterMissing
+            ),
+            Self::NoMain | Self::NoPolicy | Self::NoRegister | Self::NoOwner => false,
+        }
+    }
+
+    /// The answer of a hub to the list of references or a ref update of a repository of the
+    /// namespace whose rules cannot be told for a fault of the data
+    /// ([`Refused::NamespaceRules`] with the text of the error), or `None` for a failure of the
+    /// hub ([`is_failure`](Self::is_failure)). The hub sends it only to a sender that may read
+    /// the repository.
+    pub fn refused(&self) -> Option<Refused> {
+        if self.is_failure() {
+            None
+        } else {
+            Some(Refused::NamespaceRules(Reason::from_message(self)))
         }
     }
 }

@@ -14,7 +14,9 @@ author decided on 2026-11-30 (STEMMA-339) that a read-only web interface is left
 (see "An authentication at the hub never replaces a proof"). STEMMA-308 decided on 2026-11-30
 that a key is bound to an account and removed from it through the device flow of the identity
 provider, and STEMMA-341 built its messages, requests and commands on the side of the client
-(ADR-030, decisions 15 to 18; see "Binding a key to an account").
+(ADR-030, decisions 15 to 18; see "Binding a key to an account"). STEMMA-367 added that the
+commit of the first push holds a policy that can be used, and, in a namespace repository, a
+namespace policy (see "The register at the tip of `main` on the hub counts").
 
 ## Context
 
@@ -51,6 +53,15 @@ knows).
 - The first `push` into an empty repository is made by the account that created it. The hub
   accepts it only if the pushed register holds the key of the request as an owner; after that the
   rule above applies.
+- The commit of the first `push` also holds a `.stemma-policy` that can be used, as the gate
+  reads it: the file is there and valid (STEMMA-367). Every later move of `main` goes through
+  the gate, which refuses a tip without a policy, so a repository founded without one could
+  never move `main` again; a pull request that adds the file would be refused for the same
+  reason. The core refuses such a first push with the reason `bad-policy` of `main`, after the
+  reasons of the register (`no-register`, `bad-register`, `not-owner`), so a sender that is no
+  owner learns nothing about the policy. In a namespace repository the commit must also set a
+  namespace that can be read (ADR-027, "The namespace policy as built"); the same reason carries
+  what is missing.
 - The hub accepts only enforcing repositories. Open mode stays a local state:
   `enforce --owner-key` comes before the first `push`, and a `push` that removes the register of
   `main` is refused, so the step has no way back on the hub either.

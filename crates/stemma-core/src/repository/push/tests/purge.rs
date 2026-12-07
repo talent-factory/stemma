@@ -275,6 +275,49 @@ fn a_new_history_whose_register_lacks_the_owner_is_refused() {
     assert_eq!(p.hub().branch("main"), Some(p.merged));
 }
 
+// The founding commit of a namespace (STEMMA-367).
+
+#[test]
+fn a_purge_of_a_namespace_repository_that_removes_the_namespace_policy_is_refused() {
+    let mut p = Purging::new();
+    // The root holds the register and the policy, and no namespace policy.
+    p.hub().namespace_repository.set(true);
+    let root = p.root();
+    let statement = p.statement(root, &daniel());
+    p.submit(&statement).unwrap();
+
+    let answer = p.send(vec![p.main_to(root, Some(statement.hash()))], &daniel());
+
+    let reason =
+        crate::protocol::Reason::try_new("the new tip holds no .stemma-namespace-policy").unwrap();
+    assert_eq!(
+        refusal_of_main(answer),
+        RefusalReason::Purge(PurgeRefusal::Unusable(reason))
+    );
+    assert_eq!(p.hub().branch("main"), Some(p.merged));
+}
+
+#[test]
+fn a_purge_of_a_namespace_repository_that_keeps_the_namespace_policy_is_accepted() {
+    let mut p = Purging::new();
+    p.hub().namespace_repository.set(true);
+    let register = register_of().encode();
+    let files = p.m.f.files_with(
+        &register,
+        &[(policy::NAMESPACE_FILE_NAME, "stemma-policy 1\n")],
+    );
+    let kept = p.m.f.commit("daniel", &files, vec![p.root()]);
+    p.upload(kept);
+    let statement = p.statement(kept, &daniel());
+    p.submit(&statement).unwrap();
+
+    p.send(vec![p.main_to(kept, Some(statement.hash()))], &daniel())
+        .unwrap();
+
+    assert_eq!(p.hub().branch("main"), Some(kept));
+    assert_eq!(p.hub().repository.namespace().unwrap().commit(), kept);
+}
+
 #[test]
 fn a_new_history_without_a_register_is_refused_as_unusable() {
     let mut p = Purging::new();

@@ -121,7 +121,10 @@ impl Hub {
             anchors: RefCell::default(),
             time: std::cell::Cell::new(START),
         };
-        let root = hub.commit(&[(register::FILE, text)]);
+        let root = hub.commit(&[
+            (register::FILE, text),
+            (crate::policy::FILE_NAME, "stemma-policy 1\n"),
+        ]);
         let main = "heads/main".parse().unwrap();
         hub.push(vec![
             Move::try_new(main, None, None, Some(root), None).unwrap()

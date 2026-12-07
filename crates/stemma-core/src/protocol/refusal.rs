@@ -15,8 +15,8 @@
 //! `entry` is the hash of the last record entry of the name and `commit` is the commit of the
 //! reference; each of them is `-` where there is none.
 //!
-//! A refused update is one that the register, the policy, the write ownership, the gate, or the
-//! freeze of the repository does not allow ([`Refused`]). Either the update as a whole is
+//! A refused update is one that the register, the policy, the write ownership, the gate, the
+//! freeze of the repository, or the rules of its namespace do not allow ([`Refused`]). Either the update as a whole is
 //! refused, with one `update` line, or references of it are, with one `ref` line each:
 //!
 //! ```text
@@ -25,8 +25,9 @@
 //! update hub <address>                             one `update` line:
 //! update repository <id>                           what the hub is, where the update names
 //! update key <commit>                              another, the commit whose register lacks the
-//! update no-main -                                 key, a repository without `main`, or the
-//! update frozen <reason>                           reason of the freeze of the repository
+//! update no-main -                                 key, a repository without `main`, the
+//! update frozen <reason>                           reason of the freeze of the repository, or
+//! update namespace-rules <reason>                  why the rules of its namespace cannot be told
 //!
 //! stemma-protocol 1
 //! error refused
@@ -42,7 +43,7 @@
 //! bad-register <one line>            conflict <name>
 //! incomplete <one line>              policy <one line>
 //! gate <verdict> <facts>             namespace-owner <human or agent> <id>
-//! purge <verdict> <facts>
+//! purge <verdict> <facts>            bad-policy <one line>
 //! ```
 //!
 //! `gate -` refuses a move of `main` that is no move from its tip `T` to a merge `M`, such as
@@ -134,6 +135,12 @@ pub enum RefusalReason {
     /// The first push: the register of the commit that it sets `main` to does not hold the key
     /// of the update as an active key of an owner (ADR-024).
     NotOwner,
+    // The founding commit (STEMMA-367).
+    /// The first push: the commit that it sets `main` to has no policy that can be used, or, in a
+    /// namespace repository, no namespace policy that can be read as the hub reads the namespace
+    /// (ADR-024, ADR-027). Every later move of `main` reads that policy, so without it `main`
+    /// could never move again. Carries what the reader reported.
+    BadPolicy(Reason),
     /// The name of a new reference cannot be taken: another reference, or a directory of
     /// references, holds it or a part of it, also one that differs in case only. Carries the name
     /// that is in the way, a reference of the same kind or a directory of them.
@@ -179,6 +186,10 @@ impl fmt::Display for RefusalReason {
                 "the register of the commit of the first push does not hold the key of the ref \
                  update as an active key of an owner",
             ),
+            Self::BadPolicy(reason) => write!(
+                f,
+                "the commit of the first push cannot found the repository: {reason}"
+            ),
             Self::Conflict(with) => write!(f, "the name is held by `{with}`"),
             Self::Incomplete(reason) => {
                 write!(
@@ -214,6 +225,7 @@ impl RefusalReason {
             Self::NoRegister => format!("no-register {NONE}"),
             Self::BadRegister(reason) => format!("bad-register {reason}"),
             Self::NotOwner => format!("not-owner {NONE}"),
+            Self::BadPolicy(reason) => format!("bad-policy {reason}"),
             Self::Conflict(with) => format!("conflict {with}"),
             Self::Incomplete(reason) => format!("incomplete {reason}"),
             Self::Policy(reason) => format!("policy {reason}"),
@@ -265,6 +277,7 @@ impl RefusalReason {
             "no-register" => none(Self::NoRegister),
             "bad-register" => text(Self::BadRegister),
             "not-owner" => none(Self::NotOwner),
+            "bad-policy" => text(Self::BadPolicy),
             "conflict" => facts
                 .parse()
                 .map(Self::Conflict)
@@ -303,6 +316,7 @@ impl RefusedReference {
     /// [`Gate`](RefusalReason::Gate), [`Verdict`](RefusalReason::Verdict),
     /// [`NoRegister`](RefusalReason::NoRegister),
     /// [`BadRegister`](RefusalReason::BadRegister), [`NotOwner`](RefusalReason::NotOwner),
+    /// [`BadPolicy`](RefusalReason::BadPolicy),
     /// [`NamespaceOwner`](RefusalReason::NamespaceOwner), and [`Purge`](RefusalReason::Purge)
     /// are reasons of `heads/main` only;
     /// [`Leased`](RefusalReason::Leased) and [`Policy`](RefusalReason::Policy) are reasons of a branch other than `main`; and
@@ -318,6 +332,7 @@ impl RefusedReference {
             | RefusalReason::NoRegister
             | RefusalReason::BadRegister(_)
             | RefusalReason::NotOwner
+            | RefusalReason::BadPolicy(_)
             | RefusalReason::NamespaceOwner(_)
             | RefusalReason::Purge(_) => main,
             RefusalReason::Leased { .. } | RefusalReason::Policy(_) => branch && !main,
@@ -459,6 +474,15 @@ pub enum Refused {
     /// the freeze is lifted. Carries the reason of the freeze. The hub checks it after the right
     /// to read and before the register.
     Frozen(Reason),
+    // The rules of a namespace (STEMMA-367).
+    /// The repository lies in a namespace whose rules cannot be told for a fault of the data: every
+    /// error of the reading of the namespace that is no failure of the hub
+    /// ([`NamespaceError::is_failure`](crate::repository::NamespaceError::is_failure)), such as a
+    /// namespace repository without `main`, register, or namespace policy that can be read, or a
+    /// policy that demands owners whose register holds none (ADR-027). Carries what the reader
+    /// reported. A hub answers the list of references and a ref update with it, after the right
+    /// to read (ADR-023); only the owners of the namespace can repair the namespace policy.
+    NamespaceRules(Reason),
     /// References of the update are refused, each with its reason.
     References(RefusedReferences),
 }
@@ -498,6 +522,11 @@ impl fmt::Display for Refused {
                  push sets `main`",
             ),
             Self::Frozen(reason) => write!(f, "the repository is frozen: {reason}"),
+            Self::NamespaceRules(reason) => write!(
+                f,
+                "the rules of the namespace of the repository cannot be told: {reason}; the \
+                 owners of the namespace must repair its namespace policy"
+            ),
             Self::References(refused) => {
                 f.write_str("the ref update is refused: ")?;
                 for (index, refused) in refused.0.iter().enumerate() {
@@ -573,7 +602,8 @@ pub enum GateRefusal {
     /// The register or the policy of `M` cannot be used: `M` holds no register, or one or a
     /// policy that its reader refuses. Every later update reads the register of the tip of
     /// `main`, and every later move of `main` its policy, so such an `M` would end the use of
-    /// the repository on the hub. Carries what the reader reported.
+    /// the repository on the hub. In a namespace repository it also names a merge that sets no
+    /// namespace that can be read (ADR-027). Carries what the reader reported.
     Unusable(Reason),
     /// No result of a check counts at the level of the change (ADR-019).
     NotChecked {
@@ -834,7 +864,8 @@ pub enum PurgeRefusal {
     /// tag.
     Tag(BranchName),
     /// The register or the policy of the new tip cannot be used, which every later update of
-    /// `main` reads. Carries what the reader reported.
+    /// `main` reads, or, in a namespace repository, its namespace (ADR-027). Carries what the
+    /// reader reported.
     Unusable(Reason),
 }
 
@@ -1001,6 +1032,7 @@ pub(super) fn encode_refused(refused: &Refused) -> String {
         Refused::Key { register } => format!("update key {register}\n"),
         Refused::NoMain => format!("update no-main {NONE}\n"),
         Refused::Frozen(reason) => format!("update frozen {reason}\n"),
+        Refused::NamespaceRules(reason) => format!("update namespace-rules {reason}\n"),
         Refused::References(refused) => refused
             .0
             .iter()
@@ -1031,6 +1063,11 @@ pub(super) fn read_refused(lines: &mut Lines<'_>) -> Result<Refused, ParseError>
             // The freeze of a repository (STEMMA-360).
             "frozen" if is_reason(fact) => Refused::Frozen(Reason(fact.to_owned())),
             "frozen" => return Err(malformed(line, Malformed::Reason)),
+            // The rules of a namespace (STEMMA-367).
+            "namespace-rules" if is_reason(fact) => {
+                Refused::NamespaceRules(Reason(fact.to_owned()))
+            }
+            "namespace-rules" => return Err(malformed(line, Malformed::Reason)),
             _ => return Err(malformed(line, Malformed::Fields)),
         };
         lines.end()?;
