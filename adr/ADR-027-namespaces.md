@@ -372,8 +372,8 @@ the hub answers them in its own repository.
   of an owner. The fold keeps the released names of the namespace and of each repository and
   removes them from the taken names, so a later rename or creation may give the name again; a
   rename of the same namespace or repository that does takes it off its released names.
-  `namespace::Refused` gains `not-old-name <name>` and `lapsed -`. The command is `stemma namespace release` (chapter 12),
-  and `namespace show` names the released names.
+  `namespace::Refused` gains `not-old-name <name>` and `lapsed -`. The command is
+  `stemma namespace release` (chapter 12), and `namespace show` names the released names.
 - **The visibility.** A statement of the repository of the new kind `visibility` (ADR-025),
   with `visibility public|private` and `previous`, the hash of the last held visibility statement
   or `-`. The hub passes the own visibility and "private only" to the accepting operation; the
