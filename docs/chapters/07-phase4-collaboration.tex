@@ -1462,7 +1462,9 @@ Enforcing mode: .stemma-actors/register names human daniel as the
   owner; track and commit it, because until then `register` and
   `op verify` end with code 5. There is no way back to the open mode.
 $ stemma track .stemma-actors/register
+tracked .stemma-actors/register
 $ stemma commit -m "Register angelegt"
+Committed b3:4368…7bf0 on main
 $ stemma register cosign ../keys/daniel --agent claude > ../cosign.sig
 $ stemma register add-agent ../keys/claude.pub --agent claude \
 >     --sponsor daniel --cosign ../cosign.sig
@@ -1471,6 +1473,7 @@ Added agent claude with sponsor human daniel to
 $ stemma register add-human ../keys/ana.pub --human ana
 Added human ana as member to .stemma-actors/register; commit the file.
 $ stemma commit -m "Agent und Ana registriert"
+Committed b3:11ff…015e on main
 $ stemma op verify
 Checked 9 entries of the operation log: the hash chain holds.
 The actor register is valid, and 0 proofs of log entries hold against it.
@@ -1485,7 +1488,8 @@ der Eintrag zählt, sobald der Commit des Owners ihn trägt.
 Danach prüft \type{op verify} die Hash-Kette und das Register.
 Die Nummer eines Pull Requests ist in dieser Sitzung die Nummer seines Eintrags \type{pr-open}.
 Die Einträge dazwischen gehören zu Schritten, die der Text nicht abdruckt:
-Branches und Commits für die späteren Beispiele sowie Prüfungen und Freigaben.
+Branches, Leases, Wechsel und Commits für die späteren Beispiele, eine Eröffnung sowie Prüfungen
+und Freigaben.
 Die Ausgaben stammen aus einem echten Lauf in einem frischen Verzeichnis;
 nur der Abbruch in \in{Abschnitt}[sec:workflow-crash] ist eingespritzt.
 Die IDs sind gekürzt, lange Zeilen umbrochen, und die Pfade stehen als \type{/home/daniel/...};
@@ -1810,7 +1814,8 @@ denn die Spitze selbst ist der getestete Commit.
 Ab dann landet auf Stufe 2 und 3 nur noch eine erklärte Behebung:
 
 \starttyping
-$ stemma check record main --result fail --key ../keys/ana
+$ STEMMA_ACTOR="human ana" \
+>     stemma check record main --result fail --key ../keys/ana
 Recorded fail for 76c2e097e4dd in entry 37.
 $ stemma pr merge 43
 stemma: pull request 43 waits: the latest verified tip of `main` is red
