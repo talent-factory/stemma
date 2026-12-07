@@ -375,10 +375,10 @@ impl Repository {
     // The founding commit of a namespace (STEMMA-367).
 
     /// Whether a new tip of `main` of a namespace repository sets a namespace that can be read
-    /// as [`Repository::namespace`] reads it: a valid namespace policy, and, if it demands the
-    /// owners of the namespace, an owner with an active key in the register. A tip without one
-    /// would leave every repository of the namespace without rules that can be told. `what`
-    /// names the tip in the reason.
+    /// as [`Repository::namespace`] reads it: a valid namespace policy, a register, and, if the
+    /// policy demands the owners of the namespace, a human owner with an active key in that
+    /// register. A tip without them would leave every repository of the namespace without rules
+    /// that can be told. `what` names the tip in the reason.
     ///
     /// # Errors
     ///
