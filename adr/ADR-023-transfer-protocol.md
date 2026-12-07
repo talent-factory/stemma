@@ -694,8 +694,9 @@ it is reached. It measured the Stemma history of this repository (17 commits, 11
    and the ratio falls clearly behind what deltas would reach. First a larger window and another
    order inside a commit are tried, then deltas between objects.
    *Proposed threshold:* the stream at the window of the hub is more than 1.5 times the stream at
-   the largest window of zstd (2^31). Measured: 1.00 on the short history, 1.62 on the synthetic
-   one (84.0 MB against 51.8 MB). Reached on the synthetic history, eight times the window.
+   the largest window of zstd (2^31). Measured: 0.98 on the short history (2.59 MB against
+   2.64 MB), 1.62 on the synthetic one (84.0 MB against 51.8 MB). Reached on the synthetic
+   history, eight times the window.
 2. The hub becomes the bottleneck of a clone, through the walk over loose objects and a
    compression per clone. The answer is a precomputed, stored stream that the hub serves as a
    file: a pack as a file, even without deltas.
@@ -704,16 +705,18 @@ it is reached. It measured the Stemma history of this repository (17 commits, 11
    reached.
 3. A single commit is larger than a connection carries. The answer is a unit that is addressable
    by bytes, as in 2.
-   *Proposed threshold:* one commit needs more than the bound of a request (16 GiB). The largest
-   piece of an upload measured 16.8 MB on the wire, compressed. Not reached.
+   *Proposed threshold:* one commit needs more than the bound of a request (16 GiB of the stream
+   without compression). Every commit measured is smaller than its whole raw stream, 35.2 MB
+   and 1,059 MB. Not reached.
 4. The store itself needs packs (ADR-007: many small files), after which sending the stored bytes
    pays.
    *Proposed threshold:* storing a clone takes the client more than 10 ms per object, or more than
-   5 minutes for a history of 1 GB. Measured: 12 ms and 7 ms per object, 338 s for the synthetic
-   history. Reached on this machine, most likely through the flush of the file of every object,
-   which is a full flush on macOS (the directories are flushed once per batch, ADR-007); one
-   flush per piece would also answer it, and the measurement does not tell the two answers
-   apart.
+   5 minutes for a history of 1 GB. Measured: 7 ms per object, 338 s for the synthetic history;
+   on the short history the clone took 12 ms per object, but its stream had passed after 0.16 s,
+   so the storing was not measured apart there. Reached on the synthetic history on this
+   machine, most likely through the flush of the file of every object, which is a full flush on
+   macOS (the directories are flushed once per batch, ADR-007); one flush per piece would also
+   answer it, and the measurement does not tell the two answers apart.
 
 No triggers are the number of round trips, which the batch solves, and a changed target scale,
 which needs a new ADR on the whole (ADR-015). In each case no object ID changes; a pack format is
