@@ -544,7 +544,8 @@ pub enum StatementRefusal {
     /// The closer is neither the opener nor an owner.
     NotCloser,
     // The purge of `main` on a hub (STEMMA-310).
-    /// The signer of a purge is not a human owner by the register at the tip of `main`.
+    /// The signer of a purge or of a visibility statement is not a human owner by the register at
+    /// the tip of `main`.
     NotOwner,
     /// A commit that the statement names is reached by no branch and no tag of the hub. Carries
     /// the first such commit.
@@ -557,6 +558,18 @@ pub enum StatementRefusal {
     /// freeze. Travels with 403; the hub checks it after the right to read and before the
     /// register.
     Frozen(Reason),
+    // The visibility of a repository (ADR-030, decision 22, STEMMA-364).
+    /// The `previous` line of a visibility statement does not name the last visibility statement
+    /// that the hub holds for the repository. Carries the hash of that last one, or `None` if
+    /// the hub holds none, so that the client can sign again after it.
+    Previous(Option<StatementHash>),
+    /// The repository has that visibility already. The visibility at creation is data of the
+    /// hub.
+    Unchanged,
+    /// The namespace of the repository takes private repositories only (ADR-027), so the
+    /// repository cannot be made public while the setting holds. A change to private is always
+    /// allowed.
+    PrivateOnly,
 }
 
 impl StatementRefusal {
@@ -585,6 +598,12 @@ impl StatementRefusal {
             Self::Unreachable(commit) => format!("unreachable {commit}"),
             Self::Policy(reason) => format!("policy {reason}"),
             Self::Frozen(reason) => format!("frozen {reason}"),
+            Self::Previous(hash) => format!(
+                "previous {}",
+                hash.map_or_else(|| NONE.to_owned(), |hash| hash.to_string())
+            ),
+            Self::Unchanged => format!("unchanged {NONE}"),
+            Self::PrivateOnly => format!("private-only {NONE}"),
         }
     }
 
@@ -639,6 +658,14 @@ impl StatementRefusal {
             // The freeze of a repository (STEMMA-360).
             "frozen" if is_reason(facts) => Ok(Self::Frozen(Reason(facts.to_owned()))),
             "frozen" => Err(malformed(line, Malformed::Reason)),
+            // The visibility of a repository (STEMMA-364).
+            "previous" if facts == NONE => Ok(Self::Previous(None)),
+            "previous" => facts
+                .parse()
+                .map(|hash| Self::Previous(Some(hash)))
+                .map_err(|_| refusal()),
+            "unchanged" => none(Self::Unchanged),
+            "private-only" => none(Self::PrivateOnly),
             _ => Err(refusal()),
         }
     }
@@ -674,7 +701,9 @@ impl fmt::Display for StatementRefusal {
                 f.write_str("the approver opened the pull request or wrote a commit that it brings")
             }
             Self::NotCloser => f.write_str("the closer is neither the opener nor an owner"),
-            Self::NotOwner => f.write_str("the signer of the purge is not a human owner"),
+            Self::NotOwner => {
+                f.write_str("the signer of the purge or the visibility is not a human owner")
+            }
             Self::Unreachable(commit) => {
                 write!(f, "no branch and no tag of the hub reaches {commit}")
             }
@@ -685,6 +714,20 @@ impl fmt::Display for StatementRefusal {
                 )
             }
             Self::Frozen(reason) => write!(f, "the repository is frozen: {reason}"),
+            Self::Previous(None) => f.write_str(
+                "the hub holds no visibility statement of the repository, and the statement names \
+                 one as its previous",
+            ),
+            Self::Previous(Some(hash)) => write!(
+                f,
+                "the last visibility statement of the repository is {hash}, and the statement \
+                 does not follow it; read the statements and sign again"
+            ),
+            Self::Unchanged => f.write_str("the repository has that visibility already"),
+            Self::PrivateOnly => f.write_str(
+                "the namespace takes private repositories only, so the repository cannot be made \
+                 public",
+            ),
         }
     }
 }

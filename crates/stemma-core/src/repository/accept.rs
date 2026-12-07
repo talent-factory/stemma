@@ -19,6 +19,7 @@ use crate::merge_base::merge_bases;
 use crate::namespace::Namespace;
 use crate::object::CommitId;
 use crate::policy::Policy;
+use crate::protocol::namespace::Visibility;
 use crate::protocol::record::{
     read_record, Acceptance, Chain, ChainError, HubAddress, Move, RecordEntry, RecordParseError,
     RefUpdate, Stale, WriteError,
@@ -101,6 +102,25 @@ pub struct AcceptContext<'a> {
     /// combined with it by the maximum, and the owners that it demands must stand in the
     /// register of every new commit of `main`. `None` outside a namespace.
     pub namespace: Option<&'a Namespace>,
+    // The visibility of a repository (ADR-030, STEMMA-364).
+    /// The visibility of the repository and the setting "private only" of its namespace, which
+    /// [`accept_statement`](Repository::accept_statement) needs for a visibility statement.
+    /// `None` refuses such a statement as a kind that the hub does not accept.
+    pub visibility: Option<CurrentVisibility>,
+}
+
+/// What the hub knows about the visibility of a repository (ADR-030, decision 22): the data of
+/// the hub that the rule of a visibility statement reads. The last held visibility statement is
+/// not part of it: the accepting operation finds it among the held statements, under the lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CurrentVisibility {
+    /// The own visibility of the repository: the one of the last held visibility statement, or
+    /// the one at creation if the hub holds none. Under "private only" a public repository acts
+    /// as private, and this is still `public`.
+    pub own: Visibility,
+    /// Whether the namespace of the repository has the setting "private only" (ADR-027).
+    /// `false` outside a namespace.
+    pub private_only: bool,
 }
 
 impl<'a> AcceptContext<'a> {
@@ -122,6 +142,7 @@ impl<'a> AcceptContext<'a> {
             signer,
             statements: None,
             namespace: None,
+            visibility: None,
         }
     }
 
@@ -145,6 +166,15 @@ impl<'a> AcceptContext<'a> {
         self.namespace = Some(namespace);
         self
     }
+
+    // The visibility of a repository (ADR-030, STEMMA-364).
+
+    /// The context with the visibility of the repository, which a visibility statement needs.
+    #[must_use]
+    pub fn with_visibility(mut self, visibility: CurrentVisibility) -> Self {
+        self.visibility = Some(visibility);
+        self
+    }
 }
 
 impl fmt::Debug for AcceptContext<'_> {
@@ -155,6 +185,7 @@ impl fmt::Debug for AcceptContext<'_> {
             .field("repository", &self.repository)
             .field("time", &self.time)
             .field("namespace", &self.namespace)
+            .field("visibility", &self.visibility)
             .finish_non_exhaustive()
     }
 }
@@ -1270,8 +1301,8 @@ mod main;
 mod purge;
 
 pub use statement::{
-    held_in, record_in, statements_of_open_pulls, RangeError, ReadAccess, StatementDestination,
-    StatementError,
+    held_in, last_visibility, record_in, statements_of_open_pulls, RangeError, ReadAccess,
+    StatementDestination, StatementError,
 };
 // The fetch of the statements of a hub (STEMMA-325).
 pub(super) use statement::{merges_of_record, ReceivedError};

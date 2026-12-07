@@ -355,11 +355,17 @@ pub(super) fn hub_error(
 ) -> NetworkError {
     let hint = match error {
         SubmitError::HubKey(inner) => key_hint(inner, remote),
+        // A held answer that another key signed, after the statement was sent: the answer
+        // itself is not to be trusted.
+        SubmitError::Sent(inner) if matches!(inner.as_ref(), SubmitError::WrongHubKey(_)) => {
+            "; compare the key of the hub on a second channel before you trust its answers"
+                .to_owned()
+        }
         _ => String::new(),
     };
     // The rename of a repository (STEMMA-329), also when it answers a later statement.
     let mut refused = error;
-    while let SubmitError::After { source, .. } = refused {
+    while let SubmitError::After { source, .. } | SubmitError::Sent(source) = refused {
         refused = source;
     }
     let answer = match refused {
@@ -386,14 +392,14 @@ pub(super) fn hub_error(
 
 /// The kind of a failure of a submission: damage of the log, the set, or the configuration of
 /// the remote is exit 5, a held lock exit 6.
-fn submit_kind(error: &SubmitError) -> FailureKind {
+pub(super) fn submit_kind(error: &SubmitError) -> FailureKind {
     match error {
         SubmitError::Refs(inner) => inner.kind(),
         SubmitError::Pull(inner) => pull_kind(inner),
         SubmitError::Remote(inner) => inner.kind(),
         SubmitError::List(inner) => inner.kind(),
         SubmitError::Statements(_) | SubmitError::Missing(_) => FailureKind::Damaged,
-        SubmitError::After { source, .. } => submit_kind(source),
+        SubmitError::After { source, .. } | SubmitError::Sent(source) => submit_kind(source),
         _ => FailureKind::Other,
     }
 }

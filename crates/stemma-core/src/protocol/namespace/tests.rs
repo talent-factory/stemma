@@ -97,6 +97,11 @@ fn example_act(kind: NamespaceKind) -> Act {
             repository: repository(0x01),
         },
         NamespaceKind::PrivateOnly => Act::PrivateOnly { on: true },
+        // The release of an old name (STEMMA-364).
+        NamespaceKind::NameRelease => Act::NameRelease {
+            repository: Some(repository(0x01)),
+            name: name("exercise-0"),
+        },
     }
 }
 
@@ -286,6 +291,10 @@ fn each_statement_has_this_text_and_reads_back() {
         ),
         (NamespaceKind::Lifting, format!("repository {repo}\n")),
         (NamespaceKind::PrivateOnly, "setting on\n".to_owned()),
+        (
+            NamespaceKind::NameRelease,
+            format!("repository {repo}\nname exercise-0\n"),
+        ),
     ];
     for (kind, lines) in cases {
         let statement = example(kind);
@@ -1175,6 +1184,7 @@ fn every_refusal_and_problem_has_a_message() {
         NamespaceRefusal::NameTaken(name("a")),
         NamespaceRefusal::NotOwner,
         NamespaceRefusal::Account,
+        NamespaceRefusal::NotOldName(name("a")),
     ];
     for refusal in refusals {
         crate::fuzz::check_rejection(&refusal);
@@ -1239,6 +1249,10 @@ fn a_refusal_of_the_fold_maps_to_its_reason_of_namespace_refused() {
             register: commit(0x11)
         }
     );
+    assert_eq!(
+        map(NamespaceRefusal::NotOldName(name("a")), &grant),
+        Refused::NotOldName(name("a"))
+    );
     // Without `main` of the namespace repository there is no register to name.
     assert_eq!(
         Refused::of_statement(&NamespaceRefusal::NotOwner, &state, &grant, None),
@@ -1265,5 +1279,256 @@ fn a_refusal_of_the_fold_maps_to_its_reason_of_namespace_refused() {
         Refused::Stale {
             last: std::num::NonZeroU64::new(2).unwrap(),
         }
+    );
+}
+
+// The release of an old name (ADR-030, decision 20, STEMMA-364).
+
+fn release(repository: Option<RepositoryId>, text: &str) -> Act {
+    Act::NameRelease {
+        repository,
+        name: name(text),
+    }
+}
+
+#[test]
+fn a_release_of_the_namespace_names_the_old_name_alone_and_reads_back() {
+    let statement = act(1, release(None, "course-2026"));
+    let text = String::from_utf8(statement.encode()).unwrap();
+    assert!(text.contains("\nafter 1\nname course-2026\nkey "), "{text}");
+    assert!(!text.contains("\nrepository "), "{text}");
+    assert_eq!(NamespaceStatement::parse(text.as_bytes()), Ok(statement));
+    assert_eq!(release(None, "a").repository(), None);
+    assert_eq!(
+        release(Some(repository(1)), "a").repository(),
+        Some(repository(1))
+    );
+    // A reserved name is no new name, and so it was never an old one: the reader takes it, and
+    // the fold refuses it as no old name.
+    let reserved = act(1, release(None, "api"));
+    assert_eq!(
+        NamespaceStatement::parse(&reserved.encode()),
+        Ok(reserved.clone())
+    );
+    let state = fold(&address(), &list(Vec::new())).unwrap();
+    assert_eq!(
+        state.admit(&reserved),
+        Err(NamespaceRefusal::NotOldName(name("api")))
+    );
+}
+
+#[test]
+fn a_released_old_name_of_the_namespace_is_free_at_once() {
+    let mut state = fold(
+        &address(),
+        &list(vec![Act::NamespaceRename {
+            name: name("course-2027"),
+        }]),
+    )
+    .unwrap();
+    // The current name and a name that the namespace never had are no old names.
+    for text in ["course-2027", "course-2028"] {
+        assert_eq!(
+            state.admit(&act(2, release(None, text))),
+            Err(NamespaceRefusal::NotOldName(name(text))),
+            "{text}"
+        );
+    }
+    let back = act(
+        2,
+        Act::NamespaceRename {
+            name: name("course-2026"),
+        },
+    );
+    assert_eq!(
+        state.admit(&back),
+        Err(NamespaceRefusal::NameTaken(name("course-2026")))
+    );
+    let freed = act(2, release(None, "course-2026"));
+    assert_eq!(state.admit(&freed), Ok(()));
+    state.apply(&held(freed, 3)).unwrap();
+    assert_eq!(state.released(), [name("course-2026")]);
+    assert_eq!(state.names(), [name("course-2026"), name("course-2027")]);
+    assert_eq!(state.name(), &name("course-2027"));
+    // A second release changes nothing, and the name can be taken again at once.
+    assert_eq!(
+        state.admit(&act(3, release(None, "course-2026"))),
+        Err(NamespaceRefusal::Redundant)
+    );
+    let back = act(
+        3,
+        Act::NamespaceRename {
+            name: name("course-2026"),
+        },
+    );
+    assert_eq!(state.admit(&back), Ok(()));
+    state.apply(&held(back, 4)).unwrap();
+    // A rename that gives the name again takes it off the released names.
+    assert!(state.released().is_empty());
+    assert_eq!(
+        state.admit(&act(4, release(None, "course-2026"))),
+        Err(NamespaceRefusal::NotOldName(name("course-2026")))
+    );
+    assert_eq!(state.admit(&act(4, release(None, "course-2027"))), Ok(()));
+}
+
+#[test]
+fn a_name_that_another_repository_released_may_be_released_by_the_repository_created_with_it() {
+    // Repository 1 releases `exercise-1`; the hub creates repository 2 with that name, which is
+    // data of the hub, and repository 2 is renamed. Its creation name is an old name of its own.
+    let two = Some(repository(2));
+    let mut state = fold(
+        &address(),
+        &list(vec![
+            Act::RepositoryRename {
+                repository: repository(1),
+                name: name("exercise-1"),
+            },
+            Act::RepositoryRename {
+                repository: repository(1),
+                name: name("exercise-one"),
+            },
+            release(Some(repository(1)), "exercise-1"),
+            Act::RepositoryRename {
+                repository: repository(2),
+                name: name("solution"),
+            },
+        ]),
+    )
+    .unwrap();
+    let after = state.last();
+    let freed = act(after, release(two, "exercise-1"));
+    assert_eq!(state.admit(&freed), Ok(()));
+    state.apply(&held(freed, after + 1)).unwrap();
+    assert_eq!(
+        state.repositories()[&repository(2)].released(),
+        [name("exercise-1")]
+    );
+    // A repository that took the released name back by a rename holds it again.
+    let back = act(
+        after + 1,
+        Act::RepositoryRename {
+            repository: repository(1),
+            name: name("exercise-1"),
+        },
+    );
+    state.apply(&held(back, after + 2)).unwrap();
+    assert_eq!(
+        state.admit(&act(after + 2, release(Some(repository(3)), "exercise-1"))),
+        Err(NamespaceRefusal::NotOldName(name("exercise-1")))
+    );
+}
+
+#[test]
+fn a_released_old_name_of_a_repository_is_free_in_the_namespace() {
+    let one = Some(repository(1));
+    let mut state = fold(
+        &address(),
+        &list(vec![
+            Act::RepositoryRename {
+                repository: repository(1),
+                name: name("exercise-1"),
+            },
+            Act::RepositoryRename {
+                repository: repository(1),
+                name: name("exercise-one"),
+            },
+            Act::RepositoryRename {
+                repository: repository(2),
+                name: name("solution"),
+            },
+        ]),
+    )
+    .unwrap();
+    let after = state.last();
+    // The current name is no old name, and neither is a name that a rename gave another
+    // repository.
+    assert_eq!(
+        state.admit(&act(after, release(one, "exercise-one"))),
+        Err(NamespaceRefusal::NotOldName(name("exercise-one")))
+    );
+    assert_eq!(
+        state.admit(&act(after, release(one, "solution"))),
+        Err(NamespaceRefusal::NotOldName(name("solution")))
+    );
+    // The name at creation is data of the hub: a name that the list does not know passes.
+    assert_eq!(state.admit(&act(after, release(one, "exercise-0"))), Ok(()));
+    // So does a repository that no statement named: whether it exists is data of the hub too.
+    assert_eq!(
+        state.admit(&act(after, release(Some(repository(7)), "draft"))),
+        Ok(())
+    );
+    let taken = act(
+        after,
+        Act::RepositoryRename {
+            repository: repository(3),
+            name: name("exercise-1"),
+        },
+    );
+    assert_eq!(
+        state.admit(&taken),
+        Err(NamespaceRefusal::NameTaken(name("exercise-1")))
+    );
+    let freed = act(after, release(one, "exercise-1"));
+    assert_eq!(state.admit(&freed), Ok(()));
+    state.apply(&held(freed, after + 1)).unwrap();
+    assert_eq!(
+        state.repositories()[&repository(1)].released(),
+        [name("exercise-1")]
+    );
+    assert_eq!(
+        state.repositories()[&repository(1)].names(),
+        [name("exercise-1"), name("exercise-one")]
+    );
+    assert_eq!(
+        state.admit(&act(after + 1, release(one, "exercise-1"))),
+        Err(NamespaceRefusal::Redundant)
+    );
+    // Another repository may take the name at once.
+    let taken = act(
+        after + 1,
+        Act::RepositoryRename {
+            repository: repository(3),
+            name: name("exercise-1"),
+        },
+    );
+    assert_eq!(state.admit(&taken), Ok(()));
+    // The repository itself may take its old name back: it is then no longer released, and a
+    // later release of it is no repetition.
+    let back = act(
+        after + 1,
+        Act::RepositoryRename {
+            repository: repository(1),
+            name: name("exercise-1"),
+        },
+    );
+    state.apply(&held(back, after + 2)).unwrap();
+    assert!(state.repositories()[&repository(1)].released().is_empty());
+    let away = act(
+        after + 2,
+        Act::RepositoryRename {
+            repository: repository(1),
+            name: name("exercise-2"),
+        },
+    );
+    state.apply(&held(away, after + 3)).unwrap();
+    assert_eq!(
+        state.admit(&act(after + 3, release(one, "exercise-1"))),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_release_for_a_deleted_repository_is_refused() {
+    let state = fold(
+        &address(),
+        &list(vec![Act::Deletion {
+            repository: repository(1),
+        }]),
+    )
+    .unwrap();
+    assert_eq!(
+        state.admit(&act(2, release(Some(repository(1)), "exercise-0"))),
+        Err(NamespaceRefusal::Deleted(repository(1)))
     );
 }

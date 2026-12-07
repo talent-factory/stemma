@@ -52,6 +52,8 @@
 //!                         reason <one line>
 //! freeze-lifting          repository <id>
 //! private-only            setting <on or off>
+//! name-release            repository <id>        only for an old name of a repository
+//!                         name <old name>
 //! ```
 //!
 //! The `hub` line binds a statement to one hub, so that another hub cannot replay it, and the
@@ -64,10 +66,11 @@
 //! A reservation comes before the list of its namespace, so it has no `after` line. Its `time`
 //! line, the time of the client when it signed, takes that place: a hub is to accept a
 //! reservation only within a window around its own time and to refuse one whose hash it
-//! already holds, so a reservation that lapsed or whose name was released cannot be replayed.
-//! While the namespace of a held reservation exists, a repetition is answered with the held one
-//! instead (ADR-030, decision 10). The window and the hashes it keeps are data of the hub and are
-//! built with it.
+//! already holds, so a reservation that lapsed cannot be replayed: the reason is `lapsed`
+//! ([`Refused::Lapsed`], ADR-030, decision 21), checked right after `window`. While the
+//! namespace of a held reservation exists, renamed or with its old name released as well, a
+//! repetition is answered with the held one instead (ADR-030, decision 10). The window and the
+//! hashes it keeps are data of the hub and are built with it.
 //!
 //! # A held statement of a namespace
 //!
@@ -100,11 +103,12 @@
 //! statement and [`NamespaceState::apply`] after it has sealed it.
 //!
 //! Not part of this module, because it is data of the hub: what ADR-027 lists under "Not in
-//! the list", among them the accounts, the repositories and their names at creation, and the
-//! release of an old name. The fold refuses a name that a statement of the same list already
-//! gave in the same name space: a namespace and its repositories have name spaces of their own
-//! (ADR-027). Until a statement that releases a name exists, such a name stays taken in the
-//! list.
+//! the list", among them the accounts and the repositories and their names at creation. The fold
+//! refuses a name that a statement of the same list already gave in the same name space: a
+//! namespace and its repositories have name spaces of their own (ADR-027). Such a name stays
+//! taken until a release ([`Act::NameRelease`], ADR-030, decision 20) frees it: the fold then
+//! removes it from the taken names and keeps it as released, for the namespace or for the
+//! repository.
 //!
 //! A deletion does not lift a freeze: a frozen repository that is restored is still frozen
 //! until an owner lifts the freeze.
@@ -397,11 +401,14 @@ pub enum NamespaceKind {
     Lifting,
     /// An owner sets or clears "private only".
     PrivateOnly,
+    // The release of an old name (ADR-030, STEMMA-364).
+    /// An owner releases an old name of the namespace or of a repository.
+    NameRelease,
 }
 
 impl NamespaceKind {
     /// Every kind.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Reservation,
         Self::Grant,
         Self::Withdrawal,
@@ -412,6 +419,7 @@ impl NamespaceKind {
         Self::Freeze,
         Self::Lifting,
         Self::PrivateOnly,
+        Self::NameRelease,
     ];
 
     /// The type tag of the proof that signs a statement of this kind.
@@ -427,6 +435,7 @@ impl NamespaceKind {
             Self::Freeze => PayloadKind::RepositoryFreeze,
             Self::Lifting => PayloadKind::FreezeLifting,
             Self::PrivateOnly => PayloadKind::PrivateOnly,
+            Self::NameRelease => PayloadKind::NameRelease,
         }
     }
 
@@ -630,6 +639,19 @@ pub enum Act {
         /// Whether the setting holds.
         on: bool,
     },
+    // The release of an old name (ADR-030, STEMMA-364).
+    /// Releases an earlier name of the namespace (`repository` is `None`) or of a repository, so
+    /// that the old name no longer answers `renamed` and is free at once (ADR-030, decision 20).
+    /// The name is not checked against the reserved names: a reserved name was never a name. The
+    /// fold refuses one of the namespace as no old name; one of a repository it does not know, so
+    /// the hub refuses it.
+    NameRelease {
+        /// The repository whose old name is released, or `None` for an old name of the
+        /// namespace.
+        repository: Option<RepositoryId>,
+        /// The old name.
+        name: Name,
+    },
 }
 
 impl Act {
@@ -645,6 +667,7 @@ impl Act {
             Self::Freeze { .. } => NamespaceKind::Freeze,
             Self::Lifting { .. } => NamespaceKind::Lifting,
             Self::PrivateOnly { .. } => NamespaceKind::PrivateOnly,
+            Self::NameRelease { .. } => NamespaceKind::NameRelease,
         }
     }
 
@@ -656,6 +679,7 @@ impl Act {
             | Self::Restoration { repository }
             | Self::Freeze { repository, .. }
             | Self::Lifting { repository } => Some(*repository),
+            Self::NameRelease { repository, .. } => *repository,
             Self::Grant { .. }
             | Self::Withdrawal { .. }
             | Self::NamespaceRename { .. }
@@ -691,6 +715,14 @@ impl Act {
                 format!("repository {repository}\nreason {reason}\n")
             }
             Self::PrivateOnly { on } => format!("setting {}\n", if *on { "on" } else { "off" }),
+            Self::NameRelease {
+                repository: Some(repository),
+                name,
+            } => format!("repository {repository}\nname {name}\n"),
+            Self::NameRelease {
+                repository: None,
+                name,
+            } => format!("name {name}\n"),
         }
     }
 }
@@ -1094,6 +1126,17 @@ fn read_act(lines: &mut Lines<'_>, kind: NamespaceKind) -> Result<Act, ParseErro
                 _ => return Err(problem(line, NamespaceProblem::Setting)),
             };
             Act::PrivateOnly { on }
+        }
+        NamespaceKind::NameRelease => {
+            let repository = match lines.take("repository")? {
+                Some((line, value)) => Some(parse_repository(line, value)?),
+                None => None,
+            };
+            let (line, value) = lines.require("name")?;
+            Act::NameRelease {
+                repository,
+                name: parse_name(line, value)?,
+            }
         }
     })
 }
@@ -1512,6 +1555,11 @@ pub enum NamespaceRefusal {
     NameTaken(Name),
     /// No owner of the register of the namespace repository holds the key as an active key.
     NotOwner,
+    // The release of an old name (ADR-030, STEMMA-364).
+    /// The release names the current name of the namespace or of the repository, a name that
+    /// the list never gave the namespace, or a name that a rename gave another repository, which
+    /// holds it still. Carries the name.
+    NotOldName(Name),
 }
 
 impl fmt::Display for NamespaceRefusal {
@@ -1537,6 +1585,7 @@ impl fmt::Display for NamespaceRefusal {
             Self::NotOwner => f.write_str(
                 "the key is no active key of an owner in the register of the namespace repository",
             ),
+            Self::NotOldName(name) => write!(f, "`{name}` is no old name that can be released"),
         }
     }
 }
@@ -1549,6 +1598,7 @@ pub struct RepositoryState {
     names: Vec<Name>,
     deleted: bool,
     frozen: Option<String>,
+    released: Vec<Name>,
 }
 
 impl RepositoryState {
@@ -1572,6 +1622,13 @@ impl RepositoryState {
     pub fn frozen(&self) -> Option<&str> {
         self.frozen.as_deref()
     }
+
+    /// The old names of the repository that a release freed, in the order of the releases. A
+    /// later rename of this repository that gives such a name again takes it off this list; a
+    /// rename of another repository to it leaves it here, as the record of the release.
+    pub fn released(&self) -> &[Name] {
+        &self.released
+    }
 }
 
 /// The state of a namespace: the fold of its held statements in the order of the hub (see the
@@ -1588,8 +1645,11 @@ pub struct NamespaceState {
     repositories: BTreeMap<RepositoryId, RepositoryState>,
     /// Every name that the list gave the namespace, for the check of a new one.
     namespace_names: BTreeSet<Name>,
-    /// Every name that a rename gave a repository, for the check of a new one.
+    /// Every name that a rename gave a repository, for the check of a new one, without the
+    /// released ones.
     repository_names: BTreeSet<Name>,
+    /// The old names of the namespace that a release freed, in the order of the releases.
+    released: Vec<Name>,
 }
 
 impl NamespaceState {
@@ -1626,6 +1686,7 @@ impl NamespaceState {
             repositories: BTreeMap::new(),
             namespace_names: BTreeSet::from([name.clone()]),
             repository_names: BTreeSet::new(),
+            released: Vec::new(),
         })
     }
 
@@ -1634,6 +1695,15 @@ impl NamespaceState {
     /// asked apart ([`owner`]), and so is whether a repository that the statement names belongs
     /// to the namespace and exists: the repositories are data of the hub, so `Ok` is necessary
     /// for a hub to accept the statement, not sufficient.
+    ///
+    /// A release of an old name (ADR-030, decision 20) is refused as
+    /// [`NamespaceRefusal::NotOldName`] for the current name and for a name that the list never
+    /// gave the namespace or that a rename gave another repository which has not released it, as
+    /// [`NamespaceRefusal::Redundant`] for a name released already, and as
+    /// [`NamespaceRefusal::Deleted`] for a deleted repository. The name of a repository at its
+    /// creation, and so its current name if no rename changed it, is data of the hub: a name of
+    /// a repository that the list does not know passes, and the hub refuses it if it was never
+    /// one of the repository.
     ///
     /// # Errors
     ///
@@ -1665,8 +1735,13 @@ impl NamespaceState {
             .repository()
             .filter(|_| repository.is_some_and(RepositoryState::is_deleted));
         // A deleted repository is only restored.
-        if let (Some(id), Act::RepositoryRename { .. } | Act::Freeze { .. } | Act::Lifting { .. }) =
-            (deleted, act)
+        if let (
+            Some(id),
+            Act::RepositoryRename { .. }
+            | Act::Freeze { .. }
+            | Act::Lifting { .. }
+            | Act::NameRelease { .. },
+        ) = (deleted, act)
         {
             return Err(NamespaceRefusal::Deleted(id));
         }
@@ -1680,6 +1755,39 @@ impl NamespaceState {
             Act::Freeze { .. } => repository.is_some_and(|state| state.frozen.is_some()),
             Act::Lifting { .. } => repository.is_none_or(|state| state.frozen.is_none()),
             Act::PrivateOnly { on } => *on == self.private_only,
+            Act::NameRelease {
+                repository: None,
+                name,
+            } => {
+                if name == self.name() || !self.names.contains(name) {
+                    return Err(NamespaceRefusal::NotOldName(name.clone()));
+                }
+                self.released.contains(name)
+            }
+            // The name of a repository at its creation is data of the hub, so a name that the
+            // list does not know passes here and the hub judges it (see the method). A name that
+            // a rename gave another repository, which has not released it, was never one of
+            // this one: the name space of the repositories gives a name once until it is
+            // released, and the hub may then give it at a creation.
+            Act::NameRelease {
+                repository: Some(id),
+                name,
+            } => {
+                if repository.and_then(RepositoryState::name) == Some(name) {
+                    return Err(NamespaceRefusal::NotOldName(name.clone()));
+                }
+                if repository.is_some_and(|state| state.released.contains(name)) {
+                    return Err(NamespaceRefusal::Redundant);
+                }
+                let own = repository.is_some_and(|state| state.names.contains(name));
+                let other = self.repositories.iter().any(|(other, state)| {
+                    other != id && state.names.contains(name) && !state.released.contains(name)
+                });
+                if other && !own {
+                    return Err(NamespaceRefusal::NotOldName(name.clone()));
+                }
+                false
+            }
         };
         if unchanged {
             return Err(NamespaceRefusal::Redundant);
@@ -1729,9 +1837,12 @@ impl NamespaceState {
             Act::NamespaceRename { name } => {
                 self.names.push(name.clone());
                 self.namespace_names.insert(name.clone());
+                self.released.retain(|released| released != name);
             }
             Act::RepositoryRename { repository, name } => {
-                self.repository(*repository).names.push(name.clone());
+                let state = self.repository(*repository);
+                state.names.push(name.clone());
+                state.released.retain(|released| released != name);
                 self.repository_names.insert(name.clone());
             }
             Act::Deletion { repository } => self.repository(*repository).deleted = true,
@@ -1741,6 +1852,20 @@ impl NamespaceState {
             }
             Act::Lifting { repository } => self.repository(*repository).frozen = None,
             Act::PrivateOnly { on } => self.private_only = *on,
+            Act::NameRelease {
+                repository: None,
+                name,
+            } => {
+                self.namespace_names.remove(name);
+                self.released.push(name.clone());
+            }
+            Act::NameRelease {
+                repository: Some(repository),
+                name,
+            } => {
+                self.repository_names.remove(name);
+                self.repository(*repository).released.push(name.clone());
+            }
         }
         self.last = held.number();
         Ok(())
@@ -1773,9 +1898,16 @@ impl NamespaceState {
             .expect("the reservation names the namespace")
     }
 
-    /// The names of the namespace, from the reservation on, the current one last.
+    /// The names of the namespace, from the reservation on, the current one last. A released
+    /// old name stays in this history; [`released`](Self::released) names it.
     pub fn names(&self) -> &[Name] {
         &self.names
+    }
+
+    /// The old names of the namespace that a release freed, in the order of the releases. A
+    /// later rename that gives such a name again takes it off this list.
+    pub fn released(&self) -> &[Name] {
+        &self.released
     }
 
     /// The account that reserved the namespace.

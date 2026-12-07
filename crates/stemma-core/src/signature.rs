@@ -70,6 +70,10 @@ pub enum PayloadKind {
     // The purge of `main` on a hub (STEMMA-310).
     /// The purge of `main` on a hub by a human owner, a signed statement (ADR-014, ADR-025).
     Purge,
+    // The visibility of a repository (ADR-030, STEMMA-364).
+    /// A human owner sets the visibility of a repository on a hub, a signed statement (ADR-025,
+    /// ADR-030).
+    Visibility,
     /// The challenge of a hub, signed for a sign-in (ADR-024). The payload names the address of
     /// the hub, the nonce and the key
     /// ([`SignedChallenge::payload`](crate::protocol::sign_in::SignedChallenge::payload)). It
@@ -93,7 +97,7 @@ pub enum PayloadKind {
     /// the held anchor ([`HeldAnchor`](crate::protocol::anchor::HeldAnchor)).
     HeldAnchor,
     // The statements of a namespace (ADR-027, STEMMA-298). The payload of the kinds from
-    // `NamespaceReservation` to `PrivateOnly` is that of
+    // `NamespaceReservation` to `NameRelease` is that of
     // [`NamespaceStatement::payload`](crate::protocol::namespace::NamespaceStatement::payload).
     /// An account reserves the name of a namespace.
     NamespaceReservation,
@@ -115,6 +119,9 @@ pub enum PayloadKind {
     FreezeLifting,
     /// An owner of a namespace sets or clears "private only".
     PrivateOnly,
+    // The release of an old name (ADR-030, STEMMA-364).
+    /// An owner of a namespace releases an old name of it or of a repository of it.
+    NameRelease,
     /// The lines of a hub for a statement of a namespace that it holds, signed by the key of the
     /// hub. The payload is the text of the hash of the held statement
     /// ([`HeldNamespaceStatement`](crate::protocol::namespace::HeldNamespaceStatement)).
@@ -138,6 +145,8 @@ impl PayloadKind {
             Self::OwnerOverride => "owner-override",
             // The purge of `main` on a hub (STEMMA-310).
             Self::Purge => "purge",
+            // The visibility of a repository (STEMMA-364).
+            Self::Visibility => "visibility",
             Self::Challenge => "challenge",
             Self::FormerKeys => "former-keys",
             Self::HeldStatement => "held-statement",
@@ -155,6 +164,8 @@ impl PayloadKind {
             Self::RepositoryFreeze => "repository-freeze",
             Self::FreezeLifting => "freeze-lifting",
             Self::PrivateOnly => "private-only",
+            // The release of an old name (STEMMA-364).
+            Self::NameRelease => "name-release",
             Self::HeldNamespaceStatement => "held-namespace-statement",
         }
     }

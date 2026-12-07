@@ -103,7 +103,30 @@ fn example_body(kind: StatementKind) -> (Body, Seeded) {
             ),
             daniel(),
         ),
+        // The visibility of a repository (STEMMA-364): private after a first statement.
+        StatementKind::Visibility => (
+            Body::Visibility(VisibilityChange::new(
+                repository(),
+                Visibility::Private,
+                Some(first_visibility().hash()),
+            )),
+            daniel(),
+        ),
     }
+}
+
+/// The first visibility statement of the repository of these tests, which the example names as
+/// its previous one.
+fn first_visibility() -> Statement {
+    Statement::sign(
+        Body::Visibility(VisibilityChange::new(
+            repository(),
+            Visibility::Public,
+            None,
+        )),
+        &daniel(),
+    )
+    .unwrap()
 }
 
 /// The statement of the checked-in example `statement-<kind>`. Its key comes from a fixed seed,
@@ -237,7 +260,8 @@ fn the_kinds_have_these_names_and_a_type_tag_of_their_own() {
             "check-result",
             "pr-closing",
             "owner-override",
-            "purge"
+            "purge",
+            "visibility"
         ]
     );
     // No tag of a statement is the tag of a proof from before the statements, so a signature
@@ -344,6 +368,7 @@ fn every_statement_names_its_commits() {
     assert_eq!(commits(StatementKind::Approval), [commit(0x22)]);
     assert_eq!(commits(StatementKind::Check), [commit(0x22), commit(0x11)]);
     assert!(commits(StatementKind::Closing).is_empty());
+    assert!(commits(StatementKind::Visibility).is_empty());
     assert_eq!(commits(StatementKind::Override), [commit(0x22)]);
     assert_eq!(
         example_unsigned().body().commits(),
@@ -738,4 +763,57 @@ fn every_example_statement_is_read_back_and_passes_the_check_of_the_fuzz_target(
             crate::fuzz::protocol(&bytes[..end]);
         }
     }
+}
+
+// The visibility of a repository (STEMMA-364).
+
+#[test]
+fn a_visibility_statement_has_these_lines_and_reads_back() {
+    let statement = example(StatementKind::Visibility);
+    let previous = first_visibility().hash();
+    let payload = format!(
+        "repository {REPOSITORY}\nvisibility private\nprevious {previous}\nkey {}\n",
+        daniel().public()
+    );
+    assert_eq!(String::from_utf8(statement.payload()).unwrap(), payload);
+    let read = Statement::parse(&statement.encode()).unwrap();
+    assert_eq!(read, statement);
+    let Body::Visibility(body) = read.body() else {
+        panic!("{read:?}")
+    };
+    assert_eq!(body.visibility(), Visibility::Private);
+    assert_eq!(body.previous(), Some(previous));
+    // The first statement names no previous one.
+    let first = String::from_utf8(first_visibility().encode()).unwrap();
+    assert!(
+        first.contains("\nvisibility public\nprevious -\n"),
+        "{first}"
+    );
+    assert_eq!(
+        Statement::parse(first.as_bytes()).unwrap(),
+        first_visibility()
+    );
+}
+
+#[test]
+fn the_reader_refuses_a_visibility_out_of_rule() {
+    let signer = daniel();
+    let problem =
+        |lines: &str| statement_problem(&forged(StatementKind::Visibility, lines, &signer));
+    assert_eq!(
+        problem("visibility internal\nprevious -\n"),
+        (4, StatementProblem::Visibility)
+    );
+    assert_eq!(
+        problem("visibility Public\nprevious -\n"),
+        (4, StatementProblem::Visibility)
+    );
+    assert_eq!(
+        problem("visibility public\nprevious b3:00\n"),
+        (5, StatementProblem::Previous)
+    );
+    // Both lines are required, in this order.
+    let shape = |lines: &str| shape_problem(&forged(StatementKind::Visibility, lines, &signer));
+    assert!(matches!(shape("previous -\nvisibility public\n"), (4, _)));
+    assert!(matches!(shape("visibility public\n"), (5, _)));
 }

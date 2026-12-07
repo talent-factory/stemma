@@ -685,6 +685,7 @@ fn rebuilt_namespace_refusal(
                 .expect("the reader took an address that the writer refuses"),
         },
         Refused::NameTaken(taken) => Refused::NameTaken(name(taken)),
+        Refused::NotOldName(old) => Refused::NotOldName(name(old)),
         Refused::Account(account) => Refused::Account(name(account)),
         // No other reason holds a value that a constructor checks; every one is named, so that a
         // new reason with such a value is handled here.
@@ -699,7 +700,8 @@ fn rebuilt_namespace_refusal(
         | Refused::NotCreator
         | Refused::PrivateOnly
         | Refused::Count { .. }
-        | Refused::Window { .. } => refused.clone(),
+        | Refused::Window { .. }
+        | Refused::Lapsed => refused.clone(),
     }
 }
 
@@ -812,7 +814,7 @@ fn protocol_record(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::ParseE
 fn protocol_statement(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::ParseError)) {
     use crate::protocol::statement::{
         Approval, Body, Checked, Closing, Opening, OwnerOverride, Purge, Statement,
-        StatementProblem,
+        StatementProblem, VisibilityChange,
     };
     use crate::protocol::ParseError;
     let statement = match Statement::parse_unverified(input) {
@@ -855,6 +857,11 @@ fn protocol_statement(input: &[u8], check_refusal: &dyn Fn(&crate::protocol::Par
             Purge::try_new(repository, body.old_tip(), body.new_tip(), body.reason())
                 .map(Body::Purge)
         }
+        Body::Visibility(body) => Ok(Body::Visibility(VisibilityChange::new(
+            repository,
+            body.visibility(),
+            body.previous(),
+        ))),
     };
     assert_eq!(
         rebuilt.as_ref(),

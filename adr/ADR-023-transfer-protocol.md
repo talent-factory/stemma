@@ -21,7 +21,10 @@ The requests above the repository, their paths, their sign-in, and the error fam
 an account and the status 502 of a provider that the hub cannot reach are built (STEMMA-341).
 The reasons of `namespace-refused`, the error `namespace-renamed`, the bound `namespace` of
 `too-large`, and the reason `frozen` of a ref update and of a statement came with the requests
-of a namespace (STEMMA-360, see "Error" and "Mapping to HTTP").
+of a namespace (STEMMA-360, see "Error" and "Mapping to HTTP"). The reasons `not-old-name` and
+`lapsed` of `namespace-refused` and `previous`, `unchanged`, and `private-only` of
+`statement-refused` came with the release of an old name and the visibility of a repository
+(ADR-030, decisions 20 to 22, STEMMA-364).
 The numbers under "Basis" give a direction, not a threshold.
 
 ## Context
@@ -480,10 +483,14 @@ name <namespace>
   `namespace-refused` or `account-refused` and one line `refused <reason> <facts>` (ADR-030,
   STEMMA-363); the reader refuses a reason that it does not know. The reasons of
   `namespace-refused` are those of ADR-030 (decisions 6, 8 and 13, `namespace::Refused`,
-  STEMMA-360). The old name of a renamed namespace answers the requests of the namespace with
-  `namespace-renamed` and one line `name <namespace>`, the new name (ADR-030, decision 14). A ref
-  update to a frozen repository is refused with `update frozen <reason>`, and a statement with
-  `refused frozen <reason>`; both stand in ADR-025.
+  STEMMA-360), with `not-old-name <name>` for a release of an old name and `lapsed -` for the
+  replay of a reservation whose namespace lapsed (decisions 20 and 21, STEMMA-364). The old name
+  of a renamed namespace answers the requests of the namespace with `namespace-renamed` and one
+  line `name <namespace>`, the new name (ADR-030, decision 14). A ref update to a frozen
+  repository is refused with `update frozen <reason>`, and a statement with
+  `refused frozen <reason>`; both stand in ADR-025. A visibility statement is refused with
+  `previous <hash or ->`, `unchanged -`, or `private-only -` (ADR-025, ADR-030, decision 22,
+  STEMMA-364).
 - **Statements and ranges.** The held statement that answers a submission, and the range by
   which the statements and the record are read, are messages of number 1 as well; their lines
   and rules stand in ADR-025 ("The statements on a hub as built"). The answer to a range is the

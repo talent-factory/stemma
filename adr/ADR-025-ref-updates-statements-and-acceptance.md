@@ -16,7 +16,9 @@ built"), and the client side of a push and the merge of a pull request with a re
 a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on a hub as
 built"), and the fetch that brings the statements of a hub into a clone (STEMMA-325, see "The
 statements on a hub as built"). The reason `frozen` of a ref update and of a statement came
-with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen repository"). The owner
+with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen repository"), and the
+statement that sets the visibility of a repository with its rule and its command (ADR-030,
+decision 22, STEMMA-364, see "The visibility of a repository as built"). The owner
 override on a hub is not built. The names of
 functions that are not built yet are a direction for the slices.
 
@@ -291,6 +293,8 @@ owner-override   branch <name>
 purge            old <commit>
                  new <commit>
                  reason <one line>
+visibility       visibility <public or private>
+                 previous <hash of the last held visibility statement, or `-`>
 ```
 
 - **The payload and the type tag.** The key signs the lines from `repository` to `key`, as a
@@ -351,8 +355,8 @@ purge            old <commit>
 
 Example messages are checked in beside the others (`statement-pr-opening`,
 `statement-pr-approval`, `statement-check-result`, `statement-pr-closing`,
-`statement-owner-override`, `statement-purge`, `statement-unsigned`), with keys from fixed seeds; nobody may trust
-them.
+`statement-owner-override`, `statement-purge`, `statement-visibility`, `statement-unsigned`),
+with keys from fixed seeds; nobody may trust them.
 
 ### What the hub checks when a statement is submitted
 
@@ -698,8 +702,10 @@ error not-readable                                             may not read
   `key <commit>`, `kind <kind>`, `denied <operation>`, `not-write-owner -`,
   `head <commit or ->`, `already-open <pull>`, `unknown-reviewer <identity>`, `self-review -`,
   `no-pull -`, `not-open -`, `self-approval -`, `not-closer -`, `unreachable <commit>`,
-  `policy <text>`, `not-owner -` for a purge (STEMMA-310), and `frozen <reason>` for a
-  repository that an owner of its namespace froze (ADR-030, STEMMA-360).
+  `policy <text>`, `not-owner -` for a purge (STEMMA-310) and a visibility statement
+  (STEMMA-364), `frozen <reason>` for a repository that an owner of its namespace froze (ADR-030,
+  STEMMA-360), and for a visibility statement `previous <hash or ->`, `unchanged -`, and
+  `private-only -` (ADR-030, decision 22, STEMMA-364).
 - **The reading requests.** The statements and the record are read by a range of numbers
   (`held_in`, `record_in`). Whether the requester may read the repository is an input of the
   caller, which knows its sign-in and its namespaces (ADR-024, ADR-027); a requester that may
@@ -998,6 +1004,36 @@ nothing of it, and a sender that may read it learns why nothing moves before the
 register. The freeze is data of the hub that the fold of the namespace yields
 (`NamespaceState::repositories`); the accepting operations of this ADR take no part in it, so
 the hub asks it before it calls them.
+
+### The visibility of a repository as built
+
+Decided in ADR-030 (decision 22) and built in STEMMA-364 on the side of the core and the client.
+A human owner by the register at the tip of `main` sets the visibility of a repository with the
+statement `visibility` (`VisibilityChange`, type tag `visibility`), submitted to the statements
+endpoint of the repository and held in its list, which every reader sees.
+
+- **The lines.** `visibility public|private` and `previous`, the hash of the last held visibility
+  statement of the repository, or `-` for the first. `previous` binds the statement to one state,
+  as `after` binds a statement of a namespace: an old statement replayed after a later one is
+  refused. The statement names no commit, so no purge voids it.
+- **The rule** in `accept_statement`, after the checks of every statement (the repository, the
+  signature, an active key of the register at the tip of `main`, and the answer to a held text):
+  the signer is a human owner (`not-owner -`); `previous` names the last visibility statement
+  that the hub holds (`previous <that hash or ->`); the visibility is not the own one already
+  (`unchanged -`); and a change to public is refused while the namespace has "private only"
+  (`private-only -`), a change to private never. No authorizer is asked. The own visibility and
+  "private only" are data of the hub, which passes them with `AcceptContext::with_visibility`
+  (`CurrentVisibility`); a hub that passes none refuses the statement with `kind visibility`. The
+  last held visibility statement is found by the accepting operation among the held statements,
+  under the lock (`last_visibility`). The freeze is checked by the hub before, as for every
+  statement ("A frozen repository").
+- **The fetch.** The selection of a fetch brings every held visibility statement into the set of
+  a clone; the fold of the evidence ignores it.
+- **The client.** `Repository::submit_visibility` reads the statements of the hub, signs after
+  the last visibility statement, submits, and checks the held answer against the keys of the hub;
+  nothing is written into the clone. The command is `stemma remote visibility` (ADR-030,
+  decision 23). The checked-in examples are `statement-visibility`,
+  `error-statement-refused-previous`, and `error-statement-refused-private-only`.
 
 ### A refusal names its reason, and only the evidence is shared
 

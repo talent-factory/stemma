@@ -4385,6 +4385,73 @@ Checked 12 record entries of `origin`, from entry 1 to 12: the chains and
 
 (Der Befehl schreibt die erste Zeile ohne Umbruch.)
 
+\section{remote visibility}
+
+Macht das Repository eines Remote auf seinem Hub öffentlich oder privat (ADR-025, ADR-030).
+
+\starttyping
+stemma remote visibility [-C VERZEICHNIS] [--actor AKTEUR] --key SCHLÜSSELDATEI [--json]
+                         REMOTE public|private
+\stoptyping
+
+\startitemize
+\item {\bf REMOTE:} Der Name des Remote.
+\item {\bf \type{public}}, {\bf \type{private}:} Die Sichtbarkeit, die der Befehl setzt.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel eines menschlichen Owners im Register
+an der Spitze von \type{main} auf dem Hub; mit ihm meldet sich der Befehl an, und er signiert
+die Erklärung.
+\item {\bf \type{-C}}, {\bf \type{--actor}}, {\bf \type{--json}:} wie bei \type{remote pin}.
+\stopitemize
+
+{\bf Verhalten.}
+Der Befehl meldet sich immer an, auch bei einem Remote ohne \type{--sign-in}, denn der Hub nimmt
+die Erklärung nur von einem Absender, der lesen darf.
+Er liest die Liste der Referenzen für die ID des Repositorys und die Schlüssel des Hubs, liest
+die Erklärungen, die der Hub hält, und nimmt die letzte Erklärung der Sichtbarkeit als
+\type{previous}.
+Dann signiert er die Erklärung \type{visibility}, reicht sie ein und prüft die gehaltene Antwort
+gegen den festgehaltenen Schlüssel des Hubs.
+Im Klon schreibt er nichts: kein Eintrag, keine Konfiguration und keine Erklärung in der Menge;
+die gehaltene Erklärung kommt mit dem nächsten Fetch.
+
+{\bf Textform.}
+\type{Set the visibility of the repository <ID> of the remote `<Remote>` to <Sichtbarkeit>} und
+die Zeile \type{Held by the hub as statement <Nummer>; it reaches this clone with the next fetch}.
+{\bf JSON-Form.}
+\type{schema}, \type{remote}, \type{repository}, \type{visibility}, \type{statement} (der Hash
+der Erklärung) und \type{number}.
+
+{\bf Fehler.}
+Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{private-only} (der
+Namespace verlangt \quotation{nur privat}), \type{unchanged} (das Repository hat diese
+Sichtbarkeit schon), \type{not-owner} (kein menschlicher Owner), \type{key}, \type{no-main},
+\type{frozen} und \type{previous -} (die Erklärungen des Hubs sind zurückgegangen, seit der
+Befehl sie las); eine Erklärung, die sich nicht signieren lässt; ein umbenanntes Repository,
+dessen neuen Namen die Meldung nennt, wobei der Remote seine Adresse behält; ein unbekanntes
+Remote, ein Remote ohne festgehaltenen Schlüssel, eine Antwort, die eine andere Erklärung oder
+ein anderer Schlüssel signiert hat, und ein Hub, der nicht erreichbar ist.
+Exit-Code 2: ein Aufruffehler, etwa eine andere Sichtbarkeit als \type{public} oder
+\type{private}.
+Exit-Code 5: eine beschädigte Konfiguration des Remote.
+Exit-Code 6: \type{previous <Hash>}, wenn ein anderer Owner die Sichtbarkeit dazwischen geändert
+hat;
+ein Hub, der beschäftigt ist (503), Anfragen begrenzt (429) oder als Gateway scheitert (502), und
+eine abgelehnte Anmeldung.
+Scheitert der Befehl, nachdem er die Erklärung gesendet hat, ohne dass der Hub mit einem Fehler
+antwortet, sagt die Meldung das; der Hub kann sie dann halten, und ein neuer Aufruf endet mit
+\type{unchanged}, wenn er es tut.
+
+{\bf Wiederholen.}
+Nach einer Ablehnung und nach Exit-Code 6 ist ein neuer Aufruf sicher: Er liest die Erklärungen
+neu und signiert nach der letzten.
+Nach Erfolg lehnt der Hub denselben Wunsch mit \type{unchanged} ab.
+
+\starttyping
+$ stemma remote visibility origin public --key ~/.ssh/id_ed25519 --actor "human daniel"
+Set the visibility of the repository 0f3c... of the remote `origin` to public
+Held by the hub as statement 4; it reaches this clone with the next fetch
+\stoptyping
+
 \section{clone}
 
 Legt ein neues Repository als Klon eines Repositorys auf einem Hub an, mit dem Remote
@@ -5024,18 +5091,36 @@ Ohne ihn fragt er ohne Token und erhält, was der Hub allen zeigt.
 
 {\bf Verhalten.}
 Ein \type{GET} an \type{HUB/NAMESPACE/api/repositories}; er ändert nichts.
+Die Liste nennt die eigene Sichtbarkeit jedes Repositorys.
+Nennt sie ein öffentliches und hat sich der Befehl mit \type{--key} angemeldet, liest er dazu
+die Erklärungen des Namespace, um zu sagen, ob \quotation{nur privat} es als privat gelten
+lässt.
+Nur Owner lesen sie; lehnt der Hub mit \type{not-owner} oder, solange das Namespace-Repository
+kein Register hat, mit \type{no-main} ab, bleibt die Liste, wie sie ist, und die Einstellung
+unbekannt.
 
 {\bf Textform.}
 Eine Zeile je Repository, nach Namen geordnet: \type{<Name> <ID> public|private}, bei einem
-eingefrorenen gefolgt von \type{frozen: <Grund>}.
+öffentlichen, das unter \quotation{nur privat} als privat gilt, gefolgt von
+\type{(acts as private: private only)}, bei einem eingefrorenen von \type{frozen: <Grund>}.
+Bleibt die Einstellung für einen angemeldeten Absender unbekannt, sagt eine letzte Zeile das.
 Eine leere Liste ergibt einen Satz, der das sagt.
 {\bf JSON-Form.}
-\type{schema}, \type{hub}, \type{namespace} und \type{repositories}, eine Liste von Objekten mit
-\type{name}, \type{id}, \type{visibility} und \type{frozen} (der Grund oder \type{null}).
+\type{schema}, \type{hub}, \type{namespace}, \type{private_only} (\type{true}, \type{false} oder
+\type{null}, wenn der Befehl es nicht erfahren hat), \type{private_only_read} (\type{read}, wenn
+er die Erklärungen gelesen hat, \type{refused}, wenn der Hub sie ihm verweigert hat, und
+\type{skipped}, wenn er sie ohne \type{--key} oder ohne öffentliches Repository nicht gelesen
+hat) und \type{repositories}, eine Liste von
+Objekten mit \type{name}, \type{id}, \type{visibility}, \type{acts_as_private} (\type{false} für
+ein privates, sonst wie \type{private_only}) und \type{frozen} (der Grund oder \type{null}).
 
 {\bf Fehler.}
 Exit-Code 1: ein Namespace, den der Absender nicht sieht, ein umbenannter Namespace und die
 Fehler von \type{namespace reserve}.
+Scheitert das Lesen der Erklärungen für \quotation{nur privat} anders als mit
+\type{not-owner} oder \type{no-main}, etwa weil sich die Liste nicht falten lässt, endet der
+Befehl mit dem Code dieses Fehlers, und die Meldung nennt das Lesen; ohne \type{--key} liest er
+die Erklärungen nicht.
 Ohne Token antwortet der Hub auf einen verborgenen Namespace mit 401; die Meldung rät dann zu
 \type{--key}.
 Exit-Code 2 und 6: wie bei \type{namespace create}.
@@ -5105,13 +5190,15 @@ dessen Fingerabdruck; ob es der Schlüssel des Hubs ist, prüft er nicht.
 {\bf Textform.}
 Eine Zeile mit Name, ID und Hub, eine mit dem Fingerabdruck des Hubs, eine mit dem Konto der
 Reservierung, der Zahl der Erklärungen und \quotation{private only}, dann
+\type{released <Name>} je freigegebenem alten Namen des Namespace,
 \type{grant <Konto> <Rechte>} je Konto und \type{repository <ID>} je Repository, das eine
-Erklärung nennt, mit seinem letzten neuen Namen, \type{deleted} und \type{frozen: <Grund>}.
+Erklärung nennt, mit seinem letzten neuen Namen, \type{deleted} und \type{frozen: <Grund>},
+gefolgt von \type{released <Name> of repository <ID>} je freigegebenem Namen des Repositorys.
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{hub_key}, \type{namespace}, \type{id}, \type{names},
-\type{account}, \type{statements}, \type{private_only}, \type{grants} (Objekte mit
-\type{account} und \type{rights}) und \type{repositories} (Objekte mit \type{id},
-\type{names}, \type{deleted} und \type{frozen}).
+\type{released}, \type{account}, \type{statements}, \type{private_only}, \type{grants} (Objekte
+mit \type{account} und \type{rights}) und \type{repositories} (Objekte mit \type{id},
+\type{names}, \type{released}, \type{deleted} und \type{frozen}).
 
 {\bf Fehler.}
 Exit-Code 1: \type{not-owner} für einen Absender, der kein Owner ist, eine Liste, die sich nicht
@@ -5136,7 +5223,7 @@ repository 0f3c... frozen: the exam runs until 12:00
 Gibt einem Konto ein Recht des Namespace oder nimmt es ihm (ADR-027).
 Dieser Abschnitt nennt auch den Vertrag, den alle Erklärungen eines Owners teilen: diese beiden,
 \type{rename}, \type{rename-repository}, \type{delete}, \type{restore}, \type{freeze},
-\type{unfreeze} und \type{private-only}.
+\type{unfreeze}, \type{private-only} und \type{release}.
 
 \starttyping
 stemma namespace grant HUB NAMESPACE KONTO create|read --key SCHLÜSSELDATEI
@@ -5174,8 +5261,8 @@ Ein Satz, der sagt, was geschah, etwa
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{namespace}, \type{statement} (die Art der Erklärung, etwa
 \type{namespace-grant}), \type{number}, \type{repository} (die ID oder \type{null}),
-\type{name} (der neue Name einer Umbenennung oder \type{null}) und \type{reason} (der Grund
-eines Einfrierens oder \type{null}).
+\type{name} (der neue Name einer Umbenennung, der alte Name einer Freigabe oder \type{null})
+und \type{reason} (der Grund eines Einfrierens oder \type{null}).
 
 {\bf Fehler.}
 Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-owner},
@@ -5247,6 +5334,50 @@ Renamed course-2026/exercise-1 (0f3c...) to task-1; its address is now
 https://hub.example/course-2026/task-1, and the old name answers with the new one
 Held by https://hub.example as statement 5
 \stoptyping
+
+\section{namespace release}
+
+Gibt einen alten Namen des Namespace oder eines seiner Repositories frei (ADR-027, ADR-030).
+Der alte Name antwortet danach nicht mehr mit dem neuen, sondern wie ein fehlender, und ist
+sofort frei: im Namespace für das Anlegen und Umbenennen, auf dem Hub für eine Reservierung.
+
+\starttyping
+stemma namespace release HUB NAMESPACE ALTER_NAME [--repository REPOSITORY]
+                         --key SCHLÜSSELDATEI [--ca-file DATEI] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf ALTER\_NAME:} Ein früherer Name des Namespace oder, mit \type{--repository}, des
+Repositorys; nie der heutige.
+\item {\bf \type{--repository} REPOSITORY:} Der heutige Name des Repositorys, dessen alten Namen
+der Befehl freigibt; der Befehl holt seine ID aus der Liste der Repositories wie bei
+\type{namespace rename-repository}.
+Ohne die Option ist der alte Name einer des Namespace, und NAMESPACE ist der heutige Name.
+\item Die übrigen Argumente wie bei \type{namespace grant}.
+\stopitemize
+
+Vorbedingungen, Verhalten, JSON-Form und Exit-Codes wie bei \type{namespace grant}; die
+Erklärung ist \type{name-release}, und \type{name} nennt den alten Namen.
+Den heutigen Namen, soweit eine Erklärung ihn gab, einen Namen, den die Liste dem Namespace nie
+gegeben hat oder den eine Umbenennung einem anderen Repository gab, einen schon freigegebenen
+Namen und ein gelöschtes Repository lehnt schon die Faltung ab (\type{not-old-name},
+\type{redundant}, \type{deleted}), und der Befehl sendet nichts.
+Den Namen eines Repositorys beim Anlegen kennt nur der Hub: Den heutigen Namen eines Repositorys,
+das nie umbenannt wurde, und einen Namen, der nie einer des Repositorys war, lehnt er mit
+\type{not-old-name} ab (Exit-Code 1).
+Ein ungültiger alter Name ist ein Aufruffehler (Exit-Code 2).
+Ein zweiter Aufruf nach Erfolg endet mit Exit-Code 1, weil die Faltung den Namen als
+freigegeben kennt; \type{namespace show} nennt ihn mit \type{released}.
+
+\starttyping
+$ stemma namespace release https://hub.example course-2027 course-2026 \
+    --key ~/.ssh/id_ed25519
+Released the old name course-2026 of the namespace course-2027; it no longer
+answers with the new name and is free at once
+Held by https://hub.example as statement 8
+\stoptyping
+
+(Der Befehl schreibt den ersten Satz ohne Umbruch.)
 
 \section{namespace delete und namespace restore}
 

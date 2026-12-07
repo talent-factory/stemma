@@ -22,6 +22,8 @@
 //! count namespaces <limit>
 //! account <name>                no account of that name holds the key as an active key
 //! window <seconds>              the time of the hub, outside whose window the reservation lies
+//! lapsed -                      the namespace of a held reservation lapsed
+//! not-old-name <name>           the name is no old name of the namespace or the repository
 //! ```
 
 use std::error::Error;
@@ -150,6 +152,15 @@ pub enum Refused {
         /// The time of the hub.
         time: i64,
     },
+    // The release of an old name (ADR-030, decisions 20 and 21, STEMMA-364).
+    /// The hub holds the hash of the reservation, and its namespace lapsed: a replay of it is
+    /// refused. The hub checks it right after [`Window`](Self::Window). While the namespace
+    /// exists, renamed or with its old name released as well, a repetition is answered with the
+    /// held reservation instead (decision 10).
+    Lapsed,
+    /// A release names the current name of the namespace or of the repository, or a name that was
+    /// never one of them. Carries the name.
+    NotOldName(Name),
 }
 
 impl Refused {
@@ -161,10 +172,13 @@ impl Refused {
     /// `not-owner` comes before every reason that names a repository or a name.
     ///
     /// It returns `hub`, `namespace`, `kind`, `stale`, `redundant`, `deleted`, `name-taken`,
-    /// `not-owner`, and `no-main`. The other reasons come from data of the hub, which builds them
-    /// itself: `unknown-repository`, `not-creator`, `private-only`, `count`, `account`, and
-    /// `window`. So do the refusals of a reservation, before the namespace has a state: a
-    /// reservation for another hub is `hub`, and another kind sent as a reservation is `kind`.
+    /// `not-owner`, `no-main`, and `not-old-name`. The other reasons come from data of the hub,
+    /// which builds them itself: `unknown-repository`, `not-creator`, `private-only`, `count`,
+    /// `account`, `window`, and `lapsed`, and `not-old-name` for a name of a repository that the
+    /// fold does not know: the current name of a repository that no rename changed, and a name
+    /// that was never one of the repository. So do the refusals of a reservation, before the
+    /// namespace has a state: a reservation for another hub is `hub`, and another kind sent as a
+    /// reservation is `kind`.
     pub fn of_statement(
         refusal: &NamespaceRefusal,
         state: &NamespaceState,
@@ -193,6 +207,7 @@ impl Refused {
             NamespaceRefusal::NotOwner => {
                 register.map_or(Self::NoMain, |register| Self::NotOwner { register })
             }
+            NamespaceRefusal::NotOldName(name) => Self::NotOldName(name.clone()),
         }
     }
 
@@ -215,6 +230,8 @@ impl Refused {
             Self::Count { counted, limit } => ("count", format!("{counted} {limit}")),
             Self::Account(name) => ("account", name.to_string()),
             Self::Window { time } => ("window", time.to_string()),
+            Self::Lapsed => ("lapsed", none()),
+            Self::NotOldName(name) => ("not-old-name", name.to_string()),
         }
     }
 
@@ -272,6 +289,8 @@ impl Refused {
             "window" => parse_seconds(facts)
                 .map(|time| Self::Window { time })
                 .map_err(|_| problem(line, NamespaceProblem::Time)),
+            "lapsed" => none(Self::Lapsed),
+            "not-old-name" => parse_name(line, facts).map(Self::NotOldName),
             _ => Err(malformed(line, Malformed::Refusal)),
         }
     }
@@ -331,6 +350,14 @@ impl fmt::Display for Refused {
                 f,
                 "the time of the reservation lies outside the window of the hub around its time \
                  {time}; sign it again with the current time"
+            ),
+            Self::Lapsed => f.write_str(
+                "the hub holds this reservation, and its namespace lapsed; sign a new one",
+            ),
+            Self::NotOldName(name) => write!(
+                f,
+                "`{name}` is no old name: it is the current name, or it never was a name of the \
+                 namespace or of this repository"
             ),
         }
     }

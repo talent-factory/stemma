@@ -3,9 +3,10 @@
 //! A statement says one thing about a repository: a pull request is opened
 //! ([`Opening`]), its head is approved ([`Approval`]), a check ran with a result ([`Checked`]),
 //! a pull request is closed ([`Closing`]), an owner overrides the write ownership of a branch
-//! ([`OwnerOverride`]), or a human owner rewinds `main` on a hub ([`Purge`], STEMMA-310). It
-//! binds the repository, the pull request, and the commits, and no number, chain, or time of a
-//! clone, so a clone and a hub read the same text.
+//! ([`OwnerOverride`]), a human owner rewinds `main` on a hub ([`Purge`], STEMMA-310), or a
+//! human owner sets the visibility of the repository on a hub ([`VisibilityChange`],
+//! STEMMA-364). It binds the repository, the pull request, and the commits, and no number,
+//! chain, or time of a clone, so a clone and a hub read the same text.
 //!
 //! A statement is a message of the protocol. Its lines from `repository` to `key` are the
 //! payload that its key signs ([`Statement::payload`]), as a proof whose type tag is the one of
@@ -20,7 +21,7 @@
 //! signature <SSHSIG signature on one line>         or `signature -`
 //! ```
 //!
-//! The lines of the six kinds:
+//! The lines of the seven kinds:
 //!
 //! ```text
 //! pr-opening       branch <name>
@@ -40,6 +41,8 @@
 //! purge            old <commit>
 //!                  new <commit>
 //!                  reason <one line>
+//! visibility       visibility <public or private>
+//!                  previous <hash of the last held visibility statement, or `-`>
 //! ```
 //!
 //! `repository` is the ID that a hub gave the repository (ADR-027). A statement that is made
@@ -75,6 +78,7 @@
 use std::error::Error;
 use std::fmt;
 
+use super::namespace::Visibility;
 use super::record::SealError;
 use super::{
     first_line, malformed, parse_commit, parse_key, Lines, Malformed, ParseError, RepositoryId,
@@ -123,17 +127,21 @@ pub enum StatementKind {
     // The purge of `main` on a hub (STEMMA-310).
     /// A human owner rewinds `main` on a hub ([`Purge`]).
     Purge,
+    // The visibility of a repository (ADR-030, STEMMA-364).
+    /// A human owner sets the visibility of the repository on a hub ([`VisibilityChange`]).
+    Visibility,
 }
 
 impl StatementKind {
     /// Every kind.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Opening,
         Self::Approval,
         Self::Check,
         Self::Closing,
         Self::Override,
         Self::Purge,
+        Self::Visibility,
     ];
 
     /// The type tag of the proof that signs a statement of this kind.
@@ -145,6 +153,7 @@ impl StatementKind {
             Self::Closing => PayloadKind::PullClosing,
             Self::Override => PayloadKind::OwnerOverride,
             Self::Purge => PayloadKind::Purge,
+            Self::Visibility => PayloadKind::Visibility,
         }
     }
 
@@ -192,6 +201,11 @@ pub enum StatementProblem {
     // The purge of `main` on a hub (STEMMA-310).
     /// The old and the new tip of a purge are the same commit: such a purge moves nothing.
     Tips,
+    // The visibility of a repository (STEMMA-364).
+    /// The visibility is not `public` or `private`.
+    Visibility,
+    /// The hash of the previous visibility statement is not in canonical form.
+    Previous,
     /// A signature is not `-` or an SSHSIG signature of an Ed25519 key for the namespace of the
     /// proofs, written on one line.
     SignatureForm,
@@ -229,6 +243,10 @@ impl fmt::Display for StatementProblem {
                  character or a line separator and without a space at its ends"
             ),
             Self::Tips => f.write_str("the old and the new tip of a purge are the same commit"),
+            Self::Visibility => f.write_str("the visibility is not `public` or `private`"),
+            Self::Previous => f.write_str(
+                "the hash of the previous visibility statement is not in canonical form",
+            ),
             Self::SignatureForm => {
                 f.write_str("the signature is not `-` or an SSHSIG signature on one line")
             }
@@ -539,6 +557,45 @@ impl Purge {
     }
 }
 
+/// The visibility of a repository on a hub, set by a human owner by the register at the tip of
+/// `main` (ADR-025, ADR-030, decision 22). `previous` names the hash of the last visibility
+/// statement that the hub holds for the repository, or `None` for the first: it binds the
+/// statement to one state, so that an old statement replayed after a later one is refused, as
+/// the `after` line of a statement of a namespace does. The visibility of the repository at its
+/// creation is data of the hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibilityChange {
+    repository: Option<RepositoryId>,
+    visibility: Visibility,
+    previous: Option<StatementHash>,
+}
+
+impl VisibilityChange {
+    /// The statement that sets the visibility after the visibility statement `previous`.
+    pub fn new(
+        repository: Option<RepositoryId>,
+        visibility: Visibility,
+        previous: Option<StatementHash>,
+    ) -> Self {
+        Self {
+            repository,
+            visibility,
+            previous,
+        }
+    }
+
+    /// The visibility that the statement sets.
+    pub fn visibility(&self) -> Visibility {
+        self.visibility
+    }
+
+    /// The hash of the last held visibility statement that the signer saw, or `None` for the
+    /// first.
+    pub fn previous(&self) -> Option<StatementHash> {
+        self.previous
+    }
+}
+
 /// Whether `text` is the reason of an override: the rule of the entry `lease-override`
 /// (ADR-011), and no separator of lines or paragraphs either, as the text travels.
 fn is_reason(text: &str) -> bool {
@@ -568,6 +625,8 @@ pub enum Body {
     Override(OwnerOverride),
     /// A human owner rewinds `main` on a hub (STEMMA-310).
     Purge(Purge),
+    /// A human owner sets the visibility of the repository on a hub (STEMMA-364).
+    Visibility(VisibilityChange),
 }
 
 impl Body {
@@ -580,6 +639,7 @@ impl Body {
             Self::Closing(_) => StatementKind::Closing,
             Self::Override(_) => StatementKind::Override,
             Self::Purge(_) => StatementKind::Purge,
+            Self::Visibility(_) => StatementKind::Visibility,
         }
     }
 
@@ -593,6 +653,7 @@ impl Body {
             Self::Closing(body) => body.repository,
             Self::Override(body) => body.repository,
             Self::Purge(body) => body.repository,
+            Self::Visibility(body) => body.repository,
         }
     }
 
@@ -602,7 +663,7 @@ impl Body {
             Self::Opening(body) => std::iter::once(body.head).chain(body.repairs).collect(),
             Self::Approval(body) => vec![body.head],
             Self::Check(body) => std::iter::once(body.commit).chain(body.base).collect(),
-            Self::Closing(_) => Vec::new(),
+            Self::Closing(_) | Self::Visibility(_) => Vec::new(),
             Self::Override(body) => body.commit.into_iter().collect(),
             Self::Purge(body) => vec![body.old, body.new],
         }
@@ -637,6 +698,11 @@ impl Body {
             Self::Purge(body) => format!(
                 "old {}\nnew {}\nreason {}\n",
                 body.old, body.new, body.reason
+            ),
+            Self::Visibility(body) => format!(
+                "visibility {}\nprevious {}\n",
+                body.visibility,
+                or_none(&body.previous)
             ),
         }
     }
@@ -933,6 +999,19 @@ fn read(bytes: &[u8]) -> Result<(Statement, usize), ParseError> {
                     StatementProblem::Tips => problem(new_line, reason),
                     _ => problem(line, reason),
                 })?
+        }
+        StatementKind::Visibility => {
+            let (line, value) = lines.require("visibility")?;
+            let visibility = Visibility::ALL
+                .into_iter()
+                .find(|visibility| visibility.name() == value)
+                .ok_or(problem(line, StatementProblem::Visibility))?;
+            let (line, value) = lines.require("previous")?;
+            let previous = optional(value, |text| {
+                text.parse()
+                    .map_err(|_| problem(line, StatementProblem::Previous))
+            })?;
+            Body::Visibility(VisibilityChange::new(repository, visibility, previous))
         }
     };
     let (line, value) = lines.require("key")?;

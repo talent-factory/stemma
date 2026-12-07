@@ -6,7 +6,9 @@ policy is built (STEMMA-311, see "The namespace policy as built"), and so are th
 statements of a namespace and their fold (STEMMA-298, see "The statements of a namespace as
 built"), and the messages and the endpoints of the requests of a namespace (STEMMA-360, see "The
 requests of a namespace as built", decided in ADR-030) with the commands of a client
-(STEMMA-322, ADR-030, "As built"); the rest is not, and nothing of it was measured.
+(STEMMA-322, ADR-030, "As built"), and the release of an old name and the visibility of a
+repository (STEMMA-364, ADR-030, decisions 20 to 23, see "The release of an old name and the
+visibility as built"); the rest is not, and nothing of it was measured.
 
 ## Context
 
@@ -114,6 +116,11 @@ owner.
 - An owner of the namespace may set "private only" with a signed statement. The hub then refuses
   to make a repository of this namespace public and treats those that are public as private while
   the setting holds. A namespace cannot make a repository public.
+- A human owner by the register at the tip of `main` of a repository changes its visibility with a
+  signed statement of the repository (ADR-025, ADR-030, decision 22), inside a namespace or
+  outside one. While "private only" holds, a change to public is refused and a change to private
+  is allowed; when the setting is lifted, a repository whose own visibility is public is public
+  again.
 
 Rejected: a coarse role from the token of the identity provider, a list changed with the token
 alone (the token is transport and no proof), readers per repository in addition, and reading per
@@ -136,7 +143,8 @@ reference (ADR-015: every clone holds the full store).
 - A repository is renamed by an owner of its namespace and a namespace by one of its owners, each
   with a signed statement. The ID, the record and prepared updates stay valid. The old name stays
   taken and answers readers with a typed error that names the new name, until an owner releases
-  it; the client reports this and does not change its configuration on its own.
+  it with a signed statement (ADR-030, decision 20); the client reports this and does not change
+  its configuration on its own. A released name answers as a missing one and is free at once.
 
 Rejected: the rule of a branch name of ADR-008 (it allows capitals), Unicode with normalisation, a
 running number as the ID, and the hash of the first register as the ID.
@@ -255,10 +263,11 @@ form in which a hub holds them, and their fold.
   reserved name as a new name of a namespace or a repository. An account name follows the rule
   and reserves nothing, because accounts have a name space of their own. A namespace ID has the
   form of a repository ID.
-- **The statements.** Ten kinds, each a type of proof of its own: `namespace-reservation`,
+- **The statements.** Eleven kinds, each a type of proof of its own: `namespace-reservation`,
   `namespace-grant`, `namespace-withdrawal`, `repository-rename`, `namespace-rename`,
   `repository-deletion`, `repository-restoration`, `repository-freeze` (with a reason by the rule
-  of the reason of an owner override), `freeze-lifting`, and `private-only` (`on` or `off`).
+  of the reason of an owner override), `freeze-lifting`, `private-only` (`on` or `off`), and
+  `name-release` (an old name, with the repository ID for one of a repository; STEMMA-364).
   Every statement names the address of the hub. The reservation names the name, the account and
   the time of the client, and is signed by a key of the account before the namespace has an ID.
   Every other kind names
@@ -272,15 +281,15 @@ form in which a hub holds them, and their fold.
   forever) and a refusal of a statement whose hash the hub holds (a second grant after a
   withdrawal would then be impossible).
 - **Why the reservation has a time.** A reservation comes before the list, so it cannot name
-  `after`. Its `time` line makes two reservations of the same name by the same account two texts.
-  A hub is to accept a reservation only within a window around its own time and to refuse one
-  whose hash it holds, so a reservation that lapsed, or whose name was released, cannot be
-  replayed by someone who read it. The window, and the hashes it keeps for that window, are
-  settings and data of the hub and come with the hub side. ADR-030 (decision 10) narrows the
-  held hash: while the namespace of the reservation exists, a repetition is answered with the
-  held reservation, so a client may send it again after a broken connection. Only the replay of
-  a reservation whose namespace lapsed or whose name was released is refused; with which reason
-  is open (ADR-030, open items).
+  `after`. Its `time` line makes two reservations of the same name by the same account two texts. A
+  hub is to accept a reservation only within a window around its own time and to refuse one whose
+  hash it holds, so a reservation that lapsed cannot be replayed by someone who read it. The window,
+  and the hashes it keeps for that window, are settings and data of the hub and come with the hub
+  side. ADR-030 (decision 10) narrows the held hash: while the namespace of the reservation exists,
+  a repetition is answered with the held reservation, so a client may send it again after a broken
+  connection, also when the namespace was renamed and its old name released. Only the replay of a
+  reservation whose namespace lapsed is refused, with the reason `lapsed`, checked right after
+  `window` (ADR-030, decision 21).
 - **The held form.** A hub appends a statement with the lines `namespace` (for the reservation
   the ID that it assigns), `number` (from 1, the reservation first), `time`, `register` (the tip of
   `main` of the namespace repository whose register it checked) and `actor` (the human owner it
@@ -288,11 +297,11 @@ form in which a hub holds them, and their fold.
   reservation names `-` for the register and the actor: the hub checked its key against the
   account. The check against the register is `protocol::namespace::owner`: the key of the
   statement is an active key of an entry with the role owner.
-- **The fold.** `protocol::namespace::fold` folds the held statements of a namespace, in the
-  order of the hub, into its state: its names, the account that reserved it, the grants per
-  account, "private only", and per repository that a statement names its new names, whether it
-  is deleted, and the reason of a freeze. It is a pure function of the list, so a client that
-  reads the list reaches the state of the hub. It refuses:
+- **The fold.** `protocol::namespace::fold` folds the held statements of a namespace, in the order
+  of the hub, into its state: its names, the account that reserved it, the grants per account,
+  "private only", the released old names, and per repository that a statement names its new names,
+  its released old names, whether it is deleted, and the reason of a freeze. It is a pure function
+  of the list, so a client that reads the list reaches the state of the hub. It refuses:
   - a list that does not begin with the reservation as number 1, a reservation after it, and a
     gap in the numbers;
   - a statement of another hub or namespace, and a stale `after`;
@@ -301,16 +310,20 @@ form in which a hub holds them, and their fold.
   - a rename, a freeze or a lifting of a deleted repository;
   - a new name that a statement of the list gave before in the same name space: a namespace
     name is checked against the names of the namespace, a repository name against the names
-    that renames gave its repositories. Until a statement releases a name, such a name stays
-    taken in the list.
+    that renames gave its repositories. Until a release frees a name, such a name stays taken
+    in the list;
+  - a release of the current name, of a name that the list never gave the namespace or that a
+    rename gave another repository (`not-old-name`), of a name released already, and of a
+    deleted repository (ADR-030, decision 20). A name of a repository that the list does not
+    know passes, because the names at creation are data of the hub.
 
   A restored repository keeps a freeze until it is lifted. A hub asks `NamespaceState::admit`
   before it accepts a statement and `NamespaceState::apply` after it sealed it. `Ok` from
   `admit` is necessary, not sufficient: whether a named repository exists in the namespace is
   data of the hub.
-- **Not in the list.** The accounts and their keys, the repositories and their names at
-  creation, the lapse of a reservation, the grace period of a deletion, the release of an old
-  name, the uniqueness of a name among the namespaces of a hub, and the deletion of a namespace
+- **Not in the list.** The accounts and their keys, the repositories and their names at creation,
+  the visibility of a repository at creation, the lapse of a reservation, the grace period of a
+  deletion, the uniqueness of a name among the namespaces of a hub, and the deletion of a namespace
   are data of the hub. The refusal of a namespace statement as an error message and the endpoint
   that reads the list came with STEMMA-360 (see "The requests of a namespace as built").
 - **The error of a renamed repository.** The protocol carries it as `error renamed` with the line
@@ -350,6 +363,25 @@ in its own repository.
   `error namespace-renamed` and 404. The bytes of a namespace are the bound `namespace` of
   `too-large` with 413.
 
+### The release of an old name and the visibility as built
+
+*(STEMMA-364)* ADR-030 decides both (decisions 20 to 23); the core and the client build them, and
+the hub answers them in its own repository.
+
+- **The release.** `Act::NameRelease` is the eleventh kind, submitted with the other statements
+  of an owner. The fold keeps the released names of the namespace and of each repository and
+  removes them from the taken names, so a later rename or creation may give the name again; a
+  rename of the same namespace or repository that does takes it off its released names.
+  `namespace::Refused` gains `not-old-name <name>` and `lapsed -`. The command is
+  `stemma namespace release` (chapter 12), and `namespace show` names the released names.
+- **The visibility.** A statement of the repository of the new kind `visibility` (ADR-025),
+  with `visibility public|private` and `previous`, the hash of the last held visibility statement
+  or `-`. The hub passes the own visibility and "private only" to the accepting operation; the
+  core finds the last visibility statement among the held statements itself. The refusals are
+  `previous`, `unchanged`, and `private-only` in `statement-refused`. The command is
+  `stemma remote visibility` (chapter 12). The list of repositories keeps its format and names the
+  own visibility.
+
 ## Consequences
 
 - A course is a namespace: the teacher owns the namespace repository, sets the namespace policy
@@ -357,7 +389,8 @@ in its own repository.
 - The policy format gets the line that demands the owners of the namespace, and rule 8 of ADR-004
   names one more file, which is a level 3 change of the core.
 - New types of proof arise: the reservation of a namespace, the grant and its withdrawal, the
-  rename, the deletion and its restoration, the freeze and its lifting, and "private only".
+  rename, the deletion and its restoration, the freeze and its lifting, "private only", the
+  release of an old name, and the visibility of a repository (ADR-030).
 - A change of the owners of a namespace is expensive where the namespace demands them in every
   register.
 
@@ -373,10 +406,9 @@ in its own repository.
 - [ ] The settings of a hub (who may create a namespace, the bounds, the grace periods) and its
       file formats belong to stemma-hub.
 - [ ] The hub side of the statements of a namespace: the window of a reservation and the hashes
-      it keeps, a statement that releases an old name, and the deletion of a namespace
-      (STEMMA-298 built the core side). The endpoint and the error message for the list are
+      it keeps, the answers to a release of an old name and to the replay of a lapsed
+      reservation (ADR-030, decisions 20 and 21), and the deletion of a namespace (STEMMA-298
+      and STEMMA-364 built the core side). The endpoint and the error message for the list are
       built (STEMMA-360, ADR-030).
-- [ ] The release of an old name of a namespace or of a repository: which statement releases it,
-      and when (ADR-030, open item). Not decided.
 - [ ] The lines of the list of statements for a sender that is no owner: it might see the
       statements that concern its own account (ADR-030, decision 10). Not decided.

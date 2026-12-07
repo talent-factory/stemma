@@ -911,8 +911,140 @@ fn only_a_failure_of_the_carrier_or_of_a_body_is_an_unreachable_hub() {
         source: Box::new(SubmitError::Transport(carrier())),
     };
     assert!(after.is_unreachable());
+    // A visibility statement that was sent before the carrier failed (STEMMA-364).
+    assert!(SubmitError::Sent(Box::new(SubmitError::Transport(carrier()))).is_unreachable());
+    assert!(
+        !SubmitError::Sent(Box::new(SubmitError::NotSubmitted(record_hash()))).is_unreachable()
+    );
+    let sent = SubmitError::Sent(Box::new(SubmitError::Body(io::Error::other("broke off"))));
+    assert!(sent.io_error().is_some());
+    assert!(
+        sent.to_string().contains("so the hub may hold it"),
+        "{sent}"
+    );
 }
 
 fn record_hash() -> StatementHash {
     format!("b3:{}", "b2".repeat(32)).parse().unwrap()
+}
+
+// The visibility of a repository (ADR-030, decision 22, STEMMA-364).
+
+/// The key of an owner that signs the visibility statements of these tests.
+fn owner_key() -> Seeded {
+    Seeded::new(1)
+}
+
+/// The visibility statement of a submission, as the side holds it.
+fn held_visibility(submission: &Submission) -> VisibilityChange {
+    let Outcome::Held(held) = &submission.outcome else {
+        panic!("{:?}", submission.outcome)
+    };
+    match held.statement().body() {
+        Body::Visibility(change) => change.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_visibility_statement_follows_the_last_one_the_hub_holds_and_writes_nothing() {
+    let setup = Setup::new();
+    let clone = &setup.clone;
+    let tip = clone.metadata_dir().join("oplog-tip");
+    let before = fs::read(&tip).unwrap();
+    let mut transport = MemoryTransport::new(side(&setup.hub));
+    let public = clone
+        .submit_visibility(
+            &origin(),
+            Visibility::Public,
+            &owner_key(),
+            &mut transport,
+            &daniel(),
+            &AllowAll,
+        )
+        .unwrap();
+    assert_eq!(public.kind, StatementKind::Visibility);
+    let first = held_visibility(&public);
+    assert_eq!(first.visibility(), Visibility::Public);
+    assert_eq!(first.previous(), None);
+    // The statement is the hub's to hold: the clone keeps nothing of it.
+    assert_eq!(clone.statement_set().get(&public.hash).unwrap(), None);
+    assert_eq!(fs::read(&tip).unwrap(), before);
+    // The next one names the last held visibility statement, past a statement of another kind.
+    let number = setup.open();
+    let hashes = hashes_of(clone, number);
+    clone
+        .submit_statements(&origin(), &hashes, &mut transport, &daniel(), &AllowAll)
+        .unwrap();
+    let private = clone
+        .submit_visibility(
+            &origin(),
+            Visibility::Private,
+            &owner_key(),
+            &mut transport,
+            &daniel(),
+            &AllowAll,
+        )
+        .unwrap();
+    let second = held_visibility(&private);
+    assert_eq!(second.visibility(), Visibility::Private);
+    assert_eq!(second.previous(), Some(public.hash));
+}
+
+#[test]
+fn a_refused_visibility_is_an_answer_and_a_wrong_answer_is_an_error() {
+    let setup = Setup::new();
+    let clone = &setup.clone;
+    let side = side(&setup.hub);
+    *side.refuse.borrow_mut() = Some(StatementRefusal::PrivateOnly);
+    let mut transport = MemoryTransport::new(side);
+    let submit = |transport: &mut MemoryTransport<Side<'_>>, authorizer: &dyn Authorizer| {
+        clone.submit_visibility(
+            &origin(),
+            Visibility::Public,
+            &owner_key(),
+            transport,
+            &daniel(),
+            authorizer,
+        )
+    };
+    let refused = submit(&mut transport, &AllowAll).unwrap();
+    assert_eq!(
+        refused.outcome,
+        Outcome::Refused(StatementRefusal::PrivateOnly)
+    );
+    // A hub that holds another statement than the one it was sent.
+    let other = Statement::sign(
+        Body::Visibility(VisibilityChange::new(
+            Some(repository_id()),
+            Visibility::Private,
+            None,
+        )),
+        &owner_key(),
+    )
+    .unwrap();
+    *transport.side().answer_other.borrow_mut() = Some(other);
+    assert!(matches!(
+        submit(&mut transport, &AllowAll),
+        Err(SubmitError::Sent(inner)) if matches!(*inner, SubmitError::NotSubmitted(_))
+    ));
+    // A hub whose lines another key signed.
+    let mut stranger = MemoryTransport::new(side_with(&setup.hub, keys(), other_key()));
+    assert!(matches!(
+        submit(&mut stranger, &AllowAll),
+        Err(SubmitError::Sent(inner)) if matches!(*inner, SubmitError::WrongHubKey(_))
+    ));
+    // The authorizer is asked before anything is sent.
+    struct Deny;
+    impl Authorizer for Deny {
+        fn authorize(&self, _: &Actor, _: &OperationName, _: &str) -> Decision {
+            Decision::Deny
+        }
+    }
+    let sent = transport.side().submissions.get();
+    assert!(matches!(
+        submit(&mut transport, &Deny),
+        Err(SubmitError::Denied { operation, .. }) if operation == SUBMIT
+    ));
+    assert_eq!(transport.side().submissions.get(), sent);
 }

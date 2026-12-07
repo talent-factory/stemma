@@ -96,6 +96,8 @@ mod push;
 mod review;
 // The statements of a pull request on a hub (STEMMA-312).
 mod statements;
+// The visibility of a repository (STEMMA-364).
+mod visibility;
 
 use crate::op_log::{self, JSON_SCHEMA};
 use stemma_core::conflict::AnyCommit;
