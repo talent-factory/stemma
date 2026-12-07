@@ -593,10 +593,14 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
         .repositories()
         .iter()
         .any(|repository| repository.visibility() == Visibility::Public);
-    let private_only = if args.key.is_some() && any_public {
+    let reading = if args.key.is_some() && any_public {
         private_only_of(&mut transport, at)?
     } else {
-        None
+        PrivateOnly::Skipped
+    };
+    let private_only = match reading {
+        PrivateOnly::Read(on) => Some(on),
+        PrivateOnly::Skipped | PrivateOnly::Refused => None,
     };
     let acts_as_private =
         |visibility: Visibility| visibility == Visibility::Public && private_only == Some(true);
@@ -624,10 +628,11 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
             .collect();
         format!(
             "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"private_only\":{},\
-             \"repositories\":[{}]}}\n",
+             \"private_only_read\":{},\"repositories\":[{}]}}\n",
             quote(at.hub.address.as_str()),
             quote(at.namespace.as_str()),
             private_only.map_or_else(|| "null".to_owned(), |on| on.to_string()),
+            quote(reading.name()),
             items.join(",")
         )
     } else if listed.repositories().is_empty() {
@@ -652,7 +657,7 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
             }
             text.push('\n');
         }
-        if args.key.is_some() && any_public && private_only.is_none() {
+        if reading == PrivateOnly::Refused {
             text.push_str(
                 "private only: unknown; only owners read the statements of the namespace\n",
             );
@@ -662,18 +667,41 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
     write_out(out, &text)
 }
 
-/// Whether the namespace has "private only", by the fold of its statements, or `None` for a
-/// sender that is no owner, whom the hub refuses the list with `not-owner`, or with `no-main`
-/// while the namespace repository has no register (ADR-030, decision 10). Every other failure
-/// fails the command: a list that does not fold or mixes keys of the hub is no answer to pass
-/// over.
-fn private_only_of(transport: &mut HttpTransport, at: &At) -> Result<Option<bool>, NetworkError> {
+/// What `namespace list` learnt of "private only" (the field `private_only_read` of its JSON
+/// form).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrivateOnly {
+    /// The command did not read the statements: no `--key`, or no public repository.
+    Skipped,
+    /// The hub refused the sender the statements, with `not-owner` or `no-main`.
+    Refused,
+    /// The fold of the statements gave the setting.
+    Read(bool),
+}
+
+impl PrivateOnly {
+    /// The name in the JSON form.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Skipped => "skipped",
+            Self::Refused => "refused",
+            Self::Read(_) => "read",
+        }
+    }
+}
+
+/// Whether the namespace has "private only", by the fold of its statements, or
+/// [`PrivateOnly::Refused`] for a sender that is no owner, whom the hub refuses the list with
+/// `not-owner`, or with `no-main` while the namespace repository has no register (ADR-030,
+/// decision 10). Every other failure fails the command: a list that does not fold or mixes keys
+/// of the hub is no answer to pass over.
+fn private_only_of(transport: &mut HttpTransport, at: &At) -> Result<PrivateOnly, NetworkError> {
     match namespace_state(transport, &at.hub.address, &at.namespace) {
-        Ok(view) => Ok(Some(view.state().is_private_only())),
+        Ok(view) => Ok(PrivateOnly::Read(view.state().is_private_only())),
         // Both answer a sender that is no owner: without a register, no owner is known.
         Err(NamespaceError::Refused(ErrorMessage::NamespaceRefused(
             Refused::NotOwner { .. } | Refused::NoMain,
-        ))) => Ok(None),
+        ))) => Ok(PrivateOnly::Refused),
         Err(error) => Err(failure(&error, transport, Sent::Read).in_context(
             "the statements of the namespace, read for \"private only\"; without `--key` the \
              list is read without them",

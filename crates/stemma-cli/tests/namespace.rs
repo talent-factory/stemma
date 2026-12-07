@@ -347,7 +347,7 @@ fn list_prints_one_json_object() {
         result.stdout,
         format!(
             "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\"private_only\":null,\
-             \"repositories\":[{{\"name\":\"exercise-1\",\"id\":\"{}\",\"visibility\":\"private\",\
+             \"private_only_read\":\"skipped\",\"repositories\":[{{\"name\":\"exercise-1\",\"id\":\"{}\",\"visibility\":\"private\",\
              \"acts_as_private\":false,\"frozen\":null}},{{\"name\":\"exercise-2\",\"id\":\"{}\",\
              \"visibility\":\"public\",\"acts_as_private\":null,\
              \"frozen\":\"the exam runs until 12:00\"}}]}}\n",
@@ -2047,7 +2047,9 @@ fn list_says_that_a_public_repository_acts_as_private_for_an_owner() {
     let result = run(keys.dir.path(), &args);
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
-        result.stdout.contains("\"private_only\":null,")
+        result
+            .stdout
+            .contains("\"private_only\":null,\"private_only_read\":\"refused\",")
             && result
                 .stdout
                 .contains("\"visibility\":\"public\",\"acts_as_private\":null,"),
@@ -2091,7 +2093,9 @@ fn list_as_owner_names_private_only_in_json_and_asks_nothing_more_without_a_publ
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
-        result.stdout.contains("\"private_only\":true,"),
+        result
+            .stdout
+            .contains("\"private_only\":true,\"private_only_read\":\"read\","),
         "{}",
         result.stdout
     );
@@ -2152,6 +2156,50 @@ fn list_as_owner_names_private_only_in_json_and_asks_nothing_more_without_a_publ
     );
     assert_eq!(result.code, 6, "{}", result.stderr);
     assert!(result.stdout.is_empty(), "{}", result.stdout);
+    assert!(
+        result
+            .stderr
+            .contains("the statements of the namespace, read for \"private only\""),
+        "{}",
+        result.stderr
+    );
+    // So does a list of statements that does not fold: here its act has the wrong number.
+    let hub = Hub::start(|hub| {
+        let body = NamespaceBody::Act {
+            namespace: id(),
+            after: 1,
+            act: Act::PrivateOnly { on: true },
+        };
+        let statement =
+            NamespaceStatement::sign(hub.clone(), body, &SshKeygen::new(&keys.owner)).unwrap();
+        let mut list = reservation(hub, &keys.hub).encode();
+        list.extend(seal(statement, 3, &keys.hub).encode());
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(listed().encode())));
+        steps.push(always(message(list)));
+        steps
+    });
+    let result = run(
+        keys.dir.path(),
+        &[
+            "namespace",
+            "list",
+            &hub.address,
+            "course-2026",
+            "--key",
+            &keys.owner,
+            "--json",
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(result.stdout.is_empty(), "{}", result.stdout);
+    assert!(
+        result
+            .stderr
+            .contains("the statements of the namespace, read for \"private only\""),
+        "{}",
+        result.stderr
+    );
 }
 
 #[test]

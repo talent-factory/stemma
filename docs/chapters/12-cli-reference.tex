@@ -5107,7 +5107,10 @@ Bleibt die Einstellung für einen angemeldeten Absender unbekannt, sagt eine let
 Eine leere Liste ergibt einen Satz, der das sagt.
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{namespace}, \type{private_only} (\type{true}, \type{false} oder
-\type{null}, wenn der Befehl es nicht erfahren hat) und \type{repositories}, eine Liste von
+\type{null}, wenn der Befehl es nicht erfahren hat), \type{private_only_read} (\type{read}, wenn
+er die Erklärungen gelesen hat, \type{refused}, wenn der Hub sie ihm verweigert hat, und
+\type{skipped}, wenn er sie ohne \type{--key} oder ohne öffentliches Repository nicht gelesen
+hat) und \type{repositories}, eine Liste von
 Objekten mit \type{name}, \type{id}, \type{visibility}, \type{acts_as_private} (\type{false} für
 ein privates, sonst wie \type{private_only}) und \type{frozen} (der Grund oder \type{null}).
 

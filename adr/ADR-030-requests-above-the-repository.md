@@ -435,7 +435,9 @@ The release of an old name and the visibility of a repository (STEMMA-364):
   the hub refuses with `not-owner`, or with `no-main` while the namespace repository has no
   register, the setting stays unknown (`null` in the JSON form, a line that says so in the text
   form) and the list is printed as it is; every other failure of that reading fails the command,
-  with a message that names the reading.
+  with a message that names the reading. The JSON field `private_only_read` tells the cases
+  apart: `read`, `refused` for an unknown setting, and `skipped` without `--key` or without a
+  public repository.
 - The checked-in examples are `namespace-statement-name-release`, `statement-visibility`,
   `error-namespace-refused-not-old-name`, `error-namespace-refused-lapsed`,
   `error-statement-refused-private-only`, and `error-statement-refused-previous`.
