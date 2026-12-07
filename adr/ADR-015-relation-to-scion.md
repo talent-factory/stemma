@@ -3,8 +3,8 @@
 **Status:** Accepted. The decisions marked *(confirmed)* were agreed with the author on
 2026-10-23 (STEMMA-17). The open items at the end are questions for later phases; none of them
 changes a decision above. The decisions of phase 5 on merges on the hub (STEMMA-278) and on the
-lock on the hub (STEMMA-272, STEMMA-273) were added on 2026-11-24; nothing of them is measured
-or implemented yet.
+lock on the hub (STEMMA-272, STEMMA-273) were added on 2026-11-24; STEMMA-323 measured their
+triggers on 2026-12-07 (see the open items).
 
 ## Context
 
@@ -142,11 +142,35 @@ Stemma takes no code and no protocol from Scion.
   is a measured number of repetitions of a merge because of `Stale` at which merges regularly
   fail at the bound of the loop; it would then need an ADR of its own, because it changes the
   sentence that the hub never creates a commit.
+  Measured in STEMMA-323 (`docs/research/store-measurement.md`): of k merges that start at
+  the same moment, the i-th lands in attempt i, so the bound of 8 attempts fails the ninth of
+  nine; four writers at once landed every merge in attempts 1 to 4, and a repetition costs
+  about 0.5 s on a short and 1.8 s on a long history. The proposed threshold is more than 1 % of
+  the merges needing more than four attempts, or one merge failing at the bound, at the load of
+  the target scale. It is not reached: at one merge per minute in a peak, more than four merges
+  within 8 s, the time that four merges take on the long history, are rarer than one in a
+  million windows.
 - Concurrent commits and merges without a global lock on the hub (STEMMA-19). Stays open: the
   gate of the hub does not need it (ADR-025). The trigger is a measured waiting time for
   `refs.lock`; the pure computations of the accepting operation are moved before the lock
   first.
+  Measured in STEMMA-323: a ref update holds the hub 18 to 81 ms for a branch and 46 ms (a
+  history of 17 commits) to 519 ms (1503 commits) for a move of `main`, and a second writer
+  waits for one holding time (37 to 53 ms). The proposed threshold for a ref update without a
+  global lock is a lock that is busy more than half of the peak hour; at the target scale it is
+  busy about 1.5 %, so it is not reached. The proposed threshold for moving the pure
+  computations before the lock is a move of `main` that holds the lock 0.5 s or longer, more than
+  half of it in the verdict and the connectivity check; it is reached, just, on the long history,
+  where they take 500 of 519 ms. The holding time also grows by about 0.1 ms per entry of the
+  record of the hub, which every call reads whole (ADR-025); that growth is the largest of the
+  three over time, because it never shrinks: at the load that the measurement assumes it passes
+  the fixed part of about 20 ms after about 200 entries.
 - A measurement on Stemma stores, once `fetch` exists (STEMMA-270): the number of objects, the
   size of the stream, the duration of a clone and of a fetch, the holding time of `refs.lock` on
   the hub, and the count of repetitions of a merge because of `Stale`. Its numbers give the
   thresholds for a pack format (ADR-023) and for the two triggers above.
+  Done in STEMMA-323 on the Stemma history of this repository and on a synthetic history of
+  1503 commits and 1.06 GB raw, against a hub on a loopback address
+  (`docs/research/store-measurement.md`, `scripts/measure-transfer.sh`). The numbers
+  and the proposed thresholds stand in the two items above and in ADR-023; the measurement
+  decides nothing.
