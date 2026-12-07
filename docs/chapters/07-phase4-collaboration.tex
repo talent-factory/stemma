@@ -270,8 +270,8 @@ Sie ist ein kurzer Text mit festen Zeilen, den ein strenger Leser liest:
 stemma-protocol 1
 statement pr-approval
 repository -
-pull b3:5c1d…e07a
-commit b3:bb8f…449a
+pull b3:85b0…d1b1
+commit b3:f5c2…9990
 key ssh-ed25519 AAAAC3…
 signature U1NIU0lH…
 \stoptyping
@@ -1462,7 +1462,9 @@ Enforcing mode: .stemma-actors/register names human daniel as the
   owner; track and commit it, because until then `register` and
   `op verify` end with code 5. There is no way back to the open mode.
 $ stemma track .stemma-actors/register
+tracked .stemma-actors/register
 $ stemma commit -m "Register angelegt"
+Committed b3:4368…7bf0 on main
 $ stemma register cosign ../keys/daniel --agent claude > ../cosign.sig
 $ stemma register add-agent ../keys/claude.pub --agent claude \
 >     --sponsor daniel --cosign ../cosign.sig
@@ -1471,10 +1473,11 @@ Added agent claude with sponsor human daniel to
 $ stemma register add-human ../keys/ana.pub --human ana
 Added human ana as member to .stemma-actors/register; commit the file.
 $ stemma commit -m "Agent und Ana registriert"
+Committed b3:11ff…015e on main
 $ stemma op verify
 Checked 9 entries of the operation log: the hash chain holds.
 The actor register is valid, and 0 proofs of log entries hold against it.
-anchor 9:b3:675e…5a71
+anchor 9:b3:7fa5…0e39
 \stoptyping
 
 Der Sponsor signiert den Eintrag des Agenten mit \type{register cosign};
@@ -1485,19 +1488,14 @@ der Eintrag zählt, sobald der Commit des Owners ihn trägt.
 Danach prüft \type{op verify} die Hash-Kette und das Register.
 Die Nummer eines Pull Requests ist in dieser Sitzung die Nummer seines Eintrags \type{pr-open}.
 Die Einträge dazwischen gehören zu Schritten, die der Text nicht abdruckt:
-Branches und Commits für die späteren Beispiele sowie Prüfungen und Freigaben.
+Branches, Leases, Wechsel und Commits für die späteren Beispiele, eine Eröffnung sowie Prüfungen
+und Freigaben.
 Die Ausgaben stammen aus einem echten Lauf in einem frischen Verzeichnis;
-nur der Abbruch in \in{Abschnitt}[sec:workflow-crash] ist eingespritzt,
-und den Aufruf von \type{add-human} zeigt der Text mit der Zeile, die der Befehl ausgibt:
-In jenem Lauf stand der Eintrag von Ana schon in der Datei, Byte für Byte derselbe.
-Die IDs sind gekürzt und die Pfade stehen als \type{/home/daniel/...};
+nur der Abbruch in \in{Abschnitt}[sec:workflow-crash] ist eingespritzt.
+Die IDs sind gekürzt, lange Zeilen umbrochen, und die Pfade stehen als \type{/home/daniel/...};
 ein neuer Lauf erzeugt andere Hashes, weil die Zeit zum Commit gehört.
-Der Lauf stammt aus der Zeit vor den signierten Erklärungen.
-Die Aufrufe von \type{pr open} stehen hier mit der Option \type{--key}, die sie seither in einem
-durchsetzenden Repository verlangen; ihre Ausgabe und die Nummern der Einträge sind dieselben.
-Seit STEMMA-312 nennen \type{pr open}, \type{pr approve}, \type{pr close} und \type{pr list}
-zusätzlich die
-ersten zwölf Stellen des Hashes der Eröffnung; der Lauf zeigt sie noch nicht.
+Neben der Nummer eines Pull Requests nennen \type{pr open}, \type{pr approve} und \type{pr list}
+die ersten zwölf Stellen des Hashes seiner Eröffnung.
 Der Text nennt die Nummern der Einträge im Operation Log.
 \in{Abbildung}[fig:phase4-session] zeigt die Sitzung als Folge der Einträge, getrennt nach dem
 Akteur, dessen Befehl sie schreibt.
@@ -1546,9 +1544,9 @@ $ echo "pub fn gruss() {}" > src/lib.rs
 $ stemma track src/lib.rs
 tracked src/lib.rs
 $ stemma commit -m "Agent: Gruss und Bibliothek"
-Committed b3:bb8f…449a on agent-arbeit
+Committed b3:f5c2…9990 on agent-arbeit
 $ stemma pr open agent-arbeit --reviewer "human ana" --key ../keys/claude
-Opened pull request 14 for branch agent-arbeit.
+Opened pull request 14 (85b0ea3c831f) for branch agent-arbeit.
 \stoptyping
 
 Die Lease ist eine Datei im gemeinsamen Verzeichnis:
@@ -1558,8 +1556,8 @@ $ cat ../notizen/.stemma/leases/agent-arbeit
 stemma-lease 1
 branch agent-arbeit
 holder agent claude model=opus-5-5 session=s1 sponsor=daniel
-acquired 1795385084
-expires 1795388684
+acquired 1796588695
+expires 1796592295
 \stoptyping
 
 Das Log hält fest, was ein Befehl geändert hat.
@@ -1582,7 +1580,7 @@ weil das Gate das Ergebnis nicht zählt:
 
 \starttyping
 $ stemma check record agent-arbeit --base main --result pass --key ../keys/claude
-Recorded pass for bb8f06cf1089 in entry 15.
+Recorded pass for f5c284968bc0 in entry 15.
 $ stemma pr approve 14 --key ../keys/claude
 stemma: no approval of your own work: the reviewer opened the pull
   request (pull request 14)
@@ -1590,7 +1588,7 @@ $ cd ../notizen
 $ export STEMMA_ACTOR="human daniel"
 $ stemma pr merge 14
 stemma: no result of a check counts for pull request 14 at level 3
-  on the tip b3:8ca6…0cd7
+  on the tip b3:11ff…015e
 \stoptyping
 
 Die erste Ablehnung ist das Verbot, die eigene Arbeit freizugeben; es gilt auf jeder Stufe.
@@ -1606,26 +1604,26 @@ Ana prüft und gibt frei:
 \starttyping
 $ export STEMMA_ACTOR="human ana"
 $ stemma check record agent-arbeit --base main --result pass --key ../keys/ana
-Recorded pass for bb8f06cf1089 in entry 16.
+Recorded pass for f5c284968bc0 in entry 16.
 $ stemma pr approve 14 --key ../keys/ana
-Approved the head of pull request 14.
+Approved the head of pull request 14 (85b0ea3c831f).
 $ stemma pr list
-14 open agent-arbeit bb8f06cf1089 by agent claude model=opus-5-5
-  session=s1 sponsor=daniel approvals 1
+14 open agent-arbeit f5c284968bc0 by agent claude model=opus-5-5
+  session=s1 sponsor=daniel approvals 1 id 85b0ea3c831f
 $ export STEMMA_ACTOR="human daniel"
 $ stemma pr merge 14
-Merged pull request 14 into main: d7918d8efff6 on top of 8ca6710700ac.
+Merged pull request 14 into main: db0ac7af6186 on top of 11ff379bc142.
 Brought the working copy of the worktree main to the tip of main as entry 20
 To undo it: stemma op restore 20
 $ stemma branch
-  agent-arbeit bb8f06cf1089 Agent: Gruss und Bibliothek
-* main         d7918d8efff6 Merge pull request 14 (agent-arbeit)
+  agent-arbeit f5c284968bc0 Agent: Gruss und Bibliothek
+* main         db0ac7af6186 Merge pull request 14 (agent-arbeit)
 $ ls src
 lib.rs  main.rs
 \stoptyping
 
 Der Eintrag 17 ist die Freigabe, der Eintrag 18 \type{gate-merge} mit der Bewegung von \type{main}
-von \type{b3:8ca6…0cd7} nach \type{b3:d791…d510}, der Eintrag 19 \type{pr-merge}.
+von \type{b3:11ff…015e} nach \type{b3:db0a…bfb4}, der Eintrag 19 \type{pr-merge}.
 Die Änderung landet als Squash-Commit auf der Spitze (ADR-006);
 \type{pr list} zeigt den Pull Request nun als \type{merged}.
 
@@ -1676,10 +1674,6 @@ zieht \type{switch} die Arbeitskopie nach, statt \type{Already on main} zu melde
 Ein zweiter \type{pr merge} hilft nicht, denn der Pull Request ist nicht mehr offen.
 \stopinfobox
 
-Die Sitzung ist mit einer Fassung des Programms aufgezeichnet, die den Haupt-Worktree noch mit
-zwei Wechseln von Hand nachzog (Einträge 20 und 21).
-Die Nummern der folgenden Abläufe, ab dem Eintrag 22, stammen aus dieser Aufzeichnung.
-
 {\bf Die Garantien.}
 Scheitert ein Befehl vor dem Gate, bleibt \type{main} unverändert;
 die abgelehnten Aufrufe oben schreiben keinen Eintrag und lassen sich wiederholen.
@@ -1701,13 +1695,13 @@ Inhabers; zwischen den beiden Aufrufen von \type{lease take} liegt die eine Minu
 
 \starttyping
 $ stemma branch ueberarbeitung
-Created branch ueberarbeitung at b3:d791…d510
+Created branch ueberarbeitung at b3:db0a…bfb4
 $ STEMMA_ACTOR="agent claude model=opus-5-5 session=s1 sponsor=daniel" \
 >     stemma lease take ueberarbeitung --minutes 1
 Took the lease of ueberarbeitung for 1 minutes.
 $ stemma lease take ueberarbeitung
 stemma: the branch `ueberarbeitung` is leased to agent claude
-  model=opus-5-5 session=s1 sponsor=daniel until 1795385144 (seconds since
+  model=opus-5-5 session=s1 sponsor=daniel until 1796588760 (seconds since
   the Unix epoch); it can be written after the expiry, or an owner can
   override the lease
 $ stemma lease show ueberarbeitung
@@ -1717,9 +1711,9 @@ $ stemma lease take ueberarbeitung
 Took the lease of ueberarbeitung for 60 minutes.
 \stoptyping
 
-Die Befehle schreiben die Einträge 22 (\type{branch}), 23 (\type{lease-acquire}) und 24
+Die Befehle schreiben die Einträge 21 (\type{branch}), 22 (\type{lease-acquire}) und 23
 (\type{lease-takeover}).
-Der Eintrag 24 nennt den bisherigen Inhaber und den Grund \type{expired}.
+Der Eintrag 23 nennt den bisherigen Inhaber und den Grund \type{expired}.
 Der abgelehnte Aufruf schreibt nichts, und \type{lease show} liest nur.
 Die Lease-Datei von \type{ueberarbeitung} nennt nun Daniel als Inhaber; sie wurde als Ganzes durch
 ein Umbenennen ersetzt (\in{Abbildung}[fig:lease-crash]).
@@ -1738,20 +1732,20 @@ Took the lease of agent-arbeit over for 60 minutes.
 $ STEMMA_ACTOR="agent claude model=opus-5-5 session=s1 sponsor=daniel" \
 >     stemma lease take agent-arbeit
 stemma: the branch `agent-arbeit` is leased to human daniel until
-  1795388747 (seconds since the Unix epoch); it can be written after the
+  1796592366 (seconds since the Unix epoch); it can be written after the
   expiry, or an owner can override the lease
 $ stemma op log -n 2
-25  2026-11-22T22:05:47Z  human daniel  lease-override
+24  2026-12-06T20:26:06Z  human daniel  lease-override
     branch agent-arbeit  from agent claude model=opus-5-5 session=s1
-      sponsor=daniel  expires 2026-11-22T23:05:47Z  reason Agent reagiert
+      sponsor=daniel  expires 2026-12-06T21:26:06Z  reason Agent reagiert
       nicht mehr
-24  2026-11-22T22:05:47Z  human daniel  lease-takeover
+23  2026-12-06T20:26:05Z  human daniel  lease-takeover
     branch ueberarbeitung  from agent claude model=opus-5-5 session=s1
-      sponsor=daniel  expires 2026-11-22T23:05:47Z  reason expired
+      sponsor=daniel  expires 2026-12-06T21:26:05Z  reason expired
 \stoptyping
 
-Der Eintrag 25 trägt die Begründung und eine Signatur; sie liegt als Beweis in
-\type{.stemma/proofs/000000000025}.
+Der Eintrag 24 trägt die Begründung und eine Signatur; sie liegt als Beweis in
+\type{.stemma/proofs/000000000024}.
 Der Agent sieht von der Übernahme nur die Ablehnung seiner nächsten \type{lease take}.
 Ein Override verlangt einen Menschen mit der Rolle Owner im Register;
 er ändert weder Branch noch Arbeitsverzeichnis noch Working-Copy-Commit.
@@ -1767,8 +1761,11 @@ Wer eine Lease mit \type{lease take} wiederholt, die er schon hält, verlängert
 
 {\bf Die Lage.}
 Der Branch \type{ergaenzung} hat eine geprüfte und freigegebene Änderung, und Daniel mergt sie.
-Die Branches \type{ergaenzung}, \type{naechste} und \type{reparatur} sind vorbereitet,
-mit je einem Commit; \type{ergaenzung} und \type{reparatur} ändern beide \type{README.md}.
+Daniel hat den Branch mit \type{switch -c} angelegt, seine Lease genommen, einen Commit gemacht,
+der \type{README.md} ändert, und ist auf \type{main} zurückgewechselt.
+Die Lease braucht er, weil nur ihr Inhaber den Pull Request eines Branches eröffnet.
+Später entstehen auf dieselbe Weise \type{naechste} und \type{reparatur};
+\type{reparatur} ändert wieder \type{README.md}.
 Mitten im Gate scheitert das Bewegen von \type{main}.
 Um das vorzuführen, lässt ein Testbau des Programms das Anlegen von Dateien im Verzeichnis der
 Branches scheitern (Variable \type{STEMMA_FAULT}, siehe \in{Kapitel}[chap:phase3]);
@@ -1777,32 +1774,35 @@ ein Programm aus einem Release enthält sie nicht.
 {\bf Die Befehle.}
 
 \starttyping
-$ STEMMA_FAULT=write=.stemma/refs/heads stemma pr merge 31
+$ STEMMA_FAULT=write=.stemma/refs/heads stemma pr merge 30
 stemma: the entry of the move is written, but `main` did not move: could
   not move the reference into place at `./.stemma/refs/heads/main`: injected
   failure
 $ echo $?
 3
 $ stemma pr list
-14 merged agent-arbeit bb8f06cf1089 by agent claude model=opus-5-5
-  session=s1 sponsor=daniel
-31 open ergaenzung b0b23a0ce8ec by human daniel approvals 1
+14 merged agent-arbeit f5c284968bc0 by agent claude model=opus-5-5
+  session=s1 sponsor=daniel id 85b0ea3c831f
+30 open ergaenzung 0981fe821990 by human daniel approvals 1 id 998d129ee006
 $ stemma op log -n 1
-34  2026-11-22T22:05:47Z  human daniel  gate-merge
-    branch main  b3:d791…d510 -> b3:ec34…a6bc
+33  2026-12-06T20:26:10Z  human daniel  gate-merge
+    branch main  b3:db0a…bfb4 -> b3:c6d7…a126
     ! the move did not take effect
-$ stemma pr merge 31
-Merged pull request 31 into main: dc51d0dec57a on top of d7918d8efff6.
+$ stemma pr merge 30
+Merged pull request 30 into main: 76c2e097e4dd on top of db0ac7af6186.
+Brought the working copy of the worktree main to the tip of main as entry 36
+To undo it: stemma op restore 36
 \stoptyping
 
-Das Gate schreibt den Eintrag 34 vor der Bewegung (Write-Ahead-Regel, ADR-011).
+Das Gate schreibt den Eintrag 33 vor der Bewegung (Write-Ahead-Regel, ADR-011).
 Die Bewegung scheitert, also bleibt \type{main} stehen, der Pull Request offen,
 und der Eintrag trägt die Zeile \type{! the move did not take effect}.
 Exit-Code 3 meldet einen Eintrag, der geschrieben ist, während der Rest nicht gelang.
-Der zweite Aufruf liest die Spitze neu, führt den Merge noch einmal aus und schreibt den Eintrag 35
-mit der Bewegung und den Eintrag 36 mit \type{pr-merge}.
-Der Squash-Commit hat darum eine andere ID als der des gescheiterten Versuchs;
-dessen Commit bleibt im Speicher, erreichbar vom Eintrag 34,
+Der zweite Aufruf liest die Spitze neu, führt den Merge noch einmal aus und schreibt den Eintrag 34
+mit der Bewegung und den Eintrag 35 mit \type{pr-merge}.
+Daniel steht auf \type{main}, also zieht der Eintrag 36 (\type{switch}) seinen Worktree nach.
+Der Squash-Commit hat eine andere ID als der des gescheiterten Versuchs;
+dessen Commit bleibt im Speicher, erreichbar vom Eintrag 33,
 denn es gibt keine Garbage Collection (ADR-007).
 \in{Abbildung}[fig:gate-crash] und \in{Abbildung}[fig:gate-pointers] zeigen die Absturzpunkte
 und den Reparaturweg, wenn der Prozess erst nach der Bewegung von \type{main} endet.
@@ -1814,42 +1814,46 @@ denn die Spitze selbst ist der getestete Commit.
 Ab dann landet auf Stufe 2 und 3 nur noch eine erklärte Behebung:
 
 \starttyping
-$ stemma check record main --result fail --key ../keys/ana
-Recorded fail for dc51d0dec57a in entry 37.
-$ stemma pr merge 45
-stemma: pull request 45 waits: the latest verified tip of `main` is red
-  since b3:dc51…cf74; only a repair of it lands at level 2 or 3
+$ STEMMA_ACTOR="human ana" \
+>     stemma check record main --result fail --key ../keys/ana
+Recorded fail for 76c2e097e4dd in entry 37.
+$ stemma pr merge 43
+stemma: pull request 43 waits: the latest verified tip of `main` is red
+  since b3:76c2…8660; only a repair of it lands at level 2 or 3
 $ stemma pr open reparatur --reviewer "human ana" --repairs main \
 >     --key ../keys/daniel
-Opened pull request 53 for branch reparatur.
-$ stemma pr merge 53
-Merged pull request 53 into main: a62bafbaba4a on top of dc51d0dec57a.
+Opened pull request 51 (c55daf36a888) for branch reparatur.
+$ stemma pr merge 51
+Merged pull request 51 into main: 25f7be980d15 on top of 76c2e097e4dd.
+Brought the working copy of the worktree main to the tip of main as entry 56
+To undo it: stemma op restore 56
 $ stemma pr list
-14 merged agent-arbeit bb8f06cf1089 by agent claude model=opus-5-5
-  session=s1 sponsor=daniel
-31 merged ergaenzung b0b23a0ce8ec by human daniel
-45 open naechste 3d04f7b3740f by human daniel approvals 1
-53 merged reparatur bfc65d63054b by human daniel
+14 merged agent-arbeit f5c284968bc0 by agent claude model=opus-5-5
+  session=s1 sponsor=daniel id 85b0ea3c831f
+30 merged ergaenzung 0981fe821990 by human daniel id 998d129ee006
+43 open naechste 4bb176433a98 by human daniel approvals 1 id 0609680ef025
+51 merged reparatur dab3f1179987 by human daniel id c55daf36a888
 \stoptyping
 
-Der Pull Request 45 wartet; der Aufruf schreibt nichts
+Der Pull Request 43 wartet; der Aufruf schreibt nichts
 und lässt sich wiederholen, sobald die Spitze grün ist.
-Der Pull Request 53 nennt mit \type{--repairs main} die rote Spitze als den Commit, den er behebt.
+Der Pull Request 51 nennt mit \type{--repairs main} die rote Spitze als den Commit, den er behebt.
 Eine Behebung landet nur, wenn ihr Merge die Dateien des roten Commits berührt
 und ein unabhängiger Schreiber das rote Ergebnis geschrieben hat;
 eine Behebung, die nur ihren Namen trägt, wartet wie jede andere Änderung (ADR-019).
 Hier ändert \type{reparatur} die Datei \type{README.md}, die auch \type{ergaenzung} geändert hat.
-Der Eintrag 53 (\type{pr-open}) nennt \type{repairs <Commit>}; die Einträge 54 und 55 sind Prüfung
-und Freigabe von Ana, die Einträge 56 und 57 \type{gate-merge} und \type{pr-merge}.
+Der Eintrag 51 (\type{pr-open}) nennt \type{repairs <Commit>}; die Einträge 52 und 53 sind Prüfung
+und Freigabe von Ana, die Einträge 54 und 55 \type{gate-merge} und \type{pr-merge},
+und der Eintrag 56 zieht den Worktree von Daniel nach.
 
 {\bf Die Garantien.}
 Nach jedem Abbruch hat \type{main} entweder den alten oder den neuen Wert, nie einen halben.
 Ein offener Pull Request bleibt offen, bis \type{pr-merge} im Log steht, und der nächste Aufruf
 des Gates bucht einen Merge nach, dessen Bewegung schon stattgefunden hat.
 \type{op verify} bestätigt am Ende der Sitzung die Hash-Kette und die Beweise: Das Log hat
-57 Einträge, das Register ist gültig, und die Signaturen halten gegen es.
-Das sind die Beweisdatei des Owner-Overrides und die Erklärungen der vier Eröffnungen, der
-Prüfergebnisse und der Freigaben.
+56 Einträge, das Register ist gültig, und die Signaturen halten gegen es.
+Das sind die Beweisdatei des Owner-Overrides und 14 Erklärungen: die der vier Eröffnungen,
+der sechs Prüfergebnisse und der vier Freigaben.
 Nach einem Abbruch vor der Bewegung wiederholt der nächste Aufruf den Merge;
 nach einem Abbruch hinter ihr fehlt nur der Eintrag \type{pr-merge},
 den der nächste \type{pr merge} nachträgt.
