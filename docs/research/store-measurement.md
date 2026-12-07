@@ -31,11 +31,14 @@ without numbers, and it says for each whether the measurement reaches it. It dec
   of Git `818cfd2` as its working copy. It holds 15 commits on `main`: the repository was put
   under Stemma late, so its Stemma history is short, while its tree is the whole tree of the
   project.
-- **Synthetic.** `scripts/synthetic-history.py` with its defaults: 1500 text files of about
-  40 kB, 50 to a directory, and 1500 further commits that each edit 15 files (about a tenth of
+- **Synthetic.** `scripts/synthetic-history.py "$STEMMA_BIN" synthetic` with its defaults
+  (1500 files, 1500 commits, 15 changed files, size 40000, seed 323): 1500 text files of 20 to
+  60 kB, 50 to a directory, and 1500 further commits that each edit 15 files (about a tenth of
   the lines of a file replaced, a few lines appended). The words come from a fixed list and a
-  seeded generator. The store holds 1501 commits and 49,432 objects, 1.1 GB, and its last tree
-  63 MB. ADR-015 allows a history of up to a few gigabytes; this one is about 1 GB raw.
+  seeded generator. The store holds 1501 commits on `main` and 49,432 objects, 1.1 GB, and its
+  last tree 63 MB; about 3,000 of the objects belong to the working-copy commits that each
+  `commit` leaves behind and that `main` does not reach, so a clone receives 46,439. ADR-015
+  allows a history of up to a few gigabytes; this one is about 1 GB raw.
 
 Neither store is enforcing. The measurement copies it, makes the copy enforcing, and adds what
 the gate of the hub needs (below); the source stays unchanged. No `stemma` ran in the root of the
@@ -52,31 +55,32 @@ scripts/measure-transfer.sh real      stemma-hub out-real      4 5 5 200
 scripts/measure-transfer.sh synthetic stemma-hub out-synthetic 4 3 5 200
 ```
 
-with `STEMMA_BIN` naming the release build. The script:
+with `STEMMA_BIN` naming the release build. The script creates the keys of `human daniel`
+(owner), `human ci`, the agent `reviewer` and the hub, creates a public repository with
+`stemma-hub create-repository`, and starts `stemma-hub serve` on a loopback port with
+`--anonymous-rate 100000`, because every client signs in from the same loopback address, and
+`--token-lifetime 3600` (see "Findings"). It puts `scripts/http-timing-proxy.py` in front of the
+hub, so that the clients reach the hub only through it; the proxy writes one line per HTTP
+request. Then it runs nine steps, numbered as in the script:
 
-1. creates the keys of `human daniel` (owner), `human ci`, the agent `reviewer` and the hub,
-   creates a public repository with `stemma-hub create-repository`, and starts
-   `stemma-hub serve` on a loopback port with `--anonymous-rate 100000` and
-   `--token-lifetime 3600` (see "Findings");
-2. puts `scripts/http-timing-proxy.py` in front of the hub, so that the clients reach the hub
-   only through it; the proxy writes one line per HTTP request;
-3. makes the copy enforcing (`enforce`, `register add-agent`, `register add-human`), adds the
-   policy lines `level 0 measure/` and `max-unverified 1000`, and pushes `main`: the first push
-   sends the whole history. `human ci` records a passing run on the tip, so that the gate has a
-   verified tip;
-4. reads the whole stream five times with curl straight from the hub, once without and once with
-   zstd, and compresses it once more with the zstd program at the window of the hub (2^27) and at
-   the largest window (2^31);
-5. clones;
-6. fetches one commit, then ten, into the clone;
-7. pushes five branches with one new commit each and deletes them again;
-8. merges five pull requests one after the other, each with one commit under `measure/`, a
-   passing check, and the approval of the agent (`pr merge` over the hub);
-9. clones the repository four times more, for four writers, which then merge one pull request
-   each at the same moment, in three or five rounds;
-10. lets two writers push a branch at the same moment, five times;
-11. pushes and deletes a branch at the tip of `main` 200 times, without an upload, so that the
-    record of the hub grows by 400 entries.
+1. It makes the copy enforcing (`enforce`, `register cosign` and `register add-agent` for the
+   agent, `register add-human` for `human ci`), adds the policy lines `level 0 measure/` and
+   `max-unverified 1000`, and pushes `main`: the first push sends the whole history. `human ci`
+   records a passing run on the tip, so that the gate has a verified tip.
+2. It reads the whole stream five times with curl straight from the hub, without and with zstd,
+   and compresses it once more with the zstd program at the window of the hub (2^27) and at the
+   largest window (2^31).
+3. It clones.
+4. It fetches two new branches into the clone, one with one commit, then one with ten.
+5. It pushes five branches with one new commit each and deletes them again.
+6. It merges five pull requests one after the other, each with one commit under `measure/`, a
+   passing check, and the approval of the agent (`pr merge` over the hub).
+7. It clones the repository four times more, for four writers. In each of these clones
+   `human ci` records a passing run on the tip of `main` (see "Findings"). In each round the four
+   writers prepare one pull request each and then merge at the same moment.
+8. It lets two writers push a branch at the same moment, five times.
+9. It pushes and deletes a branch at the tip of `main` 200 times, without an upload, so that the
+   record of the hub grows by 400 entries.
 
 What the proxy measures: `wait` is the time from the last byte of a request to the first byte of
 the answer. For a ref update it holds the work of the hub from reading the body to writing the
@@ -96,16 +100,20 @@ difference between kinds of ref updates, not measured inside the operation:
 
 ## Results
 
-The real store was measured twice. The first run (10:49 UTC) is the one reported; a second run
-with the final script (11:52 UTC) found the same sizes and the same pattern of repetitions, but
-ref updates three to five times slower, because another session ran tests on the machine at the
-time. The two runs differ only in who records the run on the first tip, which does not matter
-for 17 commits (see "Findings"). The synthetic store was measured from 12:06 UTC; its merges of
+The real store was measured twice, by earlier versions of the script. The first run (10:49 UTC)
+is the one reported; a second run (11:52 UTC) found the same sizes and the same pattern of
+repetitions, but ref updates three to five times slower, because another session ran tests on
+the machine at the time. Neither run had the passing runs of `human ci` (the first run on the tip
+was written by `human daniel`), which does not matter for 17 commits (see "Findings"). The
+synthetic store was measured from 12:06 UTC; its merges of
 several writers failed there for want of a verified tip in the clones of the writers (see
 "Findings") and were measured again at 12:50 UTC with `MEASURE_RESUME=7` on the same hub. The
 second writer and the length of the record come from the run at 12:06 UTC, which they do not
 depend on. A first attempt on the synthetic store under load (10:59 UTC) is reported where it
-differs.
+differs. The script was hardened after the runs, so that a step stops when it does not see the
+requests it expects; the reported runs were checked by hand for the same: every action holds the
+expected number of ref updates (one per push or merge, ten per round of four writers, two per
+pair), and no request is without an answer.
 
 ### Objects and the stream
 
@@ -155,8 +163,10 @@ known `have` commits: 28 µs per commit of the synthetic history.
 | Fetch of 1 commit | 0.13 s | 0.33 s |
 | Fetch of 10 commits | 0.57 s | 0.64 s |
 
-A clone is bound by the client, which stores one object after the other at 8 to 12 ms each on
-this machine; the hub has sent its stream long before. The receiving side writes every object
+A clone is bound by the client, which stores the objects at 7 to 12 ms each on this machine (the
+duration of the clone divided by its objects). The work of the hub, the walk and the compression,
+takes 0.13 s and 6.8 s when curl reads the stream at once; during a clone the client sets the
+pace, so the hub writes the stream over the whole clone. The receiving side writes every object
 to a file of its own and flushes each file, the directories once per batch (`Batch` in
 `store.rs`, ADR-007); on macOS a flush is a full flush to the disk. The client was not profiled,
 so the share of the flushes in the 7 to 12 ms is likely, not measured. The first push of a whole
@@ -223,7 +233,8 @@ passing check, the approval of the agent) and then start `pr merge` at the same 
 Real, five rounds: all 20 merges landed. In each round the writers landed in attempts 1, 2, 3 and
 4, so every writer but the first repeated its merge because of `Stale` once for each merge that
 landed before it. Mean duration of the call by attempt: 0.76 s, 1.44 s, 1.87 s, 2.22 s; a
-repetition costs 0.35 to 0.7 s, the fetch, the new merge, the upload and the ref update. Of the
+repetition costs about 0.5 s (0.35 to 0.7 s), the fetch, the new merge, the upload and the ref
+update. Of the
 50 ref updates of `main`, 20 were accepted (hub time 0.09 to 0.11 s, with the wait in the queue)
 and 30 answered `Stale` (0.02 to 0.03 s).
 
@@ -248,8 +259,8 @@ the decision of the ADR that names it, not of this note.
 | Trigger | Proposed threshold | Real | Synthetic | Reached |
 |---|---|---|---|---|
 | 1. The compression no longer carries | The stream at the window of the hub is more than 1.5 times the stream at the largest window (2^31) | 1.00 | 1.62 | On the synthetic store |
-| 2. The hub becomes the bottleneck of a clone | The hub works more than 10 % of the duration of a clone, or more than 60 s on one (its send timeout) | 0.13 s of 14.7 s (0.9 %) | 6.8 s of 367 s (1.9 %) | No |
-| 3. A commit is larger than a connection carries | One commit needs more than the bound of a request (16 GiB) | largest piece 2.6 MB | largest piece 16.8 MB | No |
+| 2. The hub becomes the bottleneck of a clone | The hub works more than 10 % of the duration of a clone, or more than 60 s on one (its send timeout) | 0.13 s of 14.7 s (0.9 %), with the curl time of the whole stream | 6.8 s of 367 s (1.9 %) | No |
+| 3. A commit is larger than a connection carries | One commit needs more than the bound of a request (16 GiB) | largest upload piece 2.6 MB, compressed | largest upload piece 16.8 MB, compressed | No |
 | 4. The store needs packs | Storing a clone takes the client more than 10 ms per object, or more than 5 minutes for a history of 1 GB | 12 ms per object | 7 ms per object, 338 s | Yes, on both stores, on this machine |
 
 Trigger 1 is reached on a history eight times the window, as ADR-029 expected. ADR-023 names the
@@ -281,20 +292,23 @@ of 20 ms after about 200 entries, three hours of operation.
 
 The repetitions are deterministic: of k merges that start within the time of one attempt, the
 i-th lands in attempt i, so the bound of 8 fails the ninth of nine simultaneous merges. A first
-attempt takes 0.8 s on the real and 2.1 s on the synthetic store, and every repetition 0.4 s
-or 1.8 s more. At one merge per minute, a window of 8 s holds 0.13 merges on average, so more
-than four merges in it are rare (a Poisson probability below 10^-6).
+attempt takes 0.8 s on the real and 2.1 s on the synthetic store, and every repetition about
+0.5 s or 1.8 s more. Four merges that start together have all landed after about 8 s on the
+synthetic store (2.1 s + 3 × 1.8 s); only a fifth that starts within that window needs a fifth
+attempt. At one merge per minute, a window of 8 s holds 0.13 merges on
+average, so more than four merges in it are rare (a Poisson probability below 10^-6).
 
 ## Findings beside the measurement
 
 The measurement found five things that are not numbers. None of them is fixed here.
 
-1. **A push does not sign in again when its upload outlives the token.** With the default token
-   lifetime of the hub (300 s), the first push of the synthetic history failed after 13 pieces
-   with 401: "the hub no longer accepts the token of the sign-in, and a new call signs in again".
-   ADR-023 ("Requests per command") and the documentation of `sign_in` say that a command that
-   outlives its token signs in again. The measurement raised the lifetime to 3600 s. A first
-   push of a history of a few gigabytes takes longer than 300 s on this machine (378 s for 1 GB).
+1. **A push does not sign in again when its upload outlives the token.** In the first attempt on
+   the synthetic store, under load and with the default token lifetime of the hub (300 s), the
+   first push failed after 13 pieces of its upload with 401: "the hub no longer accepts the token
+   of the sign-in, and a new call signs in again". ADR-023 ("Requests per command") and the
+   documentation of `sign_in` say that a command that outlives its token signs in again. The
+   measurement raised the lifetime to 3600 s. In the final run the whole first push took 378 s,
+   247 s of it the upload, so a history of a few gigabytes passes 300 s on this machine.
 2. **A run on a tip does not reach other clones.** `check record` without `--base`, submitted to
    the hub, stays in the clone that wrote it: a fetch in another clone does not bring it, and
    `check list` there does not show it. The gate of that clone counts the whole history of `main`

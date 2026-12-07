@@ -4,14 +4,17 @@
 Usage: synthetic-history.py STEMMA DIR [FILES] [COMMITS] [CHANGED] [SIZE] [SEED]
 
 STEMMA is the program to call, DIR a directory that must not exist yet. The first commit holds
-FILES text files (default 1500) of about SIZE bytes each (default 40000), 50 to a directory. Each
-of the COMMITS further commits (default 800) edits CHANGED files (default 15): it replaces about
-a tenth of the lines of a file and appends a few, so that every version of a file shares most of
-its bytes with the one before, as the versions of source files do. The words come from a fixed
-list and a seeded generator, so a run with the same arguments builds the same files.
+FILES text files (default 1500) of SIZE/2 to 3*SIZE/2 bytes each (SIZE default 40000), 50 to a
+directory. Each of the COMMITS further commits (default 1500) edits CHANGED files (default 15,
+at most FILES): it replaces about a tenth of the lines of a file and appends a few, so that every
+version of a file shares most of its bytes with the one before, as the versions of source files
+do. The words come from a fixed list and a generator seeded with SEED (default 323), so a run
+with the same arguments builds the same files. The defaults build the synthetic history of
+docs/research/store-measurement.md.
 
 The script calls `init`, `track` and `commit` of STEMMA with the actor `human daniel`; it prints
-one line every 100 commits and, at the end, the number of commits and the bytes of the files.
+one line every 100 commits and, at the end, the number of all commits (the first one included)
+and the bytes of the files of the last one.
 """
 
 import os
@@ -66,12 +69,18 @@ def run(stemma, cwd, *args):
 
 
 def main():
+    if not 3 <= len(sys.argv) <= 8:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
     stemma, root = sys.argv[1], sys.argv[2]
     files = int(sys.argv[3]) if len(sys.argv) > 3 else 1500
-    commits = int(sys.argv[4]) if len(sys.argv) > 4 else 800
+    commits = int(sys.argv[4]) if len(sys.argv) > 4 else 1500
     changed = int(sys.argv[5]) if len(sys.argv) > 5 else 15
     size = int(sys.argv[6]) if len(sys.argv) > 6 else 40000
     seed = int(sys.argv[7]) if len(sys.argv) > 7 else 323
+    if not 0 < changed <= files:
+        print(f"CHANGED is 1 to FILES ({files}), not {changed}", file=sys.stderr)
+        sys.exit(2)
     rng = random.Random(seed)
     os.makedirs(root)
     run(stemma, root, "init", "--actor", ACTOR)
@@ -94,7 +103,7 @@ def main():
         if n % 100 == 0:
             print(f"{n} commits", flush=True)
     total = sum(len("".join(c).encode()) for c in contents.values())
-    print(f"done: {commits + 1} commits, {files} files, {total} bytes in the last tree")
+    print(f"done: {commits + 1} commits (the first included), {files} files, {total} bytes in the last tree")
 
 
 if __name__ == "__main__":

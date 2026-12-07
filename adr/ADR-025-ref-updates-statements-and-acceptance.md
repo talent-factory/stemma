@@ -510,9 +510,10 @@ version reads and checks the whole record with every call, which is linear in th
 trigger for keeping
 the state of the chains between two calls is the measured holding time of the lock.
 STEMMA-323 measured about 0.1 ms per entry on a hub on one machine
-(`docs/research/stemma-323-store-measurement.md`) beside a fixed part of about 20 ms. Its
-proposed threshold is a growth of 1 s, about 10,000 entries; at the load of the target scale of
-ADR-015 (about 1,500 entries a day) a hub reaches it within a week.
+(`docs/research/store-measurement.md`) beside a fixed part of about 20 ms. Its
+proposed threshold is a growth of 1 s, about 10,000 entries; at the load that the measurement
+assumes for the target scale of ADR-015 (about 1,500 entries a day) a hub reaches it within a
+week.
 
 **The order.** Before the lock: the address and the ID against the payload, and nothing of the
 repository. The signature was checked when the update was read, so only pure functions run

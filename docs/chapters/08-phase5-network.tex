@@ -196,15 +196,16 @@ Eine zweite Messung prüft die Wahl an Stemma-Speichern über einen Hub auf der
 Loopback-Adresse, am kurzen Stemma-Verlauf dieses Repositorys und an einem synthetischen Verlauf
 nahe der Zielgrösse von ADR-015.
 Die Notiz dazu ist
-\type{docs/research/stemma-323-store-measurement.md}.
+\type{docs/research/store-measurement.md}.
 Der synthetische Verlauf hat 1503 Commits und 46\,439 Objekte, roh 1,06 GB.
 Mit dem Fenster des Senders sind es 84,0 MB, mit dem grössten Fenster von zstd ($2^{31}$ Byte)
 51,8 MB: Ist der Verlauf achtmal so gross wie das Fenster, erreicht es frühere Fassungen einer
 Datei nicht mehr.
 Ein Klon dieses Verlaufs dauerte gut sechs Minuten.
-Der Hub hatte nach sieben Sekunden Arbeit alles gesendet; die übrige Zeit legte der Klon die
-Objekte ab, etwa 7~ms je Objekt auf macOS, wohl vor allem, weil jede Objektdatei einzeln auf
-die Platte geschrieben wird; die Verzeichnisse schreibt ein Batch einmal (ADR-007).
+Die Arbeit des Hubs, Lauf und Kompression, beträgt etwa sieben Sekunden.
+Den Takt gab der Klon vor, der die Objekte ablegte, etwa 7~ms je Objekt auf macOS.
+Das liegt wohl vor allem daran, dass jede Objektdatei einzeln auf die Platte geschrieben wird;
+die Verzeichnisse schreibt ein Batch einmal (ADR-007).
 Ein Fetch eines Commits kostete den Hub 42~ms und den Klon eine Drittelsekunde.
 
 \subsection{Fetch und Klon}
@@ -1659,7 +1660,8 @@ Ein lokales \type{main} mit Commits, die der Hub nicht kennt, lehnt der Kern ab,
 sendet.
 Nach \type{Stale} beginnt der nächste Versuch, höchstens achtmal.
 Starten $k$ Merges im selben Moment, landet der $i$-te im Versuch $i$; so gemessen mit vier
-Schreibern, und jede Wiederholung kostete 0,4 bis 1,8 Sekunden.
+Schreibern, und jede Wiederholung kostete 0,5 Sekunden am kurzen und 1,8 Sekunden am langen
+Verlauf.
 Erst der neunte von neun gleichzeitigen Merges scheitert an der Schranke, was bei der Last der
 Zielgrösse kaum vorkommt (ADR-015).
 Hält der Hub die Änderung schon, weil ein früherer Aufruf nach der Quittung stehen blieb oder
@@ -3259,7 +3261,7 @@ ein Branch, der einen entfernten Commit erreicht, mit dem Purge gelöscht werden
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
 Vorschläge in ADR-015 und ADR-023 eingetragen
-(\type{docs/research/stemma-323-store-measurement.md}).
+(\type{docs/research/store-measurement.md}).
 Offen ist, welche Antwort ein erreichter Auslöser bekommt: ein grösseres Fenster, ein Flush je
 Stück statt je Objekt, ein Stand der Ketten zwischen zwei Aufrufen, ein Urteil vor der Sperre.
 Gemessen ist nur auf einem Rechner mit macOS, über die Loopback-Adresse.

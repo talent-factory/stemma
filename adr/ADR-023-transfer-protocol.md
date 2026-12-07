@@ -668,7 +668,7 @@ private or a history that was removed would still be delivered).
 ### What would make a pack format necessary
 
 The triggers were named without numbers; the measurement on Stemma stores of STEMMA-323
-(`docs/research/stemma-323-store-measurement.md`) proposes a threshold for each and says whether
+(`docs/research/store-measurement.md`) proposes a threshold for each and says whether
 it is reached. It measured the Stemma history of this repository (17 commits, 1192 objects,
 35 MB raw) and a synthetic history (1503 commits, 46,439 objects, 1.06 GB raw) on one machine
 (Apple M1, macOS, APFS), with a hub on a loopback address.
@@ -688,7 +688,7 @@ it is reached. It measured the Stemma history of this repository (17 commits, 11
 3. A single commit is larger than a connection carries. The answer is a unit that is addressable
    by bytes, as in 2.
    *Proposed threshold:* one commit needs more than the bound of a request (16 GiB). The largest
-   piece of an upload measured 16.8 MB compressed. Not reached.
+   piece of an upload measured 16.8 MB on the wire, compressed. Not reached.
 4. The store itself needs packs (ADR-007: many small files), after which sending the stored bytes
    pays.
    *Proposed threshold:* storing a clone takes the client more than 10 ms per object, or more than
@@ -719,7 +719,7 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       stream, the duration of a clone and of a fetch, the holding time of `refs.lock` on the hub
       and the count of repetitions of a merge because of `Stale` (ADR-015, ADR-025). Its numbers
       give the thresholds of the pack triggers.
-      Done in STEMMA-323 (`docs/research/stemma-323-store-measurement.md`): the thresholds and
+      Done in STEMMA-323 (`docs/research/store-measurement.md`): the thresholds and
       what reaches them stand in "What would make a pack format necessary", the numbers of the
       lock in ADR-015.
 - [ ] The level and the window of the compression, the bound that a receiver names for the window
@@ -776,8 +776,9 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       know it.
 - [ ] A push does not sign in again when its upload outlives the token, although "Requests per
       command" says that a command that outlives its token signs in again. With the default
-      lifetime of 300 s the first push of a history of 1 GB failed after 13 pieces with 401
-      (STEMMA-323, where the upload took 378 s at a lifetime of 3600 s).
+      lifetime of 300 s the first push of a history of 1 GB failed after 13 pieces with 401, on
+      a loaded machine (STEMMA-323; with a lifetime of 3600 s the whole first push took 378 s,
+      247 s of it the upload).
 - [ ] A hub that answers 413 before it has read the whole upload and closes the connection
       leaves the client a failure of the carrier (a documented limit of `stemma-remote`):
       the error `too-large` is lost, and `push` repeats the piece as if the carrier had failed.
