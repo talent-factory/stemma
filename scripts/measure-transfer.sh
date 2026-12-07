@@ -13,11 +13,11 @@
 #   REPEAT   the repetitions of each single measurement (default 5).
 #   GROWTH   the pairs of ref updates of step 9 (default 200).
 #
-# MEASURE_RESUME=4 goes on in an OUT whose steps 1 to 3 finished (OUT/src, OUT/clone and
-# OUT/want-all exist): the hub starts again on its data, and the steps 4 to 9 run.
+# MEASURE_RESUME=4 goes on in an OUT whose steps 1 to 3 finished (OUT/src, OUT/clone,
+# OUT/want-all and OUT/hub.log exist): the hub starts again on its data, and the steps 4 to 9 run.
 # MEASURE_RESUME=7 runs the steps 7 to 9 only. A resumed run keeps the clones of the writers that
-# exist, and its branches carry the value of MEASURE_RESUME in their names, so that they do not
-# meet the branches of the earlier run.
+# exist, and its branch names carry the value of MEASURE_RESUME and a hyphen (`g7-1`), so that
+# they do not meet the branches of the earlier run.
 #
 # The hub listens on a loopback port behind scripts/http-timing-proxy.py, which writes one line per
 # HTTP request (see there). Every client signs in from the loopback address, so the rate of
@@ -65,6 +65,9 @@ rounds=${5:-5}
 repeat=${6:-5}
 growth=${7:-200}
 resume=${MEASURE_RESUME:-}
+# The prefix of the branch names of a resumed run, such as `7-`: `g7-1` does not meet the `g71`
+# of the earlier run.
+run=${resume:+$resume-}
 case $resume in
     '' | 4 | 7) ;;
     *) echo "measure-transfer: MEASURE_RESUME is 4 or 7, not \`$resume\`" >&2; exit 2 ;;
@@ -105,18 +108,23 @@ since() { perl -e "printf '%.3f', $(now) - $1"; }
 free_port() {
     python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'
 }
-# Starts the record of an action: the proxy appends to an empty file from here on.
-begin() { : > "$requests"; }
-# Ends the record of the action $1. The proxy writes the line of a request when the next request
-# of its connection begins or the connection closes, so this waits until no connection is open.
-end() {
-    local open
+# The proxy writes the line of a request when the next request of its connection begins or the
+# connection closes, so this waits until no connection is open; $1 names the action for the error.
+settle() {
+    local open=missing
     for _ in $(seq 1 100); do
-        open=$(cat "$requests.open" 2> /dev/null || echo 0)
+        open=$(cat "$requests.open" 2> /dev/null || echo missing)
         [ "$open" = 0 ] && break
         perl -e 'select undef, undef, undef, 0.05'
     done
-    [ "$open" = 0 ] || die "$1: the proxy still holds $open connections"
+    [ "$open" = 0 ] || die "$1: the proxy still holds connections ($open)"
+}
+# Starts the record of an action: the lines of earlier connections are written first, and the
+# proxy appends to an empty file from here on.
+begin() { settle "before the next action"; : > "$requests"; }
+# Ends the record of the action $1.
+end() {
+    settle "$1"
     cp "$requests" "$out/requests/$1.tsv"
 }
 # The field $2 (bytes_up 4, bytes_down 5, wait_s 7, download_s 8, status 9) of the POST requests
@@ -124,6 +132,18 @@ end() {
 field() {
     sort -t$'\t' -k1,1g "$out/requests/$1.tsv" \
         | awk -F'\t' -v p="$3" -v f="$2" '$2 == "POST" && $3 ~ p"$" {print $f}'
+}
+# Like `field`, but only of the requests that the hub answered with success (2xx).
+field_ok() {
+    sort -t$'\t' -k1,1g "$out/requests/$1.tsv" \
+        | awk -F'\t' -v p="$3" -v f="$2" '$2 == "POST" && $3 ~ p"$" && $9 ~ /^2[0-9][0-9]$/ {print $f}'
+}
+# Stops the run unless the hub answered every POST request of the action $1 whose path ends in
+# $2 with success (2xx).
+all_ok() {
+    local other
+    other=$(field "$1" 9 "$2" | grep -v '^2[0-9][0-9]$' | sort | uniq -c | tr -s ' \n' ' ' || true)
+    [ -z "$other" ] || die "$1: requests $2 without success: $other"
 }
 # Like `field`, but stops the run unless the action holds exactly $4 such requests.
 fields() {
@@ -133,7 +153,9 @@ fields() {
     [ "$count" -eq "$4" ] || die "$1: $count requests $3, expected $4"
     printf '%s\n' "$values"
 }
-# Stops the run at a line that is no number; the median and the range of the numbers.
+# The median and the range of numbers, one per line. Both fail at a line that is no number and
+# at no line at all; that stops the run only where the result is assigned to a variable, so every
+# caller assigns it before it prints it.
 numbers() { awk '$1 !~ /^[0-9]+(\.[0-9]+)?$/ {print "not a number: [" $0 "]" > "/dev/stderr"; exit 1} {print $1}'; }
 median() {
     numbers | sort -g | awk '{a[NR]=$1} END {if (NR == 0) exit 1; if (NR % 2) print a[(NR+1)/2]; else printf "%.6f\n", (a[NR/2]+a[NR/2+1])/2}'
@@ -263,6 +285,7 @@ end push
 # if its writer is independent of the pull requests, which `human daniel` opens.
 "$st" check record -C "$src" --actor "human ci" --key "$keys/ci" --remote origin --result pass \
     main > /dev/null
+all_ok push /objects
 pieces=$(field push 4 /objects | grep -c .)
 upload_bytes=$(field push 4 /objects | awk '{s+=$1} END {print s}')
 upload_hub=$(field push 7 /objects | awk '{s+=$1} END {printf "%.3f", s}')
@@ -309,10 +332,13 @@ t=$(now)
 clone_into clone
 clone_s=$(since "$t")
 end clone
-fetch_line=$(field clone 5 /fetch | tail -1)
+fetch_line=$(field_ok clone 5 /fetch | tail -1)
+[ -n "$fetch_line" ] || die "clone: no fetch with success"
+fetch_first=$(field_ok clone 7 /fetch | tail -1)
+fetch_stream=$(field_ok clone 8 /fetch | tail -1)
 say ""
 say "## clone"
-say "total ${clone_s}s in $attempts calls; last fetch: wire $fetch_line B, hub first byte $(field clone 7 /fetch | tail -1)s, stream $(field clone 8 /fetch | tail -1)s"
+say "total ${clone_s}s in $attempts calls; last fetch: wire $fetch_line B, hub first byte ${fetch_first}s, stream ${fetch_stream}s"
 [ "$attempts" -eq 1 ] || say "errors of the calls: $(tr '\n' ' ' < "$out/clone.err")"
 say "result: $(cat "$out/clone.json")"
 fi
@@ -341,21 +367,22 @@ fetch_of() {
     printf 'stemma-protocol 1\nwant %s\nhave %s\n' "$new" "$tip" > "$out/want-$name"
     raw=$(whole identity "$out/want-$name" | cut -d' ' -f2)
     zstd_bytes=$(whole zstd "$out/want-$name" | cut -d' ' -f2)
+    all_ok "fetch-$name" /fetch
     wire=$(fields "fetch-$name" 5 /fetch 1)
     first_byte=$(fields "fetch-$name" 7 /fetch 1)
     say "$name ($count commits): total ${s}s; fetch wire $wire B, hub first byte ${first_byte}s; raw $raw B; zstd $zstd_bytes B; $(tr -d '\n' < "$out/fetch-$name.json" | sed 's/"references".*//')"
 }
 say ""
 say "## fetch"
-fetch_of "fetch${resume}1" 1
-fetch_of "fetch${resume}10" 10
+fetch_of "fetch${run}1" 1
+fetch_of "fetch${run}10" 10
 
 # 5. Branches with one commit, pushed and deleted.
 begin
 for i in $(seq 1 "$repeat"); do
     (
         cd "$src"
-        name="r$resume$i"
+        name="r$run$i"
         "$st" switch --actor "$owner" -c "$name" remotes/origin/heads/main > /dev/null
         echo "$name" > "measure/$name.txt"
         "$st" track --actor "$owner" "measure/$name.txt" > /dev/null
@@ -365,14 +392,21 @@ for i in $(seq 1 "$repeat"); do
     )
 done
 end branches
+all_ok branches /refs
+all_ok branches /objects
 fields branches 7 /refs $((2 * repeat)) | awk 'NR % 2 == 1' > "$out/branch-create.txt"
 fields branches 7 /refs $((2 * repeat)) | awk 'NR % 2 == 0' > "$out/branch-delete.txt"
 fields branches 7 /objects "$repeat" > "$out/branch-upload.txt"
 say ""
 say "## ref updates of a branch (hub time from the last byte of the request to the answer)"
-say "create with one new commit: median $(median < "$out/branch-create.txt")s, range $(minmax < "$out/branch-create.txt")s"
-say "delete: median $(median < "$out/branch-delete.txt")s, range $(minmax < "$out/branch-delete.txt")s"
-say "upload of one commit: median $(median < "$out/branch-upload.txt")s"
+create_median=$(median < "$out/branch-create.txt")
+create_range=$(minmax < "$out/branch-create.txt")
+delete_median=$(median < "$out/branch-delete.txt")
+delete_range=$(minmax < "$out/branch-delete.txt")
+upload_median=$(median < "$out/branch-upload.txt")
+say "create with one new commit: median ${create_median}s, range ${create_range}s"
+say "delete: median ${delete_median}s, range ${delete_range}s"
+say "upload of one commit: median ${upload_median}s"
 
 fi
 
@@ -404,18 +438,23 @@ if [ "${resume:-0}" -lt 7 ]; then
 # 6. Merges one after the other.
 : > "$out/merge-single.txt"
 for i in $(seq 1 "$repeat"); do
-    number=$(prepare "$src" "m$resume$i")
+    number=$(prepare "$src" "m$run$i")
     begin
     t=$(now)
     "$st" pr merge -C "$src" --actor "$owner" --key "$keys/daniel" "$number" > "$out/merge-m$i.txt"
     s=$(since "$t")
     end "merge-m$i"
-    echo "$(fields "merge-m$i" 7 /refs 1) $s" >> "$out/merge-single.txt"
+    all_ok "merge-m$i" /refs
+    ref=$(fields "merge-m$i" 7 /refs 1)
+    echo "$ref $s" >> "$out/merge-single.txt"
 done
+ref_median=$(cut -d' ' -f1 "$out/merge-single.txt" | median)
+ref_range=$(cut -d' ' -f1 "$out/merge-single.txt" | minmax)
+merge_median=$(cut -d' ' -f2 "$out/merge-single.txt" | median)
 say ""
 say "## merges of one writer (ref update of main with the gate)"
-say "ref update of main: median $(cut -d' ' -f1 "$out/merge-single.txt" | median)s, range $(cut -d' ' -f1 "$out/merge-single.txt" | minmax)s"
-say "whole pr merge: median $(cut -d' ' -f2 "$out/merge-single.txt" | median)s"
+say "ref update of main: median ${ref_median}s, range ${ref_range}s"
+say "whole pr merge: median ${merge_median}s"
 
 fi
 
@@ -444,7 +483,7 @@ for r in $(seq 1 "$rounds"); do
     numbers=()
     for w in $(seq 1 "$writers"); do
         "$st" fetch -C "$out/w$w" --actor "$owner" --key "$keys/daniel" > /dev/null
-        n=$(prepare "$out/w$w" "c$resume$r-$w")
+        n=$(prepare "$out/w$w" "c$run$r-$w")
         numbers+=("$n")
     done
     begin
@@ -476,9 +515,15 @@ sort -k1,1n -k2,2n "$out/merge-many.txt" | tee -a "$summary"
 landed=$(awk '$3 == 0 && $4 ~ /^[0-9]+$/' "$out/merge-many.txt" | wc -l | tr -d ' ')
 spread=$(awk '$3 == 0 {print $4}' "$out/merge-many.txt" | sort -n | uniq -c | awk '{printf "%s x%s  ", $2, $1}')
 say "landed: $landed of $((writers * rounds)); attempts of the landed: $spread"
-for r in $(seq 1 "$rounds"); do field "many-$r" 7 /refs; done > "$out/many-refs.txt"
+# The hub time of the ref updates that moved `main`: one per landed merge. The rejected ones
+# (Stale) are counted by status only, since they leave the turn early.
+for r in $(seq 1 "$rounds"); do field_ok "many-$r" 7 /refs; done > "$out/many-refs.txt"
 for r in $(seq 1 "$rounds"); do field "many-$r" 9 /refs; done | sort | uniq -c > "$out/many-status.txt"
-say "ref updates of main under contention: $(grep -c . "$out/many-refs.txt"), by status: $(tr -s ' \n' ' ' < "$out/many-status.txt"); hub time median $(median < "$out/many-refs.txt")s, range $(minmax < "$out/many-refs.txt")s"
+moved=$(grep -c . "$out/many-refs.txt" || true)
+[ "$moved" -eq "$landed" ] || die "many: $moved ref updates succeeded, but $landed merges landed"
+many_median=$(median < "$out/many-refs.txt")
+many_range=$(minmax < "$out/many-refs.txt")
+say "ref updates of main under contention by status: $(tr -s ' \n' ' ' < "$out/many-status.txt"); hub time of the $moved that succeeded: median ${many_median}s, range ${many_range}s"
 
 # 8. Two writers push a branch at the same moment, without an upload: the later of the two ref
 # updates waits for the turn of the earlier one.
@@ -487,17 +532,18 @@ for i in $(seq 1 "$repeat"); do
     for w in 1 2; do
         "$st" fetch -C "$out/w$w" --actor "$owner" --key "$keys/daniel" > /dev/null
         tip_w=$(cat "$out"/data/repositories/*/repository/refs/heads/main)
-        "$st" branch -C "$out/w$w" --actor "$owner" "p$resume$i-$w" "$tip_w" > /dev/null
+        "$st" branch -C "$out/w$w" --actor "$owner" "p$run$i-$w" "$tip_w" > /dev/null
     done
     begin
-    "$st" push -C "$out/w1" --actor "$owner" --key "$keys/daniel" origin "p$resume$i-1" > /dev/null &
+    "$st" push -C "$out/w1" --actor "$owner" --key "$keys/daniel" origin "p$run$i-1" > /dev/null &
     first_pid=$!
     code=0
-    "$st" push -C "$out/w2" --actor "$owner" --key "$keys/daniel" origin "p$resume$i-2" > /dev/null \
+    "$st" push -C "$out/w2" --actor "$owner" --key "$keys/daniel" origin "p$run$i-2" > /dev/null \
         || code=$?
     wait "$first_pid"
     [ "$code" -eq 0 ] || die "pair $i: the second push ended with $code"
     end "pair-$i"
+    all_ok "pair-$i" /refs
     fields "pair-$i" 7 /refs 2 > /dev/null
     # The start of each ref update, the end of its request (start plus upload_s), its hub time.
     sort -t$'\t' -k1,1g "$out/requests/pair-$i.tsv" \
@@ -517,21 +563,26 @@ first=$(sed -n 's/.*"record_entry":\([0-9]*\).*/\1/p' "$out/push.json")
 : > "$out/growth-entries.txt"
 begin
 for i in $(seq 1 "$growth"); do
-    "$st" branch -C "$src" --actor "$owner" "g$resume$i" "$main_tip" > /dev/null
-    entry=$("$st" push -C "$src" --actor "$owner" --key "$keys/daniel" --json origin "g$resume$i" \
+    "$st" branch -C "$src" --actor "$owner" "g$run$i" "$main_tip" > /dev/null
+    entry=$("$st" push -C "$src" --actor "$owner" --key "$keys/daniel" --json origin "g$run$i" \
         | sed -n 's/.*"record_entry":\([0-9]*\).*/\1/p')
-    [ -n "$entry" ] || die "g$resume$i: the push named no record entry"
+    [ -n "$entry" ] || die "g$run$i: the push named no record entry"
     echo "$entry" >> "$out/growth-entries.txt"
-    "$st" push -C "$src" --actor "$owner" --key "$keys/daniel" origin --delete "g$resume$i" > /dev/null
+    "$st" push -C "$src" --actor "$owner" --key "$keys/daniel" origin --delete "g$run$i" > /dev/null
 done
 end growth
+all_ok growth /refs
 fields growth 7 /refs $((2 * growth)) | awk 'NR % 2 == 1' > "$out/growth-create.txt"
 fields growth 7 /refs $((2 * growth)) | awk 'NR % 2 == 0' > "$out/growth-delete.txt"
 paste "$out/growth-entries.txt" "$out/growth-create.txt" "$out/growth-delete.txt" > "$out/growth.tsv"
 say ""
 say "## ref update against the length of the record ($growth pairs, create at the tip of main, then delete)"
-say "create, first 20: median $(head -20 "$out/growth-create.txt" | median)s; last 20: median $(tail -20 "$out/growth-create.txt" | median)s"
-say "delete, first 20: median $(head -20 "$out/growth-delete.txt" | median)s; last 20: median $(tail -20 "$out/growth-delete.txt" | median)s"
+create_first=$(head -20 "$out/growth-create.txt" | median)
+create_last=$(tail -20 "$out/growth-create.txt" | median)
+delete_first=$(head -20 "$out/growth-delete.txt" | median)
+delete_last=$(tail -20 "$out/growth-delete.txt" | median)
+say "create, first 20: median ${create_first}s; last 20: median ${create_last}s"
+say "delete, first 20: median ${delete_first}s; last 20: median ${delete_last}s"
 say "record entries $(head -1 "$out/growth-entries.txt")..$(tail -1 "$out/growth-entries.txt") (the first push was entry ${first:-unknown}); entry, create, delete in $out/growth.tsv"
 say ""
 say "done; requests in $out/requests/"

@@ -163,13 +163,17 @@ known `have` commits: 28 µs per commit of the synthetic history.
 | Fetch of 1 commit | 0.13 s | 0.33 s |
 | Fetch of 10 commits | 0.57 s | 0.64 s |
 
-A clone is bound by the client, which stores the objects at 7 to 12 ms each on this machine (the
-duration of the clone divided by its objects). The work of the hub, the walk and the compression,
-takes 0.13 s and 6.8 s when curl reads the stream at once; during a clone the client sets the
-pace, so the hub writes the stream over the whole clone. The receiving side writes every object
-to a file of its own and flushes each file, the directories once per batch (`Batch` in
-`store.rs`, ADR-007); on macOS a flush is a full flush to the disk. The client was not profiled,
-so the share of the flushes in the 7 to 12 ms is likely, not measured. The first push of a whole
+A clone is bound by the client. The work of the hub, the walk and the compression, takes 0.13 s
+and 6.8 s when curl reads the stream at once. On the synthetic store the hub writes the stream
+over 338 of the 367 s of the clone, so the client sets the pace and stores the objects at about
+7 ms each on this machine (the duration of the clone divided by its objects). On the real store
+the stream has passed after 0.16 s, and the remaining 14.5 s are work of the client that the
+measurement does not split: the storing of objects that already arrived, the checkout of a
+working copy of 35 MB, the sign-in; 12 ms per object is therefore only an upper bound for the
+storing there. The receiving side writes every object to a file of its own and flushes each
+file, the directories once per batch (`Batch` in `store.rs`, ADR-007); on macOS a flush is a
+full flush to the disk. The client was not profiled, so the share of the flushes in the 7 ms is
+likely, not measured. The first push of a whole
 history holds the hub for the connectivity check of every commit it brings: 7.8 s for 1503
 commits.
 
@@ -258,10 +262,10 @@ the decision of the ADR that names it, not of this note.
 
 | Trigger | Proposed threshold | Real | Synthetic | Reached |
 |---|---|---|---|---|
-| 1. The compression no longer carries | The stream at the window of the hub is more than 1.5 times the stream at the largest window (2^31) | 1.00 | 1.62 | On the synthetic store |
+| 1. The compression no longer carries | The stream at the window of the hub is more than 1.5 times the stream at the largest window (2^31) | 0.98 (2.59 MB against 2.64 MB) | 1.62 (84.0 MB against 51.8 MB) | On the synthetic store |
 | 2. The hub becomes the bottleneck of a clone | The hub works more than 10 % of the duration of a clone, or more than 60 s on one (its send timeout) | 0.13 s of 14.7 s (0.9 %), with the curl time of the whole stream | 6.8 s of 367 s (1.9 %) | No |
-| 3. A commit is larger than a connection carries | One commit needs more than the bound of a request (16 GiB) | largest upload piece 2.6 MB, compressed | largest upload piece 16.8 MB, compressed | No |
-| 4. The store needs packs | Storing a clone takes the client more than 10 ms per object, or more than 5 minutes for a history of 1 GB | 12 ms per object | 7 ms per object, 338 s | Yes, on both stores, on this machine |
+| 3. A commit is larger than a connection carries | One commit needs more than the bound of a request (16 GiB of the stream without compression) | every commit below the whole raw stream, 35.2 MB | every commit below the whole raw stream, 1,059 MB | No |
+| 4. The store needs packs | Storing a clone takes the client more than 10 ms per object, or more than 5 minutes for a history of 1 GB | at most 12 ms per object, the storing not measured apart (see above) | 7 ms per object, 338 s | On the synthetic store, on this machine |
 
 Trigger 1 is reached on a history eight times the window, as ADR-029 expected. ADR-023 names the
 first answer to it: a larger window or another order inside a commit, before deltas. A window of

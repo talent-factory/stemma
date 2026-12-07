@@ -4,8 +4,8 @@
 Usage: http-timing-proxy.py LISTEN_PORT HUB_PORT LOG_FILE
 
 Used by scripts/measure-transfer.sh (STEMMA-323). It parses only the request line and the status
-line: a chunk from the client that begins with a method after the hub has answered starts a new
-request. For each request it appends one line of tab-separated fields to LOG_FILE:
+line: a chunk from the client that begins with a method after the hub has sent any bytes starts a
+new request. For each request it appends one line of tab-separated fields to LOG_FILE:
 
     start  method  path  bytes_up  bytes_down  upload_s  wait_s  download_s  status
 
@@ -13,16 +13,18 @@ request. For each request it appends one line of tab-separated fields to LOG_FIL
 `bytes_down` the bytes on the wire in each direction (headers included, after the content
 encoding), `upload_s` the time from the first to the last byte of the request, `wait_s` the time
 from the last byte of the request to the first byte of the final answer (an interim `1xx` answer
-does not count), which holds the work of the hub before it writes, and `download_s` the time from
-that byte to the last byte of the answer. An answer that the hub streams while it computes (a
-fetch) counts its work in `download_s`. `status` is the status code of the answer; a request
-without an answer has `-` in `wait_s`, `download_s` and `status`.
+does not count there, but its bytes count in `bytes_down`), which holds the work of the hub
+before it writes, and `download_s` the time from that byte to the last byte of the answer. An
+answer that the hub streams while it computes (a fetch) counts its work in `download_s`. `status`
+is the status code of the answer; a request without an answer has `-` in `wait_s`, `download_s`
+and `status`.
 
 The line of a request is written when the next request of its connection begins or when the
 connection closes. LOG_FILE.open always holds the number of connections that are open, so that a
 caller can wait for 0 before it reads LOG_FILE. Errors of a connection go to the standard error.
 """
 
+import os
 import socket
 import sys
 import threading
@@ -42,8 +44,10 @@ class Log:
         self._write_open()
 
     def _write_open(self):
-        with open(self.path + ".open", "w", encoding="utf-8") as f:
+        # Written beside and renamed, so that a reader never sees an empty file.
+        with open(self.path + ".open.new", "w", encoding="utf-8") as f:
             f.write(f"{self.open}\n")
+        os.replace(self.path + ".open.new", self.path + ".open")
 
     def opened(self, change):
         with self.lock:
@@ -121,13 +125,16 @@ class Exchange:
             if r is None:
                 return
             r["down"] += len(data)
-            if data.startswith(b"HTTP/1."):
-                status = data[9:12].decode("ascii", "replace")
-                if status.startswith("1"):
-                    # An interim answer such as `100 Continue`: the final one follows.
+            if r["first_down"] is None:
+                # Interim answers such as `100 Continue` do not count; the final one may follow
+                # in the same chunk.
+                while data.startswith(b"HTTP/1.") and data[9:10] == b"1":
+                    end = data.find(b"\r\n\r\n")
+                    data = data[end + 4 :] if end >= 0 else b""
+                if not data:
                     return
-                if r["first_down"] is None:
-                    r["status"] = status
+                if data.startswith(b"HTTP/1."):
+                    r["status"] = data[9:12].decode("ascii", "replace")
             if r["first_down"] is None:
                 r["first_down"] = now
             r["last_down"] = now
