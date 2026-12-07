@@ -667,19 +667,36 @@ private or a history that was removed would still be delivered).
 
 ### What would make a pack format necessary
 
-The triggers are named without numbers; the thresholds come from a measurement on real Stemma
-stores (see the open items).
+The triggers were named without numbers; the measurement on Stemma stores of STEMMA-323
+(`docs/research/stemma-323-store-measurement.md`) proposes a threshold for each and says whether
+it is reached. It measured the Stemma history of this repository (17 commits, 1192 objects,
+35 MB raw) and a synthetic history (1503 commits, 46,439 objects, 1.06 GB raw) on one machine
+(Apple M1, macOS, APFS), with a hub on a loopback address.
 
 1. The compression of the stream no longer carries, because the history is larger than the window
    and the ratio falls clearly behind what deltas would reach. First a larger window and another
    order inside a commit are tried, then deltas between objects.
+   *Proposed threshold:* the stream at the window of the hub is more than 1.5 times the stream at
+   the largest window of zstd (2^31). Measured: 1.00 on the short history, 1.62 on the synthetic
+   one (84.0 MB against 51.8 MB). Reached on the synthetic history, eight times the window.
 2. The hub becomes the bottleneck of a clone, through the walk over loose objects and a
    compression per clone. The answer is a precomputed, stored stream that the hub serves as a
    file: a pack as a file, even without deltas.
+   *Proposed threshold:* the hub works more than 10 % of the duration of a clone, or more than
+   60 s on one. Measured: 0.13 s of 14.7 s and 6.8 s of 367 s (walk 68 %, compression 32 %). Not
+   reached.
 3. A single commit is larger than a connection carries. The answer is a unit that is addressable
    by bytes, as in 2.
+   *Proposed threshold:* one commit needs more than the bound of a request (16 GiB). The largest
+   piece of an upload measured 16.8 MB compressed. Not reached.
 4. The store itself needs packs (ADR-007: many small files), after which sending the stored bytes
    pays.
+   *Proposed threshold:* storing a clone takes the client more than 10 ms per object, or more than
+   5 minutes for a history of 1 GB. Measured: 12 ms and 7 ms per object, 338 s for the synthetic
+   history. Reached on this machine, most likely through the flush of the file of every object,
+   which is a full flush on macOS (the directories are flushed once per batch, ADR-007); one
+   flush per piece would also answer it, and the measurement does not tell the two answers
+   apart.
 
 No triggers are the number of round trips, which the batch solves, and a changed target scale,
 which needs a new ADR on the whole (ADR-015). In each case no object ID changes; a pack format is
@@ -698,10 +715,13 @@ a new protocol number and, where it concerns the store, a new version of `stemma
 
 ## Open items
 
-- [ ] A measurement on Stemma stores, once `fetch` exists: the number of objects, the size of the
+- [x] A measurement on Stemma stores, once `fetch` exists: the number of objects, the size of the
       stream, the duration of a clone and of a fetch, the holding time of `refs.lock` on the hub
       and the count of repetitions of a merge because of `Stale` (ADR-015, ADR-025). Its numbers
       give the thresholds of the pack triggers.
+      Done in STEMMA-323 (`docs/research/stemma-323-store-measurement.md`): the thresholds and
+      what reaches them stand in "What would make a pack format necessary", the numbers of the
+      lock in ADR-015.
 - [ ] The level and the window of the compression, the bound that a receiver names for the window
       and how the sender learns it. Left to the slices. The media types are set by the HTTP client
       (ADR-028, "As built").
@@ -711,10 +731,17 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       references per check, on a hub once per ref update. A walk that descends from the new tips
       first and asks only at the commits it reaches, or a cache of the commits that are known
       to be reachable, would avoid it; the measurement above says whether it is needed.
+      Measured in STEMMA-323: 8 ms for a history of 17 commits, 62 ms for 1503 commits (about
+      41 µs per commit) per ref update, and 7.8 s for the first push of the 1503 commits. Below
+      the threshold of ADR-015 for the work under the lock on its own; together with the verdict
+      of the gate it reaches it on the long history.
 - [ ] The cost of the walk of the answering side: one read of every commit below the known
       `have` commits per fetch. A generation number per commit, or a cache of the commits below
       a reference, would let the walk stop early; the measurement above says whether it is
       needed.
+      Measured in STEMMA-323: a fetch of one commit costs the hub 1 ms on a history of 17
+      commits and 42 ms on 1503 commits (about 28 µs per commit); the client takes 0.13 s and
+      0.33 s for the whole fetch. Not needed at the measured scale.
 - [x] The status code of the error `unknown-want`. It belongs to the slice that carries a fetch
       over HTTP.
       Decided in STEMMA-340, from the reading path of the hub (STEMMA-302): 404, see "Mapping
@@ -747,6 +774,10 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       `bound request` for `RequestTooLarge`, and `ReceiveError::exceeds_bound` says that
       the status is 413. The hub builds the quota on its own, because the receiver does not
       know it.
+- [ ] A push does not sign in again when its upload outlives the token, although "Requests per
+      command" says that a command that outlives its token signs in again. With the default
+      lifetime of 300 s the first push of a history of 1 GB failed after 13 pieces with 401
+      (STEMMA-323, where the upload took 378 s at a lifetime of 3600 s).
 - [ ] A hub that answers 413 before it has read the whole upload and closes the connection
       leaves the client a failure of the carrier (a documented limit of `stemma-remote`):
       the error `too-large` is lost, and `push` repeats the piece as if the carrier had failed.

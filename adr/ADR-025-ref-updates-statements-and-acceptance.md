@@ -509,6 +509,10 @@ so a second process of the hub cannot write between that reading and the entry. 
 version reads and checks the whole record with every call, which is linear in the entries; the
 trigger for keeping
 the state of the chains between two calls is the measured holding time of the lock.
+STEMMA-323 measured about 0.1 ms per entry on a hub on one machine
+(`docs/research/stemma-323-store-measurement.md`) beside a fixed part of about 20 ms. Its
+proposed threshold is a growth of 1 s, about 10,000 entries; at the load of the target scale of
+ADR-015 (about 1,500 entries a day) a hub reaches it within a week.
 
 **The order.** Before the lock: the address and the ID against the payload, and nothing of the
 repository. The signature was checked when the update was read, so only pure functions run
@@ -784,7 +788,10 @@ enters it: the update names no level, and an `M` that
 changes `.stemma-policy` is judged by the policy of `T`. An accepted entry names the commit of the
 policy of `T` in its `policy` line, as the verdict rests on it. The first version computes all of
 it under the lock; moving the tree merge and the verdict before the lock waits for the measured
-holding time. A hub without a destination of statements holds none, so every move of `main` is
+holding time. STEMMA-323 measured the verdict and the test for a fast-forward at 20 ms on a
+history of 17 commits and at 438 ms on 1503 commits (a move of `main` holds the hub 46 ms and
+519 ms); the threshold that it proposes, and that the long history just reaches, stands in
+ADR-015. A hub without a destination of statements holds none, so every move of `main` is
 refused for want of a pull request. Held statements that cannot be read are
 `AcceptError::Statements`, and a store that fails under the verdict `AcceptError::Verdict`. A
 register that a held line or an entry of the record names and that cannot be read is
@@ -1103,3 +1110,8 @@ revocation on `main` takes the effect from the statements of a key.
 - [ ] A policy that names the writers of checks. Possible later without a break, because it only
       tightens.
 - [ ] A list of refused attempts per namespace is not built (ADR-027).
+- [ ] A run on a tip (`check record` without a base) that one clone submits to the hub does not
+      reach another clone: after a fetch there, `check list` does not show it. The gate of that
+      clone finds no verified tip and counts the whole history of `main` as unverified, so on a
+      history longer than `max-unverified` (at most 1,000) every `pr merge` from it waits,
+      although the hub holds the run. Found in STEMMA-323.

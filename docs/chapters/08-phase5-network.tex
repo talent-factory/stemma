@@ -192,6 +192,21 @@ Fenster bis $2^{27}$ Byte an und lehnt ein grösseres mit einem eigenen Fehler a
 Die Schranke ist eine Regel des Protokolls und keine Angabe in einem Header: Ein Sender hält
 sie ein, ohne nachzufragen.
 
+Eine zweite Messung prüft die Wahl an Stemma-Speichern über einen Hub auf der
+Loopback-Adresse, am kurzen Stemma-Verlauf dieses Repositorys und an einem synthetischen Verlauf
+nahe der Zielgrösse von ADR-015.
+Die Notiz dazu ist
+\type{docs/research/stemma-323-store-measurement.md}.
+Der synthetische Verlauf hat 1503 Commits und 46\,439 Objekte, roh 1,06 GB.
+Mit dem Fenster des Senders sind es 84,0 MB, mit dem grössten Fenster von zstd ($2^{31}$ Byte)
+51,8 MB: Ist der Verlauf achtmal so gross wie das Fenster, erreicht es frühere Fassungen einer
+Datei nicht mehr.
+Ein Klon dieses Verlaufs dauerte gut sechs Minuten.
+Der Hub hatte nach sieben Sekunden Arbeit alles gesendet; die übrige Zeit legte der Klon die
+Objekte ab, etwa 7~ms je Objekt auf macOS, wohl vor allem, weil jede Objektdatei einzeln auf
+die Platte geschrieben wird; die Verzeichnisse schreibt ein Batch einmal (ADR-007).
+Ein Fetch eines Commits kostete den Hub 42~ms und den Klon eine Drittelsekunde.
+
 \subsection{Fetch und Klon}
 
 \startitemize[n]
@@ -640,10 +655,16 @@ die Namespace-Policy steht in der Liste der Referenzen und kostet keine.
 
 \startinfobox
 {\bf Wann ein Pack-Format nötig wird.}
-ADR-023 nennt die Auslöser, ohne Zahlen: Die Kompression des Stroms trägt nicht mehr, weil der
+ADR-023 nennt vier Auslöser: Die Kompression des Stroms trägt nicht mehr, weil der
 Verlauf grösser ist als das Fenster; der Hub wird zum Engpass eines Klons; ein einzelner Commit ist
 grösser, als eine Verbindung trägt; oder der Speicher selbst braucht Packs (ADR-007).
-Die Schwellen liefert eine Messung an echten Stemma-Speichern.
+Die Messung an Stemma-Speichern schlägt für jeden eine Schwelle vor.
+Der erste ist am synthetischen Verlauf von 1,06 GB erreicht: Der Strom ist 1,6-mal so gross wie
+mit dem grössten Fenster.
+Der vierte ist auf dem gemessenen Rechner erreicht, wohl über den Flush jeder Objektdatei; ein
+Flush je empfangenem Stück würde ihn ebenso beantworten.
+Der Hub arbeitete höchstens 2\,\% der Dauer eines Klons, und kein Commit kam einer Grenze
+einer Anfrage nahe.
 In jedem Fall ändert sich keine Objekt-ID.
 \stopinfobox
 
@@ -1637,6 +1658,10 @@ Gate auch dann, wenn ein anderer Worktree es ausgecheckt hat.
 Ein lokales \type{main} mit Commits, die der Hub nicht kennt, lehnt der Kern ab, bevor er etwas
 sendet.
 Nach \type{Stale} beginnt der nächste Versuch, höchstens achtmal.
+Starten $k$ Merges im selben Moment, landet der $i$-te im Versuch $i$; so gemessen mit vier
+Schreibern, und jede Wiederholung kostete 0,4 bis 1,8 Sekunden.
+Erst der neunte von neun gleichzeitigen Merges scheitert an der Schranke, was bei der Last der
+Zielgrösse kaum vorkommt (ADR-015).
 Hält der Hub die Änderung schon, weil ein früherer Aufruf nach der Quittung stehen blieb oder
 die Antwort verlor, holt der Kern das lokale \type{main} mit einem Eintrag \type{gate-merge} auf
 die Spitze des Hubs und schreibt \type{pr-merge}; einen Anker sendet er dann nicht.
@@ -1686,6 +1711,10 @@ auf ihr; dass der Pull Request gemergt ist, folgt aus diesem Eintrag.
 Die erste Fassung rechnet alles unter der Sperre.
 Der Tree-Merge und das Urteil sind reine Funktionen über unveränderliche Objekte, also können sie
 später vor die Sperre wandern, wenn die gemessene Haltezeit es verlangt.
+Gemessen hält eine Bewegung von \type{main} den Hub 46~ms bei 17 Commits und 519~ms bei 1503
+Commits; davon sind 500~ms das Urteil und die Prüfung der Verbindung, die beide mit dem Verlauf
+wachsen.
+Ein zweiter Schreiber wartete eine Haltezeit, 37 bis 53~ms.
 
 \starttyping
 stemma-protocol 1
@@ -1903,6 +1932,9 @@ Bei $k$ Einträgen kostet ein Ref-Update deshalb $O(k)$ Schritte und zwei Signat
 Eintrag.
 Der Auslöser dafür, den Stand der Ketten zwischen zwei Aufrufen zu halten, ist die gemessene
 Haltezeit der Sperre (ADR-025).
+Gemessen kostet jeder Eintrag etwa 0,1~ms, neben einem festen Teil von etwa 20~ms.
+Bei der Last der Zielgrösse wächst die Aufzeichnung um etwa 1500 Einträge am Tag, die Haltezeit
+also um 0,15 Sekunden.
 
 \startplacetable[title={Die Gründe, aus denen ein Hub eine Referenz eines Ref-Updates ablehnt},
 reference=tab:refusal-reasons]
@@ -3225,8 +3257,12 @@ was aus den Erklärungen eines Klons über entfernte Commits wird, auch aus den 
 ein Branch, der einen entfernten Commit erreicht, mit dem Purge gelöscht werden muss wie ein Tag
 (ADR-014, ADR-025).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
-Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind nicht gemessen
-(ADR-015, ADR-023).
+Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
+Vorschläge in ADR-015 und ADR-023 eingetragen
+(\type{docs/research/stemma-323-store-measurement.md}).
+Offen ist, welche Antwort ein erreichter Auslöser bekommt: ein grösseres Fenster, ein Flush je
+Stück statt je Objekt, ein Stand der Ketten zwischen zwei Aufrufen, ein Urteil vor der Sperre.
+Gemessen ist nur auf einem Rechner mit macOS, über die Loopback-Adresse.
 \item Einträge aus der Zeit vor der Hash-Kette des Operation Log deckt kein Anker des Hubs.
 \item Ein Repository kann seinen Namespace nicht wechseln.
 \item Strengere Mindeststufen für Firmenkunden bleiben ausserhalb des Umfangs; ADR-027 hält fest,
