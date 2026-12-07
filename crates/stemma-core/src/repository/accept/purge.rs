@@ -45,15 +45,15 @@ impl Repository {
     /// The checks, in this order: the sender is a human owner by the register of `T`, the
     /// statement is signed by the sender, it names the old and the new commit of the move, no
     /// record entry named it before, the register and the policy of the new tip can be used (and
-    /// in a namespace repository, `namespace`, its namespace policy), that
-    /// register holds the sender as an owner, and no tag that stays after the update reaches a
-    /// commit that the purge removes.
+    /// in a namespace repository, `namespace`, its namespace), that register holds the sender as
+    /// an owner, and no tag that stays after the update reaches a commit that the purge removes.
     ///
     /// # Errors
     ///
     /// [`AcceptError::Register`], [`AcceptError::Policy`], and [`AcceptError::Namespace`] if the
-    /// register, the policy, or the namespace policy of the new tip cannot be read from the store, and [`AcceptError::History`] if the history
-    /// of the old tip, the new tip, or a tag cannot be read.
+    /// register, the policy, or the namespace of the new tip cannot be read from the store, and
+    /// [`AcceptError::History`] if the history of the old tip, the new tip, or a tag cannot be
+    /// read.
     pub(super) fn purge_on_hub(
         &self,
         moved: &Move,

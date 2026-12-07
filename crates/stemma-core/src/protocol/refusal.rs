@@ -15,8 +15,8 @@
 //! `entry` is the hash of the last record entry of the name and `commit` is the commit of the
 //! reference; each of them is `-` where there is none.
 //!
-//! A refused update is one that the register, the policy, the write ownership, the gate, or the
-//! freeze of the repository does not allow ([`Refused`]). Either the update as a whole is
+//! A refused update is one that the register, the policy, the write ownership, the gate, the
+//! freeze of the repository, or the rules of its namespace do not allow ([`Refused`]). Either the update as a whole is
 //! refused, with one `update` line, or references of it are, with one `ref` line each:
 //!
 //! ```text
@@ -188,7 +188,7 @@ impl fmt::Display for RefusalReason {
             ),
             Self::BadPolicy(reason) => write!(
                 f,
-                "the policy of the commit of the first push cannot be used: {reason}"
+                "the commit of the first push cannot found the repository: {reason}"
             ),
             Self::Conflict(with) => write!(f, "the name is held by `{with}`"),
             Self::Incomplete(reason) => {
@@ -475,9 +475,11 @@ pub enum Refused {
     /// to read and before the register.
     Frozen(Reason),
     // The rules of a namespace (STEMMA-367).
-    /// The repository lies in a namespace whose rules cannot be told for a fault of the data: the
-    /// tip of `main` of the namespace repository has no namespace policy that can be read, or the
-    /// policy demands owners that its register does not hold (ADR-027). Carries what the reader
+    /// The repository lies in a namespace whose rules cannot be told for a fault of the data: every
+    /// error of the reading of the namespace that is no failure of the hub
+    /// ([`NamespaceError::is_failure`](crate::repository::NamespaceError::is_failure)), such as a
+    /// namespace repository without `main`, register, or namespace policy that can be read, or a
+    /// policy that demands owners whose register holds none (ADR-027). Carries what the reader
     /// reported. A hub answers the list of references and a ref update with it, after the right
     /// to read (ADR-023); only the owners of the namespace can repair the namespace policy.
     NamespaceRules(Reason),
@@ -600,7 +602,8 @@ pub enum GateRefusal {
     /// The register or the policy of `M` cannot be used: `M` holds no register, or one or a
     /// policy that its reader refuses. Every later update reads the register of the tip of
     /// `main`, and every later move of `main` its policy, so such an `M` would end the use of
-    /// the repository on the hub. Carries what the reader reported.
+    /// the repository on the hub. In a namespace repository it also names a merge that sets no
+    /// namespace that can be read (ADR-027). Carries what the reader reported.
     Unusable(Reason),
     /// No result of a check counts at the level of the change (ADR-019).
     NotChecked {
@@ -861,7 +864,8 @@ pub enum PurgeRefusal {
     /// tag.
     Tag(BranchName),
     /// The register or the policy of the new tip cannot be used, which every later update of
-    /// `main` reads. Carries what the reader reported.
+    /// `main` reads, or, in a namespace repository, its namespace (ADR-027). Carries what the
+    /// reader reported.
     Unusable(Reason),
 }
 

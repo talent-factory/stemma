@@ -319,7 +319,14 @@ pub enum AcceptError {
     /// The namespace that a new tip of `main` of a namespace repository sets could not be read
     /// from the store ([`NamespaceError::is_failure`]). A namespace policy that is missing or
     /// cannot be used is [`Refused`](Self::Refused) instead.
-    Namespace(Box<NamespaceError>),
+    Namespace {
+        /// What the reader of the namespace reported.
+        source: Box<NamespaceError>,
+        /// Whether the store is damaged: an object on the way to the namespace policy is missing
+        /// or not in canonical form. `false` if the storage failed, so that a later call can
+        /// succeed.
+        damaged: bool,
+    },
     /// The entry is in the record, and a reference did not move: the storage failed. The update
     /// is accepted, and the next call for this repository completes its moves from the entry.
     NotCompleted {
@@ -362,7 +369,7 @@ impl AcceptError {
             Self::Write(source) => source.io_error(),
             Self::Statements(source) => source.io_error(),
             Self::Verdict(source) => io_error_of(source),
-            Self::Namespace(source) => match &**source {
+            Self::Namespace { source, .. } => match &**source {
                 NamespaceError::Register(ModeError::Io(error)) => Some(error),
                 NamespaceError::Refs(error) => error.io_error(),
                 _ => None,
@@ -436,10 +443,10 @@ impl fmt::Display for AcceptError {
             Self::Verdict(error) => {
                 write!(f, "cannot reach the verdict about `main`: {error}")
             }
-            Self::Namespace(error) => {
+            Self::Namespace { source, .. } => {
                 write!(
                     f,
-                    "cannot read the namespace of the new tip of `main`: {error}"
+                    "cannot read the namespace of the new tip of `main`: {source}"
                 )
             }
             Self::NotCompleted { receipt, source } => write!(
@@ -720,10 +727,9 @@ impl Repository {
     ///   purge statement that the hub holds ([`accept_statement`](Self::accept_statement)). The
     ///   sender is a human owner by the register of `T` and signed the statement, the statement
     ///   names the old and the new commit of the move and was named by no entry before, the
-    ///   register and the policy of the new tip can be used (in a namespace repository also the
-    ///   namespace policy), that register holds the sender as an
-    ///   owner, and no tag that stays after the update reaches a commit that the purge removes
-    ///   from `main`. Every refusal is [`RefusalReason::Purge`]. The owners that a namespace
+    ///   register and the policy of the new tip can be used (in a namespace repository also its
+    ///   namespace), that register holds the sender as an owner, and no tag that stays after the
+    ///   update reaches a commit that the purge removes from `main`. Every refusal is [`RefusalReason::Purge`]. The owners that a namespace
     ///   demands are asked as for every move of `main`, and the entry then names the namespace
     ///   policy; it names no policy of `T`. From the entry on, a statement that lies before it
     ///   and names a commit that the purge removed no longer counts.
@@ -1340,6 +1346,12 @@ impl Repository {
     /// counts as damage. A failure of the storage is none, and neither is a read that succeeds
     /// now: the first failure was then one of the storage that passed.
     fn policy_is_damaged(&self, tip: &CommitId) -> bool {
+        self.file_is_damaged(tip, crate::policy::FILE_NAME)
+    }
+
+    /// Whether the store is damaged on the way from `tip` to the file `name` in its root, as
+    /// [`policy_is_damaged`](Self::policy_is_damaged) tells it for the policy file.
+    pub(super) fn file_is_damaged(&self, tip: &CommitId, name: &str) -> bool {
         let store = self.objects();
         let damage =
             |error: &ReadError| !matches!(error.store_error(), Some(StoreError::Io { .. }));
@@ -1353,11 +1365,7 @@ impl Repository {
             Ok(None) => return true,
             Err(error) => return damage(&error),
         };
-        let Some(entry) = tree
-            .entries()
-            .iter()
-            .find(|entry| entry.name() == crate::policy::FILE_NAME)
-        else {
+        let Some(entry) = tree.entries().iter().find(|entry| entry.name() == name) else {
             // The first read found a file of the policy here.
             return false;
         };

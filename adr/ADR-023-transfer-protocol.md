@@ -494,9 +494,9 @@ name <namespace>
   cannot be told for a fault of the data (ADR-027, "The namespace policy as built") answers the
   list of references and a ref update with `refused` and the line
   `update namespace-rules <reason>` (STEMMA-367); the first push of a commit without a policy
-  that can be used is refused with the reason `bad-policy <reason>` of `main` (ADR-024). A visibility statement is refused with
-  `previous <hash or ->`, `unchanged -`, or `private-only -` (ADR-025, ADR-030, decision 22,
-  STEMMA-364).
+  that can be used is refused with the reason `bad-policy <reason>` of `main` (ADR-024). A
+  visibility statement is refused with `previous <hash or ->`, `unchanged -`, or
+  `private-only -` (ADR-025, ADR-030, decision 22, STEMMA-364).
 - **Statements and ranges.** The held statement that answers a submission, and the range by
   which the statements and the record are read, are messages of number 1 as well; their lines
   and rules stand in ADR-025 ("The statements on a hub as built"). The answer to a range is the

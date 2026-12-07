@@ -519,11 +519,11 @@ fn reserve(args: ReserveArgs, out: &mut dyn Write) -> Result<(), CliError> {
     } else {
         format!(
             "Reserved the namespace {} ({}) on {hub} for the account {}\n\
-             Push its namespace repository to {hub}/{}/namespace to found it. The commit of the \
-             first push holds:\n\
+             Push its namespace repository to {hub}/{}/namespace to found it.\n\
+             The commit of the first push holds:\n\
              \x20 {:<24}  the register, with the key of the reservation as an owner\n\
              \x20 {:<24}  the policy of the namespace repository\n\
-             \x20 {:<24}  the namespace policy, in the format `stemma-policy 2`, optionally with \
+             \x20 {:<24}  the namespace policy, in the format `stemma-policy 2` if it holds \
              `demand-namespace-owners`\n\
              The hub refuses a first push without one of them.\n",
             args.name,

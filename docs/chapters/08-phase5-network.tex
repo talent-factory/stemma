@@ -2410,8 +2410,8 @@ Der Commit des ersten Push in ein Namespace-Repository enthält deshalb drei Dat
 \startitemize[n]
 \item das Register, das den Schlüssel der Reservierung als Owner führt,
 \item die \type{.stemma-policy}, die das Namespace-Repository selbst regelt, und
-\item die \type{.stemma-namespace-policy} im Format \type{stemma-policy 2}, auf Wunsch mit
-\type{demand-namespace-owners}.
+\item die \type{.stemma-namespace-policy}, eine Policy-Datei, die das Format
+\type{stemma-policy 2} braucht, wenn sie \type{demand-namespace-owners} enthält.
 \stopitemize
 Fehlt eine davon oder lässt sie sich nicht verwenden, lehnt der Hub den ersten Push ab.
 Die Policy verlangt er bei jedem Repository, denn jede spätere Bewegung von \type{main} geht

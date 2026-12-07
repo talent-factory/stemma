@@ -613,6 +613,43 @@ fn a_first_push_into_a_namespace_repository_needs_a_namespace_policy() {
 }
 
 #[test]
+fn a_namespace_policy_that_the_store_cannot_return_is_damage_of_the_hub() {
+    let wire = wire();
+    let register = register_text();
+    let lost = "stemma-policy 2\nlevel 3 grading/\n";
+    let tip = wire.side().commit(
+        &[
+            (register::FILE, register.as_str()),
+            (policy::FILE_NAME, POLICY),
+            (policy::NAMESPACE_FILE_NAME, lost),
+        ],
+        vec![],
+    );
+    // The blob of the namespace policy is lost after the connectivity check.
+    let store = wire.side().repository.objects();
+    let blob = store.put_blob(&Blob::new(lost)).unwrap();
+    fs::remove_file(store.object_path(&blob.object_id())).unwrap();
+
+    let error = wire
+        .side()
+        .repository
+        .namespace_usable(&tip, "the merge")
+        .unwrap_err();
+    assert!(
+        matches!(error, AcceptError::Namespace { damaged: true, .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.answer(), None);
+    assert_eq!(error.kind(), FailureKind::Damaged);
+    assert!(
+        error
+            .to_string()
+            .starts_with("cannot read the namespace of the new tip of `main`: "),
+        "{error}"
+    );
+}
+
+#[test]
 fn an_empty_repository_takes_no_update_that_does_not_set_main() {
     let mut wire = wire();
     let root = wire.side().governed("one\n", vec![]);

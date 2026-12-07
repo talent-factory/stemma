@@ -4669,15 +4669,15 @@ der Hub hält die Objekte davor unbenannt, und nichts hat sich bewegt.
 Exit-Code 1 auch, wenn der Hub ablehnt (403):
 Die Meldung nennt den vollen Grund je Referenz, etwa die Regel für \type{main} oder den
 Schreibeigner, und weder Hub noch Klon bewegten sich.
+Beim ersten Push lehnt der Hub so ein \type{main} ab, dessen Commit kein Register mit dem
+Schlüssel als Owner hält, und eines ohne \type{.stemma-policy}, die sich verwenden lässt
+(\type{bad-policy}); in einem Namespace-Repository auch eines ohne Namespace-Policy, die sich
+lesen lässt (\in{Abschnitt}[sec:cli-namespace]).
 Ebenso für einen gesperrten Schlüssel (403, \type{key-blocked}) wie bei \type{remote add}.
 Exit-Code 1 für einen Upload über einer Grenze des Hubs (413, \type{too-large}):
 Die Meldung nennt die Grenze, ein Objekt, die Anfrage oder das Kontingent des Repositorys,
 und ihren Wert in Bytes; ein zweiter Aufruf scheitert ebenso, solange die Grenze bleibt,
 und nichts bewegte sich.
-Beim ersten Push lehnt der Hub ein \type{main} ab, dessen Commit kein Register mit dem
-Schlüssel als Owner hält, und eines ohne \type{.stemma-policy}, die sich verwenden lässt
-(\type{bad-policy}); in einem Namespace-Repository auch eines ohne Namespace-Policy, die sich
-lesen lässt (\in{Abschnitt}[sec:cli-namespace]).
 Exit-Code 1 für eine veraltete Aktualisierung (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.
@@ -4999,8 +4999,8 @@ Hinweis auf den Push des Namespace-Repositorys.
 Er nennt die drei Dateien, die der Commit dieses ersten Push enthält, und dass der Hub einen
 ersten Push ohne eine von ihnen ablehnt:
 das Register mit dem Schlüssel der Reservierung als Owner, die \type{.stemma-policy} und die
-\type{.stemma-namespace-policy} im Format \type{stemma-policy 2}, auf Wunsch mit
-\type{demand-namespace-owners} (\in{Abschnitt}[sec:namespaces]).
+\type{.stemma-namespace-policy}, die das Format \type{stemma-policy 2} braucht, wenn sie
+\type{demand-namespace-owners} enthält (\in{Abschnitt}[sec:namespaces]).
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{namespace}, \type{id}, \type{account} und \type{number}.
 
@@ -5036,7 +5036,7 @@ Push its namespace repository to https://hub.example/course-2026/namespace to fo
 The commit of the first push holds:
   .stemma-actors/register   the register, with the key of the reservation as an owner
   .stemma-policy            the policy of the namespace repository
-  .stemma-namespace-policy  the namespace policy, in the format `stemma-policy 2`, ...
+  .stemma-namespace-policy  the namespace policy, in the format `stemma-policy 2` if it ...
 The hub refuses a first push without one of them.
 \stoptyping
 

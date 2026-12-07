@@ -431,8 +431,10 @@ impl Classify for crate::repository::AcceptError {
                 }
             },
             // The namespace of a new tip of `main` (STEMMA-367): an object that is missing or not
-            // canonical is damage, a storage that fails is not.
-            Self::Namespace(error) => match &**error {
+            // canonical is damage, a storage that fails is not. For the namespace policy the
+            // accepting operation read the objects again (`damaged`), as for the policy.
+            Self::Namespace { damaged: true, .. } => FailureKind::Damaged,
+            Self::Namespace { source, .. } => match &**source {
                 crate::repository::NamespaceError::Refs(error) => error.kind(),
                 crate::repository::NamespaceError::Register(crate::register::ModeError::Store(
                     error,

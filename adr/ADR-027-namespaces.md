@@ -49,8 +49,8 @@ An account reserves the name of a namespace with a signed request, and the hub a
 namespace comes to be with the first push of its namespace repository, which the hub accepts only
 if the register holds the key of the request as an owner: the rule of ADR-024 for every
 repository. The founding commit also holds `.stemma-policy` and `.stemma-namespace-policy`
-(STEMMA-367, see "The namespace policy as built"). After that the owners are the human owners in this register alone, and the hub keeps
-no second list of owners. A reservation that is not completed lapses. An agent has no account and
+(STEMMA-367, see "The namespace policy as built"). After that the owners are the human owners
+in this register alone, and the hub keeps no second list of owners. A reservation that is not completed lapses. An agent has no account and
 creates no namespace.
 
 Rejected: a namespace repository for everything (entering thirty students as readers would be
@@ -229,8 +229,8 @@ what a hub keeps of a namespace stays with stemma-hub.
   verdict `unusable` of the gate, and a purge with the verdict `unusable` of `purge`. The first
   push needs `.stemma-policy` as well, as in every repository on a hub (ADR-024). A minimal
   founding commit holds three files: the register with the key of the reservation as an owner,
-  `.stemma-policy`, and `.stemma-namespace-policy` in the format `stemma-policy 2`, optionally
-  with `demand-namespace-owners`. `stemma namespace reserve` names them. So no accepted update
+  `.stemma-policy`, and `.stemma-namespace-policy`, a policy file that needs the format
+  `stemma-policy 2` if it holds `demand-namespace-owners`. `stemma namespace reserve` names them. So no accepted update
   leaves a namespace whose rules cannot be told; a namespace that a hub founded before this rule
   without the file is a matter of the hub (STEMMA-366).
 - **Rules that cannot be told** *(STEMMA-367)*. `NamespaceError::is_failure` tells a failure of

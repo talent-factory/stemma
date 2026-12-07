@@ -382,7 +382,8 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// [`AcceptError::Namespace`] if the store fails ([`NamespaceError::is_failure`]).
+    /// [`AcceptError::Namespace`] if the store fails ([`NamespaceError::is_failure`]), with
+    /// `damaged` where an object on the way to the namespace policy is missing or not canonical.
     pub(super) fn namespace_usable(
         &self,
         tip: &CommitId,
@@ -390,12 +391,23 @@ impl Repository {
     ) -> Result<Result<(), Reason>, AcceptError> {
         match self.namespace_at(*tip) {
             Ok(_) => Ok(Ok(())),
-            Err(error) if error.is_failure() => Err(AcceptError::Namespace(Box::new(error))),
+            Err(error) if error.is_failure() => {
+                let damaged = match &error {
+                    NamespaceError::Policy(_) => {
+                        self.file_is_damaged(tip, policy::NAMESPACE_FILE_NAME)
+                    }
+                    _ => false,
+                };
+                Err(AcceptError::Namespace {
+                    source: Box::new(error),
+                    damaged,
+                })
+            }
             Err(NamespaceError::NoPolicy) => Ok(Err(Reason::from_message(&format!(
                 "{what} holds no {}",
                 policy::NAMESPACE_FILE_NAME
             )))),
-            Err(error) => Ok(Err(Reason::from_message(&error))),
+            Err(error) => Ok(Err(Reason::from_message(&format!("{what}: {error}")))),
         }
     }
 }

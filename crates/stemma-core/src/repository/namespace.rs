@@ -295,7 +295,7 @@ impl NamespaceError {
     /// Whether the error is a failure of the hub (its storage or its file system) rather than a
     /// fault of the data of the namespace repository. A failure may pass with a later call, and
     /// a hub answers it as its own failure. A fault of the data stays until the owners of the
-    /// namespace repair the namespace policy, and a hub answers it with
+    /// namespace repair the namespace repository, and a hub answers it with
     /// [`refused`](Self::refused).
     ///
     /// A failure: [`Refs`](Self::Refs), a [`Policy`](Self::Policy) whose objects cannot be read
