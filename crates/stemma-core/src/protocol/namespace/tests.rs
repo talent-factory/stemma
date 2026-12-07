@@ -1373,6 +1373,53 @@ fn a_released_old_name_of_the_namespace_is_free_at_once() {
 }
 
 #[test]
+fn a_name_that_another_repository_released_may_be_released_by_the_repository_created_with_it() {
+    // Repository 1 releases `exercise-1`; the hub creates repository 2 with that name, which is
+    // data of the hub, and repository 2 is renamed. Its creation name is an old name of its own.
+    let two = Some(repository(2));
+    let mut state = fold(
+        &address(),
+        &list(vec![
+            Act::RepositoryRename {
+                repository: repository(1),
+                name: name("exercise-1"),
+            },
+            Act::RepositoryRename {
+                repository: repository(1),
+                name: name("exercise-one"),
+            },
+            release(Some(repository(1)), "exercise-1"),
+            Act::RepositoryRename {
+                repository: repository(2),
+                name: name("solution"),
+            },
+        ]),
+    )
+    .unwrap();
+    let after = state.last();
+    let freed = act(after, release(two, "exercise-1"));
+    assert_eq!(state.admit(&freed), Ok(()));
+    state.apply(&held(freed, after + 1)).unwrap();
+    assert_eq!(
+        state.repositories()[&repository(2)].released(),
+        [name("exercise-1")]
+    );
+    // A repository that took the released name back by a rename holds it again.
+    let back = act(
+        after + 1,
+        Act::RepositoryRename {
+            repository: repository(1),
+            name: name("exercise-1"),
+        },
+    );
+    state.apply(&held(back, after + 2)).unwrap();
+    assert_eq!(
+        state.admit(&act(after + 2, release(Some(repository(3)), "exercise-1"))),
+        Err(NamespaceRefusal::NotOldName(name("exercise-1")))
+    );
+}
+
+#[test]
 fn a_released_old_name_of_a_repository_is_free_in_the_namespace() {
     let one = Some(repository(1));
     let mut state = fold(

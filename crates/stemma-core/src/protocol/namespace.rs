@@ -1556,8 +1556,9 @@ pub enum NamespaceRefusal {
     /// No owner of the register of the namespace repository holds the key as an active key.
     NotOwner,
     // The release of an old name (ADR-030, STEMMA-364).
-    /// The release names the current name of the namespace or of the repository, or a name that
-    /// the list never gave the namespace. Carries the name.
+    /// The release names the current name of the namespace or of the repository, a name that
+    /// the list never gave the namespace, or a name that a rename gave another repository, which
+    /// holds it still. Carries the name.
     NotOldName(Name),
 }
 
@@ -1697,7 +1698,7 @@ impl NamespaceState {
     ///
     /// A release of an old name (ADR-030, decision 20) is refused as
     /// [`NamespaceRefusal::NotOldName`] for the current name and for a name that the list never
-    /// gave the namespace or that a rename gave another repository, as
+    /// gave the namespace or that a rename gave another repository which has not released it, as
     /// [`NamespaceRefusal::Redundant`] for a name released already, and as
     /// [`NamespaceRefusal::Deleted`] for a deleted repository. The name of a repository at its
     /// creation, and so its current name if no rename changed it, is data of the hub: a name of
@@ -1765,8 +1766,9 @@ impl NamespaceState {
             }
             // The name of a repository at its creation is data of the hub, so a name that the
             // list does not know passes here and the hub judges it (see the method). A name that
-            // a rename gave another repository was never one of this one: the name space of the
-            // repositories gives a name once, and a release of this one would be redundant.
+            // a rename gave another repository, which has not released it, was never one of
+            // this one: the name space of the repositories gives a name once until it is
+            // released, and the hub may then give it at a creation.
             Act::NameRelease {
                 repository: Some(id),
                 name,
@@ -1778,10 +1780,9 @@ impl NamespaceState {
                     return Err(NamespaceRefusal::Redundant);
                 }
                 let own = repository.is_some_and(|state| state.names.contains(name));
-                let other = self
-                    .repositories
-                    .iter()
-                    .any(|(other, state)| other != id && state.names.contains(name));
+                let other = self.repositories.iter().any(|(other, state)| {
+                    other != id && state.names.contains(name) && !state.released.contains(name)
+                });
                 if other && !own {
                     return Err(NamespaceRefusal::NotOldName(name.clone()));
                 }

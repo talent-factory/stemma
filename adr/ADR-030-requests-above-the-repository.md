@@ -227,10 +227,10 @@ and a client of one would have to know the reasons of the other).
     visibility statement as `previous`, signs, and submits, and it checks the held answer against
     the pinned key of the hub and the repository ID. The held statement reaches the clone with the
     next fetch, and nothing else is written. Its exit codes: 0 on success; 1 for a refusal
-    (`private-only`, `unchanged`, `not-owner`, `key`, `no-main`, `frozen`), a renamed repository,
-    and a hub that cannot be reached; 2 for a usage error; 5 for damage of the configuration of
-    the remote; 6 for `previous`, 503, 429, 502, and a refused sign-in. Neither command writes a
-    configuration.
+    (`private-only`, `unchanged`, `not-owner`, `key`, `no-main`, `frozen`, `previous -`), a
+    renamed repository, a statement that cannot be signed, and a hub that cannot be reached; 2 for
+    a usage error; 5 for damage of the configuration of the remote; 6 for `previous <hash>`, 503,
+    429, 502, and a refused sign-in. Neither command writes a configuration.
 
 Rejected: a request or a path of its own for the release (the statements endpoint of the
 namespace carries every act of an owner, and the fold judges it with the others), a waiting time

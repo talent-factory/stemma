@@ -25,7 +25,7 @@ use stemma_core::failure::FailureKind;
 use stemma_core::protocol::held::StatementRefusal;
 use stemma_core::protocol::namespace::Visibility;
 use stemma_core::remote::RemoteName;
-use stemma_core::repository::{Outcome, SubmitError};
+use stemma_core::repository::Outcome;
 use stemma_core::signature::SshKeygen;
 use stemma_core::AllowAll;
 
@@ -97,14 +97,16 @@ pub(super) fn remote_visibility(
             &who,
             &AllowAll,
         )
+        // A rename is an answer before the statement is sent, so nothing was changed; the
+        // message of `Sent` says what a new call shows.
         .map_err(|error| {
-            // The message of `Sent` says what a new call shows; a rename adds what was left
-            // undone.
-            let nothing = match error {
-                SubmitError::Sent(_) => "the hub may hold the statement",
-                _ => "nothing was changed",
-            };
-            hub_error(&error, &args.remote, &config.address, &transport, nothing)
+            hub_error(
+                &error,
+                &args.remote,
+                &config.address,
+                &transport,
+                "nothing was changed",
+            )
         })?;
     let held = match submission.outcome {
         Outcome::Held(held) => held,

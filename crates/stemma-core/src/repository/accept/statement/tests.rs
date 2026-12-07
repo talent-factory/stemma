@@ -1371,10 +1371,28 @@ fn a_human_owner_changes_the_visibility_after_the_last_visibility_statement() {
     // Every visibility statement reaches a clone with a fetch.
     let record = read_record(&read_range(&mut started.wire, Range::all(), true).unwrap()).unwrap();
     let store = started.wire.side().repository.objects();
-    assert_eq!(
-        statements_of_open_pulls(&all, &record, &register_of(), store),
-        [held, second]
-    );
+    let selected = statements_of_open_pulls(&all, &record, &register_of(), store);
+    assert_eq!(selected, [held, second]);
+    // The clone keeps them in its set, although they name no commit and no pull request.
+    let dir = TempDir::new();
+    let actor = Actor::human("daniel").unwrap();
+    let clone = Repository::init(
+        dir.path(),
+        &crate::repository::InitOptions::default(),
+        &actor,
+        &AllowAll,
+    )
+    .unwrap();
+    let operation = OperationName::try_new("fetch").unwrap();
+    let allowed = Allowed::ask(&AllowAll, &actor, &operation, "hub").unwrap();
+    let lock = clone.refs_store().lock_writer(&allowed).unwrap();
+    let hashes = clone
+        .keep_received_statements(&lock, &selected, &keys_of(&hub_key()))
+        .unwrap();
+    let set = clone.statement_set();
+    for (hash, held) in hashes.iter().zip(&selected) {
+        assert_eq!(set.get(hash).unwrap().as_ref(), Some(held.statement()));
+    }
 }
 
 #[test]

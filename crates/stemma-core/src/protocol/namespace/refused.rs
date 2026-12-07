@@ -356,7 +356,8 @@ impl fmt::Display for Refused {
             ),
             Self::NotOldName(name) => write!(
                 f,
-                "`{name}` is no old name: it is the current name, or it never was a name"
+                "`{name}` is no old name: it is the current name, or it never was a name of the \
+                 namespace or of this repository"
             ),
         }
     }

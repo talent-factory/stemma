@@ -355,6 +355,12 @@ pub(super) fn hub_error(
 ) -> NetworkError {
     let hint = match error {
         SubmitError::HubKey(inner) => key_hint(inner, remote),
+        // A held answer that another key signed, after the statement was sent: the answer
+        // itself is not to be trusted.
+        SubmitError::Sent(inner) if matches!(inner.as_ref(), SubmitError::WrongHubKey(_)) => {
+            "; compare the key of the hub on a second channel before you trust its answers"
+                .to_owned()
+        }
         _ => String::new(),
     };
     // The rename of a repository (STEMMA-329), also when it answers a later statement.
