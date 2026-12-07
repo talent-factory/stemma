@@ -10,7 +10,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::revision::require_unreserved;
-use super::{GateError, PolicyError, Repository};
+use super::{GateError, NamespaceError, PolicyError, Repository};
 use crate::allowed::Allowed;
 use crate::conflict::AnyCommit;
 use crate::history::HistoryError;
@@ -107,6 +107,15 @@ pub struct AcceptContext<'a> {
     /// [`accept_statement`](Repository::accept_statement) needs for a visibility statement.
     /// `None` refuses such a statement as a kind that the hub does not accept.
     pub visibility: Option<CurrentVisibility>,
+    // The founding commit of a namespace (STEMMA-367).
+    /// Whether the repository is the namespace repository of a namespace (ADR-027). Then the
+    /// first push and every new tip of `main` must set a namespace that can be read as
+    /// [`Repository::namespace`] reads it, which every repository of the namespace reads.
+    pub namespace_repository: bool,
+    /// Whether the first push skips the check of the founding commit, as a hub did before it
+    /// existed: the tests build such a repository to judge the data that it can still hold.
+    #[cfg(test)]
+    pub(crate) unchecked_founding: bool,
 }
 
 /// What the hub knows about the visibility of a repository (ADR-030, decision 22): the data of
@@ -143,6 +152,9 @@ impl<'a> AcceptContext<'a> {
             statements: None,
             namespace: None,
             visibility: None,
+            namespace_repository: false,
+            #[cfg(test)]
+            unchecked_founding: false,
         }
     }
 
@@ -167,6 +179,25 @@ impl<'a> AcceptContext<'a> {
         self
     }
 
+    // The founding commit of a namespace (STEMMA-367).
+
+    /// The context of the namespace repository of a namespace (ADR-027): the first push, every
+    /// merge into `main`, and every purge of `main` are refused unless the new tip of `main` sets
+    /// a namespace that can be read as [`Repository::namespace`] reads it.
+    #[must_use]
+    pub fn with_namespace_repository(mut self) -> Self {
+        self.namespace_repository = true;
+        self
+    }
+
+    /// The context of a first push that skips the check of the founding commit (see the field).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_unchecked_founding(mut self) -> Self {
+        self.unchecked_founding = true;
+        self
+    }
+
     // The visibility of a repository (ADR-030, STEMMA-364).
 
     /// The context with the visibility of the repository, which a visibility statement needs.
@@ -186,6 +217,7 @@ impl fmt::Debug for AcceptContext<'_> {
             .field("time", &self.time)
             .field("namespace", &self.namespace)
             .field("visibility", &self.visibility)
+            .field("namespace_repository", &self.namespace_repository)
             .finish_non_exhaustive()
     }
 }
@@ -283,6 +315,11 @@ pub enum AcceptError {
     /// the difference, or the history was read. A verdict that refuses is
     /// [`Refused`](Self::Refused) instead.
     Verdict(Box<GateError>),
+    // The founding commit of a namespace (STEMMA-367).
+    /// The namespace that a new tip of `main` of a namespace repository sets could not be read
+    /// from the store ([`NamespaceError::is_failure`]). A namespace policy that is missing or
+    /// cannot be used is [`Refused`](Self::Refused) instead.
+    Namespace(Box<NamespaceError>),
     /// The entry is in the record, and a reference did not move: the storage failed. The update
     /// is accepted, and the next call for this repository completes its moves from the entry.
     NotCompleted {
@@ -325,6 +362,11 @@ impl AcceptError {
             Self::Write(source) => source.io_error(),
             Self::Statements(source) => source.io_error(),
             Self::Verdict(source) => io_error_of(source),
+            Self::Namespace(source) => match &**source {
+                NamespaceError::Register(ModeError::Io(error)) => Some(error),
+                NamespaceError::Refs(error) => error.io_error(),
+                _ => None,
+            },
             Self::Register(source) => match &**source {
                 ModeError::Io(error) => Some(error),
                 _ => None,
@@ -393,6 +435,12 @@ impl fmt::Display for AcceptError {
             Self::Statements(error) => error.fmt(f),
             Self::Verdict(error) => {
                 write!(f, "cannot reach the verdict about `main`: {error}")
+            }
+            Self::Namespace(error) => {
+                write!(
+                    f,
+                    "cannot read the namespace of the new tip of `main`: {error}"
+                )
             }
             Self::NotCompleted { receipt, source } => write!(
                 f,
@@ -653,7 +701,10 @@ impl Repository {
     /// - **A tag.** It is set and deleted by the authorizer, with the operations `tag` and
     ///   `untag`, and never moved from one commit to another (ADR-008).
     /// - **`main`.** It is set by the first push into an empty repository, whose pushed register
-    ///   must hold the key of the update as an active key of an owner (ADR-024). Every later
+    ///   must hold the key of the update as an active key of an owner (ADR-024), and whose
+    ///   pushed commit must hold a policy that can be used, and, in a namespace repository
+    ///   ([`AcceptContext::with_namespace_repository`]), a namespace policy that can be read as
+    ///   [`namespace`](Self::namespace) reads it ([`RefusalReason::BadPolicy`]). Every later
     ///   update of `main` goes through the gate on a hub (STEMMA-303): the authorizer for `push`,
     ///   and then the verdict about `main` that the local gate reaches as well. `M` must have the
     ///   single parent `T`, its evidence must name the opening of an open pull request that the
@@ -662,12 +713,15 @@ impl Repository {
     ///   the held statements in the order of the hub, by the register and the policy of `T` and
     ///   the policies of the context. A deletion of `main` is refused as
     ///   [`RefusalReason::Gate`], every verdict as [`RefusalReason::Verdict`]. The first version
-    ///   computes the verdict under the lock.
+    ///   computes the verdict under the lock. In a namespace repository the merge must also set
+    ///   a namespace that can be read, or the verdict is
+    ///   [`GateRefusal::Unusable`](crate::protocol::refusal::GateRefusal::Unusable).
     /// - **A purge of `main`** (STEMMA-310). The one exception to the gate: the evidence names a
     ///   purge statement that the hub holds ([`accept_statement`](Self::accept_statement)). The
     ///   sender is a human owner by the register of `T` and signed the statement, the statement
     ///   names the old and the new commit of the move and was named by no entry before, the
-    ///   register and the policy of the new tip can be used, that register holds the sender as an
+    ///   register and the policy of the new tip can be used (in a namespace repository also the
+    ///   namespace policy), that register holds the sender as an
     ///   owner, and no tag that stays after the update reaches a commit that the purge removes
     ///   from `main`. Every refusal is [`RefusalReason::Purge`]. The owners that a namespace
     ///   demands are asked as for every move of `main`, and the entry then names the namespace
@@ -783,6 +837,18 @@ impl Repository {
             return Err(all_refused(refused));
         }
         let sender = self.sender_of(update, main_tip)?;
+        #[cfg(test)]
+        let check_founding = !context.unchecked_founding;
+        #[cfg(not(test))]
+        let check_founding = true;
+        if sender.first && check_founding {
+            // The founding commit (STEMMA-367): every later move of `main` reads the policy of
+            // the tip, and every repository of a namespace the namespace that its namespace
+            // repository sets.
+            if let Some(reason) = self.founding_refused(&sender, context.namespace_repository)? {
+                return Err(one_refused(&main, RefusalReason::BadPolicy(reason)));
+            }
+        }
         let identity = Identity::of(sender.verified.actor());
         let further: Vec<Policy> = context
             .namespace
@@ -809,7 +875,14 @@ impl Repository {
                     // The purge of `main` on a hub (STEMMA-310): the evidence names a held
                     // purge statement, and the move goes past the gate.
                     if let Some(purge) = purge::purge_of(moved, &held) {
-                        let verdict = self.purge_on_hub(moved, purge, &sender, &record, moves)?;
+                        let verdict = self.purge_on_hub(
+                            moved,
+                            purge,
+                            &sender,
+                            &record,
+                            moves,
+                            context.namespace_repository,
+                        )?;
                         if verdict.is_ok() {
                             proof = Some(allowed);
                         }
@@ -822,6 +895,7 @@ impl Repository {
                             register: sender.register_of(),
                             policies: &further,
                             now: context.time,
+                            namespace_repository: context.namespace_repository,
                         };
                         let verdict = self.gate_on_hub(moved, &state)?;
                         if verdict.is_ok() {
@@ -942,6 +1016,31 @@ impl Repository {
             Some(owner) => Err(RefusalReason::NamespaceOwner(owner.identity().clone())),
             None => Ok(()),
         })
+    }
+
+    // The founding commit (STEMMA-367).
+
+    /// Why the commit of a first push cannot found the repository on a hub, or `None` if it
+    /// can: its policy cannot be used, or, in a namespace repository (`namespace`), it sets no
+    /// namespace that can be read. Its register was read before ([`sender_of`](Self::sender_of)).
+    ///
+    /// # Errors
+    ///
+    /// [`AcceptError::Policy`] and [`AcceptError::Namespace`] if the store fails.
+    fn founding_refused(
+        &self,
+        sender: &Sender,
+        namespace: bool,
+    ) -> Result<Option<Reason>, AcceptError> {
+        if let Err(reason) = self.policy_usable(&sender.register)? {
+            return Ok(Some(reason));
+        }
+        if namespace {
+            if let Err(reason) = self.namespace_usable(&sender.register, "the commit")? {
+                return Ok(Some(reason));
+            }
+        }
+        Ok(None)
     }
 
     /// The tip of `main`, or `None` in a repository that no first push has reached.

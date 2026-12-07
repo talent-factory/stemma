@@ -4203,6 +4203,12 @@ ein Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat (403 mit dem F
 für jeden Befehl, der sich beim Hub anmeldet),
 eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
 sich nicht lesen lässt, und eine Namespace-Policy, die sich nicht festhalten lässt.
+Ebenso ein Repository eines Namespace, dessen Regeln sich nicht bestimmen lassen (409 mit
+\type{update namespace-rules} im Fehler \type{refused}): Die Meldung nennt den Grund, etwa eine
+fehlende \type{.stemma-namespace-policy}, und dass nur die Owner des Namespace die
+Namespace-Policy reparieren können; ein neuer Aufruf scheitert ebenso, bis sie es tun
+(\in{Abschnitt}[sec:namespaces]).
+Das gilt für jeden Befehl, der die Liste der Referenzen liest.
 Antwortet der Hub mit 401, unterscheidet die Meldung vier Fälle, für jeden Befehl, der den Hub
 fragt.
 Ohne Anmeldung rät sie, den Remote mit \type{--sign-in} hinzuzufügen und \type{--key} zu
@@ -4668,9 +4674,15 @@ Exit-Code 1 für einen Upload über einer Grenze des Hubs (413, \type{too-large}
 Die Meldung nennt die Grenze, ein Objekt, die Anfrage oder das Kontingent des Repositorys,
 und ihren Wert in Bytes; ein zweiter Aufruf scheitert ebenso, solange die Grenze bleibt,
 und nichts bewegte sich.
+Beim ersten Push lehnt der Hub ein \type{main} ab, dessen Commit kein Register mit dem
+Schlüssel als Owner hält, und eines ohne \type{.stemma-policy}, die sich verwenden lässt
+(\type{bad-policy}); in einem Namespace-Repository auch eines ohne Namespace-Policy, die sich
+lesen lässt (\in{Abschnitt}[sec:cli-namespace]).
 Exit-Code 1 für eine veraltete Aktualisierung (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.
+Exit-Code 1 auch für ein Repository eines Namespace, dessen Regeln sich nicht bestimmen lassen
+(409, \type{update namespace-rules}), wie bei \type{remote add}; nichts bewegte sich.
 Exit-Code 1 für ein Repository, das auf dem Hub umbenannt wurde (\type{renamed}):
 Die Meldung nennt den neuen Namen und die neue Adresse, der Remote behält seine Adresse,
 nichts bewegte sich, und die Meldung nennt die Aufrufe \type{remote remove} und
@@ -4984,6 +4996,11 @@ Er prüft, dass der Hub genau diese Reservierung als Nummer 1 hält.
 {\bf Textform.}
 Die Zeile \type{Reserved the namespace <Name> (<ID>) on <Hub> for the account <Konto>} und ein
 Hinweis auf den Push des Namespace-Repositorys.
+Er nennt die drei Dateien, die der Commit dieses ersten Push enthält, und dass der Hub einen
+ersten Push ohne eine von ihnen ablehnt:
+das Register mit dem Schlüssel der Reservierung als Owner, die \type{.stemma-policy} und die
+\type{.stemma-namespace-policy} im Format \type{stemma-policy 2}, auf Wunsch mit
+\type{demand-namespace-owners} (\in{Abschnitt}[sec:namespaces]).
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{namespace}, \type{id}, \type{account} und \type{number}.
 
@@ -5015,7 +5032,31 @@ $ stemma namespace reserve https://hub.example course-2026 --account daniel \
     --key ~/.ssh/id_ed25519
 Reserved the namespace course-2026 (a1b2...) on https://hub.example
 for the account daniel
-Push its namespace repository to https://hub.example/course-2026/namespace to found it; ...
+Push its namespace repository to https://hub.example/course-2026/namespace to found it.
+The commit of the first push holds:
+  .stemma-actors/register   the register, with the key of the reservation as an owner
+  .stemma-policy            the policy of the namespace repository
+  .stemma-namespace-policy  the namespace policy, in the format `stemma-policy 2`, ...
+The hub refuses a first push without one of them.
+\stoptyping
+
+Ein minimaler Gründungs-Commit des Namespace-Repositorys entsteht in einem neuen Repository so:
+\type{init --owner-key} schreibt das Register mit dem Schlüssel der Reservierung, die beiden
+Policies schreibt der Mensch von Hand.
+
+\starttyping
+$ stemma init -C course-2026-namespace --owner-key ~/.ssh/id_ed25519.pub \
+    --actor "human daniel"
+$ cd course-2026-namespace
+$ printf 'stemma-policy 1\n' > .stemma-policy
+$ printf 'stemma-policy 2\ndemand-namespace-owners\nlevel 0 docs/\n' \
+    > .stemma-namespace-policy
+$ stemma track .stemma-actors/register .stemma-policy .stemma-namespace-policy \
+    --actor "human daniel"
+$ stemma commit -m "Found the namespace course-2026" --actor "human daniel"
+$ stemma remote add origin https://hub.example/course-2026/namespace --sign-in \
+    --key ~/.ssh/id_ed25519 --actor "human daniel"
+$ stemma push origin main --key ~/.ssh/id_ed25519 --actor "human daniel"
 \stoptyping
 
 \section{namespace create}

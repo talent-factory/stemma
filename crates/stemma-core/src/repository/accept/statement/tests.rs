@@ -156,6 +156,8 @@ struct Hub {
     visibility: Cell<Option<CurrentVisibility>>,
     /// The keys that the list of references names (STEMMA-325).
     keys: crate::protocol::record::HubKeys,
+    /// Whether a first push skips the check of the founding commit (STEMMA-367).
+    unchecked_founding: Cell<bool>,
 }
 
 impl Hub {
@@ -173,6 +175,7 @@ impl Hub {
             also: Cell::new(None),
             visibility: Cell::new(None),
             keys: keys_of(&hub_key()),
+            unchecked_founding: Cell::new(false),
         }
     }
 
@@ -247,8 +250,11 @@ impl Hub {
         let hub = HubAddress::try_new(ADDRESS).unwrap();
         let key = hub_key();
         let mut record = self.record.borrow_mut();
-        let context =
+        let mut context =
             AcceptContext::new(&hub, repository_id(), &mut *record, self.time.get(), &key);
+        if self.unchecked_founding.get() {
+            context = context.with_unchecked_founding();
+        }
         self.repository.accept_ref_update(&update, context).unwrap()
     }
 
@@ -996,6 +1002,8 @@ fn a_fetch_brings_the_statements_of_the_open_pull_requests() {
 #[test]
 fn a_policy_that_cannot_be_used_refuses_an_opening_where_a_lease_applies() {
     let hub = Hub::new();
+    // A repository that a hub founded before the founding commit was checked (STEMMA-367).
+    hub.unchecked_founding.set(true);
     let root = hub.commit(
         "daniel",
         &[

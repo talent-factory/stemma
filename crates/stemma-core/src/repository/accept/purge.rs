@@ -44,14 +44,15 @@ impl Repository {
     ///
     /// The checks, in this order: the sender is a human owner by the register of `T`, the
     /// statement is signed by the sender, it names the old and the new commit of the move, no
-    /// record entry named it before, the register and the policy of the new tip can be used, that
+    /// record entry named it before, the register and the policy of the new tip can be used (and
+    /// in a namespace repository, `namespace`, its namespace policy), that
     /// register holds the sender as an owner, and no tag that stays after the update reaches a
     /// commit that the purge removes.
     ///
     /// # Errors
     ///
-    /// [`AcceptError::Register`] and [`AcceptError::Policy`] if the register or the policy of
-    /// the new tip cannot be read from the store, and [`AcceptError::History`] if the history
+    /// [`AcceptError::Register`], [`AcceptError::Policy`], and [`AcceptError::Namespace`] if the
+    /// register, the policy, or the namespace policy of the new tip cannot be read from the store, and [`AcceptError::History`] if the history
     /// of the old tip, the new tip, or a tag cannot be read.
     pub(super) fn purge_on_hub(
         &self,
@@ -60,6 +61,7 @@ impl Repository {
         sender: &Sender,
         record: &Record,
         moves: &[Move],
+        namespace: bool,
     ) -> Result<Result<(), RefusalReason>, AcceptError> {
         let refuse = |verdict: PurgeRefusal| Ok(Err(RefusalReason::Purge(verdict)));
         let Body::Purge(purge) = held.statement().body() else {
@@ -97,7 +99,7 @@ impl Repository {
             Ok(_) => {}
             Err(error) => return Err(AcceptError::Register(Box::new(ModeError::Store(error)))),
         }
-        let register = match self.usable(&purge.new_tip(), "the new tip")? {
+        let register = match self.usable(&purge.new_tip(), "the new tip", namespace)? {
             Ok(register) => register,
             Err(reason) => return refuse(PurgeRefusal::Unusable(reason)),
         };

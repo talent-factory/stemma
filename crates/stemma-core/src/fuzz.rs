@@ -652,6 +652,7 @@ fn rebuilt_refusal(
                             RefusalReason::Incomplete(text(reason))
                         }
                         RefusalReason::Policy(reason) => RefusalReason::Policy(text(reason)),
+                        RefusalReason::BadPolicy(reason) => RefusalReason::BadPolicy(text(reason)),
                         other => other.clone(),
                     };
                     RefusedReference::try_new(refused.name().clone(), reason)
@@ -665,6 +666,8 @@ fn rebuilt_refusal(
         }
         // The freeze of a repository (STEMMA-360).
         Refused::Frozen(reason) => Refused::Frozen(text(reason)),
+        // The rules of a namespace (STEMMA-367).
+        Refused::NamespaceRules(reason) => Refused::NamespaceRules(text(reason)),
         other => other.clone(),
     }
 }

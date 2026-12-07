@@ -326,6 +326,22 @@ fn written(example_name: &str) -> Vec<u8> {
         "error-refused-frozen" => {
             ErrorMessage::Refused(refusal::Refused::Frozen(example_freeze())).encode()
         }
+        // The rules of a namespace (STEMMA-367).
+        "error-refused-namespace-rules" => ErrorMessage::Refused(refusal::Refused::NamespaceRules(
+            Reason::try_new(
+                "the tip of `main` of the namespace repository has no \
+                     .stemma-namespace-policy",
+            )
+            .unwrap(),
+        ))
+        .encode(),
+        "error-refused-bad-policy" => refusal::tests::references(vec![refusal::tests::refused(
+            "heads/main",
+            refusal::RefusalReason::BadPolicy(
+                Reason::try_new("the commit holds no .stemma-namespace-policy").unwrap(),
+            ),
+        )])
+        .encode(),
         "error-statement-refused-frozen" => {
             ErrorMessage::StatementRefused(held::StatementRefusal::Frozen(example_freeze()))
                 .encode()

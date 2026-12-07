@@ -18,7 +18,7 @@ use super::{AcceptError, Record};
 use crate::conflict::AnyCommit;
 use crate::evidence;
 use crate::object::CommitId;
-use crate::policy::Policy;
+use crate::policy::{self, Policy};
 use crate::protocol::held::HeldStatement;
 use crate::protocol::record::Move;
 use crate::protocol::refusal::{GateRefusal, RefusalReason};
@@ -26,7 +26,7 @@ use crate::protocol::statement::{Statement, StatementKind};
 use crate::protocol::Reason;
 use crate::register::{Identity, KeyState, ModeError, ProofError, Register};
 use crate::repository::verdict::{Case, Proofs, Refusal, Rules, Verdict};
-use crate::repository::{GateError, LevelError, Pause, PolicyError, Repository};
+use crate::repository::{GateError, LevelError, NamespaceError, Pause, PolicyError, Repository};
 use crate::signature::PublicKey;
 use crate::store::ObjectStore;
 use crate::Actor;
@@ -142,6 +142,8 @@ pub(super) struct HubState<'a> {
     pub(super) register: &'a Register,
     pub(super) policies: &'a [Policy],
     pub(super) now: i64,
+    /// Whether the repository is a namespace repository (STEMMA-367).
+    pub(super) namespace_repository: bool,
 }
 
 impl Repository {
@@ -254,7 +256,7 @@ impl Repository {
         let refusal = match judged {
             Ok(Verdict::Merge(merge)) if merge.tree == merge_tree => {
                 return Ok(self
-                    .usable(&merged, "the merge")?
+                    .usable(&merged, "the merge", state.namespace_repository)?
                     .map(|_| ())
                     .map_err(|reason| RefusalReason::Verdict(GateRefusal::Unusable(reason))));
             }
@@ -326,11 +328,14 @@ impl Repository {
     /// or of the new tip of a purge, which `what` names in the reason. Every later update reads
     /// the register of the tip of `main`, and every later move of `main` its policy, so a new
     /// tip that removes or breaks one of them would end the use of the repository on the hub:
-    /// nothing could move `main` to repair it. Returns the register of the tip.
+    /// nothing could move `main` to repair it. In a namespace repository (`namespace`) the tip
+    /// must also set a namespace that can be read ([`namespace_usable`](Self::namespace_usable)),
+    /// which every repository of the namespace reads. Returns the register of the tip.
     pub(super) fn usable(
         &self,
         tip: &CommitId,
         what: &str,
+        namespace: bool,
     ) -> Result<Result<Register, Reason>, AcceptError> {
         let refuse = |error: &dyn std::fmt::Display| Ok(Err(Reason::from_message(error)));
         let register = match Register::at_commit(self.objects(), tip) {
@@ -341,15 +346,56 @@ impl Repository {
             }
             Err(error) => return Err(AcceptError::Register(Box::new(error))),
         };
+        if let Err(reason) = self.policy_usable(tip)? {
+            return Ok(Err(reason));
+        }
+        if namespace {
+            if let Err(reason) = self.namespace_usable(tip, what)? {
+                return Ok(Err(reason));
+            }
+        }
+        Ok(Ok(register))
+    }
+
+    /// Whether the policy of a new tip of `main` can be used, as the gate reads it on a hub: the
+    /// file is there and valid.
+    pub(super) fn policy_usable(&self, tip: &CommitId) -> Result<Result<(), Reason>, AcceptError> {
         match self.policy_at(tip, true) {
-            Ok(_) => Ok(Ok(register)),
+            Ok(_) => Ok(Ok(())),
             Err(
                 error @ (PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)),
-            ) => refuse(&error),
+            ) => Ok(Err(Reason::from_message(&error))),
             Err(error) => Err(AcceptError::Policy {
                 damaged: self.policy_is_damaged(tip),
                 source: Box::new(error),
             }),
+        }
+    }
+
+    // The founding commit of a namespace (STEMMA-367).
+
+    /// Whether a new tip of `main` of a namespace repository sets a namespace that can be read
+    /// as [`Repository::namespace`] reads it: a valid namespace policy, and, if it demands the
+    /// owners of the namespace, an owner with an active key in the register. A tip without one
+    /// would leave every repository of the namespace without rules that can be told. `what`
+    /// names the tip in the reason.
+    ///
+    /// # Errors
+    ///
+    /// [`AcceptError::Namespace`] if the store fails ([`NamespaceError::is_failure`]).
+    pub(super) fn namespace_usable(
+        &self,
+        tip: &CommitId,
+        what: &str,
+    ) -> Result<Result<(), Reason>, AcceptError> {
+        match self.namespace_at(*tip) {
+            Ok(_) => Ok(Ok(())),
+            Err(error) if error.is_failure() => Err(AcceptError::Namespace(Box::new(error))),
+            Err(NamespaceError::NoPolicy) => Ok(Err(Reason::from_message(&format!(
+                "{what} holds no {}",
+                policy::NAMESPACE_FILE_NAME
+            )))),
+            Err(error) => Ok(Err(Reason::from_message(&error))),
         }
     }
 }

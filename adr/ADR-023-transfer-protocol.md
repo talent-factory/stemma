@@ -24,7 +24,9 @@ The reasons of `namespace-refused`, the error `namespace-renamed`, the bound `na
 of a namespace (STEMMA-360, see "Error" and "Mapping to HTTP"). The reasons `not-old-name` and
 `lapsed` of `namespace-refused` and `previous`, `unchanged`, and `private-only` of
 `statement-refused` came with the release of an old name and the visibility of a repository
-(ADR-030, decisions 20 to 22, STEMMA-364).
+(ADR-030, decisions 20 to 22, STEMMA-364). The reason `bad-policy` of a first push and the
+line `update namespace-rules <reason>` of `refused`, with the status 409 for the list of
+references and a ref update, came with STEMMA-367 (see "Error" and "Mapping to HTTP").
 The numbers under "Basis" give a direction, not a threshold.
 
 ## Context
@@ -488,7 +490,11 @@ name <namespace>
   of a renamed namespace answers the requests of the namespace with `namespace-renamed` and one
   line `name <namespace>`, the new name (ADR-030, decision 14). A ref update to a frozen
   repository is refused with `update frozen <reason>`, and a statement with
-  `refused frozen <reason>`; both stand in ADR-025. A visibility statement is refused with
+  `refused frozen <reason>`; both stand in ADR-025. A repository of a namespace whose rules
+  cannot be told for a fault of the data (ADR-027, "The namespace policy as built") answers the
+  list of references and a ref update with `refused` and the line
+  `update namespace-rules <reason>` (STEMMA-367); the first push of a commit without a policy
+  that can be used is refused with the reason `bad-policy <reason>` of `main` (ADR-024). A visibility statement is refused with
   `previous <hash or ->`, `unchanged -`, or `private-only -` (ADR-025, ADR-030, decision 22,
   STEMMA-364).
 - **Statements and ranges.** The held statement that answers a submission, and the range by
@@ -566,7 +572,7 @@ Status codes are the coarse class only:
 | 401 with `WWW-Authenticate: Bearer` | A token that is missing, expired or invalid where one is needed; and a refused sign-in, whose answer has no body (ADR-024, "A refused sign-in") |
 | 403 | A sender that is known and sees the repository, and an action that is refused (register, policy, write ownership, gate, a frozen repository), or a count of a namespace exceeded; a key that the operator blocked on the whole hub, whose body is the error `key-blocked`; and a refused request of a namespace or an account, whose body is `namespace-refused` or `account-refused` (ADR-030) |
 | 404 | A repository or a namespace that is missing or that the sender with a token may not read or see, whose body is the error `not-readable`; a `want` that no reference reaches, whose body is the error `unknown-want`; the old name of a renamed repository, whose body is the error `renamed`; and the old name of a renamed namespace, whose body is the error `namespace-renamed` (ADR-030) |
-| 409 | A ref update that is `Stale` |
+| 409 | A ref update that is `Stale`; and the list of references or a ref update of a repository of a namespace whose rules cannot be told, whose body is `refused` with `update namespace-rules` (STEMMA-367) |
 | 413 | An object, a request, the quota of a repository or of a namespace exceeded, whose body is the error `too-large` with the bound and its limit |
 | 415 | An unknown content encoding |
 | 422 | A ref update whose objects are missing or not connected; the client uploads once more. The body is an `error refused` with a reference that is `incomplete` |
@@ -630,6 +636,17 @@ the size that the request reached (a receiver that refuses a stream at the bound
 it), and a kind per bound (three kinds with the same lines and the same action of the client).
 The bound `namespace` (STEMMA-360, ADR-030 decision 13) is a fact of the namespace and follows
 the same rule: the hub sends it only after it checked the right to write.
+
+The line `update namespace-rules` travels with 409 (STEMMA-367): the request is well formed and
+the sender may read the repository, but the state of the namespace repository conflicts with
+it, and only the owners of the namespace can resolve that by repairing the namespace policy. The
+hub sends it only after the right to read is established, so rule 2 holds: a reader without it
+gets the 404 of a missing repository. A failure of the hub while it reads the namespace (the
+storage, the file system) is no message of the protocol and keeps its status of a failure.
+Rejected: 500 (the client would report a failure of the hub that a later call cannot mend), 403
+(the client would read an action that is refused for this sender, while no sender gets further),
+and 422 (it tells the client to upload once more). It shares the status with `Stale`; the body
+tells them apart, as rule 3 asks.
 
 The error `key-blocked` travels with 403 (STEMMA-354): the sender is known, and the hub refuses
 what it asks. It answers only a sender that proved the key and does not depend on the

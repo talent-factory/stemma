@@ -297,3 +297,57 @@ fn a_bare_repository_keeps_no_namespace_policy() {
         Err(KeptNamespaceReadError::Refs(RefError::Bare { .. }))
     ));
 }
+
+// The class of an error of the namespace (STEMMA-367).
+
+#[test]
+fn every_namespace_error_is_a_failure_of_the_hub_or_a_fault_of_the_data() {
+    use crate::store::ReadError;
+
+    let invalid = Policy::parse(b"stemma-policy 9\n").unwrap_err();
+    let faults = [
+        NamespaceError::NoMain,
+        NamespaceError::NoPolicy,
+        NamespaceError::Policy(PolicyError::Missing),
+        NamespaceError::Policy(PolicyError::NotAFile),
+        NamespaceError::Policy(PolicyError::Invalid(invalid)),
+        NamespaceError::NoRegister,
+        NamespaceError::Register(ModeError::RegisterMissing),
+        NamespaceError::Register(ModeError::NotRegisterFile),
+        NamespaceError::Register(ModeError::Parse(
+            Register::parse(b"stemma-register 9\n").unwrap_err(),
+        )),
+        NamespaceError::NoOwner,
+    ];
+    for error in faults {
+        assert!(!error.is_failure(), "{error}");
+        let Some(Refused::NamespaceRules(reason)) = error.refused() else {
+            panic!("{error}: no answer");
+        };
+        assert_eq!(reason.as_str(), error.to_string());
+    }
+
+    let failures = [
+        NamespaceError::Refs(RefError::Io {
+            operation: "read",
+            path: "refs/heads/main".into(),
+            source: io::Error::other("the disk failed"),
+        }),
+        NamespaceError::Policy(PolicyError::Unreadable("the disk failed".to_owned())),
+        NamespaceError::Policy(PolicyError::NoBase),
+        NamespaceError::Register(ModeError::Missing),
+        NamespaceError::Register(ModeError::Io(io::Error::other("the disk failed"))),
+        NamespaceError::Register(ModeError::Store(ReadError::Store(Box::new(
+            StoreError::Io {
+                operation: "read",
+                path: "objects".into(),
+                source: io::Error::other("the disk failed"),
+            },
+        )))),
+        NamespaceError::Register(ModeError::Head("broken".to_owned())),
+    ];
+    for error in failures {
+        assert!(error.is_failure(), "{error}");
+        assert_eq!(error.refused(), None, "{error}");
+    }
+}

@@ -1938,6 +1938,13 @@ lässt (auch weil der Commit einen offenen Konflikt festhält), oder eines, das 
 als aktiven Schlüssel eines Owners führt. \stopxcell
 \stopxrow
 \startxrow
+\startxcell \type{bad-policy} \stopxcell
+\startxcell Der erste Push: Der Commit enthält keine \type{.stemma-policy}, die sich verwenden
+lässt, oder, in einem Namespace-Repository, keine Namespace-Policy, die sich lesen lässt
+(\in{Abschnitt}[sec:namespaces]).
+Ohne Policy liesse das Gate \type{main} danach nie mehr bewegen. \stopxcell
+\stopxrow
+\startxrow
 \startxcell \type{incomplete} \stopxcell
 \startxcell Objekte des neuen Commits fehlen; der Klon lädt noch einmal hoch. \stopxcell
 \stopxrow
@@ -2396,6 +2403,41 @@ nicht enthält (Grund \type{namespace-owner}).
 So kann ein Kurs den Owner-Override der Lehrperson garantieren, und \type{op verify} kommt ohne
 Hub zum selben Ergebnis, weil die Rolle im Register steht.
 
+{\bf Der Gründungs-Commit.}
+Die Namespace-Policy ist Pflicht; für eine fehlende Datei gibt es keine Policy als Vorgabe, denn
+sonst entstünde ein Namespace ohne die Regeln, die seine Owner setzen wollten.
+Der Commit des ersten Push in ein Namespace-Repository enthält deshalb drei Dateien:
+\startitemize[n]
+\item das Register, das den Schlüssel der Reservierung als Owner führt,
+\item die \type{.stemma-policy}, die das Namespace-Repository selbst regelt, und
+\item die \type{.stemma-namespace-policy} im Format \type{stemma-policy 2}, auf Wunsch mit
+\type{demand-namespace-owners}.
+\stopitemize
+Fehlt eine davon oder lässt sie sich nicht verwenden, lehnt der Hub den ersten Push ab.
+Die Policy verlangt er bei jedem Repository, denn jede spätere Bewegung von \type{main} geht
+durch das Gate, und das Gate lehnt eine Spitze ohne Policy ab; auch ein Pull Request, der die
+Datei nachreicht, käme nicht durch.
+Ebenso lehnt der Hub im Namespace-Repository jeden Merge und jeden Purge ab, dessen neue Spitze
+keinen Namespace setzt, den er lesen kann: die Datei, ihre Gültigkeit, das Register und, wo die
+Policy die Owner verlangt, einen menschlichen Owner mit aktivem Schlüssel.
+Den Fall prüft der Kern; der Hub sagt ihm im Kontext der annehmenden Operation, dass das Ziel
+ein Namespace-Repository ist (im Code \type{with_namespace_repository}).
+So hinterlässt kein angenommenes Ref-Update einen Namespace, dessen Regeln sich nicht bestimmen
+lassen.
+
+{\bf Regeln, die sich nicht bestimmen lassen.}
+Lässt sich die Namespace-Policy trotzdem nicht lesen, etwa bei einem Namespace, den ein Hub vor
+dieser Regel gegründet hat, unterscheidet der Kern zwei Fälle (im Code
+\type{NamespaceError::is_failure}).
+Ein Versagen des Hubs, also des Speichers oder des Dateisystems, beantwortet der Hub als seinen
+eigenen Fehler; ein späterer Aufruf kann gelingen.
+Einen Fehler der Daten beantwortet er für die Liste der Referenzen und für ein Ref-Update mit
+\type{update namespace-rules <Grund>} im Fehler \type{refused} und dem Status 409, aber erst,
+wenn feststeht, dass der Sender das Repository lesen darf; sonst bleibt es die 404 eines
+fehlenden Repositorys.
+Der Klon zeigt den Grund und dass nur die Owner des Namespace die Namespace-Policy reparieren
+können.
+
 \startinfobox
 {\bf Stufe 3 mit einer einzigen Lehrperson.}
 Eine Änderung der Namespace-Policy ist Stufe 3 und braucht die Freigabe eines menschlichen
@@ -2746,8 +2788,8 @@ Der Ablauf eines Kurses \type{course-2026} auf \type{https://hub.example} sieht 
 Namespace.
 \item Sie gründet den Namespace mit dem ersten Push des Namespace-Repositorys an
 \type{https://hub.example/course-2026/namespace}.
-Dessen Register führt den Schlüssel der Reservierung als Owner, und es hält die
-Namespace-Policy (\in{Abschnitt}[sec:namespaces]).
+Dessen Gründungs-Commit hält das Register mit dem Schlüssel der Reservierung als Owner, die
+\type{.stemma-policy} und die Namespace-Policy (\in{Abschnitt}[sec:namespaces]).
 \item Sie gibt jedem Konto der Studierenden das Recht \type{create}.
 \item Jede Studentin legt ihr Repository an, fügt es mit \type{stemma remote add} als Remote
 hinzu und pusht wie in \in{Abschnitt}[sec:push-command]; ohne \type{--public} ist es privat.

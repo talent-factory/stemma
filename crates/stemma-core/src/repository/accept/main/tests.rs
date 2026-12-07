@@ -167,6 +167,8 @@ struct Hub {
     namespace: RefCell<Option<Namespace>>,
     /// Whether the context names no destination of the statements.
     no_statements: Cell<bool>,
+    /// Whether the repository is a namespace repository (STEMMA-367).
+    namespace_repository: Cell<bool>,
     /// An operation that one more authorizer denies.
     denied: Cell<Option<&'static str>>,
 }
@@ -184,6 +186,7 @@ impl Hub {
             time: Cell::new(START),
             namespace: RefCell::default(),
             no_statements: Cell::new(false),
+            namespace_repository: Cell::new(false),
             denied: Cell::new(None),
         }
     }
@@ -260,6 +263,9 @@ impl OtherSide for Hub {
         }
         if !self.no_statements.get() {
             context = context.with_statements(&mut *statements);
+        }
+        if self.namespace_repository.get() {
+            context = context.with_namespace_repository();
         }
         let also: Box<dyn Authorizer> = match self.denied.get() {
             Some(operation) => Box::new(Deny(operation)),

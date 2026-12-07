@@ -31,12 +31,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::{Args, Subcommand, ValueEnum};
 
 use stemma_core::failure::FailureKind;
+use stemma_core::policy;
 use stemma_core::protocol::namespace::{
     is_reason, Act, HeldNamespaceStatement, Name, NamespaceBody, NamespaceProblem,
     NamespaceStatement, NewRepository, Refused, RepositoryList, Right, Visibility,
 };
 use stemma_core::protocol::record::HubAddress;
 use stemma_core::protocol::{ErrorMessage, RepositoryId};
+use stemma_core::register;
 use stemma_core::remote::CaFile;
 use stemma_core::signature::{PublicKey, SshKeygen};
 use stemma_core::transport::{
@@ -517,12 +519,20 @@ fn reserve(args: ReserveArgs, out: &mut dyn Write) -> Result<(), CliError> {
     } else {
         format!(
             "Reserved the namespace {} ({}) on {hub} for the account {}\n\
-             Push its namespace repository to {hub}/{}/namespace to found it; the hub accepts \
-             the first push if the register holds the key of the reservation as an owner.\n",
+             Push its namespace repository to {hub}/{}/namespace to found it. The commit of the \
+             first push holds:\n\
+             \x20 {:<24}  the register, with the key of the reservation as an owner\n\
+             \x20 {:<24}  the policy of the namespace repository\n\
+             \x20 {:<24}  the namespace policy, in the format `stemma-policy 2`, optionally with \
+             `demand-namespace-owners`\n\
+             The hub refuses a first push without one of them.\n",
             args.name,
             held.namespace(),
             args.account,
-            args.name
+            args.name,
+            register::FILE,
+            policy::FILE_NAME,
+            policy::NAMESPACE_FILE_NAME,
         )
     };
     write_out(out, &text)

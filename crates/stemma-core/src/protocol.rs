@@ -2639,6 +2639,9 @@ pub mod examples {
         example!("statement-visibility", Statement),
         example!("error-namespace-refused-not-old-name", Error),
         example!("error-namespace-refused-lapsed", Error),
+        // The founding commit of a namespace and the rules of a namespace (STEMMA-367).
+        example!("error-refused-bad-policy", Error),
+        example!("error-refused-namespace-rules", Error),
         example!("error-statement-refused-private-only", Error),
         example!("error-statement-refused-previous", Error),
     ];

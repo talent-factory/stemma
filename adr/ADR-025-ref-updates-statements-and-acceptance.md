@@ -600,10 +600,14 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
   the commit of `main` whose register does not hold the key, `no-main -` answers an update
   that does not set `main` in a repository without one, and `frozen <reason>` an update to a
   repository that an owner of its namespace froze, with the reason of the freeze (ADR-030,
-  STEMMA-360).
+  STEMMA-360). `namespace-rules <reason>` answers an update to a repository of a namespace
+  whose rules cannot be told for a fault of the data, with 409; the hub also answers the list
+  of references so (ADR-027, ADR-023, STEMMA-367).
 - `refused` with `ref` lines names every refused reference with its reason: `denied <operation>`,
   `leased <human or agent> <id> <end of the lease>`, `gate -`, `reserved -`, `no-register -`,
-  `bad-register <text>`, `not-owner -`, `conflict <the name in the way>`, `incomplete <text>`,
+  `bad-register <text>`, `not-owner -`, `bad-policy <text>` (a first push whose commit holds no
+  policy that can be used, ADR-024, ADR-027, STEMMA-367), `conflict <the name in the way>`,
+  `incomplete <text>`,
   `policy <text>`, `namespace-owner <human or agent> <id>` (ADR-027, STEMMA-311), and
   `purge <verdict> <facts>` (STEMMA-310, see "The purge on a hub as built"). A reference that is not named was not refused itself, and it did not move
   either. A refusal with an `incomplete` reference is the 422 of ADR-023: the client uploads
@@ -612,7 +616,8 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
   references are not judged, because their register lies in that commit.
 
 A reason fits its reference, for the constructor and for the reader: `gate`, `no-register`,
-`bad-register`, `not-owner` and `namespace-owner` are reasons of `heads/main`, `leased` and `policy` of another
+`bad-register`, `not-owner`, `bad-policy` and `namespace-owner` are reasons of `heads/main`,
+`leased` and `policy` of another
 branch, and `denied` names `push` for a branch and `tag` or `untag` for a tag. The name of a
 `conflict` is a reference of the same kind or a directory of them, written as a branch name.
 

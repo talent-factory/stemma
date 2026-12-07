@@ -301,3 +301,62 @@ fn the_local_gate_and_the_accepting_operation_agree_on_the_level() {
     let (alone, _) = clone.level_by(&policies[..1], &g.root, tree).unwrap();
     assert_eq!(alone, RiskLevel::Zero);
 }
+
+// The founding commit of a namespace (STEMMA-367).
+
+/// The namespace policy of the namespace repository in the tests of its merges.
+const NAMESPACE_POLICY: &str = "stemma-policy 2\nlevel 3 grading/\n";
+
+#[test]
+fn a_merge_into_a_namespace_repository_must_keep_a_namespace_that_can_be_read() {
+    // The first push is accepted while the hub does not treat the repository as a namespace
+    // repository; from then on every new tip of `main` must set a namespace.
+    let mut g = gated();
+    g.wire.side().namespace_repository.set(true);
+    let register = register_of().encode();
+    let base = base_files(&register, POLICY);
+    let with = |extra: &[(&'static str, &'static str)]| {
+        let mut files = base.clone();
+        files.extend_from_slice(extra);
+        files
+    };
+    let reviewers = [bot(), cat(), daniel()];
+    let unusable = |answer| match refused(answer) {
+        GateRefusal::Unusable(reason) => reason.as_str().to_owned(),
+        other => panic!("{other:?}"),
+    };
+
+    // A merge without the file.
+    let (_, answer) = g.try_land_files("docs", &with(&[("docs/a.md", "a\n")]), &reviewers, None);
+    assert_eq!(
+        unusable(answer),
+        "the merge holds no .stemma-namespace-policy"
+    );
+    assert_eq!(g.tip(), g.root);
+
+    // A merge with a file that its reader refuses: the demand needs the format 2.
+    let invalid = with(&[(
+        policy::NAMESPACE_FILE_NAME,
+        "stemma-policy 1\ndemand-namespace-owners\n",
+    )]);
+    let (_, answer) = g.try_land_files("invalid", &invalid, &reviewers, None);
+    assert!(unusable(answer)
+        .contains(".stemma-namespace-policy of the namespace repository is not valid"));
+    assert_eq!(g.tip(), g.root);
+
+    // A valid namespace policy lands, and the hub reads the namespace from the new tip.
+    let valid = with(&[(policy::NAMESPACE_FILE_NAME, NAMESPACE_POLICY)]);
+    let founded = g.land_files("founded", &valid, &reviewers, None);
+    assert_eq!(g.tip(), founded);
+    let namespace = g.wire.side().repository.namespace().unwrap();
+    assert_eq!(namespace.commit(), founded);
+
+    // A merge that removes the file again is refused, and the namespace stays readable.
+    let (_, answer) = g.try_land_files("removed", &base, &reviewers, None);
+    assert_eq!(
+        unusable(answer),
+        "the merge holds no .stemma-namespace-policy"
+    );
+    assert_eq!(g.tip(), founded);
+    assert!(g.wire.side().repository.namespace().is_ok());
+}
