@@ -16,8 +16,9 @@
 //! reference; each of them is `-` where there is none.
 //!
 //! A refused update is one that the register, the policy, the write ownership, the gate, the
-//! freeze of the repository, or the rules of its namespace do not allow ([`Refused`]). Either the update as a whole is
-//! refused, with one `update` line, or references of it are, with one `ref` line each:
+//! freeze of the repository, or the rules of its namespace do not allow ([`Refused`]). Either
+//! the update as a whole is refused, with one `update` line, or references of it are, with one
+//! `ref` line each:
 //!
 //! ```text
 //! stemma-protocol 1

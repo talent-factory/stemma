@@ -444,7 +444,15 @@ impl Classify for crate::repository::AcceptError {
                 crate::repository::NamespaceError::Register(
                     crate::register::ModeError::Missing,
                 ) => FailureKind::Damaged,
-                _ => FailureKind::Other,
+                // A namespace policy that the store cannot return lost the cause of the store to
+                // its text; `damaged` above holds what the objects say. The other variants are
+                // faults of the data and come here only by mistake.
+                crate::repository::NamespaceError::Policy(_)
+                | crate::repository::NamespaceError::Register(_)
+                | crate::repository::NamespaceError::NoMain
+                | crate::repository::NamespaceError::NoPolicy
+                | crate::repository::NamespaceError::NoRegister
+                | crate::repository::NamespaceError::NoOwner => FailureKind::Other,
             },
             // An answer to the sender, a wrong argument, the destination, or the signer.
             Self::NotBare { .. }
@@ -1447,6 +1455,56 @@ mod tests {
         ] {
             let shown = format!("{error:?}");
             assert_eq!(verdict(error), kind, "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_namespace_that_the_hub_cannot_read_is_classified_by_its_cause() {
+        use crate::register::ModeError;
+        use crate::repository::{AcceptError, NamespaceError, PolicyError};
+        use crate::store::ReadError;
+
+        let namespace = |error: NamespaceError, damaged: bool| AcceptError::Namespace {
+            source: Box::new(error),
+            damaged,
+        };
+        let io = || StoreError::Io {
+            operation: "read the object file",
+            path: path(),
+            source: std::io::Error::other("the disk failed"),
+        };
+        for (error, damaged, kind) in [
+            (
+                NamespaceError::Policy(PolicyError::Unreadable("lost".to_owned())),
+                true,
+                FailureKind::Damaged,
+            ),
+            (
+                NamespaceError::Policy(PolicyError::Unreadable("the disk failed".to_owned())),
+                false,
+                FailureKind::Other,
+            ),
+            (NamespaceError::Refs(locked()), false, FailureKind::Locked),
+            (
+                NamespaceError::Register(ModeError::Store(ReadError::Store(Box::new(io())))),
+                false,
+                FailureKind::Other,
+            ),
+            (
+                NamespaceError::Register(ModeError::Missing),
+                false,
+                FailureKind::Damaged,
+            ),
+            (
+                NamespaceError::Register(ModeError::Io(std::io::Error::other("denied"))),
+                false,
+                FailureKind::Other,
+            ),
+        ] {
+            let shown = format!("{error:?} {damaged}");
+            let error = namespace(error, damaged);
+            assert_eq!(error.kind(), kind, "{shown}");
+            assert!(error.answer().is_none(), "{shown}");
         }
     }
 
