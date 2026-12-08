@@ -207,7 +207,8 @@ pub trait Transport: SignIn {
     /// [`Statement::encode`](crate::protocol::statement::Statement::encode) writes it. The
     /// message of the answer is the statement as the other side holds it, with its lines
     /// ([`HeldStatement`]). A statement that the rules of the writer refuse is answered with
-    /// [`ErrorMessage::StatementRefused`].
+    /// [`ErrorMessage::StatementRefused`], and one to a repository of a namespace whose rules
+    /// cannot be told with [`ErrorMessage::Refused`] (ADR-023, ADR-027).
     ///
     /// # Errors
     ///

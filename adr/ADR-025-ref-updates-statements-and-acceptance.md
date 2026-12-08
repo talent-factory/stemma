@@ -18,7 +18,9 @@ built"), and the fetch that brings the statements of a hub into a clone (STEMMA-
 statements on a hub as built"). The reason `frozen` of a ref update and of a statement came
 with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen repository"), and the
 statement that sets the visibility of a repository with its rule and its command (ADR-030,
-decision 22, STEMMA-364, see "The visibility of a repository as built"). The owner
+decision 22, STEMMA-364, see "The visibility of a repository as built"). A statement to a
+repository of a namespace whose rules cannot be told is answered as a ref update is, with
+`update namespace-rules` and 409 (STEMMA-370, see "The statements on a hub as built"). The owner
 override on a hub is not built. The names of
 functions that are not built yet are a direction for the slices.
 
@@ -607,7 +609,7 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
   repository that an owner of its namespace froze, with the reason of the freeze (ADR-030,
   STEMMA-360). `namespace-rules <reason>` answers an update to a repository of a namespace
   whose rules cannot be told for a fault of the data, with 409; the hub also answers the list
-  of references so (ADR-027, ADR-023, STEMMA-367).
+  of references and a statement so (ADR-027, ADR-023, STEMMA-367, STEMMA-370).
 - `refused` with `ref` lines names every refused reference with its reason: `denied <operation>`,
   `leased <human or agent> <id> <end of the lease>`, `gate -`, `reserved -`, `no-register -`,
   `bad-register <text>`, `not-owner -`, `bad-policy <text>` (a first push whose commit holds no
@@ -715,6 +717,15 @@ error not-readable                                             may not read
   (STEMMA-364), `frozen <reason>` for a repository that an owner of its namespace froze (ADR-030,
   STEMMA-360), and for a visibility statement `previous <hash or ->`, `unchanged -`, and
   `private-only -` (ADR-030, decision 22, STEMMA-364).
+- **Rules of the namespace that cannot be told** *(STEMMA-370)*. A statement to a repository of
+  a namespace whose rules cannot be told for a fault of the data is answered with
+  `error refused` and the line `update namespace-rules <reason>` (`Refused::NamespaceRules`)
+  and the status 409, as a ref update is (ADR-023, ADR-027), and not with `statement-refused`.
+  The hub reads the namespace only after the right to write, and after a freeze and a deletion,
+  which keep their own answers; a failure of the hub while it reads the namespace stays 500
+  without a body. The client reports the error as it reports one of the hub on a ref update
+  (`SubmitError::Refused`): the reason, and that only the owners of the namespace can repair
+  the namespace policy.
 - **The reading requests.** The statements and the record are read by a range of numbers
   (`held_in`, `record_in`). Whether the requester may read the repository is an input of the
   caller, which knows its sign-in and its namespaces (ADR-024, ADR-027); a requester that may

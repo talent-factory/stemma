@@ -36,8 +36,9 @@ pub enum Status {
     /// the body does.
     NotFound,
     /// 409: a ref update that is stale, whose body is the error `stale`; and the list of
-    /// references or a ref update of a repository of a namespace whose rules cannot be told,
-    /// whose body is the error `refused` with `update namespace-rules` (ADR-023, ADR-027).
+    /// references, a ref update, or a statement of a repository of a namespace whose rules
+    /// cannot be told, whose body is the error `refused` with `update namespace-rules`
+    /// (ADR-023, ADR-027).
     Stale,
     /// 413: an object, a request, the quota of a repository, or the quota of a namespace
     /// exceeded, whose body is the error `too-large` with the bound and its limit (ADR-023,

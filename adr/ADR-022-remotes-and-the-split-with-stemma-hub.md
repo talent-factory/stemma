@@ -7,7 +7,9 @@ its first two requests and the in-memory `Transport` (STEMMA-287, see "The shape
 the other slices are children of STEMMA-15. The traits of the requests above the repository and
 the sign-in as a trait of its own were added by ADR-030 (STEMMA-363, see "The roles above the
 repository"), `HubTransport` got the three requests of an account (STEMMA-341), and both
-traits got the requests of a namespace (STEMMA-360).
+traits got the requests of a namespace (STEMMA-360). How much of the hub is passed on to third
+parties was answered for now by the author in STEMMA-319, decision 13, and recorded by
+STEMMA-370 (see "Open items").
 
 ## Context
 
@@ -233,5 +235,11 @@ without internet. No phase schedules it.
       the token and handed it to no side, because no request needed a sender.
       Decided in ADR-030 (STEMMA-363): the other side gets the key that signed in, as
       `Option<&PublicKey>`, never the token (see "The shape of `Transport`").
-- [ ] How much of the hub is passed on to third parties. The answer "a hub of one's own" to
-      working without the central hub (ADR-003) depends on it; it is not decided.
+- [x] How much of the hub is passed on to third parties. The answer "a hub of one's own" to
+      working without the central hub (ADR-003) depends on it. Answered for now by the author
+      in STEMMA-319, decision 13, and recorded by STEMMA-370: the hub is not passed on for now.
+      For a third party, "a hub of one's own" means a namespace on the hub of Talent Factory, or
+      a hub run by agreement with Talent Factory, decided case by case. A real decision is due
+      at the first concrete request of a third party or at the decision to offer Stemma with a
+      hub as a product, whichever comes first. The book of stemma describes the protocol only,
+      not the hub.

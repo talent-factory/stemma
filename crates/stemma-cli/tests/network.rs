@@ -59,7 +59,15 @@ enum Mode {
     /// [`Mode::Unauthorized`] for every other request: the hub does not accept the token that
     /// it issued.
     DropToken,
+    // The rules of a namespace that cannot be told (ADR-027, STEMMA-370).
+    /// The answers of [`Mode::Serve`], but 409 with the error `refused` and
+    /// `update namespace-rules` ([`NAMESPACE_RULES`]) for a statement.
+    NamespaceRules,
 }
+
+/// The reason of the refusal that the fixture answers in [`Mode::NamespaceRules`].
+const NAMESPACE_RULES: &str =
+    "the tip of `main` of the namespace repository has no .stemma-namespace-policy";
 
 /// The new name that the fixture answers in [`Mode::Renamed`].
 const RENAMED_TO: &str = "ns/project-2";
@@ -191,6 +199,9 @@ fn answer(
     if matches!(mode, Mode::Serve) && path.ends_with("/statements") {
         return Ok(());
     }
+    // A hub that cannot tell the rules of the namespace of the repository answers a statement
+    // with 409 (ADR-023, "Mapping to HTTP"; STEMMA-370).
+    let rules_untold = matches!(mode, Mode::NamespaceRules) && path.ends_with("/statements");
     let (status, extra, kind, bytes): (&str, String, &str, Vec<u8>) = match mode {
         Mode::Busy => (
             "503 Service Unavailable",
@@ -221,6 +232,15 @@ fn answer(
             )
         }
         Mode::UnknownWant => serve(served, key, &method, &path, &body),
+        // The rules of a namespace that cannot be told (STEMMA-370).
+        Mode::NamespaceRules if rules_untold => (
+            "409 Conflict",
+            String::new(),
+            ERROR,
+            format!("stemma-protocol 1\nerror refused\nupdate namespace-rules {NAMESPACE_RULES}\n")
+                .into_bytes(),
+        ),
+        Mode::NamespaceRules => serve(served, key, &method, &path, &body),
         // The rename of a repository (STEMMA-329).
         Mode::Renamed => (
             "404 Not Found",
@@ -1354,6 +1374,53 @@ fn an_opening_for_a_hub_counts_in_the_clone_when_it_cannot_be_submitted() {
     );
     let listed = ok(&copy, &["pr", "list"]).stdout;
     assert!(listed.contains("approvals 1"), "{listed}");
+}
+
+// The rules of a namespace that cannot be told (ADR-027, STEMMA-370).
+
+#[test]
+fn a_statement_refused_for_the_rules_of_the_namespace_names_the_owners_and_writes_nothing() {
+    let hub = Hub::start();
+    let (place, keys) = (Dir::new(), Dir::new());
+    let Some((copy, daniel, _)) = signed_clone_with_feature(&hub, &place, &keys) else {
+        return;
+    };
+    ok(
+        &copy,
+        &[
+            "pr",
+            "open",
+            "--actor",
+            ACTOR,
+            "--key",
+            &daniel,
+            "feat",
+            "--remote",
+            "origin",
+            "--offline",
+        ],
+    );
+    let number = listed_number(&copy);
+    hub.set(KEY, Mode::NamespaceRules);
+    let before = operations(&copy).len();
+    let submitted = run(
+        &copy,
+        &["pr", "submit", "--actor", ACTOR, "--key", &daniel, &number],
+    );
+    // The hub answered and took nothing: exit 1, as for a ref update with the same answer, and
+    // the words of the refusal, not a stale update and not a failure of the hub.
+    assert_eq!(submitted.code, 1, "{}", submitted.stderr);
+    assert!(
+        submitted.stderr.contains(&format!(
+            "the hub refused: the rules of the namespace of the repository cannot be told: \
+             {NAMESPACE_RULES}; the owners of the namespace must repair its namespace policy"
+        )) && !submitted.stderr.contains("stemma fetch"),
+        "{}",
+        submitted.stderr
+    );
+    assert_eq!(operations(&copy).len(), before);
+    let listed = ok(&copy, &["pr", "list"]).stdout;
+    assert!(listed.contains(" hub\n"), "{listed}");
 }
 
 #[test]
