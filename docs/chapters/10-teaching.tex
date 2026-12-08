@@ -900,10 +900,14 @@ Die CI baut mit der stabilen Toolchain;
 nur das Fuzzing braucht Nightly, und seine Programme werden nicht ausgeliefert.
 Ein Stemma, das mit der stabilen Toolchain gebaut ist, erreicht der Fehler also nicht;
 betroffen bleibt nur ein Build mit Nightly auf einer CPU mit AVX-512 IFMA.
-Der Hinweis steht deshalb in \type{deny.toml} und in \type{.cargo/audit.toml} auf der Liste der
+Der Hinweis stand deshalb in \type{deny.toml} und in \type{.cargo/audit.toml} auf der Liste der
 ignorierten Hinweise, jeweils mit einem Kommentar zur Bedingung, die den Eintrag wieder entfernt;
-den Grund nennt \type{deny.toml}.
-Ein eigenes Issue verfolgt das Anheben, damit die Ausnahme nicht stehen bleibt.
+den Grund nannte \type{deny.toml}.
+Ein eigenes Issue verfolgte das Anheben, damit die Ausnahme nicht stehen blieb.
+Am 5.~Dezember 2026 erschien \type{ssh-key} 0.7.0.
+Drei Tage später hob das Projekt die Version an und strich beide Einträge (STEMMA-337).
+Der Code der Prüfung blieb unverändert,
+und \type{curve25519-dalek} steht seither in Version 5.1.0 in der Lockdatei.
 
 Bei Oberflächen kommt eine Schwierigkeit dazu.
 Eine Oberfläche, die ein Terminal braucht, lässt sich schwer prüfen.

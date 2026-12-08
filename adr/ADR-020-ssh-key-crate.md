@@ -8,6 +8,8 @@ Ed25519, is decided in STEMMA-224 and recorded in ADR-003; the research note
 crates it surveyed.
 A second key type, the Ed25519 key on a hardware token, was decided for phase 5 on 2026-11-24
 (STEMMA-275, see "A key on a hardware token"); it is not implemented yet.
+The crate was raised from 0.6 to 0.7 on 2026-12-08 (STEMMA-337, see "Migration to 0.7"); the
+change is level 3 as well and waits for the review of the human maintainer.
 
 ## Context
 
@@ -67,7 +69,34 @@ Candidates, measured on 2026-11-13 in a scratch crate against `deny.toml` (toolc
   license is permissive and compatible with `MIT OR Apache-2.0`. It requires the copyright
   notice in a binary distribution; this is a task of the release (see the open points).
 - **The version is a caret range, the lockfile is the pin.** A change of the minor version
-  (0.6 to 0.7) needs a new decision here, because it changes the verification code.
+  (0.6 to 0.7) needs a new decision here, because it may change the verification code.
+
+### Migration to 0.7
+
+Decided on 2026-12-08 (STEMMA-337), after `ssh-key` 0.7.0 was released on crates.io on
+2026-12-05. `stemma-core` and the dev-dependency of `stemma-remote` require `ssh-key` 0.7.0 with
+the same features, `alloc` and `ed25519`, and nothing else of the decision above changes.
+
+- **The tree.** `ed25519-dalek` 3.0.0, `curve25519-dalek` 5.1.0, `sha2` 0.11.3, `signature`
+  3.0.0, `ssh-encoding` 0.4.1, and `ssh-cipher` 0.4.0. New in the tree of `stemma-core` are
+  `ctutils`, `cmov`, and `hybrid-array`, and as a build dependency the proc macro `ssh-derive`
+  with `syn` 3, which `cargo deny` reports as a duplicate of `syn` 2 (a warning, not a failure).
+  The lockfile grows from 199 to 220 entries; it also lists optional dependencies of features
+  that are not enabled, such as `ml-dsa` and `aes`, which are not built. The highest
+  `rust-version` among the new crates is 1.88 (`sha2`), below the 1.89 of the workspace.
+- **Licenses.** The new crates carry `Apache-2.0 OR MIT`. The `BSD-3-Clause` exceptions stay the
+  same three crates; `cargo deny check` passes without a new entry.
+- **The verification code is unchanged.** The parts of the API that Stemma uses
+  (`PublicKey::from_openssh`, `SshSig`, `PublicKey::verify`, `Fingerprint`, and for the tests
+  `Ed25519Keypair::from_seed`, `PrivateKey::sign`, and `SshSig::to_pem`) compile without a
+  change. The tests of the refusals pass, and so does the check of a signature made by
+  `ssh-keygen -Y sign` (`STEMMA_REQUIRE_SSH_KEYGEN=1`).
+- **The advisory.** With `curve25519-dalek` 5.1.0 in the root `Cargo.lock`, RUSTSEC-2026-0620
+  no longer applies. Its entries in `deny.toml` and `.cargo/audit.toml` are removed, and
+  `.cargo/audit.toml`, which held nothing else, is deleted.
+
+stemma-hub depends on `stemma-core` by a pin and carries ignore entries of its own (STEMMA-338);
+a follow-up there (STEMMA-372) raises the pin and removes them.
 
 ### A key on a hardware token
 
@@ -106,7 +135,8 @@ reopen the decisions on the anchor and on the ref update).
 - [ ] Owners of `ssh-key`, `ed25519-dalek`, and `curve25519-dalek` on crates.io were not looked
       up, and the Windows tree was not built. Both belong to the level 3 review of the change
       that adds the dependency.
-- [ ] Migration to `ssh-key` 0.7 when it is released (STEMMA-337). Until then `deny.toml` and
+- [x] Migration to `ssh-key` 0.7 when it is released (STEMMA-337), done on 2026-12-08 (see
+      "Migration to 0.7"). Until then `deny.toml` and
       `.cargo/audit.toml` ignore RUSTSEC-2026-0620 (STEMMA-333), a bug in the AVX-512 backend of
       `curve25519-dalek` 4.1.3, fixed in 5.1.0. On 2026-11-30 only the stable release
       `ed25519-dalek` 3.0.0 accepts 5.x, and only `ssh-key` 0.7.0-rc.12 takes `ed25519-dalek` 3;
@@ -120,7 +150,7 @@ reopen the decisions on the anchor and on the ref update).
       and a stable build does not compile the affected backend. The advisory says
       `ed25519-dalek` may be affected; at worst a valid signature under an attacker-chosen key
       is rejected, which fails closed. The entries go once the root `Cargo.lock` carries
-      `curve25519-dalek` >= 5.1.0.
+      `curve25519-dalek` >= 5.1.0, which is the case with `ssh-key` 0.7.0.
 - [ ] The key type `sk-ssh-ed25519@openssh.com`: run the verification with `ssh-key` and try
       `ssh-keygen -Y sign` with a hardware token, before the slice builds the check. How
       `register add-key` and `enforce --owner-key` take such a key belongs to the command surface.

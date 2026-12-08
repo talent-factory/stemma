@@ -15,7 +15,7 @@ getrandom = { version = "0.4.3", features = ["std"] }
 quote = "1"
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit"] }
 # SSHSIG signatures and OpenSSH public keys, Ed25519 only (ADR-020).
-ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "ed25519"] }
+ssh-key = { version = "0.7.0", default-features = false, features = ["alloc", "ed25519"] }
 unicode-general-category = "=1.1.0"
 unicode-normalization = "0.1.26"
 
