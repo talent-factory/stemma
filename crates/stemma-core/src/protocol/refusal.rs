@@ -481,8 +481,10 @@ pub enum Refused {
     /// ([`NamespaceError::is_failure`](crate::repository::NamespaceError::is_failure)), such as a
     /// namespace repository without `main`, register, or namespace policy that can be read, or a
     /// policy that demands owners whose register holds none (ADR-027). Carries what the reader
-    /// reported. A hub answers the list of references and a ref update with it, after the right
-    /// to read (ADR-023); only the owners of the namespace can repair the namespace policy.
+    /// reported. A hub answers the list of references (after the right to read), a ref update
+    /// and a statement (after the right to write and the check for a freeze and a deletion) with
+    /// it, with 409 (ADR-023, STEMMA-370); only the owners of the namespace can repair the
+    /// namespace policy.
     NamespaceRules(Reason),
     /// References of the update are refused, each with its reason.
     References(RefusedReferences),

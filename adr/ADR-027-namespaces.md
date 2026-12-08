@@ -9,8 +9,8 @@ requests of a namespace as built", decided in ADR-030) with the commands of a cl
 (STEMMA-322, ADR-030, "As built"), and the release of an old name and the visibility of a
 repository (STEMMA-364, ADR-030, decisions 20 to 23, see "The release of an old name and the
 visibility as built"). The founding commit and the answer to rules that cannot be told came
-with STEMMA-367 (see "The namespace policy as built"). The rest is not built, and nothing of it
-was measured.
+with STEMMA-367 (see "The namespace policy as built"), the same answer to a statement with
+STEMMA-370. The rest is not built, and nothing of it was measured.
 
 ## Context
 
@@ -217,8 +217,8 @@ what a hub keeps of a namespace stays with stemma-hub.
   namespace (`AcceptContext::with_namespace`) and with its list of references
   (`ListFacts::with_namespace`). Every error of the reading (no `main`, no file, an invalid
   file, no register, or a demand that finds no human owner with an active key) means that the
-  rules cannot be told: the hub refuses the update and the list, and never treats the
-  repository as outside a namespace.
+  rules cannot be told: the hub refuses the update, the statement, and the list, and never treats
+  the repository as outside a namespace.
 - **The founding commit** *(STEMMA-367)*. The namespace policy is mandatory; there is no default
   policy for a missing file, which would let a namespace come to be without the rules that its
   owners meant to set. The hub tells the accepting operation that the target is a namespace
@@ -235,13 +235,18 @@ what a hub keeps of a namespace stays with stemma-hub.
   without the file is a matter of the hub (STEMMA-366).
 - **Rules that cannot be told** *(STEMMA-367)*. `NamespaceError::is_failure` tells a failure of
   the hub (the references or an object of the store cannot be read) from a fault of the data
-  (every other variant). A failure is the error of the hub, which answers it without a body of
-  the protocol. A fault of the data is answered to the list of references and to a ref update
-  of a repository of the namespace with the error `refused` and the line
-  `update namespace-rules <reason>` (`Refused::NamespaceRules`, `NamespaceError::refused`) and
-  the status 409 (ADR-023), and only after the right to read is established, so a reader without
-  it still gets the 404 of a missing repository. The client shows the reason and that only the
-  owners of the namespace can repair the namespace policy.
+  (every other variant). A failure is the error of the hub, which answers it with 500 and
+  without a body of the protocol. A fault of the data is answered to the list of references, to
+  a ref update, and to a statement (`POST <repo>/statements`) of a repository of the namespace
+  with the error `refused` and the line `update namespace-rules <reason>`
+  (`Refused::NamespaceRules`, `NamespaceError::refused`) and the status 409 (ADR-023). The hub
+  sends it to the list only after the right to read, and to a ref update and a statement only
+  after the right to write and after the check for a freeze and a deletion, which keep their own
+  answers; so a sender that may not read the repository still gets the 404 of a missing
+  repository. The statement came with
+  STEMMA-370, decided by the author on 2026-12-07, after the hub answered it so (STEMMA-366).
+  The client shows the reason and that only the owners of the namespace can repair the
+  namespace policy, for a statement as for a ref update.
 - **The combination.** The verdict about `main` combines any number of policies of the same
   format by the maximum per change (`Combined`): the highest level that a policy gives a path,
   and the highest escalation for weakened tests; the most agent approvals for the level; the

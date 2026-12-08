@@ -1232,7 +1232,9 @@ pub enum ErrorMessage {
     /// that does not match, with its state on the hub.
     Stale(record::Stale),
     /// A ref update is refused by the register, the policy, the write ownership, the gate, or
-    /// the freeze of the repository (ADR-025). Carries the typed reason.
+    /// the freeze of the repository (ADR-025); or the list of references, a ref update, or a
+    /// statement meets rules of the namespace that cannot be told
+    /// ([`refusal::Refused::NamespaceRules`], ADR-027). Carries the typed reason.
     Refused(refusal::Refused),
     // The statements on a hub (ADR-025, STEMMA-299).
     /// A submitted statement is refused by the rules of the writer or by the freeze of the
