@@ -723,7 +723,9 @@ error not-readable                                             may not read
   and the status 409, as a ref update is (ADR-023, ADR-027), and not with `statement-refused`.
   The hub reads the namespace only after the right to write, and after a freeze and a deletion,
   which keep their own answers; a failure of the hub while it reads the namespace stays 500
-  without a body. The client reports the error as it reports one of the hub on a ref update
+  without a body. The client reads the list of references before it submits, which the hub
+  answers with the same 409, so a statement meets the answer only if the rules break between
+  the two requests. The client reports the error as it reports one of the hub on a ref update
   (`SubmitError::Refused`): the reason, and that only the owners of the namespace can repair
   the namespace policy.
 - **The reading requests.** The statements and the record are read by a range of numbers

@@ -497,8 +497,8 @@ name <namespace>
   list of references, a ref update, and a statement with `refused` and the line
   `update namespace-rules <reason>` (STEMMA-367, STEMMA-370); a statement gets this error and
   not `statement-refused`, because the rules of the namespace, not the statement, are at fault.
-  The first push of a commit without a policy
-  that can be used is refused with the reason `bad-policy <reason>` of `main` (ADR-024). A
+  The first push of a commit without a policy that can be used is refused with the reason
+  `bad-policy <reason>` of `main` (ADR-024). A
   visibility statement is refused with `previous <hash or ->`, `unchanged -`, or
   `private-only -` (ADR-025, ADR-030, decision 22, STEMMA-364).
 - **Statements and ranges.** The held statement that answers a submission, and the range by
@@ -648,21 +648,24 @@ hub sends it only after the right to read is established, so rule 2 holds: a rea
 gets the 404 of a missing repository. A failure of the hub while it reads the namespace (the
 storage, the file system) is no message of the protocol and keeps its status of a failure, 500
 without a body.
-A statement to such a repository gets the same answer (STEMMA-370, decided by the author on
-2026-12-07). The hub sends it only after the right to write, after the checks that answer a
-statement before its repository is judged (a blocked key, a quota of the repository or of its
-namespace), and after a freeze and a deletion, which keep their own answers (403 with
-`statement-refused` and `frozen`, 404 with `not-readable`). The client reads `refused` on the
-statements endpoint as on a ref update: it shows the reason and that only the owners of the
-namespace can repair the namespace policy, and ends with exit code 1. Rejected: 500 for a
-statement while the list and the ref update answer 409 (the same fault would look like a
-failure of the hub on one path only), and a reason of `statement-refused` of its own (two names
-for one fault, which only the owners of the namespace can repair, not the sender of the
-statement).
 Rejected: 500 (the client would report a failure of the hub that a later call cannot mend), 403
 (the client would read an action that is refused for this sender, while no sender gets further),
 and 422 (it tells the client to upload once more). It shares the status with `Stale`; the body
 tells them apart, as rule 3 asks.
+
+A statement to such a repository gets the same answer (STEMMA-370, decided by the author on
+2026-12-07). The hub sends it only after the right to write, after the reading of the statement
+and the checks that answer it before its repository is judged (a blocked key, a quota of the
+repository or of its namespace), and after a freeze and a deletion, which keep their own
+answers (403 with `statement-refused` and `frozen`, 404 with `not-readable`). A client that
+submits a statement reads the list of references first, which the hub answers with the same
+409, so the statement meets the answer only if the rules break between the two requests. The
+client reads `refused` on the statements endpoint as on a ref update: it shows the reason and
+that only the owners of the namespace can repair the namespace policy, and ends with exit
+code 1. Rejected: 500 for a statement while the list and the ref update answer 409 (the same fault
+would look like a failure of the hub on one path only), and a reason of `statement-refused` of
+its own (two names for one fault, which only the owners of the namespace can repair, not the
+sender of the statement).
 
 The error `key-blocked` travels with 403 (STEMMA-354): the sender is known, and the hub refuses
 what it asks. It answers only a sender that proved the key and does not depend on the

@@ -2466,8 +2466,8 @@ dieser Regel gegründet hat, unterscheidet der Kern zwei Fälle (im Code
 Ein Versagen des Hubs, also des Speichers oder des Dateisystems, beantwortet der Hub als seinen
 eigenen Fehler; ein späterer Aufruf kann gelingen.
 Einen Fehler der Daten beantwortet er für die Liste der Referenzen, für ein Ref-Update und für
-eine Erklärung mit \type{update namespace-rules <Grund>} im Fehler \type{refused} und dem Status
-409.
+eine Erklärung mit \type{update namespace-rules <Grund>} im Fehler \type{refused},
+mit dem Status 409.
 Die Liste bekommt diese Antwort erst, wenn feststeht, dass der Sender das Repository lesen darf;
 ein Ref-Update und eine Erklärung erst nach dem Recht zu schreiben und nach der Prüfung, ob das
 Repository eingefroren oder gelöscht ist, denn diese beiden Fälle behalten ihre eigene Antwort.
@@ -2475,8 +2475,10 @@ Wer das Repository nicht lesen darf, bekommt weiterhin die 404 eines fehlenden R
 Eine Erklärung bekommt dabei denselben Fehler wie ein Ref-Update und keinen eigenen Grund von
 \type{statement-refused}: Nicht die Erklärung ist fehlerhaft, sondern die Regeln des Namespace,
 und die kann nur reparieren, wer den Namespace besitzt.
-Der Klon zeigt bei beiden den Grund und dass nur die Owner des Namespace die Namespace-Policy
-reparieren können.
+Der Klon zeigt bei einem Ref-Update wie bei einer Erklärung den Grund
+und dass nur die Owner des Namespace die Namespace-Policy reparieren können.
+Weil er vor einer Erklärung die Liste der Referenzen liest, trifft er die Antwort meist schon
+dort; bei der Erklärung selbst nur, wenn die Regeln zwischen den beiden Anfragen brechen.
 
 \startinfobox
 {\bf Stufe 3 mit einer einzigen Lehrperson.}
@@ -3317,14 +3319,15 @@ Gemessen ist nur auf einem Rechner mit macOS, über die Loopback-Adresse.
 \item Ein Repository kann seinen Namespace nicht wechseln.
 \item Strengere Mindeststufen für Firmenkunden bleiben ausserhalb des Umfangs; ADR-027 hält fest,
 was das Modell dafür offen lässt.
-\item Ob und wie der Hub an Dritte weitergegeben wird; davon hängt ab, was
-\quotation{ein eigener Hub} für sie bedeutet.
-Vorläufig wird er nicht weitergegeben: Für Dritte ist ein eigener Hub ein Namespace auf dem Hub
-von Talent Factory oder ein Hub, der nach Absprache mit Talent Factory betrieben wird, von Fall
-zu Fall (ADR-022).
+\item Ob und wie der Hub an Dritte weitergegeben wird;
+davon hängt ab, was \quotation{ein eigener Hub} für sie bedeutet.
+Vorläufig wird er nicht weitergegeben:
+Für Dritte ist ein eigener Hub ein Namespace auf dem Hub von Talent Factory
+oder ein Hub, der nach Absprache mit Talent Factory betrieben wird, von Fall zu Fall (ADR-022).
 Entschieden wird, sobald jemand konkret danach fragt oder Stemma mit einem Hub als Produkt
 angeboten werden soll.
-Dieses Buch beschreibt das Protokoll, nicht den Hub.
+Dieses Buch beschreibt das Protokoll; den Hub nur so weit, wie das Protokoll seine Antworten
+festlegt, nicht seine Einrichtung oder seinen Betrieb.
 \stopitemize
 
 Commits und Merges auf dem Hub für Agenten ohne Klon baut Phase 5 nicht; die Richtung dafür steht

@@ -200,7 +200,9 @@ fn answer(
         return Ok(());
     }
     // A hub that cannot tell the rules of the namespace of the repository answers a statement
-    // with 409 (ADR-023, "Mapping to HTTP"; STEMMA-370).
+    // with 409 (ADR-023, "Mapping to HTTP"; STEMMA-370). A real hub answers the list of
+    // references so as well; the fixture serves the list, so that the statement reaches the
+    // hub, as when the rules break between the two requests.
     let rules_untold = matches!(mode, Mode::NamespaceRules) && path.ends_with("/statements");
     let (status, extra, kind, bytes): (&str, String, &str, Vec<u8>) = match mode {
         Mode::Busy => (
@@ -1408,7 +1410,7 @@ fn a_statement_refused_for_the_rules_of_the_namespace_names_the_owners_and_write
         &["pr", "submit", "--actor", ACTOR, "--key", &daniel, &number],
     );
     // The hub answered and took nothing: exit 1, as for a ref update with the same answer, and
-    // the words of the refusal, not a stale update and not a failure of the hub.
+    // the words of the refusal, without the advice of a stale update.
     assert_eq!(submitted.code, 1, "{}", submitted.stderr);
     assert!(
         submitted.stderr.contains(&format!(
