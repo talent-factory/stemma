@@ -39,8 +39,9 @@ Candidates, measured on 2026-11-13 in a scratch crate against `deny.toml` (toolc
   `signature` 2.2.0, `ssh-encoding` 0.2.0, `zeroize`, and `subtle`. `cargo audit` reports no
   advisory (1509 advisories, 33 crates). `cargo deny check` reports no advisory and no source
   problem. It **fails the license check** on three crates, `curve25519-dalek`, `ed25519-dalek`,
-  and `subtle`, which carry `BSD-3-Clause` only. The version 0.7.0 is a release candidate
-  (`0.7.0-rc.12`) and is not used. With these two features, a signature made by
+  and `subtle`, which carry `BSD-3-Clause` only. The version 0.7.0 was a release candidate
+  at the time (`0.7.0-rc.12`) and was not used (see "Migration to 0.7"). With these two
+  features, a signature made by
   `ssh-keygen -Y sign` (OpenSSH 10.5, SHA-512) parses and verifies in process, and a wrong
   namespace or message fails. The crate also signs and verifies on its own; a key from a fixed
   seed (`Ed25519Keypair::from_seed`) needs no random number generator.
@@ -55,8 +56,10 @@ Candidates, measured on 2026-11-13 in a scratch crate against `deny.toml` (toolc
 
 ## Decision
 
-- **`ssh-key` 0.6 with `default-features = false` and the features `alloc` and `ed25519`.**
-  Only `stemma-core` depends on it. The `Signer` stays a trait of `stemma-core` and is not part
+- **`ssh-key` 0.6 (0.7 since 2026-12-08, see "Migration to 0.7") with
+  `default-features = false` and the features `alloc` and `ed25519`.** Only `stemma-core`
+  depends on it in production code; `stemma-remote` uses it as a dev-dependency for its tests,
+  with the same version and features. The `Signer` stays a trait of `stemma-core` and is not part
   of `ssh-key`; the implementation through `ssh-keygen -Y sign` is the only code that starts a
   process.
 - **Verification in process, signing through `ssh-keygen`.** `stemma-core` never holds a private
@@ -69,18 +72,20 @@ Candidates, measured on 2026-11-13 in a scratch crate against `deny.toml` (toolc
   license is permissive and compatible with `MIT OR Apache-2.0`. It requires the copyright
   notice in a binary distribution; this is a task of the release (see the open points).
 - **The version is a caret range, the lockfile is the pin.** A change of the minor version
-  (0.6 to 0.7) needs a new decision here, because it may change the verification code.
+  (such as 0.7 to 0.8) needs a new decision here, because it may change the verification code.
 
 ### Migration to 0.7
 
 Decided on 2026-12-08 (STEMMA-337), after `ssh-key` 0.7.0 was released on crates.io on
 2026-12-05. `stemma-core` and the dev-dependency of `stemma-remote` require `ssh-key` 0.7.0 with
-the same features, `alloc` and `ed25519`, and nothing else of the decision above changes.
+the same features, `alloc` and `ed25519`, and apart from the version nothing of the decision
+above changes.
 
 - **The tree.** `ed25519-dalek` 3.0.0, `curve25519-dalek` 5.1.0, `sha2` 0.11.3, `signature`
   3.0.0, `ssh-encoding` 0.4.1, and `ssh-cipher` 0.4.0. New in the tree of `stemma-core` are
-  `ctutils`, `cmov`, and `hybrid-array`, and as a build dependency the proc macro `ssh-derive`
-  with `syn` 3, which `cargo deny` reports as a duplicate of `syn` 2 (a warning, not a failure).
+  `ctutils`, `cmov`, and `hybrid-array`, and the proc macro `ssh-derive` (compiled for the
+  host), which brings `syn` 3 into the tree of `stemma-core`. The workspace already had `syn` 3
+  through `clap_derive`, so the duplicate warning of `cargo deny` is not new.
   The lockfile grows from 199 to 220 entries; it also lists optional dependencies of features
   that are not enabled, such as `ml-dsa` and `aes`, which are not built. The highest
   `rust-version` among the new crates is 1.88 (`sha2`), below the 1.89 of the workspace.
@@ -95,7 +100,7 @@ the same features, `alloc` and `ed25519`, and nothing else of the decision above
   no longer applies. Its entries in `deny.toml` and `.cargo/audit.toml` are removed, and
   `.cargo/audit.toml`, which held nothing else, is deleted.
 
-stemma-hub depends on `stemma-core` by a pin and carries ignore entries of its own (STEMMA-338);
+`stemma-hub` depends on `stemma-core` by a pin and carries ignore entries of its own (STEMMA-338);
 a follow-up there (STEMMA-372) raises the pin and removes them.
 
 ### A key on a hardware token
@@ -118,9 +123,9 @@ the register format that names the key type.
   pushes often does it as an agent with a file key; the human with the token approves and makes
   the acts of level 3.
 
-Read from the source of `ssh-key` 0.6.7 and not run: the crate verifies signatures of this key
-type and carries the flags and the counter in the signed data. Not verified: that
-`ssh-keygen -Y sign` signs with a hardware token in the way the `Signer` calls it.
+Read from the source of `ssh-key` 0.6.7 (not re-read for 0.7.0) and not run: the crate verifies
+signatures of this key type and carries the flags and the counter in the signed data. Not
+verified: that `ssh-keygen -Y sign` signs with a hardware token in the way the `Signer` calls it.
 
 Rejected: a second key for transport only (a new attribute in the register format and a
 distinction in the authorizer, and a stolen transport key reads private repositories and sends
@@ -134,23 +139,22 @@ reopen the decisions on the anchor and on the ref update).
       `BSD-3-Clause`). `just release-check` does not check it yet.
 - [ ] Owners of `ssh-key`, `ed25519-dalek`, and `curve25519-dalek` on crates.io were not looked
       up, and the Windows tree was not built. Both belong to the level 3 review of the change
-      that adds the dependency.
+      that adds the dependency; for the migration to 0.7 this includes the new crates
+      `ctutils`, `cmov`, `hybrid-array`, and `ssh-derive`.
 - [x] Migration to `ssh-key` 0.7 when it is released (STEMMA-337), done on 2026-12-08 (see
-      "Migration to 0.7"). Until then `deny.toml` and
-      `.cargo/audit.toml` ignore RUSTSEC-2026-0620 (STEMMA-333), a bug in the AVX-512 backend of
-      `curve25519-dalek` 4.1.3, fixed in 5.1.0. On 2026-11-30 only the stable release
-      `ed25519-dalek` 3.0.0 accepts 5.x, and only `ssh-key` 0.7.0-rc.12 takes `ed25519-dalek` 3;
-      the only newer 4.x, 4.2.0, is yanked and affected as well. Version 4.1.3 compiles that
-      backend only with a nightly compiler. The CI builds on stable (no `rust-toolchain.toml`
-      pins it, so a local build takes the default toolchain), where x86_64 takes the simd
-      backend (AVX2 at runtime, otherwise serial) and other targets the serial one. Only the
-      fuzz job uses nightly; its targets verify signatures, but a fuzz harness is not shipped.
-      A user who builds Stemma with nightly on a CPU with AVX-512 IFMA is the remaining risk.
-      A release candidate is not taken for this: the migration changes the verification code,
-      and a stable build does not compile the affected backend. The advisory says
-      `ed25519-dalek` may be affected; at worst a valid signature under an attacker-chosen key
-      is rejected, which fails closed. The entries go once the root `Cargo.lock` carries
-      `curve25519-dalek` >= 5.1.0, which is the case with `ssh-key` 0.7.0.
+      "Migration to 0.7"). Until then `deny.toml` and `.cargo/audit.toml` ignored
+      RUSTSEC-2026-0620 (STEMMA-333), a bug in the AVX-512 backend of `curve25519-dalek` 4.1.3,
+      fixed in 5.1.0. On 2026-11-30 only the stable release `ed25519-dalek` 3.0.0 accepted 5.x,
+      and only `ssh-key` 0.7.0-rc.12 took `ed25519-dalek` 3; the only newer 4.x, 4.2.0, was
+      yanked and affected as well. Version 4.1.3 compiles that backend only with a nightly
+      compiler. The CI builds on stable (no `rust-toolchain.toml` pins it, so a local build takes
+      the default toolchain), where x86_64 takes the simd backend (AVX2 at runtime, otherwise
+      serial) and other targets the serial one. Only the fuzz job uses nightly; its targets
+      verify signatures, but a fuzz harness is not shipped. A user who built Stemma with nightly
+      on a CPU with AVX-512 IFMA was the remaining risk. A release candidate was not taken: the
+      migration was expected to change the verification code (it did not), and a stable build
+      did not compile the affected backend. The advisory says `ed25519-dalek` may be affected;
+      at worst a valid signature under an attacker-chosen key is rejected, which fails closed.
 - [ ] The key type `sk-ssh-ed25519@openssh.com`: run the verification with `ssh-key` and try
       `ssh-keygen -Y sign` with a hardware token, before the slice builds the check. How
       `register add-key` and `enforce --owner-key` take such a key belongs to the command surface.
@@ -163,7 +167,8 @@ reopen the decisions on the anchor and on the ref update).
   directory. They are skipped with a notice when `ssh-keygen` is missing, and
   `STEMMA_REQUIRE_SSH_KEYGEN=1` turns the skip into a failure.
 - The lockfile grows by about 30 crates, all of them from crates.io and all of them from the
-  RustCrypto project and the dalek project. `cargo audit` and `cargo deny` run with the change
+  RustCrypto project and the dalek project (with 0.6; the migration to 0.7 adds 21 entries,
+  see "Migration to 0.7"). `cargo audit` and `cargo deny` run with the change
   (`just deps`).
 - A flaw in `ssh-key` or in `ed25519-dalek` is a flaw in the verification of every approval and
   of every owner override. The two defences in the code of Stemma are the domain separation
