@@ -202,8 +202,9 @@ fn answer(
     // A hub that cannot tell the rules of the namespace of the repository answers a statement
     // with 409 (ADR-023, "Mapping to HTTP"; STEMMA-370). A real hub answers the list of
     // references so as well; the fixture serves the list, so that the statement reaches the
-    // hub, as when the rules break between the two requests.
-    let rules_untold = matches!(mode, Mode::NamespaceRules) && path.ends_with("/statements");
+    // hub, as when the rules break after the list was read.
+    let rules_untold =
+        matches!(mode, Mode::NamespaceRules) && method == "POST" && path.ends_with("/statements");
     let (status, extra, kind, bytes): (&str, String, &str, Vec<u8>) = match mode {
         Mode::Busy => (
             "503 Service Unavailable",

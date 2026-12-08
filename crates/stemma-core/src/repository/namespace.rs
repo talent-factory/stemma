@@ -322,8 +322,8 @@ impl NamespaceError {
     /// repository of the namespace whose rules cannot be told for a fault of the data
     /// ([`Refused::NamespaceRules`] with the text of the error), or `None` for a failure of the
     /// hub ([`is_failure`](Self::is_failure)). The hub sends it to the list only after the right
-    /// to read, and to a ref update and a statement only after the right to write, a freeze,
-    /// and a deletion (ADR-023).
+    /// to read, and to a ref update and a statement only after the right to write and the check
+    /// for a freeze and a deletion (ADR-023).
     pub fn refused(&self) -> Option<Refused> {
         if self.is_failure() {
             None

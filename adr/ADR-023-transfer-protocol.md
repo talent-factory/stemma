@@ -641,31 +641,30 @@ it), and a kind per bound (three kinds with the same lines and the same action o
 The bound `namespace` (STEMMA-360, ADR-030 decision 13) is a fact of the namespace and follows
 the same rule: the hub sends it only after it checked the right to write.
 
-The line `update namespace-rules` travels with 409 (STEMMA-367): the request is well formed and
-the sender may read the repository, but the state of the namespace repository conflicts with
-it, and only the owners of the namespace can resolve that by repairing the namespace policy. The
-hub sends it only after the right to read is established, so rule 2 holds: a reader without it
-gets the 404 of a missing repository. A failure of the hub while it reads the namespace (the
-storage, the file system) is no message of the protocol and keeps its status of a failure, 500
-without a body.
-Rejected: 500 (the client would report a failure of the hub that a later call cannot mend), 403
-(the client would read an action that is refused for this sender, while no sender gets further),
-and 422 (it tells the client to upload once more). It shares the status with `Stale`; the body
-tells them apart, as rule 3 asks.
+The line `update namespace-rules` travels with 409 (STEMMA-367): the request is well formed and the
+sender may read the repository, but the state of the namespace repository conflicts with it, and
+only the owners of the namespace can resolve that by repairing the namespace policy. The hub sends
+it to the list only after the right to read is established, and to a ref update only after the right
+to write and the check for a freeze and a deletion, so rule 2 holds: a sender that may not read the
+repository gets the 404 of a missing repository. A failure of the hub while it reads the namespace
+(the storage, the file system) is no message of the protocol and keeps its status of a failure, 500
+without a body. Rejected: 500 (the client would report a failure of the hub that a later call cannot
+mend), 403 (the client would read an action that is refused for this sender, while no sender gets
+further), and 422 (it tells the client to upload once more). It shares the status with `Stale`; the
+body tells them apart, as rule 3 asks.
 
 A statement to such a repository gets the same answer (STEMMA-370, decided by the author on
-2026-12-07). The hub sends it only after the right to write, after the reading of the statement
-and the checks that answer it before its repository is judged (a blocked key, a quota of the
-repository or of its namespace), and after a freeze and a deletion, which keep their own
-answers (403 with `statement-refused` and `frozen`, 404 with `not-readable`). A client that
-submits a statement reads the list of references first, which the hub answers with the same
-409, so the statement meets the answer only if the rules break between the two requests. The
-client reads `refused` on the statements endpoint as on a ref update: it shows the reason and
-that only the owners of the namespace can repair the namespace policy, and ends with exit
-code 1. Rejected: 500 for a statement while the list and the ref update answer 409 (the same fault
-would look like a failure of the hub on one path only), and a reason of `statement-refused` of
-its own (two names for one fault, which only the owners of the namespace can repair, not the
-sender of the statement).
+2026-12-07). The hub sends it only after the right to write, after the reading of the statement and
+the checks that answer it before its repository is judged (a blocked key, a quota of the repository
+or of its namespace), and after the check for a freeze and a deletion, which keep their own answers
+(403 with `statement-refused` and `frozen`, 404 with `not-readable`). A client that submits a
+statement reads the list of references first, which the hub answers with the same 409, so the
+statement meets the answer only if the rules break after the list was read. The client reads
+`refused` on the statements endpoint as on a ref update: it shows the reason and that only the
+owners of the namespace can repair the namespace policy, and ends with exit code 1. Rejected: 500
+for a statement while the list and the ref update answer 409 (the same fault would look like a
+failure of the hub on one path only), and a reason of `statement-refused` of its own (two names for
+one fault, which only the owners of the namespace can repair, not the sender of the statement).
 
 The error `key-blocked` travels with 403 (STEMMA-354): the sender is known, and the hub refuses
 what it asks. It answers only a sender that proved the key and does not depend on the

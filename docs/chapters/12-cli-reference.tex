@@ -3719,10 +3719,11 @@ Request nennt, auch eine Nummer, die mehrere Pull Requests eines Fetch teilen.
 nur im Klon gilt, wenn der Hub nicht erreichbar ist, eine Erklärung ablehnt
 oder nicht im Protokoll antwortet, mit 5 bei einer beschädigten Erklärung und mit 6 bei einem
 besetzten Hub; die Antworten bis dahin stehen auf der Standardausgabe. \type{show} endet ebenso.
-Exit-Code 1 auch für ein Repository eines Namespace, dessen Regeln sich nicht bestimmen lassen
-(409, \type{update namespace-rules}), wie bei \type{remote add}:
+Jeder Befehl, der eine Erklärung einreicht (\type{open}, \type{approve}, \type{close} und
+\type{submit}), endet mit Exit-Code 1 auch für ein Repository eines Namespace, dessen Regeln sich
+nicht bestimmen lassen (409, \type{update namespace-rules}), wie bei \type{remote add}:
 Die Meldung nennt den Grund und dass nur die Owner des Namespace die Namespace-Policy
-reparieren können; der Hub hält die Erklärung nicht.
+reparieren können; der Hub hält die Erklärung nicht, ein Eintrag im Klon gilt weiter.
 
 {\bf Wiederholung.} \type{open} und \type{close} lassen sich nach einem Erfolg nicht wiederholen
 (Exit-Code 1: der Pull Request ist offen oder nicht mehr offen), nach einem Fehler schon.

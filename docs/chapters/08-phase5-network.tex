@@ -2478,7 +2478,7 @@ und die kann nur reparieren, wer den Namespace besitzt.
 Der Klon zeigt bei einem Ref-Update wie bei einer Erklärung den Grund
 und dass nur die Owner des Namespace die Namespace-Policy reparieren können.
 Weil er vor einer Erklärung die Liste der Referenzen liest, trifft er die Antwort meist schon
-dort; bei der Erklärung selbst nur, wenn die Regeln zwischen den beiden Anfragen brechen.
+dort; bei der Erklärung selbst nur, wenn die Regeln brechen, nachdem er die Liste gelesen hat.
 
 \startinfobox
 {\bf Stufe 3 mit einer einzigen Lehrperson.}
@@ -3321,8 +3321,8 @@ Gemessen ist nur auf einem Rechner mit macOS, über die Loopback-Adresse.
 was das Modell dafür offen lässt.
 \item Ob und wie der Hub an Dritte weitergegeben wird;
 davon hängt ab, was \quotation{ein eigener Hub} für sie bedeutet.
-Vorläufig wird er nicht weitergegeben:
-Für Dritte ist ein eigener Hub ein Namespace auf dem Hub von Talent Factory
+Vorläufig wird er nicht weitergegeben, und Dritte arbeiten nicht ohne den zentralen Hub:
+Ein eigener Hub ist für sie ein Namespace auf dem Hub von Talent Factory
 oder ein Hub, der nach Absprache mit Talent Factory betrieben wird, von Fall zu Fall (ADR-022).
 Entschieden wird, sobald jemand konkret danach fragt oder Stemma mit einem Hub als Produkt
 angeboten werden soll.

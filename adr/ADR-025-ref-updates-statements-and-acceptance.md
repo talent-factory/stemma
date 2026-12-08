@@ -721,13 +721,13 @@ error not-readable                                             may not read
   a namespace whose rules cannot be told for a fault of the data is answered with
   `error refused` and the line `update namespace-rules <reason>` (`Refused::NamespaceRules`)
   and the status 409, as a ref update is (ADR-023, ADR-027), and not with `statement-refused`.
-  The hub reads the namespace only after the right to write, and after a freeze and a deletion,
-  which keep their own answers; a failure of the hub while it reads the namespace stays 500
-  without a body. The client reads the list of references before it submits, which the hub
-  answers with the same 409, so a statement meets the answer only if the rules break between
-  the two requests. The client reports the error as it reports one of the hub on a ref update
-  (`SubmitError::Refused`): the reason, and that only the owners of the namespace can repair
-  the namespace policy.
+  The hub reads the namespace only after the right to write, and after the check for a freeze
+  and a deletion, which keep their own answers; a failure of the hub while it reads the
+  namespace stays 500 without a body. The client reads the list of references before it
+  submits, which the hub answers with the same 409, so a statement meets the answer only if the
+  rules break after the list was read. Either way the client reports the error of the hub as
+  for a ref update: the reason, and that only the owners of the namespace can repair the
+  namespace policy.
 - **The reading requests.** The statements and the record are read by a range of numbers
   (`held_in`, `record_in`). Whether the requester may read the repository is an input of the
   caller, which knows its sign-in and its namespaces (ADR-024, ADR-027); a requester that may

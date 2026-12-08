@@ -238,8 +238,9 @@ without internet. No phase schedules it.
 - [ ] How much of the hub is passed on to third parties. The answer "a hub of one's own" to
       working without the central hub (ADR-003) depends on it. The answer for now, given by the
       author in STEMMA-319, decision 13, and recorded by STEMMA-370: the hub is not passed on.
-      For a third party, "a hub of one's own" means a namespace on the hub of Talent Factory, or
-      a hub run by agreement with Talent Factory, decided case by case. A real decision is due
+      So for now a third party does not work without the central hub: "a hub of one's own" means
+      a namespace on the hub of Talent Factory, or a hub run by agreement with Talent Factory,
+      decided case by case. A real decision is due
       at the first concrete request of a third party or at the decision to offer Stemma with a
       hub as a product, whichever comes first. The book of stemma describes the protocol only:
       a hub appears in it as far as the protocol fixes its answers, not its setup or operation.

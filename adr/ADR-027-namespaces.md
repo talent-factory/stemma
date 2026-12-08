@@ -241,8 +241,9 @@ what a hub keeps of a namespace stays with stemma-hub.
   with the error `refused` and the line `update namespace-rules <reason>`
   (`Refused::NamespaceRules`, `NamespaceError::refused`) and the status 409 (ADR-023). The hub
   sends it to the list only after the right to read, and to a ref update and a statement only
-  after the right to write and after a freeze and a deletion, which keep their own answers; so a
-  reader without the right still gets the 404 of a missing repository. The statement came with
+  after the right to write and after the check for a freeze and a deletion, which keep their own
+  answers; so a sender that may not read the repository still gets the 404 of a missing
+  repository. The statement came with
   STEMMA-370, decided by the author on 2026-12-07, after the hub answered it so (STEMMA-366).
   The client shows the reason and that only the owners of the namespace can repair the
   namespace policy, for a statement as for a ref update.
