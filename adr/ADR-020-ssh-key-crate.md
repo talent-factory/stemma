@@ -9,7 +9,7 @@ crates it surveyed.
 A second key type, the Ed25519 key on a hardware token, was decided for phase 5 on 2026-11-24
 (STEMMA-275, see "A key on a hardware token"); it is not implemented yet.
 The crate was raised from 0.6 to 0.7 on 2026-12-08 (STEMMA-337, see "Migration to 0.7"); the
-change is level 3 as well and waits for the review of the human maintainer.
+change is level 3 as well.
 
 ## Context
 
@@ -41,10 +41,10 @@ Candidates, measured on 2026-11-13 in a scratch crate against `deny.toml` (toolc
   problem. It **fails the license check** on three crates, `curve25519-dalek`, `ed25519-dalek`,
   and `subtle`, which carry `BSD-3-Clause` only. The version 0.7.0 was a release candidate
   at the time (`0.7.0-rc.12`) and was not used (see "Migration to 0.7"). With these two
-  features, a signature made by
-  `ssh-keygen -Y sign` (OpenSSH 10.5, SHA-512) parses and verifies in process, and a wrong
-  namespace or message fails. The crate also signs and verifies on its own; a key from a fixed
-  seed (`Ed25519Keypair::from_seed`) needs no random number generator.
+  features, a signature made by `ssh-keygen -Y sign` (OpenSSH 10.5, SHA-512) parses and
+  verifies in process, and a wrong namespace or message fails. The crate also signs and
+  verifies on its own; a key from a fixed seed (`Ed25519Keypair::from_seed`) needs no random
+  number generator.
 - **`ed25519-dalek` and `sha2` directly**, with the SSHSIG framing and the OpenSSH key format
   written in `stemma-core`. The tree is smaller by `ssh-key`, `ssh-encoding`, `ssh-cipher`, and
   `pem-rfc7468`, but the licenses are the same, and the project would own a binary format whose
@@ -56,7 +56,7 @@ Candidates, measured on 2026-11-13 in a scratch crate against `deny.toml` (toolc
 
 ## Decision
 
-- **`ssh-key` 0.6 (0.7 since 2026-12-08, see "Migration to 0.7") with
+- **`ssh-key` 0.7 (0.6 until 2026-12-08, see "Migration to 0.7") with
   `default-features = false` and the features `alloc` and `ed25519`.** Only `stemma-core`
   depends on it in production code; `stemma-remote` uses it as a dev-dependency for its tests,
   with the same version and features. The `Signer` stays a trait of `stemma-core` and is not part
@@ -88,7 +88,8 @@ above changes.
   through `clap_derive`, so the duplicate warning of `cargo deny` is not new.
   The lockfile grows from 199 to 220 entries; it also lists optional dependencies of features
   that are not enabled, such as `ml-dsa` and `aes`, which are not built. The highest
-  `rust-version` among the new crates is 1.88 (`sha2`), below the 1.89 of the workspace.
+  `rust-version` among the new and raised crates is 1.88 (`sha2`), below the 1.89 of the
+  workspace.
 - **Licenses.** The new crates carry `Apache-2.0 OR MIT`. The `BSD-3-Clause` exceptions stay the
   same three crates; `cargo deny check` passes without a new entry.
 - **The verification code is unchanged.** The parts of the API that Stemma uses

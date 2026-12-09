@@ -5,6 +5,8 @@
 # A crate that is unmaintained or yanked fails the check as well as one with a vulnerability.
 unmaintained = "all"
 yanked = "deny"
+# No advisory is ignored. An ignore here needs its counterpart in `.cargo/audit.toml` (create the
+# file again), so that `cargo audit` and `cargo deny check` agree; remove both entries together.
 
 [licenses]
 # The licenses that a dependency may carry. A dependency with a choice of licenses passes when
