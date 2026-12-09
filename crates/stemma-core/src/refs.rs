@@ -1448,11 +1448,15 @@ impl Drop for Lock {
     }
 }
 
+/// What a test runs at the end of [`Lock::drop`], see [`RELEASED`].
+#[cfg(test)]
+type ReleaseHook = Box<dyn FnMut(&Path)>;
+
 #[cfg(test)]
 thread_local! {
     /// Called at the end of [`Lock::drop`] with the path of the lock file, while [`HELD`] is still
     /// locked, so that a test can see what another thread would find there.
-    static RELEASED: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+    static RELEASED: std::cell::RefCell<Option<ReleaseHook>> =
         const { std::cell::RefCell::new(None) };
 }
 
