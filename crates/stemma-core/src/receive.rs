@@ -54,7 +54,7 @@ use crate::fault;
 use crate::history::{read_commit, HistoryError};
 use crate::object::{CommitId, EntryMode, Kind, ObjectId, Tree, TreeEntry, TreeId, PREFIX};
 use crate::protocol::{Bound, ErrorMessage, ObjectStreamReader, StreamError};
-use crate::refs::RefError;
+use crate::refs::{RefError, GUARD_RELEASE_LIMIT};
 use crate::repository::Repository;
 use crate::store::{
     create_dirs_synced, flush_directory, is_scratch_name, unique_temp_name, Batch, FsObjectStore,
@@ -589,6 +589,21 @@ fn try_lock(file: &File, path: &Path) -> Lock {
     }
     let _ = path;
     lock_of(file.try_lock())
+}
+
+/// [`try_lock`], tried again while the lock is busy, for up to [`GUARD_RELEASE_LIMIT`]: a child
+/// that a thread of the last holder forked shares the file until it calls `exec`, and holds the
+/// lock a moment after the holder let it go.
+fn locked_after_release(file: &File, path: &Path) -> Lock {
+    let start = std::time::Instant::now();
+    loop {
+        match try_lock(file, path) {
+            Lock::Busy if start.elapsed() < GUARD_RELEASE_LIMIT => {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            lock => return lock,
+        }
+    }
 }
 
 /// Reads the answer of the system to an attempt to lock a file.
@@ -1205,8 +1220,13 @@ impl Journal {
     /// system without locks of files, the journal is used without the lock. Two fetches at once
     /// may then lose lines of each other or remove the journal of the other, which costs a
     /// second transfer of the commits whose lines are lost and nothing else, because a recorded
-    /// commit is checked again before it counts. If they tear a line, the reader refuses the journal until the
-    /// file is removed by hand.
+    /// commit is checked again before it counts. If they tear a line, the reader refuses the
+    /// journal until the file is removed by hand.
+    ///
+    /// A fetch that failed keeps its journal, and a child that another thread of it forked may
+    /// share the file a moment after the fetch let it go. A lock that is busy is therefore tried
+    /// again for up to [`GUARD_RELEASE_LIMIT`] before the fetch is refused; a fetch that runs
+    /// holds the lock for its whole transfer, so the wait only delays the refusal (STEMMA-374).
     fn open(root: &Path) -> Result<(Self, Vec<CommitId>), FetchJournalError> {
         let path = root.join(FETCH_JOURNAL);
         let mut options = OpenOptions::new();
@@ -1219,7 +1239,7 @@ impl Journal {
                     path: path.clone(),
                     source,
                 })?;
-            if try_lock(&file, &path) == Lock::Busy {
+            if locked_after_release(&file, &path) == Lock::Busy {
                 return Err(FetchJournalError::Running { path });
             }
             attempts += 1;

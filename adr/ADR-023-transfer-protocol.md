@@ -239,16 +239,18 @@ for the upload on a hub, `Repository::check_connectivity` for the check of a ref
   lock or open a guard leaves the directory. A directory without a guard is removed only while
   it is empty: its operation ended before it made the guard.
 - **The journal `fetch-pending`.** The file lies in the metadata directory (ADR-009) and has the
-  first line `stemma-fetch 1` and one line `commit <id>` per commit that arrived completely, in
-  the order of arrival. A fetch holds a lock of the system on it, so a second fetch in the same
-  repository is refused while the first runs. A fetch that ends removes the name of the journal
-  while it holds the lock; a lock on a file whose name no longer leads to it does not count, and
-  the journal is opened again, at most 16 times in all, after which the fetch runs on the file
-  without a name, and its lines are lost with it. The name is compared by the device and the number of the file on Unix and by its
-  existence elsewhere, so outside Unix the race is narrowed and not closed (see the open
-  items). On a file system without locks of files two fetches run at once: they may lose lines
-  of each other or remove the journal of the other, which costs a second transfer of those
-  commits, and a line that they tear makes the next fetch refuse the journal until the file is
+  first line `stemma-fetch 1` and one line `commit <id>` per commit that arrived completely, in the
+  order of arrival. A fetch holds a lock of the system on it, so a second fetch in the same
+  repository is refused while the first runs. A lock that is busy is tried again for up to 250 ms
+  first (STEMMA-374): a fetch that failed keeps its journal, and a child that another thread of it
+  forked shares the file until it calls `exec`. A fetch that ends removes the name of the journal
+  while it holds the lock; a lock on a file whose name no longer leads to it does not count, and the
+  journal is opened again, at most 16 times in all, after which the fetch runs on the file without a
+  name, and its lines are lost with it. The name is compared by the device and the number of the
+  file on Unix and by its existence elsewhere, so outside Unix the race is narrowed and not closed
+  (see the open items). On a file system without locks of files two fetches run at once: they may
+  lose lines of each other or remove the journal of the other, which costs a second transfer of
+  those commits, and a line that they tear makes the next fetch refuse the journal until the file is
   removed by hand.
   A commit that a reference reaches, or that this fetch found complete already (at its start
   from the journal, or since), gets no line; a recorded commit that did not hold at the start

@@ -484,6 +484,9 @@ commit <ID>          null oder mehr, in der Reihenfolge der Ankunft
 \startitemize[n]
 \item Der Fetch öffnet das Journal und hält eine Sperre des Betriebssystems darauf; ein zweiter
 Fetch im selben Repository wird abgelehnt, solange der erste läuft.
+Ist die Sperre belegt, versucht er es bis zu 250 Millisekunden lang erneut, bevor er ablehnt.
+Ein gescheiterter Fetch behält sein Journal, und ein Kindprozess,
+den ein anderer Thread desselben Prozesses gestartet hat, teilt die Datei bis zu seinem \type{exec}.
 Wer endet, entfernt den Namen des Journals unter der Sperre; eine Sperre auf einer Datei, zu der
 der Name nicht mehr führt, zählt deshalb nicht, und der Fetch öffnet das Journal neu (ADR-023).
 Auf einem Dateisystem ohne solche Sperren laufen beide.
