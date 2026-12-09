@@ -1879,8 +1879,8 @@ Owner-Override folgt.
 \startitemize[n]
 \item Vor der Sperre vergleicht die Operation die Adresse und die ID mit der Payload.
 Vom Repository liest sie dabei nichts; die Signatur ist schon beim Lesen des Ref-Updates geprüft.
-\item Sie nimmt die Sperre der Referenzen, ohne zu warten, zunächst als Sperre, die kein
-Schreiben öffnet.
+\item Sie nimmt die Sperre der Referenzen, ohne auf einen Halter zu warten,
+zunächst als Sperre, die kein Schreiben öffnet.
 Schreiben darf sie erst mit dem Beleg des Authorizers (ADR-002), und den fragt sie unter der
 Sperre.
 \item Sie liest die Aufzeichnung und prüft deren Ketten.

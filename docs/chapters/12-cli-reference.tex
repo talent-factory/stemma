@@ -623,7 +623,8 @@ Ein zweiter Befehl, der in dieser Zeit schreiben will, bricht sofort mit Exit-Co
 die Sperre; er wartet nicht auf den Halter. Zwei Prozesse in einem Repository sind ohnehin nicht
 vorgesehen.
 Nur wenn die Sperre des Betriebssystems gehalten wird, \type{refs.lock} aber fehlt,
-versucht er es bis zu 250 Millisekunden lang erneut, bevor er abbricht:
+versucht er es bis zu 250 Millisekunden lang erneut; wird sie frei, fährt er fort,
+sonst bricht er ab.
 So lange kann ein Kindprozess des letzten Halters die Sperre nach der Freigabe noch teilen
 (\in{Abschnitt}[sec:refs-lock]).
 Die Meldung nennt den Prozess, der die Sperre hält, wenn sie ihn kennt.

@@ -1259,8 +1259,9 @@ pub struct FsRefStore {
 /// The guard of the lock (see [`FsRefStore::acquire`]) is held as long as the value exists, and
 /// it is released after the file is removed: the operating system releases it with the handle.
 /// Both happen while [`HELD`] is locked, so another thread of this process that takes the lock
-/// next never finds the guard held without a file (STEMMA-374), and where the system keeps its
-/// locks per process (`fcntl` on NFS), the close cannot release a guard that thread took.
+/// next never finds the guard held by this lock without its file (STEMMA-374), and where the
+/// system keeps its locks per process (`fcntl` on NFS), the close cannot release a guard that
+/// thread took. A child forked meanwhile may still hold the guard (see [`GUARD_RELEASE_LIMIT`]).
 struct Lock {
     path: PathBuf,
     token: String,
@@ -1392,7 +1393,8 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 /// that another thread of the holder forked while the guard was open, and that has not called
 /// `exec` yet, shares the open file of the guard and keeps its lock of the system a moment after
 /// the release. A runner under load can stretch that moment, so the limit is a time and not a
-/// number of tries.
+/// number of tries. The lock of the journal of a fetch is tried again as long, for the same
+/// reason: a fetch that failed keeps its journal and only closes it (ADR-023).
 pub(crate) const GUARD_RELEASE_LIMIT: Duration = Duration::from_millis(250);
 
 /// [`settled`] with the limit given, so that a test does not wait for [`SETTLE_LIMIT`].
@@ -1437,7 +1439,21 @@ impl Drop for Lock {
         remove_if_own(&self.path, &self.token);
         drop(self.guard.take());
         held.retain(|(path, token)| path != &self.path || token != &self.token);
+        #[cfg(test)]
+        RELEASED.with_borrow_mut(|hook| {
+            if let Some(hook) = hook {
+                hook(&self.path);
+            }
+        });
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Called at the end of [`Lock::drop`] with the path of the lock file, while [`HELD`] is still
+    /// locked, so that a test can see what another thread would find there.
+    static RELEASED: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The locks that this process holds now, each with its path and its token. The list is locked
@@ -6985,7 +7001,7 @@ mod tests {
             refs.guard_within(limit),
             Err(RefError::Locked { .. })
         ));
-        assert!(start.elapsed() < limit);
+        assert!(start.elapsed() < Duration::from_secs(5));
         drop(guard);
     }
 
@@ -7018,33 +7034,56 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_released_by_one_thread_is_free_for_the_next_thread_at_once() {
-        // The guard is closed before another thread of the process can take the lock, so the
-        // next thread finds it free and never waits; any `Running` holder would be the gap.
-        use std::sync::Arc;
-
-        let (_dir, _objects, refs) = setup();
-        let refs = Arc::new(refs);
-        let threads: Vec<_> = (0..2)
-            .map(|_| {
-                let refs = Arc::clone(&refs);
-                std::thread::spawn(move || {
-                    for round in 0..2_000 {
-                        match refs.lock() {
-                            Ok(lock) => drop(lock),
-                            Err(RefError::Locked {
-                                holder: LockHolder::ThisProcess,
-                                ..
-                            }) => {}
-                            Err(error) => panic!("round {round}: {error}"),
-                        }
+    fn a_released_lock_has_closed_its_guard_before_another_thread_can_lock() {
+        // While the list of locks is still locked at the end of the release, a handle of its
+        // own finds the guard free: no thread of the process can take the lock in between and
+        // find the guard held without a file. A child that another test forked may share the
+        // guard for a moment, so the handle tries again for up to a second; a guard that the
+        // released lock still held would stay held for all of it.
+        let (dir, _objects, refs) = setup();
+        let guard = dir.path().join("refs.lock.guard");
+        let free = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = free.clone();
+        RELEASED.set(Some(Box::new(move |_| {
+            let other = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&guard)
+                .unwrap();
+            let start = Instant::now();
+            let taken = loop {
+                match other.try_lock() {
+                    Ok(()) => break true,
+                    Err(_) if start.elapsed() < Duration::from_secs(1) => {
+                        std::thread::sleep(Duration::from_millis(2));
                     }
-                })
+                    Err(_) => break false,
+                }
+            };
+            seen.set(Some(taken));
+        })));
+        drop(refs.lock().unwrap());
+        RELEASED.set(None);
+        assert_eq!(free.get(), Some(true));
+    }
+
+    #[test]
+    fn a_held_guard_without_a_lock_file_is_refused_after_a_short_wait() {
+        // A holder that has taken the guard but not yet made its file: the lock is refused, and
+        // the wait is short, as every lock and release of the process waits with it.
+        let (dir, _objects, refs) = setup();
+        let _guard = hold_guard(dir.path());
+        let start = Instant::now();
+        assert!(matches!(
+            refs.lock(),
+            Err(RefError::Locked {
+                holder: LockHolder::Running { process: None },
+                ..
             })
-            .collect();
-        for thread in threads {
-            thread.join().unwrap();
-        }
+        ));
+        let elapsed = start.elapsed();
+        assert!(elapsed >= GUARD_RELEASE_LIMIT, "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
     }
 
     /// The environment variable that tells

@@ -1128,8 +1128,9 @@ Ein Kindprozess, den ein anderer Thread des Halters gerade startet,
 teilt die geöffnete Datei \type{refs.lock.guard} bis zu seinem \type{exec}
 und hält die Sperre so einen Moment über die Freigabe hinaus.
 Ein laufender Halter dagegen legt \type{refs.lock} gleich nach der Sperre an.
-Ist die Sperre nach 250 Millisekunden noch gehalten, bricht der Befehl mit Exit-Code 6 ab;
-die Meldung nennt den Prozess nur, wenn \type{refs.lock} inzwischen entstanden ist.
+Entsteht \type{refs.lock} während des Wartens, bricht er sofort mit Exit-Code 6 ab
+und nennt den Prozess;
+ist die Sperre nach 250 Millisekunden noch gehalten, bricht er ohne Prozessnummer ab.
 \item Er legt \type{refs.lock} so an, dass das Anlegen scheitert, wenn die Datei schon besteht.
 Besteht sie, prüft er, ob er sie übernehmen darf (siehe unten).
 \item In die Datei schreibt er seinen Rechner, seine Prozessnummer

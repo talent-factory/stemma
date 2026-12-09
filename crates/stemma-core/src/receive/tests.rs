@@ -1041,7 +1041,10 @@ fn a_second_fetch_at_once_is_refused_and_a_bare_repository_has_no_fetch() {
     let dir = TempDir::new();
     let receiver = clone_in(&dir, "receiver");
     let fetch = receiver.begin_fetch().unwrap();
+    // The busy journal is tried again for a short moment only (STEMMA-374).
+    let start = std::time::Instant::now();
     let error = receiver.begin_fetch().unwrap_err();
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
     assert!(
         matches!(
             &error,
