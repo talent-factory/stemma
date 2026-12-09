@@ -1258,6 +1258,9 @@ pub struct FsRefStore {
 ///
 /// The guard of the lock (see [`FsRefStore::acquire`]) is held as long as the value exists, and
 /// it is released after the file is removed: the operating system releases it with the handle.
+/// Both happen while [`HELD`] is locked, so another thread of this process that takes the lock
+/// next never finds the guard held without a file (STEMMA-374), and where the system keeps its
+/// locks per process (`fcntl` on NFS), the close cannot release a guard that thread took.
 struct Lock {
     path: PathBuf,
     token: String,
@@ -1432,6 +1435,7 @@ impl Drop for Lock {
         let mut held = held_locks();
         // Best effort: a lock that stays behind is reported by the next change.
         remove_if_own(&self.path, &self.token);
+        drop(self.guard.take());
         held.retain(|(path, token)| path != &self.path || token != &self.token);
     }
 }
@@ -6975,6 +6979,36 @@ mod tests {
         drop(guard);
     }
 
+    #[test]
+    fn a_lock_released_by_one_thread_is_free_for_the_next_thread_at_once() {
+        // The guard is closed before another thread of the process can take the lock, so the
+        // next thread finds it free and never waits; any `Running` holder would be the gap.
+        use std::sync::Arc;
+
+        let (_dir, _objects, refs) = setup();
+        let refs = Arc::new(refs);
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let refs = Arc::clone(&refs);
+                std::thread::spawn(move || {
+                    for round in 0..2_000 {
+                        match refs.lock() {
+                            Ok(lock) => drop(lock),
+                            Err(RefError::Locked {
+                                holder: LockHolder::ThisProcess,
+                                ..
+                            }) => {}
+                            Err(error) => panic!("round {round}: {error}"),
+                        }
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
     /// The environment variable that tells
     /// [`a_child_spawned_during_a_release_does_not_make_the_next_lock_fail`] that it runs in the
     /// process of its own.
@@ -6994,13 +7028,29 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
 
-        let test = "refs::tests::a_child_spawned_during_a_release_does_not_make_the_next_lock_fail";
+        let module = module_path!();
+        let test = format!(
+            "{}::a_child_spawned_during_a_release_does_not_make_the_next_lock_fail",
+            module.strip_prefix("stemma_core::").unwrap_or(module)
+        );
         if std::env::var_os(SPAWN_RACE).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([test, "--exact", "--test-threads=1", "--nocapture"])
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.as_str(), "--exact", "--test-threads=1", "--nocapture"])
                 .env(SPAWN_RACE, "1")
-                .output()
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
                 .unwrap();
+            // A child that hangs, as on a deadlock of the wait, fails the test instead of the run.
+            let start = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                if start.elapsed() > Duration::from_secs(120) {
+                    let _ = child.kill();
+                    panic!("the test in its own process did not end within two minutes");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let output = child.wait_with_output().unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
                 output.status.success() && stdout.contains("1 passed"),
@@ -7015,9 +7065,15 @@ mod tests {
             .map(|_| {
                 let done = Arc::clone(&done);
                 std::thread::spawn(move || {
+                    let mut spawned = 0_u32;
                     while !done.load(Ordering::Relaxed) {
-                        let _ = std::process::Command::new("true").status();
+                        // A child that cannot be spawned would leave the race untried.
+                        std::process::Command::new("true")
+                            .status()
+                            .expect("`true` can be spawned");
+                        spawned += 1;
                     }
+                    spawned
                 })
             })
             .collect();
@@ -7029,9 +7085,11 @@ mod tests {
             Err(error) => Err(format!("round {round}: {error}")),
         });
         done.store(true, Ordering::Relaxed);
-        for spawner in spawners {
-            spawner.join().unwrap();
-        }
+        let spawned: u32 = spawners
+            .into_iter()
+            .map(|spawner| spawner.join().unwrap())
+            .sum();
+        assert!(spawned > 0, "no child was spawned while the lock was taken");
         outcome.unwrap();
     }
 
