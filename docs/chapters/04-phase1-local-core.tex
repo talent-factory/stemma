@@ -1111,7 +1111,7 @@ dass immer nur ein Befehl schreibt.
 Dafür sorgt die Sperre der Referenzen, die Datei \type{.stemma/refs.lock} (ADR-008).
 Ein Befehl, der schreibt, hält sie von seinem ersten Objekt bis zu seiner letzten Zeigerbewegung,
 ein Purge von seinem Plan bis zu seinem Ende.
-Ein zweiter Befehl, der in dieser Zeit schreiben will, wartet nicht:
+Ein zweiter Befehl, der in dieser Zeit schreiben will, wartet nicht auf den Halter:
 Er bricht sofort mit Exit-Code 6 ab,
 und die Meldung nennt den Prozess, der die Sperre hält, wenn sie ihn kennt.
 Eine einzige Sperre für alle Zeiger ist grob,
@@ -1122,6 +1122,15 @@ Ein Befehl nimmt die Sperre und gibt sie wieder frei, in diesen Schritten:
 \startitemize[n]
 \item Er nimmt eine Sperre des Betriebssystems auf die leere Datei \type{refs.lock.guard},
 ohne zu warten. Die Datei bleibt immer liegen; sie dient allein dieser Sperre.
+Einzig wenn diese Sperre gehalten wird, aber \type{refs.lock} fehlt,
+versucht er es bis zu 250 Millisekunden lang erneut.
+Ein Kindprozess, den ein anderer Thread des Halters gerade startet,
+teilt die geöffnete Datei \type{refs.lock.guard} bis zu seinem \type{exec}
+und hält die Sperre so einen Moment über die Freigabe hinaus.
+Ein laufender Halter dagegen legt \type{refs.lock} gleich nach der Sperre an.
+Entsteht \type{refs.lock} während des Wartens, bricht er sofort mit Exit-Code 6 ab
+und nennt den Prozess;
+ist die Sperre nach 250 Millisekunden noch gehalten, bricht er ohne Prozessnummer ab.
 \item Er legt \type{refs.lock} so an, dass das Anlegen scheitert, wenn die Datei schon besteht.
 Besteht sie, prüft er, ob er sie übernehmen darf (siehe unten).
 \item In die Datei schreibt er seinen Rechner, seine Prozessnummer

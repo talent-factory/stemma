@@ -1258,6 +1258,10 @@ pub struct FsRefStore {
 ///
 /// The guard of the lock (see [`FsRefStore::acquire`]) is held as long as the value exists, and
 /// it is released after the file is removed: the operating system releases it with the handle.
+/// Both happen while [`HELD`] is locked, so another thread of this process that takes the lock
+/// next never finds the guard held by this lock without its file (STEMMA-374), and where the
+/// system keeps its locks per process (`fcntl` on NFS), the close cannot release a guard that
+/// thread took. A child forked meanwhile may still hold the guard (see [`GUARD_RELEASE_LIMIT`]).
 struct Lock {
     path: PathBuf,
     token: String,
@@ -1384,6 +1388,15 @@ fn settled<T>(open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
 /// for much longer than an idle machine, so the limit is a time and not a number of tries.
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
+/// How long a guard that is held while no lock file exists is tried again before it counts as
+/// held (STEMMA-374). A lock is released by removing its file and then closing the guard. A child
+/// that another thread of the holder forked while the guard was open, and that has not called
+/// `exec` yet, shares the open file of the guard and keeps its lock of the system a moment after
+/// the release. A runner under load can stretch that moment, so the limit is a time and not a
+/// number of tries. The lock of the journal of a fetch is tried again as long, for the same
+/// reason: a fetch that failed keeps its journal and only closes it (ADR-023).
+pub(crate) const GUARD_RELEASE_LIMIT: Duration = Duration::from_millis(250);
+
 /// [`settled`] with the limit given, so that a test does not wait for [`SETTLE_LIMIT`].
 fn settled_within<T>(limit: Duration, mut open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let start = Instant::now();
@@ -1424,8 +1437,27 @@ impl Drop for Lock {
         let mut held = held_locks();
         // Best effort: a lock that stays behind is reported by the next change.
         remove_if_own(&self.path, &self.token);
+        drop(self.guard.take());
         held.retain(|(path, token)| path != &self.path || token != &self.token);
+        #[cfg(test)]
+        RELEASED.with_borrow_mut(|hook| {
+            if let Some(hook) = hook {
+                hook(&self.path);
+            }
+        });
     }
+}
+
+/// What a test runs at the end of [`Lock::drop`], see [`RELEASED`].
+#[cfg(test)]
+type ReleaseHook = Box<dyn FnMut(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Called at the end of [`Lock::drop`] with the path of the lock file, while [`HELD`] is still
+    /// locked, so that a test can see what another thread would find there.
+    static RELEASED: std::cell::RefCell<Option<ReleaseHook>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The locks that this process holds now, each with its path and its token. The list is locked
@@ -2056,9 +2088,28 @@ impl FsRefStore {
     /// # Errors
     ///
     /// Returns [`RefError::Locked`] with [`LockHolder::Running`] if a running process holds the
-    /// guard. A guard that cannot be opened, such as one that another user made and this one may
-    /// only read, is no error: the lock is made without it.
+    /// guard. A guard that is held while no lock file exists is tried again for up to
+    /// [`GUARD_RELEASE_LIMIT`] first, since a child of a holder that just released the lock may
+    /// still share it; the caller holds [`HELD`] meanwhile, so a release in another thread of this
+    /// process waits as long. A guard that cannot be opened, such as one that another user made
+    /// and this one may only read, is no error: the lock is made without it.
     fn guard(&self) -> Result<Result<fs::File, String>, RefError> {
+        self.guard_within(GUARD_RELEASE_LIMIT)
+    }
+
+    /// [`guard`](Self::guard) with the limit given, so that a test can wait longer or shorter
+    /// than [`GUARD_RELEASE_LIMIT`].
+    fn guard_within(&self, limit: Duration) -> Result<Result<fs::File, String>, RefError> {
+        self.guard_inspecting(limit, &exists)
+    }
+
+    /// [`guard_within`](Self::guard_within) with the inspection of the lock file given, so that a
+    /// test can make it fail.
+    fn guard_inspecting(
+        &self,
+        limit: Duration,
+        inspect: &dyn Fn(&Path) -> Result<bool, RefError>,
+    ) -> Result<Result<fs::File, String>, RefError> {
         let path = self.guard_path();
         // A lock of the operating system needs no right to write.
         let opened = fault::open_or_create(&path);
@@ -2071,22 +2122,39 @@ impl FsRefStore {
                 )))
             }
         };
-        match file.try_lock() {
-            Ok(()) => Ok(Ok(file)),
-            Err(fs::TryLockError::WouldBlock) => Err(RefError::Locked {
-                path: self.lock_path(),
-                holder: LockHolder::Running {
-                    // A detail of the message: a file that cannot be read names no process.
-                    process: LockFile::read(&self.lock_path())
-                        .ok()
-                        .flatten()
-                        .map(|lock| lock.process),
-                },
-            }),
-            Err(fs::TryLockError::Error(error)) => Ok(Err(format!(
-                "`{}` cannot be locked: {error}",
-                path.display()
-            ))),
+        let start = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Ok(file)),
+                Err(fs::TryLockError::WouldBlock) => {
+                    // Without a lock file the guard may be held a moment past a release
+                    // ([`GUARD_RELEASE_LIMIT`]). A holder that runs makes its file right after
+                    // the guard, so a file that is there, or one that cannot be inspected, is
+                    // reported at once.
+                    let absent = matches!(inspect(&self.lock_path()), Ok(false));
+                    if absent && start.elapsed() < limit {
+                        std::thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    return Err(RefError::Locked {
+                        path: self.lock_path(),
+                        holder: LockHolder::Running {
+                            // A detail of the message: a file that cannot be read names no
+                            // process.
+                            process: LockFile::read(&self.lock_path())
+                                .ok()
+                                .flatten()
+                                .map(|lock| lock.process),
+                        },
+                    });
+                }
+                Err(fs::TryLockError::Error(error)) => {
+                    return Ok(Err(format!(
+                        "`{}` cannot be locked: {error}",
+                        path.display()
+                    )))
+                }
+            }
         }
     }
 
@@ -6776,6 +6844,10 @@ mod tests {
     /// Holds the guard through a handle of its own, as another process that holds the lock does:
     /// the system keeps these locks per handle (`flock`, `LockFileEx`), so `acquire` finds it
     /// held, and nothing in [`HELD`] stands in for it.
+    ///
+    /// A guard that a lock of the test released may still be shared by a child that another test
+    /// spawned, such as `ssh-keygen` (see [`GUARD_RELEASE_LIMIT`]); it is tried again for a few
+    /// seconds, far longer than the code waits, so that a slow runner does not fail the test.
     fn hold_guard(dir: &Path) -> fs::File {
         let guard = OpenOptions::new()
             .read(true)
@@ -6784,8 +6856,16 @@ mod tests {
             .truncate(false)
             .open(dir.join("refs.lock.guard"))
             .unwrap();
-        guard.try_lock().unwrap();
-        guard
+        let start = Instant::now();
+        loop {
+            match guard.try_lock() {
+                Ok(()) => return guard,
+                Err(fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(5) => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(error) => panic!("the guard cannot be held: {error}"),
+            }
+        }
     }
 
     #[test]
@@ -6849,6 +6929,249 @@ mod tests {
         refs.update_branch(&name("main"), None, id, &objects, &Allowed::granted())
             .unwrap();
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn a_guard_held_without_a_lock_file_is_tried_again_until_it_is_freed() {
+        // The guard is held past the release of its lock and freed during the wait: it is taken.
+        // The limit is far above the moment of the release, so a slow runner does not matter.
+        let (dir, _objects, refs) = setup();
+        let guard = hold_guard(dir.path());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(guard);
+        });
+        assert!(matches!(
+            refs.guard_within(Duration::from_secs(30)),
+            Ok(Ok(_))
+        ));
+        release.join().unwrap();
+    }
+
+    #[test]
+    fn a_guard_that_stays_held_without_a_lock_file_is_a_running_holder() {
+        let (dir, _objects, refs) = setup();
+        let _guard = hold_guard(dir.path());
+        let limit = Duration::from_millis(50);
+        let start = Instant::now();
+        assert!(matches!(
+            refs.guard_within(limit),
+            Err(RefError::Locked {
+                holder: LockHolder::Running { process: None },
+                ..
+            })
+        ));
+        assert!(start.elapsed() >= limit);
+    }
+
+    #[test]
+    fn a_lock_file_that_a_holder_makes_during_the_wait_ends_it_at_once() {
+        // A holder that runs takes the guard and then makes its file: the wait reads the file
+        // again on every try, and stops at the first that finds it.
+        let (dir, _objects, refs) = setup();
+        let guard = hold_guard(dir.path());
+        let lock = dir.path().join("refs.lock");
+        let holder = stale_lock(4_000_000);
+        // The file appears with its content at once, so the report can name the process.
+        let make = {
+            let lock = lock.clone();
+            let draft = dir.path().join("refs.lock.draft");
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                fs::write(&draft, holder).unwrap();
+                fs::rename(&draft, &lock).unwrap();
+            })
+        };
+        let limit = Duration::from_secs(30);
+        let start = Instant::now();
+        let error = refs.guard_within(limit).unwrap_err();
+        make.join().unwrap();
+        assert!(
+            matches!(
+                error,
+                RefError::Locked {
+                    holder: LockHolder::Running {
+                        process: Some(4_000_000)
+                    },
+                    ..
+                }
+            ),
+            "{error}"
+        );
+        assert!(start.elapsed() < limit);
+        // A file that is there before the first try ends it without a wait.
+        let start = Instant::now();
+        assert!(matches!(
+            refs.guard_within(limit),
+            Err(RefError::Locked { .. })
+        ));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        drop(guard);
+    }
+
+    #[test]
+    fn a_lock_file_that_cannot_be_inspected_ends_the_wait_at_once() {
+        // The guard is held, so a holder runs: a lock file that cannot be inspected counts as
+        // one that is there, and the holder is reported without the wait.
+        let (dir, _objects, refs) = setup();
+        let _guard = hold_guard(dir.path());
+        let inspections = std::cell::Cell::new(0);
+        let denied = |path: &Path| {
+            inspections.set(inspections.get() + 1);
+            Err(RefError::Io {
+                operation: "inspect the lock file",
+                path: path.to_path_buf(),
+                source: io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+            })
+        };
+        let limit = Duration::from_secs(30);
+        let start = Instant::now();
+        assert!(matches!(
+            refs.guard_inspecting(limit, &denied),
+            Err(RefError::Locked {
+                holder: LockHolder::Running { process: None },
+                ..
+            })
+        ));
+        assert!(start.elapsed() < limit);
+        assert_eq!(inspections.get(), 1);
+    }
+
+    #[test]
+    fn a_released_lock_has_closed_its_guard_before_another_thread_can_lock() {
+        // While the list of locks is still locked at the end of the release, a handle of its
+        // own finds the guard free: no thread of the process can take the lock in between and
+        // find the guard held without a file. A child that another test forked may share the
+        // guard for a moment, so the handle tries again for up to a second; a guard that the
+        // released lock still held would stay held for all of it.
+        let (dir, _objects, refs) = setup();
+        let guard = dir.path().join("refs.lock.guard");
+        let free = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = free.clone();
+        RELEASED.set(Some(Box::new(move |_| {
+            let other = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&guard)
+                .unwrap();
+            let start = Instant::now();
+            let taken = loop {
+                match other.try_lock() {
+                    Ok(()) => break true,
+                    Err(_) if start.elapsed() < Duration::from_secs(1) => {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => break false,
+                }
+            };
+            seen.set(Some(taken));
+        })));
+        drop(refs.lock().unwrap());
+        RELEASED.set(None);
+        assert_eq!(free.get(), Some(true));
+    }
+
+    #[test]
+    fn a_held_guard_without_a_lock_file_is_refused_after_a_short_wait() {
+        // A holder that has taken the guard but not yet made its file: the lock is refused, and
+        // the wait is short, as every lock and release of the process waits with it.
+        let (dir, _objects, refs) = setup();
+        let _guard = hold_guard(dir.path());
+        let start = Instant::now();
+        assert!(matches!(
+            refs.lock(),
+            Err(RefError::Locked {
+                holder: LockHolder::Running { process: None },
+                ..
+            })
+        ));
+        let elapsed = start.elapsed();
+        assert!(elapsed >= GUARD_RELEASE_LIMIT, "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    }
+
+    /// The environment variable that tells
+    /// [`a_child_spawned_during_a_release_does_not_make_the_next_lock_fail`] that it runs in the
+    /// process of its own.
+    #[cfg(unix)]
+    const SPAWN_RACE: &str = "STEMMA_TEST_SPAWN_RACE";
+
+    /// A child that a thread spawns shares the guard that another thread holds until the child
+    /// calls `exec`, so the guard stays held a moment after the lock was released. The next lock
+    /// must not report that moment as a holder (STEMMA-374). Windows does not pass the handle to
+    /// a child, so the race exists only where processes fork.
+    ///
+    /// The children would share the guards of the other tests of this binary as well, and make
+    /// them fail at random, so the test runs again in a process of its own and spawns them there.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_spawned_during_a_release_does_not_make_the_next_lock_fail() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let module = module_path!();
+        let test = format!(
+            "{}::a_child_spawned_during_a_release_does_not_make_the_next_lock_fail",
+            module.strip_prefix("stemma_core::").unwrap_or(module)
+        );
+        if std::env::var_os(SPAWN_RACE).is_none() {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+                .env(SPAWN_RACE, "1")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            // A child that hangs, as on a deadlock of the wait, fails the test instead of the run.
+            let start = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                if start.elapsed() > Duration::from_secs(120) {
+                    let _ = child.kill();
+                    panic!("the test in its own process did not end within two minutes");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let output = child.wait_with_output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let (_dir, _objects, refs) = setup();
+        let done = Arc::new(AtomicBool::new(false));
+        let spawners: Vec<_> = (0..4)
+            .map(|_| {
+                let done = Arc::clone(&done);
+                std::thread::spawn(move || {
+                    let mut spawned = 0_u32;
+                    while !done.load(Ordering::Relaxed) {
+                        // A child that cannot be spawned would leave the race untried.
+                        std::process::Command::new("true")
+                            .status()
+                            .expect("`true` can be spawned");
+                        spawned += 1;
+                    }
+                    spawned
+                })
+            })
+            .collect();
+        let outcome = (0..500).try_for_each(|round| match refs.lock() {
+            Ok(lock) => {
+                drop(lock);
+                Ok(())
+            }
+            Err(error) => Err(format!("round {round}: {error}")),
+        });
+        done.store(true, Ordering::Relaxed);
+        let spawned: u32 = spawners
+            .into_iter()
+            .map(|spawner| spawner.join().unwrap())
+            .sum();
+        assert!(spawned > 0, "no child was spawned while the lock was taken");
+        outcome.unwrap();
     }
 
     #[test]

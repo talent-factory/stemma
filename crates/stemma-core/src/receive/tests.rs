@@ -1041,7 +1041,10 @@ fn a_second_fetch_at_once_is_refused_and_a_bare_repository_has_no_fetch() {
     let dir = TempDir::new();
     let receiver = clone_in(&dir, "receiver");
     let fetch = receiver.begin_fetch().unwrap();
+    // The busy journal is tried again for a short moment only (STEMMA-374).
+    let start = std::time::Instant::now();
     let error = receiver.begin_fetch().unwrap_err();
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
     assert!(
         matches!(
             &error,
@@ -1924,6 +1927,28 @@ fn references_that_cannot_be_read_stop_a_fetch_before_it_makes_its_journal() {
     assert!(!error.is_incomplete());
     assert!(error.io_error().is_some());
     assert!(error.store_error().is_none());
+}
+
+#[test]
+fn a_journal_held_a_moment_past_a_failed_fetch_does_not_refuse_the_next() {
+    // A fetch that failed keeps its journal; a child that another thread of it forked holds the
+    // lock a few tries longer. The next fetch waits for it and begins.
+    let dir = TempDir::new();
+    let receiver = clone_in(&dir, "receiver");
+    drop(receiver.begin_fetch().unwrap());
+    let journal = journal_path(&receiver);
+    let tries = std::rc::Rc::new(RefCell::new(0));
+    let seen = tries.clone();
+    let hook = hooking(move |moment, path| {
+        if moment != Moment::Lock || path != journal {
+            return None;
+        }
+        *seen.borrow_mut() += 1;
+        (*seen.borrow() <= 3).then_some(Lock::Busy)
+    });
+    receiver.begin_fetch().unwrap().finish().unwrap();
+    drop(hook);
+    assert_eq!(*tries.borrow(), 4);
 }
 
 /// Sets the hook of the test until the value is dropped.
