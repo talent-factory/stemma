@@ -1393,7 +1393,7 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 /// `exec` yet, shares the open file of the guard and keeps its lock of the system a moment after
 /// the release. A runner under load can stretch that moment, so the limit is a time and not a
 /// number of tries.
-const GUARD_RELEASE_LIMIT: Duration = Duration::from_millis(250);
+pub(crate) const GUARD_RELEASE_LIMIT: Duration = Duration::from_millis(250);
 
 /// [`settled`] with the limit given, so that a test does not wait for [`SETTLE_LIMIT`].
 fn settled_within<T>(limit: Duration, mut open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
@@ -2080,6 +2080,16 @@ impl FsRefStore {
     /// [`guard`](Self::guard) with the limit given, so that a test can wait longer or shorter
     /// than [`GUARD_RELEASE_LIMIT`].
     fn guard_within(&self, limit: Duration) -> Result<Result<fs::File, String>, RefError> {
+        self.guard_inspecting(limit, &exists)
+    }
+
+    /// [`guard_within`](Self::guard_within) with the inspection of the lock file given, so that a
+    /// test can make it fail.
+    fn guard_inspecting(
+        &self,
+        limit: Duration,
+        inspect: &dyn Fn(&Path) -> Result<bool, RefError>,
+    ) -> Result<Result<fs::File, String>, RefError> {
         let path = self.guard_path();
         // A lock of the operating system needs no right to write.
         let opened = fault::open_or_create(&path);
@@ -2101,7 +2111,7 @@ impl FsRefStore {
                     // ([`GUARD_RELEASE_LIMIT`]). A holder that runs makes its file right after
                     // the guard, so a file that is there, or one that cannot be inspected, is
                     // reported at once.
-                    let absent = matches!(exists(&self.lock_path()), Ok(false));
+                    let absent = matches!(inspect(&self.lock_path()), Ok(false));
                     if absent && start.elapsed() < limit {
                         std::thread::sleep(Duration::from_millis(2));
                         continue;
@@ -6977,6 +6987,34 @@ mod tests {
         ));
         assert!(start.elapsed() < limit);
         drop(guard);
+    }
+
+    #[test]
+    fn a_lock_file_that_cannot_be_inspected_ends_the_wait_at_once() {
+        // The guard is held, so a holder runs: a lock file that cannot be inspected counts as
+        // one that is there, and the holder is reported without the wait.
+        let (dir, _objects, refs) = setup();
+        let _guard = hold_guard(dir.path());
+        let inspections = std::cell::Cell::new(0);
+        let denied = |path: &Path| {
+            inspections.set(inspections.get() + 1);
+            Err(RefError::Io {
+                operation: "inspect the lock file",
+                path: path.to_path_buf(),
+                source: io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+            })
+        };
+        let limit = Duration::from_secs(30);
+        let start = Instant::now();
+        assert!(matches!(
+            refs.guard_inspecting(limit, &denied),
+            Err(RefError::Locked {
+                holder: LockHolder::Running { process: None },
+                ..
+            })
+        ));
+        assert!(start.elapsed() < limit);
+        assert_eq!(inspections.get(), 1);
     }
 
     #[test]

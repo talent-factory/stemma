@@ -620,7 +620,12 @@ nimmt die Sperre \type{.stemma/refs.lock}, bevor er das erste Objekt schreibt,
 und hält sie bis zu seiner letzten Zeigerbewegung, also mindestens so lange, wie sein Snapshot
 dauert. \type{purge --apply} hält sie von seinem Plan bis zu seinem Ende.
 Ein zweiter Befehl, der in dieser Zeit schreiben will, bricht sofort mit Exit-Code 6 ab und meldet
-die Sperre; er wartet nicht. Zwei Prozesse in einem Repository sind ohnehin nicht vorgesehen.
+die Sperre; er wartet nicht auf den Halter. Zwei Prozesse in einem Repository sind ohnehin nicht
+vorgesehen.
+Nur wenn die Sperre des Betriebssystems gehalten wird, \type{refs.lock} aber fehlt,
+versucht er es bis zu 250 Millisekunden lang erneut, bevor er abbricht:
+So lange kann ein Kindprozess des letzten Halters die Sperre nach der Freigabe noch teilen
+(\in{Abschnitt}[sec:refs-lock]).
 Die Meldung nennt den Prozess, der die Sperre hält, wenn sie ihn kennt.
 Nach \type{kill -9} oder einem Absturz bleibt die Datei liegen (oder wenn das Programm Ctrl-C
 nicht abfangen konnte), und der nächste Befehl übernimmt sie: Solange ein Befehl die Sperre hält,
