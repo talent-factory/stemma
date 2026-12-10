@@ -124,9 +124,14 @@ the register format that names the key type.
   pushes often does it as an agent with a file key; the human with the token approves and makes
   the acts of level 3.
 
-Read from the source of `ssh-key` 0.6.7 (not re-read for 0.7.0) and not run: the crate verifies
-signatures of this key type and carries the flags and the counter in the signed data. Not
-verified: that `ssh-keygen -Y sign` signs with a hardware token in the way the `Signer` calls it.
+Run on 2026-12-10 with `ssh-key` 0.7.0 and the software authenticator `sk-dummy` of OpenSSH
+10.6p2, not with a hardware token (STEMMA-286, `docs/research/stemma-286-sk-ed25519.md`): the
+features `alloc` and `ed25519` verify signatures of this key type, and `deny.toml` needs no change.
+The flags and the counter are part of the signed data and are read from the last five bytes of
+the signature. Neither `ssh-key` nor `ssh-keygen -Y verify` checks the flag "user present", so the
+check above is code of the core. A key with `no-touch-required` looks like any other in its public
+key; only its signatures carry the flags `0x00`. `ssh-keygen -Y sign`, called as the `Signer`
+calls it, signs with such a key. Not verified: the same with a real hardware token.
 
 Rejected: a second key for transport only (a new attribute in the register format and a
 distinction in the authorizer, and a stolen transport key reads private repositories and sends
@@ -156,9 +161,14 @@ reopen the decisions on the anchor and on the ref update).
       migration was expected to change the verification code (it did not), and a stable build
       did not compile the affected backend. The advisory says `ed25519-dalek` may be affected;
       at worst a valid signature under an attacker-chosen key is rejected, which fails closed.
-- [ ] The key type `sk-ssh-ed25519@openssh.com`: run the verification with `ssh-key` and try
-      `ssh-keygen -Y sign` with a hardware token, before the slice builds the check. How
-      `register add-key` and `enforce --owner-key` take such a key belongs to the command surface.
+- [x] The key type `sk-ssh-ed25519@openssh.com`: run the verification with `ssh-key` and try
+      `ssh-keygen -Y sign` in the way the `Signer` calls it, before the slice builds the check.
+      Done on 2026-12-10 with the software authenticator `sk-dummy` (STEMMA-286, see "A key on a
+      hardware token"). How `register add-key` and `enforce --owner-key` take such a key belongs
+      to the command surface.
+- [ ] The same run with a real hardware token: that it signs through the `Signer`, asks for a
+      touch, and gives the flags `0x00` for a key with `no-touch-required`. The YubiKey was not at
+      hand on 2026-12-10; the script is described in `docs/research/stemma-286-sk-ed25519.md`.
 
 ## Consequences
 
