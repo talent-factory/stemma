@@ -159,11 +159,11 @@ Eine gepackte Form gibt es deshalb nicht (ADR-008).
 Zeigt sich ein Repository mit rund 100\,000 Branches, wird neu entschieden.
 
 Die Datei \type{format} trägt eine Versionsnummer.
-\type{init} schreibt die aktuelle Version, heute 7.
+\type{init} schreibt die aktuelle Version, heute 25 (ADR-009).
 Die Version 4 kennzeichnet das Log mit der Hash-Kette (siehe unten),
-die späteren Versionen führen die Phasen 2 und 3 ein.
+die späteren Versionen führen die folgenden Phasen ein.
 Ein Repository einer älteren Version steigt mit seinem nächsten Eintrag im Log auf die aktuelle.
-Beim Öffnen nimmt der Kern die Versionen 2 bis 7 an und lehnt eine fehlende,
+Beim Öffnen nimmt der Kern die Versionen 2 bis 25 an und lehnt eine fehlende,
 eine nicht kanonische und jede andere Version ab, auch die
 Version 1 der Repositories ohne Log. Eine Version sinkt nie.
 Ein älteres Programm weist damit ein neueres Repository zurück, statt es zu beschädigen.

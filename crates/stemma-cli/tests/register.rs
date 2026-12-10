@@ -1302,16 +1302,57 @@ fn a_token_key_co_signs_with_a_touch_and_not_without() {
     let refused = cosign_with(dir.path(), &keys, &token, NO_TOUCH_SIGNATURE);
     assert_eq!(refused.code, 1, "{}", refused.stdout);
     assert!(refused.stdout.is_empty(), "{}", refused.stdout);
+    // The key file is the `.pub` file here, as for a key in `ssh-agent`.
     assert!(
-        refused.stderr.contains("no-touch-required"),
+        refused.stderr.contains("Touch the hardware token")
+            && refused.stderr.contains("no-touch-required"),
         "{}",
         refused.stderr
     );
     let before = fs::read_to_string(dir.path().join(REGISTER)).unwrap();
     let refused = add(&dir, NO_TOUCH_SIGNATURE);
     assert_eq!(refused.code, 1, "{}", refused.stdout);
+    assert!(
+        refused
+            .stderr
+            .contains("does not say that a user touched the token"),
+        "{}",
+        refused.stderr
+    );
     assert_eq!(
         fs::read_to_string(dir.path().join(REGISTER)).unwrap(),
         before
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_request_for_the_touch_comes_before_ssh_keygen_waits_for_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let keys = Dir::new();
+    let token = key_file(&keys, "token.pub", TOUCH_KEY);
+    // The script in place of `ssh-keygen` keeps what stands on the standard error when it runs.
+    let (shown, seen) = (keys.path().join("stderr"), keys.path().join("seen"));
+    let program = keys.path().join("ssh-keygen");
+    let script = format!(
+        "#!/bin/sh\ncp '{}' '{}'\ncat > /dev/null\ncat <<'EOF'\n{TOUCH_SIGNATURE}\nEOF\n",
+        shown.display(),
+        seen.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = keys.path().as_os_str().to_owned();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    let args = [
+        "register", "cosign", &token, "--agent", "bot", "--actor", ACTOR,
+    ];
+    let signed = common::stemma(keys.path(), &args, |command| {
+        command
+            .env("PATH", path)
+            .stderr(fs::File::create(&shown).unwrap());
+    });
+    assert_eq!(signed.code, 0, "{}", fs::read_to_string(&shown).unwrap());
+    let seen = fs::read_to_string(&seen).unwrap();
+    assert!(seen.contains("Touch the hardware token"), "{seen:?}");
 }

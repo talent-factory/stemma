@@ -119,7 +119,11 @@ change of the register format that names the key type.
 - Signing stays `ssh-keygen -Y sign` behind the trait `Signer`. A hub checks with the same
   function of the core and builds nothing of its own.
 - The key type is voluntary. No rule asks for it, and the policy format gets no new field; the
-  register shows every reader which key an entry holds (ADR-003).
+  register shows every reader the type of each key of an entry (ADR-003).
+- The type and the flag are what the signing side claims. Nothing in a key or a signature proves
+  that a hardware token made them: a software authenticator such as `sk-dummy` sets the same flag.
+  The key type protects an owner who made the key on a token; it does not prove to others that it
+  was made there. An attestation is not asked for.
 - A token is touched once per signature. A push of a human with a token key costs three touches
   (the challenge, the ref update, the anchor), and a fetch of a private repository costs one. Who
   pushes often does it as an agent with a file key; the human with the token approves and makes
@@ -147,25 +151,30 @@ How it is built (STEMMA-293):
   refuses a signature without the bit `0x01` (`VerifyError::NoUserPresence`). The other flags and
   the counter are not read. The counter proves nothing without a memory of the last one, and the
   repository keeps none.
-- **The signer.** `SshKeygen` refuses a signature without the flag right after `ssh-keygen` returned
-  it, before anything is written or sent, and names `no-touch-required` as the likely cause.
+- **The signer.** `SshKeygen` refuses a signature without the flag right after `ssh-keygen`
+  returned it, so no command ever gets one, and names `no-touch-required` as the likely cause.
   `ssh-keygen` writes its request for the touch to the standard error, which the signer captures,
-  and for a key in `ssh-agent` it makes none. The signer therefore asks on the standard
-  error of the process itself, when the public key file beside the key names a token key.
+  and for a key in `ssh-agent` it makes none (read in `ssh-keygen.c`, not run). The signer
+  therefore asks on the standard error of the process itself, when the public key file beside the
+  key, or the key file itself, names a token key. Without such a file the token waits without a
+  message, and a command that needs the key before it signs costs one touch more, for the signature
+  of the probe.
 - **The register** names the type as the word after `key`, and a file with a token key has version 3
   (ADR-009). `register add-key`, `register add-human`, `register add-agent`, `init --owner-key`, and
   `enforce --owner-key` take the key as they take every other, without an option. None of them can
   tell a key with `no-touch-required`; its first signature is refused.
-- **A signature of a token key is not deterministic**, because the counter is part of it: signing
-  the same payload twice gives two signatures, and two statements with two hashes (ADR-025).
+- **A signature of a token key is not deterministic**, because the counter is part of it: where the
+  token counts up (the counter of `sk-dummy` is a constant), signing the same payload twice gives
+  two signatures, and two statements with two hashes (ADR-025).
 - **The key of a hub** (ADR-026) stays an Ed25519 key in the hands of its operator. The reader
   does not refuse a token key there, and the flag is demanded as everywhere; a hub that signs
   under a lock without a human cannot use one.
 - `lease override` signs twice, a probe before the lease changes hands and the proof of the entry,
-  so it costs two touches.
-- **Tests.** The refusals are tested with signatures built in process (the flags `0x00`, `0x04`,
-  `0xfe`, `0x01`, and `0x05`) and with keys and signatures that `ssh-keygen` made with `sk-dummy`,
-  with and without `no-touch-required`. A real hardware token was not used.
+  so it costs two touches. If the second one is missing, the lease has changed hands without a
+  proof; the command ends with code 3 and says how to go on.
+- **Tests.** The check is tested with signatures built in process (refused: the flags `0x00`,
+  `0x04`, and `0xfe`; accepted: `0x01` and `0x05`) and with keys and signatures that `ssh-keygen`
+  made with `sk-dummy`, with and without `no-touch-required`. A real hardware token was not used.
 
 Rejected: a second key for transport only (a new attribute in the register format and a
 distinction in the authorizer, and a stolen transport key reads private repositories and sends

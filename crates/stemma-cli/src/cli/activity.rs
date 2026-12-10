@@ -67,7 +67,8 @@ pub(super) struct ActivityArgs {
     #[arg(long, value_name = "N")]
     to: Option<u64>,
 
-    /// The file of the Ed25519 public key that the report is about (a `.pub` file)
+    /// The file of the Ed25519 public key that the report is about (a `.pub` file), of the type
+    /// `ssh-ed25519` or `sk-ssh-ed25519@openssh.com`
     #[arg(value_name = "PUBLIC_KEY_FILE")]
     public_key: PathBuf,
 }

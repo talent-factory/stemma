@@ -2805,7 +2805,7 @@ denn \type{init} schreibt immer den Eintrag 1; diese Meldung kommt nur,
 wenn auch die Datei \type{oplog-tip} fehlt, sonst meldet der Befehl den Verlust mit
 der Nummer des fehlenden Eintrags. Mit Exit-Code 1 endet auch ein Verzeichnis,
 das kein Repository ist, und eine Datei \type{format}, die fehlt oder eine andere Version
-als 2 bis 7 nennt; ist sie nicht kanonisch, ist es ein Schaden (Exit-Code 5).
+als 2 bis 25 nennt; ist sie nicht kanonisch, ist es ein Schaden (Exit-Code 5).
 Lassen sich HEAD oder die Branches der gezeigten Einträge wegen eines Schadens nicht lesen
 (eine Referenz ist nicht kanonisch), endet der Befehl mit Exit-Code 5 und gibt nichts aus.
 Scheitert das Lesen aus einem anderen Grund, etwa weil die Datei nicht zugänglich ist,
@@ -3322,7 +3322,7 @@ Die Änderung ist ein Commit der Stufe~3, den ein Mensch mit der Rolle Owner fre
 \type{add-key} fügt einen aktiven Schlüssel hinzu, für eine Rotation.
 \type{retire} und \type{revoke} tragen die Nummer ein, die der nächste Eintrag des Logs
 erhält; ab ihr zählt der Schlüssel nicht mehr.
-Die Grenze nennt die ID des Logs, das sie geschrieben hat (\type{log <id>}, Version~2 der Datei);
+Die Grenze nennt die ID des Logs, das sie geschrieben hat (\type{log <id>}, ab Version~2 der Datei);
 ein Repository ohne ID bekommt sie dabei (ADR-026).
 In einem anderen Klon gilt als Grenze der Eintrag \type{fetch}, der den Commit mit dem Register
 brachte.
@@ -3346,7 +3346,7 @@ und dem Schlüssel an; nur ein Owner tut das.
 einem Hardware-Token (\in{Abschnitt}[sec:signatures]); \type{ssh-keygen -t ed25519-sk} legt ihn an.
 Alle Befehle nehmen ihn ohne eigene Option, und die Datei nennt den Typ jedes Schlüssels als
 erstes Wort nach \type{key}; mit einem Hardware-Schlüssel hat sie die Version~3.
-Jede Signatur braucht eine Berührung des Tokens.
+Jede Signatur braucht eine Berührung des Hardware-Tokens.
 Jeder Befehl, der mit dem Schlüssel signiert, schreibt dazu je Signatur eine Zeile auf die
 Standardfehlerausgabe, wenn die Datei des öffentlichen Schlüssels neben der des privaten liegt
 oder selbst angegeben ist:
@@ -3358,12 +3358,15 @@ Touch the hardware token to sign with the key SHA256:WAqo2GE32B7qRsMUGBea...
 Die Standardausgabe bleibt davon frei.
 Ein Schlüssel mit \type{no-touch-required} ist am öffentlichen Teil nicht zu erkennen,
 \type{add-key}, \type{init} und \type{enforce} nehmen ihn also an.
-Seine Signaturen zählen nicht: Der Befehl, der mit ihm signiert, lehnt ab, bevor er etwas
-schreibt oder sendet, und die Meldung nennt \type{no-touch-required}.
+Seine Signaturen zählen nicht: Der Befehl, der mit ihm signiert, lehnt die Signatur ab, bevor er
+sie verwendet, und die Meldung nennt \type{no-touch-required}.
+Kein Beweis entsteht, und kein Ref-Update und keine Erklärung erreicht einen Hub.
 Ob ein Schlüssel taugt, zeigt \type{register cosign} mit ihm, denn der Befehl signiert und schreibt
 nichts in das Repository.
-Auf macOS kann das mitgelieferte \type{ssh-keygen} solche Schlüssel nicht ohne Weiteres benutzen;
-das \type{ssh-keygen} von Homebrew muss im Suchpfad davor stehen.
+Das mitgelieferte \type{ssh-keygen} von macOS hat keine eingebaute Unterstützung für
+Hardware-Token.
+Es braucht einen Anbieter in \type{SSH_SK_PROVIDER}, oder das \type{ssh-keygen} von Homebrew steht
+im Suchpfad davor.
 
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl und ändert nichts, wenn das Repository offen ist
 (\type{init --owner-key} beginnt ein durchsetzendes,
@@ -3506,6 +3509,8 @@ schreiben darf: In einem durchsetzenden Repository hält der Akteur dazu eine g�
 Ein beendeter Pull Request ist endgültig, und dieselbe Öffnung gilt kein zweites Mal: Der
 nächste Pull Request eines Branches braucht einen neuen Head, andere Reviewer oder eine andere
 Angabe bei \type{--repairs}.
+Mit einem Hardware-Schlüssel ergibt dieselbe Angabe, neu signiert, eine andere Öffnung, denn die
+Signatur enthält einen Zähler (ADR-025).
 \type{close} beendet einen offenen Pull Request ohne Merge; das darf der Öffner und, wo ein
 Register besteht, ein Owner.
 \type{approve} genehmigt den Head, den der Branch beim Aufruf hat. Die Genehmigung bindet sich an
@@ -3761,7 +3766,8 @@ reparieren können; der Hub hält die Erklärung nicht, ein Eintrag im Klon gilt
 
 {\bf Wiederholung.} \type{open} und \type{close} lassen sich nach einem Erfolg nicht wiederholen
 (Exit-Code 1: der Pull Request ist offen oder nicht mehr offen), nach einem Fehler schon.
-Nach \type{close} öffnet \type{open} dieselbe Öffnung nicht noch einmal.
+Nach \type{close} öffnet \type{open} dieselbe Öffnung nicht noch einmal (mit einem
+Hardware-Schlüssel ist die neu signierte eine andere).
 \type{approve} lässt sich wiederholen; die Genehmigungen derselben Identität zählen einmal.
 \type{merge} lässt sich nach jedem Fehler und nach einem Absturz wiederholen, solange
 \type{pr-merge} nicht im Log steht; danach
@@ -3905,6 +3911,10 @@ Exit-Code 6 meldet ein gehaltenes Lock der Referenzen.
 Exit-Code 3 meldet einen Eintrag, der geschrieben ist, während die Datei der Lease nicht ersetzt
 wurde oder die Beweisdatei sich nicht schreiben liess; der nächste Aufruf liest die Datei und
 entscheidet neu.
+Dazu gehört der Eintrag von \type{override}, dessen Signatur misslang, etwa weil die zweite
+Berührung ausblieb: Ohne Beweis zählt er nicht, die Lease gehört dem Owner aber schon, und ein
+zweites \type{override} endet mit Exit-Code 1.
+Mit \type{release} und danach \type{take} hält der Owner den Branch ohne diesen Eintrag.
 
 {\bf Wiederholung.} \type{take} lässt sich wiederholen: Wer die Lease hält, erneuert sie ohne
 Eintrag. \type{release} und \type{override} enden nach einem Erfolg mit Exit-Code 1, denn die

@@ -9,6 +9,9 @@ use super::*;
 use crate::change::sample_change;
 use crate::object::{Blob, Commit, FileMode, Tree, TreeEntry};
 use crate::properties::{cases, seed, Rng};
+use crate::register::signature_to_line;
+use crate::signature::{self, PayloadKind, Signature};
+use crate::testutil::TokenSigner;
 use crate::Actor;
 
 /// Three Ed25519 public keys, those of [`signer`] 0 to 2, so that a test can sign the former keys
@@ -2591,4 +2594,137 @@ fn an_error_family_above_the_repository_refuses_an_unknown_reason() {
         Malformed::Refusal.to_string(),
         "the reason of the refusal is not one that this version knows"
     );
+}
+
+// Token keys (ADR-020, STEMMA-293).
+
+/// The message `bytes` of an actor with another signature in its last line.
+fn with_signature(bytes: &[u8], signature: &Signature) -> Vec<u8> {
+    let text = std::str::from_utf8(bytes).unwrap();
+    let start = text.rfind("signature ").unwrap();
+    let line = signature_to_line(signature);
+    format!("{}signature {line}\n", &text[..start]).into_bytes()
+}
+
+/// Reads the message that a token key signed with a touch, and refuses the same message with a
+/// signature without one, which a writer never makes. Returns the refusal.
+fn refused_without_touch<T: PartialEq + std::fmt::Debug>(
+    message: &T,
+    bytes: &[u8],
+    kind: PayloadKind,
+    payload: &[u8],
+    parse: impl Fn(&[u8]) -> Result<T, ParseError>,
+) -> ParseError {
+    assert!(String::from_utf8_lossy(bytes).contains("key sk-ssh-ed25519@openssh.com "));
+    assert_eq!(&parse(bytes).unwrap(), message);
+    let untouched = signature::sign(&TokenSigner::new(7, 0), kind, payload).unwrap();
+    parse(&with_signature(bytes, &untouched)).unwrap_err()
+}
+
+#[test]
+fn a_token_key_signs_every_message_of_an_actor_and_only_with_the_touch() {
+    let token = TokenSigner::new(7, 1);
+
+    let challenge = sign_in::tests::example_challenge();
+    let signed = challenge
+        .answer(challenge.hub(), &token.public(), &token)
+        .unwrap();
+    let error = refused_without_touch(
+        &signed,
+        &signed.encode(),
+        PayloadKind::Challenge,
+        &signed.payload(),
+        sign_in::SignedChallenge::parse,
+    );
+    let reason = sign_in::SignInProblem::Signature;
+    assert!(
+        matches!(error, ParseError::SignIn { reason: found, .. } if found == reason),
+        "{error:?}"
+    );
+
+    let example = record::tests::example_update();
+    let example = example.payload();
+    let update = record::RefUpdatePayload::try_new(
+        example.hub().clone(),
+        example.repository(),
+        example.moves().to_vec(),
+        token.public(),
+    )
+    .unwrap()
+    .sign(&token)
+    .unwrap();
+    let error = refused_without_touch(
+        &update,
+        &update.encode(),
+        PayloadKind::RefUpdate,
+        &update.payload().encode(),
+        record::RefUpdate::parse,
+    );
+    let reason = record::RecordProblem::ActorSignature;
+    assert!(
+        matches!(&error, ParseError::Record { reason: found, .. } if *found == reason),
+        "{error:?}"
+    );
+
+    let example = anchor::tests::example_anchor();
+    let example = example.payload();
+    let anchor = anchor::AnchorPayload::try_new(
+        example.hub().clone(),
+        example.repository(),
+        example.log(),
+        example.tip(),
+        example.confirmed(),
+        token.public(),
+    )
+    .unwrap()
+    .sign(&token)
+    .unwrap();
+    let error = refused_without_touch(
+        &anchor,
+        &anchor.encode(),
+        PayloadKind::Anchor,
+        &anchor.payload().encode(),
+        anchor::Anchor::parse,
+    );
+    let reason = anchor::AnchorProblem::ActorSignature;
+    assert!(
+        matches!(&error, ParseError::Anchor { reason: found, .. } if *found == reason),
+        "{error:?}"
+    );
+
+    for kind in statement::StatementKind::ALL {
+        let body = statement::tests::example(kind).body().clone();
+        let made = statement::Statement::sign(body, &token).unwrap();
+        let error = refused_without_touch(
+            &made,
+            &made.encode(),
+            kind.payload_kind(),
+            &made.payload(),
+            statement::Statement::parse,
+        );
+        let reason = statement::StatementProblem::Signature;
+        assert!(
+            matches!(&error, ParseError::Statement { reason: found, .. } if *found == reason),
+            "{kind}: {error:?}"
+        );
+    }
+
+    for kind in namespace::NamespaceKind::ALL {
+        let example = namespace::tests::example(kind);
+        let hub = example.hub().clone();
+        let made =
+            namespace::NamespaceStatement::sign(hub, example.body().clone(), &token).unwrap();
+        let error = refused_without_touch(
+            &made,
+            &made.encode(),
+            kind.payload_kind(),
+            &made.payload(),
+            namespace::NamespaceStatement::parse,
+        );
+        let reason = namespace::NamespaceProblem::Signature;
+        assert!(
+            matches!(&error, ParseError::Namespace { reason: found, .. } if *found == reason),
+            "{kind}: {error:?}"
+        );
+    }
 }

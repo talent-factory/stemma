@@ -16,7 +16,9 @@
 //! hardware token ([`PublicKey::is_token_key`]). [`verify`] demands the flag "user present" on
 //! every signature of such a key, whatever the proof signs. Neither `ssh-key` nor
 //! `ssh-keygen -Y verify` asks for it. A key made with `no-touch-required` has a public key like
-//! any other, so it is its signatures that are refused.
+//! any other, so it is its signatures that are refused. The type and the flag are what the signing
+//! side claims: a software authenticator can set the flag as well, and nothing here proves that
+//! the key lies on hardware.
 //!
 //! Whether a key may sign for an actor is not decided here: that is the task of the actor
 //! register, which hands a [`PublicKey`] to [`verify`].
@@ -492,8 +494,9 @@ pub fn verify(
 /// A token key waits for a touch. The request of `ssh-keygen` goes to its standard error, which
 /// is captured for the error, and for a key in `ssh-agent` it makes none, so the signer asks for
 /// the touch itself on the standard error of the process. It knows a token key by the public key
-/// file. A signature without a touch is refused with [`SignError::NoUserPresence`], before
-/// anything is written or sent.
+/// file. Without such a file it asks for nothing, and the token waits without a message. A
+/// signature without a touch is refused with [`SignError::NoUserPresence`], so the caller never
+/// gets one.
 #[derive(Debug, Clone)]
 pub struct SshKeygen {
     program: PathBuf,
@@ -640,7 +643,10 @@ pub enum KeyError {
 impl fmt::Display for KeyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Malformed { reason } => write!(f, "not an OpenSSH public key: {reason}"),
+            Self::Malformed { reason } => write!(
+                f,
+                "not an OpenSSH public key of the types {ACCEPTED_TYPES}: {reason}"
+            ),
             Self::NotEd25519 { algorithm } => {
                 write!(
                     f,
@@ -682,7 +688,10 @@ pub enum SignatureError {
 impl fmt::Display for SignatureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Malformed { reason } => write!(f, "not an SSHSIG signature: {reason}"),
+            Self::Malformed { reason } => write!(
+                f,
+                "not an SSHSIG signature of a key of the types {ACCEPTED_TYPES}: {reason}"
+            ),
             Self::Namespace { found } => {
                 write!(
                     f,
@@ -1170,7 +1179,7 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
     }
 
     #[test]
-    fn a_public_key_round_trips_and_only_ed25519_is_accepted() {
+    fn a_public_key_round_trips_and_garbage_is_refused() {
         let signer = FakeSigner::new(4);
         let key = signer.public_key();
         assert_eq!(PublicKey::from_openssh(&key.to_openssh()).unwrap(), key);
@@ -1461,18 +1470,73 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
 
     // Token keys (ADR-020, STEMMA-293).
 
-    /// Some payload kinds of every family: a proof of a log, a statement, a ref update, the
-    /// challenge of a hub, and an anchor. None is an exception.
-    const KINDS: [PayloadKind; 8] = [
+    /// Every payload kind: the touch knows no exception (ADR-020).
+    const KINDS: [PayloadKind; 29] = [
         PayloadKind::LogEntry,
         PayloadKind::Approval,
         PayloadKind::Sponsorship,
         PayloadKind::RefUpdate,
+        PayloadKind::RecordEntry,
+        PayloadKind::PullOpening,
         PayloadKind::PullApproval,
+        PayloadKind::CheckResult,
+        PayloadKind::PullClosing,
+        PayloadKind::OwnerOverride,
+        PayloadKind::Purge,
+        PayloadKind::Visibility,
         PayloadKind::Challenge,
+        PayloadKind::FormerKeys,
+        PayloadKind::HeldStatement,
         PayloadKind::Anchor,
+        PayloadKind::HeldAnchor,
+        PayloadKind::NamespaceReservation,
         PayloadKind::NamespaceGrant,
+        PayloadKind::NamespaceWithdrawal,
+        PayloadKind::RepositoryRename,
+        PayloadKind::NamespaceRename,
+        PayloadKind::RepositoryDeletion,
+        PayloadKind::RepositoryRestoration,
+        PayloadKind::RepositoryFreeze,
+        PayloadKind::FreezeLifting,
+        PayloadKind::PrivateOnly,
+        PayloadKind::NameRelease,
+        PayloadKind::HeldNamespaceStatement,
     ];
+
+    /// A new kind does not compile until it stands here, and then it belongs into `KINDS` too.
+    fn stands_in_kinds(kind: PayloadKind) -> bool {
+        match kind {
+            PayloadKind::LogEntry
+            | PayloadKind::Approval
+            | PayloadKind::Sponsorship
+            | PayloadKind::RefUpdate
+            | PayloadKind::RecordEntry
+            | PayloadKind::PullOpening
+            | PayloadKind::PullApproval
+            | PayloadKind::CheckResult
+            | PayloadKind::PullClosing
+            | PayloadKind::OwnerOverride
+            | PayloadKind::Purge
+            | PayloadKind::Visibility
+            | PayloadKind::Challenge
+            | PayloadKind::FormerKeys
+            | PayloadKind::HeldStatement
+            | PayloadKind::Anchor
+            | PayloadKind::HeldAnchor
+            | PayloadKind::NamespaceReservation
+            | PayloadKind::NamespaceGrant
+            | PayloadKind::NamespaceWithdrawal
+            | PayloadKind::RepositoryRename
+            | PayloadKind::NamespaceRename
+            | PayloadKind::RepositoryDeletion
+            | PayloadKind::RepositoryRestoration
+            | PayloadKind::RepositoryFreeze
+            | PayloadKind::FreezeLifting
+            | PayloadKind::PrivateOnly
+            | PayloadKind::NameRelease
+            | PayloadKind::HeldNamespaceStatement => KINDS.contains(&kind),
+        }
+    }
 
     #[test]
     fn a_token_key_round_trips_and_is_told_from_a_key_in_a_file() {
@@ -1500,6 +1564,7 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
     #[test]
     fn a_signature_of_a_token_key_needs_the_flag_user_present_for_every_kind() {
         for kind in KINDS {
+            assert!(stands_in_kinds(kind));
             // The flag alone, and together with "user verified" (a PIN).
             for flags in [0x01, 0x05] {
                 let signer = TokenSigner::new(1, flags);
@@ -1518,6 +1583,11 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
                     verify(&signer.public(), kind, FORMAT_VERSION, b"p", &sig),
                     Err(VerifyError::NoUserPresence),
                     "{kind:?} {flags:#x}"
+                );
+                // The signature is checked first: without it the flag is a claim.
+                assert_eq!(
+                    verify(&signer.public(), kind, FORMAT_VERSION, b"q", &sig),
+                    Err(VerifyError::Invalid)
                 );
             }
         }
@@ -1604,8 +1674,20 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
 
     #[test]
     fn a_token_key_of_another_type_is_refused() {
-        assert!(PublicKey::from_openssh(SK_ECDSA_KEY).is_err());
-        assert!(Signature::from_armored(SK_ECDSA_SIGNATURE).is_err());
+        // `ssh-key` is built without this type, so the key is malformed for it; the message names
+        // the types that are accepted all the same.
+        let key = PublicKey::from_openssh(SK_ECDSA_KEY).unwrap_err();
+        assert!(matches!(key, KeyError::Malformed { .. }), "{key:?}");
+        assert!(key.to_string().contains(ACCEPTED_TYPES), "{key}");
+        let signature = Signature::from_armored(SK_ECDSA_SIGNATURE).unwrap_err();
+        assert!(
+            matches!(signature, SignatureError::Malformed { .. }),
+            "{signature:?}"
+        );
+        assert!(
+            signature.to_string().contains(ACCEPTED_TYPES),
+            "{signature}"
+        );
     }
 
     #[cfg(unix)]

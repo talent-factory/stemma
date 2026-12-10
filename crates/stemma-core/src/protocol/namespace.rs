@@ -486,7 +486,8 @@ pub enum NamespaceProblem {
     SignatureForm,
     /// The signature names another key than the `key` line.
     Key,
-    /// The signature names the key of the statement and does not verify for it and the payload.
+    /// The signature names the key of the statement and does not verify for it and the payload,
+    /// or it is one of a token key without the flag "user present".
     Signature,
     /// A time is not seconds since the Unix epoch in canonical form.
     Time,
@@ -535,9 +536,10 @@ impl fmt::Display for NamespaceProblem {
                 f.write_str("the signature is not an SSHSIG signature on one line")
             }
             Self::Key => f.write_str("the signature names another key than the `key` line"),
-            Self::Signature => {
-                f.write_str("the signature does not verify for the key and the statement")
-            }
+            Self::Signature => f.write_str(
+                "the signature does not verify for the key and the statement, or nobody \
+                     touched the hardware token of the key",
+            ),
             Self::Time => {
                 f.write_str("the time is not seconds since the Unix epoch in canonical form")
             }
@@ -922,7 +924,8 @@ impl NamespaceStatement {
     /// The first problem is reported, with its line. A message whose form is right is refused
     /// last for its signature, at the `signature` line: as [`NamespaceProblem::Key`] if the
     /// signature names another key than the `key` line, and as [`NamespaceProblem::Signature`]
-    /// if it names that key and does not verify.
+    /// if it names that key and does not verify, or is one of a token key without the flag "user
+    /// present".
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
         let mut lines = Lines::open(bytes)?;
         let (statement, line) = read_statement(&mut lines)?;

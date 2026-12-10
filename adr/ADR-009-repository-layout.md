@@ -169,7 +169,9 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   wherever a key or a signature stands, in the register, a statement, or a proof (ADR-020,
   STEMMA-293). A program that knows only version 24 would refuse such a key as damage, so it
   refuses the repository instead. A repository rises to 25 with its next entry or purge, at the
-  latest with the commit that carries the register; nothing in it is rewritten.
+  latest with the commit that carries the register; nothing in it is rewritten. A bare repository
+  writes no entry, so it keeps the version it was made with until a purge, although it may hold
+  such a key; only its hub reads it.
   Version 19 adds the file `log-id` and the directory `anchors/` (ADR-026, see "The layout in
   Phase 5"). `init` and `clone` write the ID; a repository of version 18 or before rises to 19
   when it gets its ID or keeps a confirmation, and with its next entry or purge, as every

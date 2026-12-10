@@ -238,7 +238,7 @@ and the commits, and no number, chain or time of a clone.
   branch, the head, the reviewers, `repairs` and the public key. Nobody assigns the name, it holds
   without a hub, and a hub that is taken over cannot move an approval to another pull request. An
   ended opening is final: the same opening is not accepted twice, and the next pull request needs
-  a new head.
+  a new head. What "the same" means is in "The hash" below; with a token key it differs.
 - A clone holds a set of statements (new files of the layout, ADR-009), and the hub holds one per
   repository. The local gate and the accepting operation fold the same set with the same function.
 - The log keeps recording what the clone did: the entries `pr-open`, `pr-approve` and `check` name
@@ -328,9 +328,10 @@ visibility       visibility <public or private>
   Ed25519 signature is deterministic, so signing the same payload again gives the same
   statement; that is what makes "the same opening is not accepted twice" a question of one
   hash. A signature of a token key holds a counter (ADR-020), so signing the same payload again
-  gives another statement with another hash, as an opening with another key or other reviewers
-  does. Only the holder of the key can make it. A statement that was made is submitted again as
-  it is, not signed again, so a lost answer makes no second one.
+  gives another statement with another hash where the token counts up, as an opening with another
+  key or other reviewers does. After an ended pull request, the same choice signed again is then
+  another opening and is accepted. Only the holder of the key can make it. A statement that was
+  made is submitted again as it is, not signed again, so a lost answer makes no second one.
 - **A statement without a signature.** A repository in the open mode has no register and no
   key (ADR-003), and its evidence has the same form: a statement with `key -` and
   `signature -`, both or neither. It proves nothing. It counts where the verdict is reached

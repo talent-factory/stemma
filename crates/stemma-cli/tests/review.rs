@@ -424,6 +424,53 @@ fn an_owner_overrides_a_lease_with_a_signed_entry() {
     assert!(verified.stdout.contains("proofs"), "{}", verified.stdout);
 }
 
+/// A token key needs a second touch for the proof, after the one of the probe (ADR-020).
+#[cfg(unix)]
+#[test]
+fn an_override_whose_second_signature_fails_says_how_to_go_on() {
+    use std::os::unix::fs::PermissionsExt;
+    let keys = Dir::new();
+    let (Some(owner), Some(other)) = (
+        generate_key(keys.path(), "owner"),
+        generate_key(keys.path(), "other"),
+    ) else {
+        return;
+    };
+    let dir = enforcing(&owner, &other);
+    ok(dir.path(), &["lease", "take", "feat", "--actor", OTHER]);
+    // The script in place of `ssh-keygen` signs once, and then nobody touches the token.
+    let path = std::env::var("PATH").unwrap();
+    let used = keys.path().join("used");
+    let program = keys.path().join("ssh-keygen");
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{used}' ]; then echo 'no touch' >&2; exit 1; fi\n: > '{used}'\n\
+         PATH='{path}' exec ssh-keygen \"$@\"\n",
+        used = used.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let args = [
+        "lease", "override", "feat", "--reason", "stuck", "--key", &owner, "--actor", ACTOR,
+    ];
+    let result = common::stemma(dir.path(), &args, |command| {
+        command.env("PATH", format!("{}:{path}", keys.path().display()));
+    });
+    assert_eq!(result.code, 3, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("no touch")
+            && result
+                .stderr
+                .contains("run `lease release` and then `lease take`"),
+        "{}",
+        result.stderr
+    );
+    // What the message says holds: a repeat is refused, and the way that it names works.
+    assert_eq!(run(dir.path(), &args).code, 1);
+    ok(dir.path(), &["lease", "release", "feat", "--actor", ACTOR]);
+    ok(dir.path(), &["lease", "take", "feat", "--actor", ACTOR]);
+    ok(dir.path(), &["op", "verify"]);
+}
+
 #[test]
 fn an_enforcing_repository_signs_checks_and_approvals() {
     let keys = Dir::new();

@@ -284,7 +284,8 @@ const FORMAT_VERSION: u32 = 25;
 /// entry or purge. Version 25 adds no file and no line: a key of the type
 /// `sk-ssh-ed25519@openssh.com` may stand in the register, which then has version 3, and wherever
 /// else a key or a signature stands (STEMMA-293, ADR-020). A program that knows only version 24
-/// refuses such a key as damage, so the repository rises with its next entry or purge.
+/// refuses such a key as damage, so the repository rises with its next entry or purge. A bare
+/// repository writes no entry, so it keeps the version it was made with, until a purge.
 const READ_VERSIONS: [u32; 24] = [
     2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
 ];

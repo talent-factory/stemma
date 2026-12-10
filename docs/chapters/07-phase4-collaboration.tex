@@ -204,6 +204,8 @@ Ein Pull Request ist \type{open}, solange er weder geschlossen noch gemergt ist,
 Pull Request mit neuer Nummer.
 Dieselbe Eröffnung nimmt der Kern kein zweites Mal an, der nächste Pull Request eines Branches
 braucht also einen neuen Kopf, andere Reviewer oder eine andere Angabe bei \type{repairs}.
+Mit einem Hardware-Schlüssel ergibt dieselbe Angabe, neu signiert, eine andere Eröffnung, denn die
+Signatur enthält einen Zähler (ADR-025).
 Ob ein offener Pull Request freigegeben ist, ist kein Zustand; es folgt aus den Freigaben
 auf dem aktuellen Kopf (ADR-004, Regel 4).
 Jede Freigabe ist eine eigene Erklärung mit ihrem Eintrag \type{pr-approve}; sie ändert den
@@ -887,11 +889,12 @@ Eine Signatur mit einem anderen Namensraum, Schlüsseltyp oder Hash lehnt schon 
 Eine unbekannte Formatversion lehnt die Prüfung ab, bevor sie die Signatur ansieht,
 und ein falscher Typ, eine falsche Version, ein anderer Schlüssel oder eine andere Nutzlast
 lassen die Prüfung fehlschlagen.
+
 {\bf Der Hardware-Schlüssel.}
 Der private Teil eines Schlüssels vom Typ \type{sk-ssh-ed25519@openssh.com} liegt auf einem
 Hardware-Token und verlässt es nie.
-Das Token signiert ausser der Nachricht ein Byte mit Merkmalen und einen Zähler, und eines der
-Merkmale sagt, dass jemand das Token berührt hat (\quotation{Benutzer anwesend}).
+Das Hardware-Token signiert ausser der Nachricht ein Byte mit Merkmalen und einen Zähler, und
+eines der Merkmale sagt, dass jemand es berührt hat (\quotation{Benutzer anwesend}).
 Der Kern verlangt dieses Merkmal bei jeder Signatur eines solchen Schlüssels, ohne Ausnahme nach
 Typ des Beweises (ADR-020).
 Er liest es erst, nachdem die Signatur gilt: Die Merkmale sind mitsigniert, also kann niemand
@@ -899,6 +902,10 @@ eines nachträglich setzen, ohne die Signatur zu zerstören.
 Weder \type{ssh-keygen -Y verify} noch die Bibliothek \type{ssh-key} prüft es; diese Prüfung
 gehört Stemma.
 Eine PIN verlangt der Kern nicht, und den Zähler wertet er nicht aus.
+Dass wirklich ein Hardware-Token signiert hat, beweisen Typ und Merkmal nicht: Ein Nachbau in
+Software setzt dasselbe Merkmal.
+Der Schlüsseltyp schützt also den Owner, der seinen Schlüssel auf einem Hardware-Token angelegt
+hat, und ist für andere kein Nachweis.
 
 \startwarnbox
 Ein Schlüssel, der mit \type{ssh-keygen -O no-touch-required} entstand, verlangt keine Berührung.
@@ -910,9 +917,10 @@ Register bringen; der Schritt in den Modus hat keinen Weg zurück.
 Eine Probe mit \type{stemma register cosign} zeigt vorher, ob der Schlüssel taugt.
 \stopwarnbox
 
-Die Aufforderung, das Token zu berühren, schreibt Stemma auf die Standardfehlerausgabe, bevor es
-\type{ssh-keygen} aufruft.
-Es erkennt den Schlüsseltyp an der Datei des öffentlichen Schlüssels.
+Die Aufforderung, das Hardware-Token zu berühren, schreibt Stemma auf die Standardfehlerausgabe,
+bevor es \type{ssh-keygen} aufruft.
+Es erkennt den Schlüsseltyp an der Datei des öffentlichen Schlüssels; fehlt sie, wartet das
+Hardware-Token ohne Aufforderung.
 
 {\bf Tests.}
 Die Tests der Logik brauchen keinen Schlüssel auf der Platte: ein \type{Signer} im Test leitet
@@ -923,7 +931,7 @@ Ist \type{STEMMA_REQUIRE_SSH_KEYGEN} gesetzt, wie in \type{just ci} und im CI-Wo
 schlägt ein solcher Test stattdessen fehl,
 damit ein Lauf ohne \type{ssh-keygen} nicht unbemerkt nichts prüft.
 Die Signaturen eines Hardware-Schlüssels stammen in den Tests aus einem Nachbau im Prozess und aus
-\type{sk-dummy}, dem nachgebildeten Token von OpenSSH; mit einem echten Token ist der Weg noch
+\type{sk-dummy}, dem nachgebildeten Hardware-Token von OpenSSH; mit einem echten ist der Weg noch
 nicht erprobt.
 
 \section[sec:policy-file]{Die Policy-Datei}
@@ -1296,7 +1304,7 @@ Der Leser in \type{stemma-core} (\type{register.rs}) ist so streng wie der der P
 Er nimmt nur an, was der Schreiber ausgibt, also hat ein Register genau eine Fassung.
 
 {\bf Die Datei.}
-Die erste Zeile ist \type{stemma-register 1}.
+Die erste Zeile nennt die Version der Datei, im einfachsten Fall \type{stemma-register 1}.
 Eine Zeile \type{entry} nennt die Art (\type{human} oder \type{agent}), die Kennung
 und die Rolle (\type{owner} oder \type{member}); die Zeilen \type{key} danach gehören zu ihr.
 
@@ -1322,8 +1330,8 @@ Ein Schlüssel steht in der Form von OpenSSH ohne Kommentar: sein Typ, dann der 
 Base64.
 Erlaubt sind \type{ssh-ed25519} und der Hardware-Schlüssel \type{sk-ssh-ed25519@openssh.com}
 (\in{Abschnitt}[sec:signatures]).
-So sieht jeder Leser der Datei, welcher Owner wie geschützt ist; eine Regel, die einen Typ
-verlangt, gibt es nicht.
+So sieht jeder Leser der Datei den Typ jedes Schlüssels; eine Regel, die einen Typ verlangt, gibt
+es nicht.
 
 Eine Datei mit einem Hardware-Schlüssel hat die Version~3:
 
@@ -1410,7 +1418,7 @@ key ssh-ed25519 AAAAC3Nzc... revoked 40 log 5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a
 
 Eine Datei der Version~2 nennt mindestens ein Log, sonst hat sie die Fassung der Version~1.
 In Version~3 darf eine Grenze ihr Log ebenfalls nennen.
-Eine Grenze der Version~1 zählt wie bisher in jedem Log nach ihrer Nummer.
+Eine Grenze ohne Log zählt wie bisher in jedem Log nach ihrer Nummer.
 In jedem anderen Log ist die Grenze der Eintrag \type{fetch}, der den Commit mit dem Register
 brachte: Die Einträge davor zählen, die ab ihm nicht.
 Hat kein solcher Eintrag die Grenze gebracht, zählt kein Eintrag dieses Logs vor ihr.

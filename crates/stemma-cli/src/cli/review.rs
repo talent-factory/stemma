@@ -594,7 +594,9 @@ fn probe_key(
 
 /// Signs the hash of the entry with the key of `actor`, checks the signature and the key against
 /// the register, and only then writes the proof file, as the core asks the caller of an entry whose
-/// rule depends on who acts. Every failure is exit 3, because the entry is written already.
+/// rule depends on who acts. Every failure is exit 3, because the entry is written already. A
+/// token key needs a second touch here, after the one of [`probe_key`], so a missing signature is
+/// no rare case, and its message says how to go on. The entry is that of `lease override`.
 /// Nothing is done in an open repository.
 fn prove(
     repository: &Repository,
@@ -621,7 +623,8 @@ fn prove(
     .map_err(|error| {
         ReviewError::incomplete(format!(
             "entry {} is written, but cannot be signed: {error}; without a proof the entry does \
-             not count",
+             not count. The lease is yours already, and a repeat of `lease override` is refused; \
+             to hold the branch without this entry, run `lease release` and then `lease take`",
             entry.number()
         ))
     })?;

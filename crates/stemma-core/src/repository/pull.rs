@@ -778,7 +778,9 @@ pub enum PullError {
         commit: CommitId,
     },
     /// The same opening made a pull request before, which has ended. An ended pull request is
-    /// final (ADR-025): the next one needs a new head, other reviewers, or another repair.
+    /// final (ADR-025): the next one needs a new head, other reviewers, or another repair. Two
+    /// openings are the same if their signed bytes and their signatures are. A signature of a
+    /// token key holds a counter, so the same choice signed again is another opening.
     SameOpening {
         /// The number of the pull request that the opening made.
         number: u64,

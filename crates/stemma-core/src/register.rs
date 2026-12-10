@@ -108,7 +108,7 @@ use crate::protocol::record::RefUpdate;
 use crate::protocol::statement::Statement;
 use crate::pull;
 use crate::repository::Repository;
-use crate::signature::{self, PayloadKind, PublicKey, Signature};
+use crate::signature::{self, PayloadKind, PublicKey, Signature, VerifyError};
 use crate::store::{ObjectStore, ReadError};
 use crate::{Authorizer, Decision, OperationName};
 
@@ -498,7 +498,8 @@ impl Register {
     /// [`RegisterError::TooManyEntries`], [`RegisterError::UnknownIdentity`] if the sponsor has no
     /// entry, [`RegisterError::SponsorNotHuman`], [`RegisterError::RoleAboveSponsor`], and
     /// [`RegisterError::BadCosign`] if the signature is not a signature of an active key of the
-    /// sponsor over [`sponsorship_payload`].
+    /// sponsor over [`sponsorship_payload`], and [`RegisterError::CosignWithoutTouch`] if it is
+    /// one, but of a token key and without the flag "user present".
     pub fn add_agent(
         &mut self,
         agent: Identity,
@@ -574,7 +575,10 @@ impl Register {
             &sponsorship_payload(agent, role, sponsor),
             cosign,
         )
-        .map_err(|_| RegisterError::BadCosign)
+        .map_err(|error| match error {
+            VerifyError::NoUserPresence => RegisterError::CosignWithoutTouch,
+            _ => RegisterError::BadCosign,
+        })
     }
 
     /// The entries, sorted.
@@ -1025,6 +1029,9 @@ impl Register {
                             RegisterError::UnknownIdentity(_) => RegisterProblem::UnknownSponsor,
                             RegisterError::SponsorNotHuman => RegisterProblem::UnknownSponsor,
                             RegisterError::RoleAboveSponsor => RegisterProblem::RoleAboveSponsor,
+                            RegisterError::CosignWithoutTouch => {
+                                RegisterProblem::CosignWithoutTouch
+                            }
                             _ => RegisterProblem::BadCosign,
                         },
                     )
@@ -1436,6 +1443,10 @@ fn parse_position(text: &str) -> Option<u64> {
     text.parse().ok()
 }
 
+/// What is wrong with a co-signature without the flag "user present".
+const COSIGN_WITHOUT_TOUCH: &str = "the co-signature of the token key does not say that a user \
+                                    touched the token";
+
 /// What is wrong with a register file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1479,8 +1490,11 @@ pub enum RegisterProblem {
     NoSponsor,
     /// A `cosign` line that is not directly under the `entry` line of an agent, or stands twice.
     CosignOutsideAgent,
-    /// A `cosign` that is not a signature in the form that the file writes.
+    /// A `cosign` that is not a signature in the form that the file writes, or not one of a key
+    /// of the sponsor over the entry.
     BadCosign,
+    /// A `cosign` of a token key without the flag "user present" (ADR-020).
+    CosignWithoutTouch,
     /// An agent without a `cosign` line.
     NoCosign,
     /// The sponsor of an agent has no entry, or is an agent.
@@ -1547,6 +1561,7 @@ impl fmt::Display for RegisterProblem {
             Self::BadCosign => {
                 "the co-signature is not a signature of a key of the sponsor over the entry"
             }
+            Self::CosignWithoutTouch => COSIGN_WITHOUT_TOUCH,
             Self::NoCosign => "an agent needs the co-signature of its sponsor",
             Self::UnknownSponsor => "the sponsor of an agent must be a human entry",
             Self::RoleAboveSponsor => "the role of an agent cannot exceed the role of its sponsor",
@@ -1624,6 +1639,8 @@ pub enum RegisterError {
     RoleAboveSponsor,
     /// The co-signature is no signature of an active key of the sponsor over the entry.
     BadCosign,
+    /// The co-signature is one of a token key of the sponsor, but nobody touched the token.
+    CosignWithoutTouch,
     /// The sponsorship of the agent does not hold: the key that co-signed is revoked, or the
     /// sponsor has no active key.
     SponsorRevoked,
@@ -1666,6 +1683,7 @@ impl fmt::Display for RegisterError {
                 "the co-signature is not a signature of an active key of the sponsor over the \
                  entry of the agent",
             ),
+            Self::CosignWithoutTouch => f.write_str(COSIGN_WITHOUT_TOUCH),
         }
     }
 }
@@ -2539,7 +2557,10 @@ mod tests {
                 cosign(flags),
             )
         };
-        assert_eq!(add(&mut register, 0), Err(RegisterError::BadCosign));
+        assert_eq!(
+            add(&mut register, 0),
+            Err(RegisterError::CosignWithoutTouch)
+        );
         add(&mut register, 1).unwrap();
         let text = register.encode();
         assert_eq!(Register::parse(text.as_bytes()).unwrap(), register);
@@ -2548,7 +2569,7 @@ mod tests {
         assert!(text.contains(&line(1)));
         assert_eq!(
             problem(&text.replace(&line(1), &line(0))),
-            RegisterProblem::BadCosign
+            RegisterProblem::CosignWithoutTouch
         );
     }
 

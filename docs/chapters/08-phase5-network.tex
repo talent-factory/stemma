@@ -1608,6 +1608,8 @@ Ein Prüfergebnis, das für eine Änderung nicht zählen würde, etwa das eines 
 nimmt der Hub trotzdem an; beim Merge zählt das Gate alles noch einmal.
 Dieselbe Eröffnung nimmt er nicht zweimal an: Nach dem Ende eines Pull Requests braucht der
 nächste einen neuen Kopf oder andere Reviewer.
+Mit einem Hardware-Schlüssel ergibt dieselbe Angabe, neu signiert, eine andere Eröffnung
+(ADR-025).
 Einen Owner-Override nimmt diese Fassung noch nicht an.
 Die Zeit einer gehaltenen Erklärung liegt nie vor der Zeit der letzten Erklärung oder des
 letzten Eintrags der Aufzeichnung; ein Hub, dessen Uhr zurückgesprungen ist, wartet.
@@ -3227,7 +3229,9 @@ mit derselben Funktion des Kerns (\in{Abschnitt}[sec:signatures]).
 Ein Schlüssel, der keine Berührung verlangt, steht zwar im Register, aber seine Signaturen zählen
 nicht.
 Der Schlüsseltyp ist freiwillig und im Register sichtbar (\in{Abschnitt}[sec:register]): Jeder
-Leser sieht, welcher Owner wie geschützt ist.
+Leser sieht den Typ jedes Schlüssels.
+Ein Nachweis der Hardware ist der Typ nicht, denn ein Nachbau in Software erzeugt gleiche
+Schlüssel.
 Der Preis ist eine Berührung je Signatur.
 Ein Push eines Menschen mit Hardware-Schlüssel kostet drei, für die Anmeldung, das Ref-Update und
 den Anker; ein Fetch eines privaten Repositorys kostet eine.

@@ -215,7 +215,8 @@ pub enum StatementProblem {
     /// line was changed.
     Key,
     /// The signature names the key of the statement and does not verify for it and the payload:
-    /// the payload or the kind was changed, or the signature is not one of a statement.
+    /// the payload or the kind was changed, or the signature is not one of a statement. Or it is
+    /// one of a token key without the flag "user present".
     Signature,
 }
 
@@ -254,9 +255,10 @@ impl fmt::Display for StatementProblem {
                 f.write_str("a statement names a key and a signature, or neither of them")
             }
             Self::Key => f.write_str("the signature names another key than the `key` line"),
-            Self::Signature => {
-                f.write_str("the signature does not verify for the key and the statement")
-            }
+            Self::Signature => f.write_str(
+                "the signature does not verify for the key and the statement, or nobody \
+                     touched the hardware token of the key",
+            ),
         }
     }
 }
@@ -841,7 +843,7 @@ impl Statement {
     /// reported, with its line. A message whose form is right is refused last for its
     /// signature, at the `signature` line: as [`StatementProblem::Key`] if the signature names
     /// another key than the `key` line, and as [`StatementProblem::Signature`] if it names that
-    /// key and does not verify.
+    /// key and does not verify, or is one of a token key without the flag "user present".
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
         let (statement, line) = read(bytes)?;
         if let Some((key, signature)) = &statement.proof {

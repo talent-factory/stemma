@@ -88,7 +88,8 @@ pub enum SignInProblem {
     /// line was changed.
     Key,
     /// The signature names the key of the message and does not verify for it and the payload:
-    /// the address or the nonce was changed, or the signature is not one of a challenge.
+    /// the address or the nonce was changed, or the signature is not one of a challenge. Or it is
+    /// one of a token key without the flag "user present".
     Signature,
     /// The token does not begin with at least one letter, digit, `-`, `.`, `_`, `~`, `+`, or
     /// `/`, or holds anything else than these and `=` at its end. A text of `=` alone is refused
@@ -106,7 +107,7 @@ impl fmt::Display for SignInProblem {
             Self::Key => "the signature was made by another key than the key of the sign-in",
             Self::Signature => {
                 "the signature does not verify for the key, the address and the nonce of the \
-                 challenge"
+                 challenge, or nobody touched the hardware token of the key"
             }
             Self::Token => {
                 "a token is letters, digits, `-`, `.`, `_`, `~`, `+` and `/`, with `=` at its \
