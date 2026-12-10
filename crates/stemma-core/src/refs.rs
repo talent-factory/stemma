@@ -2263,14 +2263,13 @@ impl FsRefStore {
             // Every directory but the first was seen to be a directory, and the first has to be
             // one if it exists: the caller saw it (`refs/heads`, `refs/tags`, or `refs/remotes`),
             // and a file in its place is damage and not "no references".
-            let entries = match settled(|| fault::read_dir(&dir)) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Lookup::Absent),
-                Err(error) => return Err(io_error("list the references in", &dir)(error)),
+            // A directory that is gone, also one that goes during the listing, holds no name.
+            let Some(entries) = list_directory(&dir)? else {
+                return Ok(Lookup::Absent);
             };
             let (mut exact, mut variant) = (false, None);
             for entry in entries {
-                let entry = entry.map_err(io_error("list the references in", &dir))?;
+                let entry = entry?;
                 let found = entry.file_name().to_string_lossy().into_owned();
                 if found == *component {
                     exact = true;
@@ -2411,18 +2410,20 @@ struct Current {
 /// branch name starts with a dot, and file managers leave such files, like `.DS_Store`. A caller
 /// that removes the directory removes these too, and a directory with a dot name with all that is
 /// in it.
-/// The directory itself may be gone: a lookup without the lock may race with a change that deletes
-/// the last branch below it, and nothing is below it then. A directory below it that was listed
-/// and cannot be opened, or an entry whose kind cannot be inspected because it is gone, counts as
-/// a file, since it was there a moment ago and may still hold one.
+/// The directory itself may be gone, also while it is listed: a lookup without the lock may race
+/// with a change that deletes the last branch below it, and nothing is below it then. A directory
+/// below it that was listed and cannot be opened, or goes while it is listed, or an entry whose
+/// kind cannot be inspected because it is gone, counts as a file, since it was there a moment ago
+/// and may still hold one.
 fn has_files_below(dir: &Path) -> Result<bool, RefError> {
     let Some(entries) = list_directory(dir)? else {
         return Ok(false);
     };
-    let mut pending = vec![(dir.to_path_buf(), entries)];
-    while let Some((dir, entries)) = pending.pop() {
-        for entry in entries {
-            let entry = entry.map_err(io_error("list the references in", &dir))?;
+    // Each directory to list, with whether it is a directory below `dir`.
+    let mut pending = vec![(entries, false)];
+    while let Some((mut entries, below)) = pending.pop() {
+        for entry in entries.by_ref() {
+            let entry = entry?;
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
@@ -2436,9 +2437,12 @@ fn has_files_below(dir: &Path) -> Result<bool, RefError> {
                 return Ok(true);
             }
             match list_directory(&path)? {
-                Some(below) => pending.push((path, below)),
+                Some(entries) => pending.push((entries, true)),
                 None => return Ok(true),
             }
+        }
+        if below && entries.gone {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -2462,13 +2466,65 @@ fn remove_empty_directories(dir: &Path, top: &Path) {
 /// The entries of a directory of branches, or `None` if the directory is gone: a listing runs
 /// without the lock, and a change that deletes the last branch below a directory removes the
 /// directory (see [`FsRefStore::delete_reference_file`]), so a directory that was listed a moment
-/// ago may be gone.
-fn list_directory(dir: &Path) -> Result<Option<fs::ReadDir>, RefError> {
+/// ago may be gone. It may also go while its entries are read; see [`Entries`].
+fn list_directory(dir: &Path) -> Result<Option<Entries>, RefError> {
     match settled(|| fault::read_dir(dir)) {
-        Ok(entries) => Ok(Some(entries)),
+        Ok(entries) => Ok(Some(Entries {
+            dir: dir.to_path_buf(),
+            entries,
+            gone: false,
+        })),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(io_error("list the references in", dir)(error)),
     }
+}
+
+/// The entries of a directory that [`list_directory`] opened. A change may remove the directory
+/// while they are read, and `readdir` on macOS may then report `NotFound` instead of the end
+/// (STEMMA-376). That ends the listing: the directory is gone, as if it had been gone when it was
+/// opened, and the entries read before it went were there a moment ago. Any other failure is an
+/// error.
+struct Entries {
+    dir: PathBuf,
+    entries: fs::ReadDir,
+    /// Set once the directory was found gone, so that no entry follows.
+    gone: bool,
+}
+
+impl Iterator for Entries {
+    type Item = Result<fs::DirEntry, RefError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.gone {
+            return None;
+        }
+        #[cfg(test)]
+        let vanished = VANISHING.with_borrow(|dirs| dirs.contains(&self.dir));
+        #[cfg(not(test))]
+        let vanished = false;
+        let entry = if vanished {
+            Some(Err(io::Error::from(io::ErrorKind::NotFound)))
+        } else {
+            self.entries.next()
+        };
+        match entry? {
+            Ok(entry) => Some(Ok(entry)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.gone = true;
+                None
+            }
+            Err(error) => Some(Err(io_error("list the references in", &self.dir)(error))),
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The directories whose listing on this thread reports `NotFound` at its first entry, as
+    /// `readdir` on macOS does for a directory that a change removes while it is listed, see
+    /// [`Entries`]. The race itself is too rare to be met by a test.
+    static VANISHING: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn join_name(prefix: &str, component: &str) -> String {
@@ -4347,7 +4403,7 @@ impl FsRefStore {
                 continue;
             };
             for entry in entries {
-                let entry = entry.map_err(io_error("list the references in", &dir))?;
+                let entry = entry?;
                 let path = entry.path();
                 let file_name = entry.file_name().to_string_lossy().into_owned();
                 // No branch name starts with a dot, and file managers and editors leave files
@@ -4436,7 +4492,7 @@ fn visible_entries(dir: &Path) -> Result<Vec<(PathBuf, String)>, RefError> {
     };
     let mut found = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(io_error("list the references in", dir))?;
+        let entry = entry?;
         let file_name = entry.file_name().to_string_lossy().into_owned();
         if !file_name.starts_with('.') {
             found.push((entry.path(), file_name));
@@ -7643,6 +7699,57 @@ mod tests {
                 );
             }
         });
+    }
+
+    /// Makes the listing of each directory in `dirs` on this thread report `NotFound` at its first
+    /// entry until the guard is dropped, see [`VANISHING`].
+    fn vanishing(dirs: &[PathBuf]) -> impl Drop {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                VANISHING.with_borrow_mut(Vec::clear);
+            }
+        }
+        VANISHING.with_borrow_mut(|vanishing| vanishing.extend_from_slice(dirs));
+        Guard
+    }
+
+    #[test]
+    fn a_directory_that_goes_while_it_is_listed_holds_nothing() {
+        // `readdir` on macOS may report `NotFound` for a directory that a change removes while a
+        // listing without the lock reads it (STEMMA-376). It is gone, and not an error.
+        let (dir, objects, refs) = setup();
+        let id = commit(&objects, "c");
+        for branch in ["main", "a/b", "c/d/e"] {
+            refs.update_branch(&name(branch), None, id, &objects, &Allowed::granted())
+                .unwrap();
+        }
+        write_remote(&dir, "origin/heads/main", id);
+        write_remote(&dir, "hub/heads/main", id);
+        let heads = dir.path().join("refs/heads");
+        let remotes = dir.path().join("refs/remotes");
+        let _vanishing = vanishing(&[heads.join("a"), heads.join("c/d"), remotes.join("hub")]);
+
+        let listed = refs.branches().unwrap();
+        assert_eq!(listed, [(name("main"), id)]);
+        assert_eq!(refs.branch(&name("a/b")).unwrap(), None);
+        let remote: Vec<String> = refs
+            .remote_refs()
+            .unwrap()
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect();
+        assert_eq!(remote, ["remotes/origin/heads/main"]);
+        // The directory that goes holds nothing; one below it that goes may have held a file.
+        assert!(!has_files_below(&heads.join("a")).unwrap());
+        assert!(has_files_below(&heads.join("c")).unwrap());
+        // A listing that found its directory gone stays at its end.
+        let mut entries = list_directory(&heads.join("a")).unwrap().unwrap();
+        assert!(entries.next().is_none());
+        VANISHING.with_borrow_mut(Vec::clear);
+        assert!(entries.next().is_none());
+        // Without the injection, every branch is listed again.
+        assert_eq!(refs.branches().unwrap().len(), 3);
     }
 
     #[test]
