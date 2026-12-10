@@ -63,9 +63,9 @@ Root and the kernel are outside the model: no local measure would count any more
 
 ### What phase 5 builds against a used key
 
-Both are decided and not implemented yet. `ssh-keygen -Y sign` signs with such a key in the way
-the `Signer` calls it, tried with a software authenticator; not verified with a real hardware
-token (ADR-020, STEMMA-286).
+Both are decided and not implemented yet. `ssh-keygen -Y sign` signs with a key of the type
+`sk-ssh-ed25519@openssh.com` when called with the arguments of the `Signer`, tried with a software
+authenticator; not verified with a real hardware token (ADR-020, STEMMA-286).
 
 - The register accepts the key type `sk-ssh-ed25519@openssh.com`, a key on a hardware token, and
   the verifier of the core demands the flag "user present" on every signature of such a key

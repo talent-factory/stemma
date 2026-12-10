@@ -130,8 +130,12 @@ features `alloc` and `ed25519` verify signatures of this key type, and `deny.tom
 The flags and the counter are part of the signed data and are read from the last five bytes of
 the signature. Neither `ssh-key` nor `ssh-keygen -Y verify` checks the flag "user present", so the
 check above is code of the core. A key with `no-touch-required` looks like any other in its public
-key; only its signatures carry the flags `0x00`. `ssh-keygen -Y sign`, called as the `Signer`
-calls it, signs with such a key. Not verified: the same with a real hardware token.
+key, so the refusal above applies to its signatures, which carry the flags `0x00` (with
+`sk-dummy`); the register cannot tell such a key apart. `ssh-keygen -Y sign`, with the arguments
+and the piped standard input and output of the `Signer`, signs with keys of this type, with and
+without `no-touch-required`; standard error was not captured in the run, and the `Signer` itself
+still refuses the key type when it reads the result. Not verified: the same with a real hardware
+token.
 
 Rejected: a second key for transport only (a new attribute in the register format and a
 distinction in the authorizer, and a stolen transport key reads private repositories and sends

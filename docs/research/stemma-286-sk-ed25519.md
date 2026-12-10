@@ -18,11 +18,15 @@ source of `ssh-key` 0.6.7; nothing was run. This note records what was run on 20
   verifies. The check that ADR-020 demands must be written in `stemma-core`.
 - **`ssh-keygen -Y verify` does not check the flag either**, and `no-touch-required` is not an
   option of an `allowed_signers` file. It is no reference for this check.
-- A key made with `no-touch-required` cannot be told apart from its public key: the `.pub` line
-  and the fingerprint have the same form. Only a signature shows it, by the flags `0x00`.
-- `ssh-keygen -Y sign`, called with the arguments and the pipes of `SshKeygen::sign`, signs with
-  such a key. Its request to touch the token goes to standard error, which `SshKeygen::sign`
-  captures; the human would not see it while the token waits.
+- A key made with `no-touch-required` cannot be told apart by its public key: the `.pub` line
+  and the fingerprint have the same form. The flag sits in the private key file, which Stemma
+  never reads. With `sk-dummy`, its signatures carry the flags `0x00`.
+- `ssh-keygen -Y sign`, called with the arguments of `SshKeygen::sign` and with standard input
+  and output piped as there, signs with keys of this type, with and without `no-touch-required`.
+  Standard error was passed through in the run, not captured. By `ssh-keygen.c`, the request to
+  touch the token goes to standard error, which `SshKeygen::sign` captures; the human would not
+  see it while the token waits. The `Signer` itself would still refuse the result today, because
+  `Signature::from_armored` accepts Ed25519 only.
 - The `ssh-keygen` of macOS (`/usr/bin`, OpenSSH 10.5p1 with LibreSSL) has no built-in FIDO
   support; it needs `SSH_SK_PROVIDER` or the OpenSSH of Homebrew.
 - **Not verified: a real hardware token.** The YubiKey was not at hand. All signatures of a key
@@ -44,17 +48,21 @@ source of `ssh-key` 0.6.7; nothing was run. This note records what was run on 20
     `0x00`, and checks it.
   - `sign` starts `ssh-keygen` with the arguments of `SshKeygen::sign`
     (`-Y sign -n stemma-proof -f <key>`), writes the message to a piped standard input and reads
-    the armored signature from standard output.
+    the armored signature from standard output. Unlike `SshKeygen::sign`, it passes standard
+    error through, so that the prompt of `ssh-keygen` stays visible.
   - `inspect` reads a public key and a signature, prints the algorithm, the application, the
     namespace, the hash, the flags and the counter, and checks five cases: the valid signature,
     another namespace, another message, the flag "user present" flipped, and the counter changed.
 
 No key was written to the repository. The keys lived in a `mktemp` directory that the script
-removed at its end; they are non-resident, so nothing stays on an authenticator.
+removed at its end; they are non-resident, so nothing stays on an authenticator. The scripts and
+`sk-probe` lived in a scratch directory of the session and were not kept; the commands below and
+the description of the three modes are enough to rebuild them.
 
 ## Commands
 
-The script, with `SSH_SK_PROVIDER` set to `sk-dummy.so` and `KG=/opt/homebrew/bin/ssh-keygen`:
+A script ran these commands with `SSH_SK_PROVIDER` set to `sk-dummy.so` and
+`KG=/opt/homebrew/bin/ssh-keygen`:
 
 ```sh
 "$KG" -q -t ed25519-sk -N "" -C sk-probe-touch -f "$W/touch"
@@ -68,18 +76,20 @@ printf 'probe no-touch-required %s\n' "$(cat "$W/$k.pub")" > "$W/allowed"
 "$KG" -lf "$W/$k.pub"
 ```
 
-For a real token the same script runs without `SSH_SK_PROVIDER`; the OpenSSH of Homebrew then
+For a real token the same commands run without `SSH_SK_PROVIDER`; the OpenSSH of Homebrew then
 uses its built-in support through `libfido2`.
 
 ## Results
 
 | Key | `ssh-keygen -Y sign` | Flags | Counter | `ssh-key` 0.7.0 | `-Y verify` | with option |
 |---|---|---|---|---|---|---|
-| default (touch) | exit 0, asks to touch | `0x01` | `0x12345678` | 5 of 5 cases | good | refused |
-| `no-touch-required` | exit 0, does not ask | `0x00` | `0x12345678` | 5 of 5 cases | good | refused |
+| default (touch) | exit 0, prompt | `0x01` | `0x12345678` | 5 of 5 cases | good | refused |
+| `no-touch-required` | exit 0, no prompt | `0x00` | `0x12345678` | 5 of 5 cases | good | refused |
 
 "5 of 5 cases" means: the valid signature verifies, and another namespace, another message, a
-flipped flag "user present", and a changed counter are refused. The column "with option" is the
+flipped flag "user present", and a changed counter are refused. "Prompt" means that
+`ssh-keygen` printed `Confirm user presence for key ...`, because the flags of the private key
+ask for presence; `sk-dummy` signs without waiting. The column "with option" is the
 `allowed_signers` line with `no-touch-required`; `ssh-keygen` refuses the line itself
 (`bad options: unknown key option`), not the signature. The counter is a constant of `sk-dummy`;
 a token counts up.
@@ -114,8 +124,12 @@ Read in the local registry of `cargo` and in the tarball of OpenSSH 10.6p2.
 - OpenSSH, `sshsig.c`: the options of an `allowed_signers` line are `cert-authority`,
   `namespaces`, `valid-after` and `valid-before`. `ssh-keygen.c` prints the flags and the counter
   of a verified signature with `debug2` only.
-- OpenSSH, `ssh-keygen.c`: `-O no-touch-required` clears `SSH_SK_USER_PRESENCE_REQD` in the flags
-  of the private key; the public key holds no flags. `regress/misc/sk-dummy/sk-dummy.c` returns
+- OpenSSH, `ssh-keygen.c`: `-O no-touch-required` at key generation clears
+  `SSH_SK_USER_PRESENCE_REQD` in the flags, which `sshkey.c` writes into the private key file
+  (`sshkey_serialize_private_sk`); the public key holds the application only
+  (`sshkey_serialize_sk`). `ssh-key` 0.7.0 reads them as `private::SkEd25519::flags()`.
+  The prompt `Confirm user presence for key` is written to standard error by `ssh-keygen.c`
+  when these flags ask for presence. `regress/misc/sk-dummy/sk-dummy.c` returns
   the flags that it is asked for, so the flags `0x00` above come from the key, not from a token.
 
 ## What this means for the slice (STEMMA-293)
@@ -131,13 +145,14 @@ Observations, not decisions:
   the human, for example by passing standard error through or by a message of Stemma before the
   call.
 - On macOS the default `ssh-keygen` cannot use a token without `SSH_SK_PROVIDER`. The error comes
-  from `ssh-keygen` and reaches the caller as `SignError::Failed`.
+  from `ssh-keygen` and would reach the caller as `SignError::Failed` (read from the code, not
+  run).
 
 ## Not verified
 
 - A real hardware token: that it signs through `ssh-keygen -Y sign` with the pipes of the
   `Signer`, that it asks for a touch, and that a key with `no-touch-required` yields the flags
-  `0x00`, that is, that the token honours the request not to demand a touch. The script above is
-  ready for that run; it needs the YubiKey, whose model and firmware go into this note.
+  `0x00`, that is, that the token honours the request not to demand a touch. The commands above
+  are ready for that run; it needs the YubiKey, whose model and firmware go into this note.
 - A key in `ssh-agent` (the `Signer` with a `.pub` file) and the flag "user verified" (a PIN).
 - The Windows tree; it is not affected, because no feature changes.
