@@ -51,7 +51,8 @@ der Fehler, der den neuen Namen eines umbenannten Repositorys nennt,
 die Befehle der Anker, \type{op anchor}, \type{op verify --hub} und \type{remote verify},
 der Bericht \type{activity} über das, was ein Schlüssel auf dem Hub getan hat,
 der Fetch, der die Erklärungen des Hubs mit seinem Eintrag in den Klon bringt,
-und die Schreiber, die einen Pull Request beim Hash seiner Eröffnung nennen.
+die Schreiber, die einen Pull Request beim Hash seiner Eröffnung nennen,
+und der Hardware-Schlüssel im Register, im Prüfer und an der Kommandozeile.
 Dieses Kapitel beschreibt den entschiedenen Entwurf; jeder Abschnitt wächst mit dem Teil, der
 gebaut wird, und die Befehle kommen mit ihrer Umsetzung in \in{Kapitel}[chap:cli].
 Der Hub selbst gehört zum getrennten Projekt stemma-hub (ADR-003).
@@ -3213,7 +3214,7 @@ Für den Hub ist er dann der Akteur. \stopxcell
 \stopxtable
 \stopplacetable
 
-Gegen den benutzten Schlüssel baut Phase 5 einen zweiten Schlüsseltyp und einen Bericht.
+Gegen den benutzten Schlüssel stellt Phase 5 einen zweiten Schlüsseltyp und einen Bericht.
 Das Register nimmt neben Ed25519 den Hardware-Schlüssel an.
 Er liegt auf einem Hardware-Token und hat den Typ \type{sk-ssh-ed25519@openssh.com}.
 Das Signieren über \type{ssh-keygen} und die Prüfung sind mit einem nachgebildeten Token in
@@ -3221,8 +3222,12 @@ Software erprobt (\type{sk-dummy} aus den Tests von OpenSSH),
 mit einem echten Hardware-Token noch nicht (ADR-020).
 Der Kern verlangt bei jeder Signatur eines solchen Schlüssels das Merkmal
 \quotation{Benutzer anwesend}, ohne Ausnahme nach Typ des Beweises.
-Der Schlüsseltyp ist freiwillig und im Register sichtbar: Jeder Leser sieht, welcher Owner wie
-geschützt ist.
+Die Anmeldung am Hub und der Anker brauchen es also ebenso wie eine Freigabe, und ein Hub prüft
+mit derselben Funktion des Kerns (\in{Abschnitt}[sec:signatures]).
+Ein Schlüssel, der keine Berührung verlangt, steht zwar im Register, aber seine Signaturen zählen
+nicht.
+Der Schlüsseltyp ist freiwillig und im Register sichtbar (\in{Abschnitt}[sec:register]): Jeder
+Leser sieht, welcher Owner wie geschützt ist.
 Der Preis ist eine Berührung je Signatur.
 Ein Push eines Menschen mit Hardware-Schlüssel kostet drei, für die Anmeldung, das Ref-Update und
 den Anker; ein Fetch eines privaten Repositorys kostet eine.

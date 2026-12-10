@@ -416,16 +416,17 @@ impl SignedChallenge {
     /// ([`SignInProblem::SignatureForm`]). The first problem is reported, with its line. A
     /// message whose form is right is refused last for its signature, at the `signature` line:
     /// as [`SignInProblem::Key`] if the signature names another key than the `key` line, and as
-    /// [`SignInProblem::Signature`] if it names that key and does not verify.
+    /// [`SignInProblem::Signature`] if it names that key and does not verify, or is one of a token
+    /// key without the flag "user present".
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
         let (unverified, line) = read_signed(bytes)?;
         Self::try_new(unverified.challenge, unverified.key, unverified.signature).map_err(|error| {
             let reason = match error {
                 VerifyError::WrongKey => SignInProblem::Key,
                 // The version is the one of this program, so only the signature can be wrong.
-                VerifyError::Invalid | VerifyError::UnsupportedVersion { .. } => {
-                    SignInProblem::Signature
-                }
+                VerifyError::Invalid
+                | VerifyError::NoUserPresence
+                | VerifyError::UnsupportedVersion { .. } => SignInProblem::Signature,
             };
             problem(line, reason)
         })

@@ -327,7 +327,10 @@ visibility       visibility <public or private>
   covers the signature, so the same opening signed by another key is another pull request. An
   Ed25519 signature is deterministic, so signing the same payload again gives the same
   statement; that is what makes "the same opening is not accepted twice" a question of one
-  hash.
+  hash. A signature of a token key holds a counter (ADR-020), so signing the same payload again
+  gives another statement with another hash, as an opening with another key or other reviewers
+  does. Only the holder of the key can make it. A statement that was made is submitted again as
+  it is, not signed again, so a lost answer makes no second one.
 - **A statement without a signature.** A repository in the open mode has no register and no
   key (ADR-003), and its evidence has the same form: a statement with `key -` and
   `signature -`, both or neither. It proves nothing. It counts where the verdict is reached

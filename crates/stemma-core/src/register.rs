@@ -1,9 +1,9 @@
 //! The actor register: which key speaks for which identity (ADR-003, ADR-004).
 //!
 //! The register is the file [`FILE`] in the repository, level 3 (ADR-004). It binds an identity,
-//! a human or an agent, to Ed25519 keys. A signature counts only against the register of the base
-//! commit, and no clock is involved: the time of a key is a position in the operation log, the
-//! number of an entry.
+//! a human or an agent, to Ed25519 keys, in a file or on a hardware token. A signature counts
+//! only against the register of the base commit, and no clock is involved: the time of a key is a
+//! position in the operation log, the number of an entry.
 //!
 //! # The file
 //!
@@ -31,6 +31,20 @@
 //! An owner adds a further human with [`Register::add_human`]: an entry with a role and a first
 //! key, without a sponsor and without a co-signature. The owner signs the entry by approving the
 //! commit that carries the file (level 3).
+//!
+//! # Versions
+//!
+//! The first line names the lowest version that can hold the register, so a register has one
+//! encoding and a program that does not know a line refuses the file by its first line:
+//!
+//! - **1**: every key is of the type `ssh-ed25519`, and no bound names a log.
+//! - **2**: a bound names its log, `retired 12 log <id>` (ADR-026), and every key is of the type
+//!   `ssh-ed25519`.
+//! - **3**: a key is a token key, of the type `sk-ssh-ed25519@openssh.com` (ADR-020). A bound may
+//!   name its log.
+//!
+//! The type of a key is the word after `key`, so the file shows every reader which identity
+//! holds which key. No rule asks for a type.
 //!
 //! # Agents
 //!
@@ -119,6 +133,8 @@ pub const MAX_KEYS: usize = 8;
 const HEADER: &str = "stemma-register 1";
 /// The first line of a register whose bounds name the log that wrote them (ADR-026, ADR-009).
 const HEADER_2: &str = "stemma-register 2";
+/// The first line of a register that holds a token key (ADR-020, ADR-009).
+const HEADER_3: &str = "stemma-register 3";
 const PROOF_HEADER: &str = "stemma-proof-file 1";
 const MARKER_CONTENT: &str = "stemma-enforcing 1\n";
 
@@ -837,11 +853,13 @@ impl Register {
             .split_inclusive('\n')
             .enumerate()
             .map(|(index, raw)| (index + 1, raw.strip_suffix('\n').unwrap_or(raw)));
-        // Version 2 names the log of a bound (ADR-026, STEMMA-300); a file of version 2 names
-        // at least one, so every register has one encoding.
-        let second = match lines.next() {
-            Some((_, HEADER)) => false,
-            Some((_, HEADER_2)) => true,
+        // Version 2 names the log of a bound (ADR-026, STEMMA-300), and version 3 holds a token
+        // key (ADR-020, STEMMA-293). The version is the lowest that can hold the register, so
+        // every register has one encoding.
+        let version = match lines.next() {
+            Some((_, HEADER)) => 1,
+            Some((_, HEADER_2)) => 2,
+            Some((_, HEADER_3)) => 3,
             Some((number, _)) => return Err(fail(number, RegisterProblem::BadHeader)),
             None => return Err(fail(0, RegisterProblem::BadHeader)),
         };
@@ -930,6 +948,9 @@ impl Register {
                     if key.to_openssh() != format!("{algorithm} {data}") {
                         return Err(fail(number, RegisterProblem::BadKey));
                     }
+                    if version < 3 && key.is_token_key() {
+                        return Err(fail(number, RegisterProblem::TokenKeyBeforeVersion3));
+                    }
                     let (state, log) = match state {
                         ["active"] => (KeyState::Active, None),
                         [word @ ("retired" | "revoked"), from, log @ ..] => {
@@ -937,7 +958,7 @@ impl Register {
                                 .ok_or_else(|| fail(number, RegisterProblem::BadState))?;
                             let log = match log {
                                 [] => None,
-                                ["log", id] if second => Some(
+                                ["log", id] if version >= 2 => Some(
                                     id.parse::<LogId>()
                                         .map_err(|_| fail(number, RegisterProblem::BadState))?,
                                 ),
@@ -969,8 +990,11 @@ impl Register {
             }
         }
         let register = Self { entries };
-        if second && !register.names_a_log() {
+        if version == 2 && !register.names_a_log() {
             return Err(fail(1, RegisterProblem::NoLogInVersion2));
+        }
+        if version == 3 && !register.holds_a_token_key() {
+            return Err(fail(1, RegisterProblem::NoTokenKeyInVersion3));
         }
         let mut seen = std::collections::HashSet::new();
         for held in register.entries.iter().flat_map(|entry| &entry.keys) {
@@ -1014,7 +1038,13 @@ impl Register {
 
     /// The bytes of the file. [`parse`](Self::parse) reads them back.
     pub fn encode(&self) -> String {
-        let header = if self.names_a_log() { HEADER_2 } else { HEADER };
+        let header = if self.holds_a_token_key() {
+            HEADER_3
+        } else if self.names_a_log() {
+            HEADER_2
+        } else {
+            HEADER
+        };
         let mut text = format!("{header}\n");
         for entry in &self.entries {
             let role = entry.role.name();
@@ -1211,7 +1241,15 @@ impl Register {
         })
     }
 
-    /// Whether a bound names its log, which makes the file version 2.
+    /// Whether a key is a token key, in whatever state, which makes the file version 3.
+    fn holds_a_token_key(&self) -> bool {
+        self.entries
+            .iter()
+            .flat_map(|entry| &entry.keys)
+            .any(|held| held.key.is_token_key())
+    }
+
+    /// Whether a bound names its log, which makes the file version 2 at least.
     fn names_a_log(&self) -> bool {
         self.entries
             .iter()
@@ -1408,7 +1446,7 @@ pub enum RegisterProblem {
     NotUtf8,
     /// The last line does not end with a newline.
     NoFinalNewline,
-    /// The first line is not `stemma-register 1` or `stemma-register 2`.
+    /// The first line is not `stemma-register 1`, `stemma-register 2`, or `stemma-register 3`.
     BadHeader,
     /// An empty line, a space at the end, a carriage return, or a line of no known form.
     BadLine,
@@ -1424,7 +1462,7 @@ pub enum RegisterProblem {
     NoKeys,
     /// A `key` line before the first entry.
     KeyOutsideEntry,
-    /// A key that is not an Ed25519 key in its canonical text.
+    /// A key that is neither an Ed25519 key nor a token key, or not in its canonical text.
     BadKey,
     /// A state that is not `active`, `retired <n>`, or `revoked <n>`, or an `n` that is not a
     /// decimal number from 1 without a leading zero.
@@ -1455,6 +1493,10 @@ pub enum RegisterProblem {
     LogInVersion1,
     /// A file of version 2 names the log of no bound, so it has the encoding of version 1.
     NoLogInVersion2,
+    /// A token key in a file of version 1 or 2 (ADR-020).
+    TokenKeyBeforeVersion3,
+    /// A file of version 3 holds no token key, so it has the encoding of version 1 or 2.
+    NoTokenKeyInVersion3,
 }
 
 impl fmt::Display for RegisterProblem {
@@ -1463,8 +1505,18 @@ impl fmt::Display for RegisterProblem {
             Self::TooLarge => "the register is larger than 64 KiB",
             Self::NotUtf8 => "the register is not UTF-8",
             Self::NoFinalNewline => "the last line does not end with a newline",
-            Self::BadHeader => "the first line must be `stemma-register 1` or `stemma-register 2`",
-            Self::LogInVersion1 => "a bound names its log only in `stemma-register 2`",
+            Self::BadHeader => {
+                "the first line must be `stemma-register 1`, `stemma-register 2`, or \
+                 `stemma-register 3`"
+            }
+            Self::LogInVersion1 => "a bound names its log only from `stemma-register 2` on",
+            Self::TokenKeyBeforeVersion3 => {
+                "a key of the type `sk-ssh-ed25519@openssh.com` stands only in `stemma-register 3`"
+            }
+            Self::NoTokenKeyInVersion3 => {
+                "a register of version 3 holds at least one key of the type \
+                 `sk-ssh-ed25519@openssh.com`; without one it is version 1 or 2"
+            }
             Self::NoLogInVersion2 => {
                 "a register of version 2 names the log of at least one bound; without one it is \
                  version 1"
@@ -1479,7 +1531,10 @@ impl fmt::Display for RegisterProblem {
             Self::NotSorted => "entries and keys must be sorted",
             Self::NoKeys => "an entry needs at least one key",
             Self::KeyOutsideEntry => "a key before the first entry",
-            Self::BadKey => "not an Ed25519 key in OpenSSH form without a comment",
+            Self::BadKey => {
+                "not a key of the type `ssh-ed25519` or `sk-ssh-ed25519@openssh.com` in OpenSSH \
+                 form without a comment"
+            }
             Self::BadState => "the state is `active`, `retired <n>`, or `revoked <n>`",
             Self::TooManyEntries => "too many entries",
             Self::TooManyKeysInEntry => "too many keys in an entry",
@@ -2126,6 +2181,7 @@ pub fn check_proofs(
 mod tests {
     use super::*;
     use crate::signature::{SignError, Signer, NAMESPACE};
+    use crate::testutil::TokenSigner;
     use ssh_key::private::Ed25519Keypair;
     use ssh_key::{HashAlg, LineEnding, PrivateKey};
 
@@ -2193,7 +2249,7 @@ mod tests {
         let ok = format!("{HEADER}\nentry human daniel owner\nkey {key1} active\n");
         assert!(Register::parse(ok.as_bytes()).is_ok());
         assert_eq!(problem(""), RegisterProblem::BadHeader);
-        assert_eq!(problem("stemma-register 3\n"), RegisterProblem::BadHeader);
+        assert_eq!(problem("stemma-register 4\n"), RegisterProblem::BadHeader);
         // Version 2 names the log of a bound, and a file of version 2 names at least one.
         assert_eq!(
             problem(&ok.replace(HEADER, HEADER_2)),
@@ -2394,6 +2450,106 @@ mod tests {
 
     fn log(byte: u8) -> LogId {
         LogId::from_bytes([byte; 16])
+    }
+
+    // Token keys (ADR-020, STEMMA-293).
+
+    #[test]
+    fn a_token_key_makes_the_file_version_3_and_names_its_type() {
+        let token = TokenSigner::new(7, 1).public();
+        let mut register = register();
+        register.add_key(&mia(), token.clone()).unwrap();
+        let text = register.encode();
+        assert!(text.starts_with("stemma-register 3\n"), "{text}");
+        assert!(
+            text.contains("\nkey sk-ssh-ed25519@openssh.com ")
+                && text.contains(&format!("\nkey {token} active\n")),
+            "{text}"
+        );
+        assert_eq!(Register::parse(text.as_bytes()).unwrap(), register);
+        // A lower version does not know the key, and version 3 is not written without one.
+        for header in [HEADER, HEADER_2] {
+            let problem = problem(&text.replace(HEADER_3, header));
+            assert_eq!(problem, RegisterProblem::TokenKeyBeforeVersion3);
+        }
+        let plain = super::tests::register().encode();
+        assert_eq!(
+            problem(&plain.replace(HEADER, HEADER_3)),
+            RegisterProblem::NoTokenKeyInVersion3
+        );
+        // A key of another type is no key of the register in any version.
+        let other = text.replace("sk-ssh-ed25519@", "sk-ecdsa-sha2-nistp256@");
+        assert_eq!(problem(&other), RegisterProblem::BadKey);
+        // The key stays in the file when it is revoked, so the version stays; a bound names
+        // its log as in version 2.
+        register
+            .revoke(&mia(), &token, Bound::in_log(20, log(0xab)))
+            .unwrap();
+        let text = register.encode();
+        assert!(text.starts_with("stemma-register 3\n"), "{text}");
+        assert!(text.contains(" revoked 20 log abab"), "{text}");
+        assert_eq!(Register::parse(text.as_bytes()).unwrap(), register);
+    }
+
+    #[test]
+    fn a_proof_of_a_token_key_counts_only_with_the_touch() {
+        let touched = TokenSigner::new(7, 1);
+        let untouched = TokenSigner::new(7, 0);
+        // The register cannot tell the two apart: they have one public key.
+        assert_eq!(touched.public(), untouched.public());
+        let register = Register::with_owner(Identity::of(&daniel()), touched.public()).unwrap();
+        let check = |signer: &TokenSigner| {
+            let proof = signature::sign(signer, PayloadKind::LogEntry, b"hash").unwrap();
+            let entry = register.verify_log_entry(&daniel(), 5, b"hash", &proof);
+            let proof = signature::sign(signer, PayloadKind::Approval, b"head").unwrap();
+            let approval = register.verify_approval(&daniel(), b"head", &proof, None);
+            (entry, approval)
+        };
+        let (entry, approval) = check(&touched);
+        assert_eq!(entry.unwrap().key(), &touched.public());
+        assert!(approval.is_ok());
+        let (entry, approval) = check(&untouched);
+        for error in [entry.unwrap_err(), approval.unwrap_err()] {
+            assert_eq!(
+                error,
+                ProofError::Signature(signature::VerifyError::NoUserPresence)
+            );
+        }
+    }
+
+    #[test]
+    fn the_co_signature_of_a_token_key_needs_the_touch_when_it_is_added_and_when_it_is_read() {
+        let bot: Identity = "agent bot".parse().unwrap();
+        let owner = Identity::of(&daniel());
+        let cosign = |flags| {
+            let payload = sponsorship_payload(&bot, Role::Member, &owner);
+            let signer = TokenSigner::new(7, flags);
+            signature::sign(&signer, PayloadKind::Sponsorship, &payload).unwrap()
+        };
+        let mut register =
+            Register::with_owner(owner.clone(), TokenSigner::new(7, 1).public()).unwrap();
+        let key = Seeded::new(3).public();
+        let add = |register: &mut Register, flags| {
+            let sponsor = owner.clone();
+            register.add_agent(
+                bot.clone(),
+                Role::Member,
+                sponsor,
+                key.clone(),
+                cosign(flags),
+            )
+        };
+        assert_eq!(add(&mut register, 0), Err(RegisterError::BadCosign));
+        add(&mut register, 1).unwrap();
+        let text = register.encode();
+        assert_eq!(Register::parse(text.as_bytes()).unwrap(), register);
+        // The reader asks the same of a file that was written by hand.
+        let line = |flags| format!("cosign {}\n", signature_to_line(&cosign(flags)));
+        assert!(text.contains(&line(1)));
+        assert_eq!(
+            problem(&text.replace(&line(1), &line(0))),
+            RegisterProblem::BadCosign
+        );
     }
 
     #[test]

@@ -419,13 +419,14 @@ _Avoid_: Boden
 **Token key**:
 A key of the type `sk-ssh-ed25519@openssh.com`, whose private part lies on a hardware token. The
 verifier demands the flag "user present" on every signature of such a key, so a process cannot use
-it without a touch (ADR-020). Not the token of a hub. (Hardware-Schlüssel)
+it without a touch (ADR-020). A register that holds one has version 3 (ADR-009). Not the token of a
+hub. (Hardware-Schlüssel)
 _Avoid_: Security key, FIDO key
 
 ## Network and hub
 
-The terms of this section, and the token key above, belong to phase 5. They are decided in
-ADR-022 to ADR-027 and not implemented yet.
+The terms of this section belong to phase 5. They are decided in ADR-022 to ADR-027 and not
+implemented yet.
 
 **Clone**:
 A repository on the machine of an actor, with the full object store and a working copy

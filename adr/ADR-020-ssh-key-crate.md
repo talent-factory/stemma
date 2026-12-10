@@ -7,7 +7,8 @@ Ed25519, is decided in STEMMA-224 and recorded in ADR-003; the research note
 `docs/research/signing-schemes.md` (STEMMA-223) collects the facts for that decision and the
 crates it surveyed.
 A second key type, the Ed25519 key on a hardware token, was decided for phase 5 on 2026-11-24
-(STEMMA-275, see "A key on a hardware token"); it is not implemented yet.
+(STEMMA-275) and is implemented (STEMMA-293, see "A key on a hardware token"), not yet tried with
+a real hardware token.
 The crate was raised from 0.6 to 0.7 on 2026-12-08 (STEMMA-337, see "Migration to 0.7"); the
 change is level 3 as well.
 
@@ -64,7 +65,8 @@ Candidates, measured on 2026-11-13 in a scratch crate against `deny.toml` (toolc
   process.
 - **Verification in process, signing through `ssh-keygen`.** `stemma-core` never holds a private
   key. The crate is used for the public key, the signature, and the check.
-- **Ed25519 only.** A key of another type, and a hash algorithm other than SHA-512 in the
+- **Ed25519 and `sk-ssh-ed25519@openssh.com` only** (the second type since STEMMA-293, see "A key
+  on a hardware token"). A key of another type, and a hash algorithm other than SHA-512 in the
   signature, is refused. The code does not enable `ecdsa`, `rsa`, `dsa`, `p256`, `p384`, or
   `p521`.
 - **`BSD-3-Clause` is allowed for `curve25519-dalek`, `ed25519-dalek`, and `subtle` only**,
@@ -106,11 +108,10 @@ a follow-up there (STEMMA-372) raises the pin and removes them.
 
 ### A key on a hardware token
 
-Decided for phase 5 (STEMMA-275); not implemented yet. The change is level 3, as is the change of
-the register format that names the key type.
+Decided for phase 5 (STEMMA-275) and implemented (STEMMA-293). The change is level 3, as is the
+change of the register format that names the key type.
 
-- Beside Ed25519 the register accepts the key type `sk-ssh-ed25519@openssh.com`. "Ed25519 only"
-  above becomes "Ed25519 and `sk-ssh-ed25519@openssh.com` only".
+- Beside Ed25519 the register accepts the key type `sk-ssh-ed25519@openssh.com`.
 - The verifier in the core demands the flag "user present" on every signature of such a key. It
   knows no exception by type of proof: the signed challenge of a hub and the anchor need the flag
   as well (ADR-024, ADR-026). A key that needs no touch (`no-touch-required`) is refused. A PIN
@@ -133,9 +134,38 @@ check above is code of the core. A key with `no-touch-required` looks like any o
 key, so the refusal above applies to its signatures, which carry the flags `0x00` (with
 `sk-dummy`); the register cannot tell such a key apart. `ssh-keygen -Y sign`, with the arguments
 and the piped standard input and output of the `Signer`, signs with keys of this type, with and
-without `no-touch-required`; standard error was not captured in the run, and the `Signer` itself
-still refuses the key type when it reads the result. Not verified: the same with a real hardware
-token.
+without `no-touch-required`; standard error was not captured in the run. Not verified: the same
+with a real hardware token.
+
+How it is built (STEMMA-293):
+
+- **One type for both keys.** `PublicKey` and `Signature` read both key types, so a token key stands
+  wherever the key of an actor stands: in the register, a ref update, a statement, a signed
+  challenge, an anchor, an account. `PublicKey::is_token_key` tells the two apart.
+- **The check.** `signature::verify`, the one function through which every proof goes, reads the
+  flags after the signature has verified, because the flags are part of the signed data, and
+  refuses a signature without the bit `0x01` (`VerifyError::NoUserPresence`). The other flags and
+  the counter are not read. The counter proves nothing without a memory of the last one, and the
+  repository keeps none.
+- **The signer.** `SshKeygen` refuses a signature without the flag right after `ssh-keygen` returned
+  it, before anything is written or sent, and names `no-touch-required` as the likely cause.
+  `ssh-keygen` writes its request for the touch to the standard error, which the signer captures,
+  and for a key in `ssh-agent` it makes none. The signer therefore asks on the standard
+  error of the process itself, when the public key file beside the key names a token key.
+- **The register** names the type as the word after `key`, and a file with a token key has version 3
+  (ADR-009). `register add-key`, `register add-human`, `register add-agent`, `init --owner-key`, and
+  `enforce --owner-key` take the key as they take every other, without an option. None of them can
+  tell a key with `no-touch-required`; its first signature is refused.
+- **A signature of a token key is not deterministic**, because the counter is part of it: signing
+  the same payload twice gives two signatures, and two statements with two hashes (ADR-025).
+- **The key of a hub** (ADR-026) stays an Ed25519 key in the hands of its operator. The reader
+  does not refuse a token key there, and the flag is demanded as everywhere; a hub that signs
+  under a lock without a human cannot use one.
+- `lease override` signs twice, a probe before the lease changes hands and the proof of the entry,
+  so it costs two touches.
+- **Tests.** The refusals are tested with signatures built in process (the flags `0x00`, `0x04`,
+  `0xfe`, `0x01`, and `0x05`) and with keys and signatures that `ssh-keygen` made with `sk-dummy`,
+  with and without `no-touch-required`. A real hardware token was not used.
 
 Rejected: a second key for transport only (a new attribute in the register format and a
 distinction in the authorizer, and a stolen transport key reads private repositories and sends
@@ -168,8 +198,8 @@ reopen the decisions on the anchor and on the ref update).
 - [x] The key type `sk-ssh-ed25519@openssh.com`: run the verification with `ssh-key` and try
       `ssh-keygen -Y sign` in the way the `Signer` calls it, before the slice builds the check.
       Done on 2026-12-10 with the software authenticator `sk-dummy` (STEMMA-286, see "A key on a
-      hardware token"). How `register add-key` and `enforce --owner-key` take such a key belongs
-      to the command surface.
+      hardware token"). `register add-key` and `enforce --owner-key` take such a key since
+      STEMMA-293.
 - [ ] The same run with a real hardware token: that it signs through the `Signer`, asks for a
       touch, and gives the flags `0x00` for a key with `no-touch-required`. The YubiKey was not at
       hand on 2026-12-10; the script is described in `docs/research/stemma-286-sk-ed25519.md`.

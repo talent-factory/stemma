@@ -1,4 +1,5 @@
-//! Signatures of proofs: SSHSIG with Ed25519 (ADR-003, ADR-020).
+//! Signatures of proofs: SSHSIG with Ed25519, with a key in a file or on a hardware token
+//! (ADR-003, ADR-020).
 //!
 //! A proof signs a log entry, an approval, a sponsorship, a ref update, a record entry, the
 //! challenge of a sign-in, or the former keys of a hub ([`PayloadKind`]). The signed bytes are not the payload alone: a header
@@ -8,8 +9,14 @@
 //!
 //! Signing goes through the trait [`Signer`]. [`SshKeygen`] implements it with
 //! `ssh-keygen -Y sign`, so Stemma never reads a private key. Verification runs in process with
-//! the crate `ssh-key` ([`verify`]) and needs no file and no child process. Only Ed25519 keys and
-//! the hash algorithm SHA-512 are accepted.
+//! the crate `ssh-key` ([`verify`]) and needs no file and no child process. Only Ed25519 keys,
+//! token keys, and the hash algorithm SHA-512 are accepted.
+//!
+//! A token key is a key of the type `sk-ssh-ed25519@openssh.com`, whose private part lies on a
+//! hardware token ([`PublicKey::is_token_key`]). [`verify`] demands the flag "user present" on
+//! every signature of such a key, whatever the proof signs. Neither `ssh-key` nor
+//! `ssh-keygen -Y verify` asks for it. A key made with `no-touch-required` has a public key like
+//! any other, so it is its signatures that are refused.
 //!
 //! Whether a key may sign for an actor is not decided here: that is the task of the actor
 //! register, which hands a [`PublicKey`] to [`verify`].
@@ -189,13 +196,14 @@ pub(crate) fn signed_bytes(kind: PayloadKind, version: u32, payload: &[u8]) -> V
 }
 
 /// An Ed25519 public key in the OpenSSH format, the form of a `.pub` file or of a line of
-/// `authorized_keys` without options. The comment of the line is not kept.
+/// `authorized_keys` without options: a key of the type `ssh-ed25519`, or a token key of the type
+/// `sk-ssh-ed25519@openssh.com`. The comment of the line is not kept.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PublicKey(ssh_key::PublicKey);
 
 impl PublicKey {
-    /// Reads a public key from its OpenSSH text, such as `ssh-ed25519 AAAA... comment`. A key of
-    /// another type is refused.
+    /// Reads a public key from its OpenSSH text, such as `ssh-ed25519 AAAA... comment` or
+    /// `sk-ssh-ed25519@openssh.com AAAA... comment`. A key of another type is refused.
     ///
     /// # Errors
     ///
@@ -207,7 +215,7 @@ impl PublicKey {
                 reason: e.to_string(),
             })?;
         match key.algorithm() {
-            Algorithm::Ed25519 => {
+            Algorithm::Ed25519 | Algorithm::SkEd25519 => {
                 // The comment is no part of the key: two lines with the same key are equal.
                 key.set_comment("");
                 Ok(Self(key))
@@ -225,6 +233,12 @@ impl PublicKey {
         self.0
             .to_openssh()
             .expect("an Ed25519 public key can be encoded")
+    }
+
+    /// Whether the key is a token key, of the type `sk-ssh-ed25519@openssh.com` (ADR-020). The
+    /// key does not say whether its token asks for a touch: only a signature does.
+    pub fn is_token_key(&self) -> bool {
+        self.0.algorithm() == Algorithm::SkEd25519
     }
 }
 
@@ -301,7 +315,8 @@ impl Error for FingerprintError {}
 
 /// A signature in the armored SSHSIG form (`-----BEGIN SSH SIGNATURE-----`), as
 /// `ssh-keygen -Y sign` writes it. [`Signature::from_armored`], the only public constructor, accepts
-/// Ed25519 keys, SHA-512, and the namespace [`NAMESPACE`] only.
+/// Ed25519 keys and token keys, SHA-512, and the namespace [`NAMESPACE`] only. It does not ask
+/// for the touch of a token: [`verify`] does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 ///
 /// A signature is not unique: another byte string can verify for the same key and message, so a
@@ -316,7 +331,7 @@ impl Signature {
     ///
     /// [`SignatureError::Malformed`] if the text is no SSHSIG signature,
     /// [`SignatureError::Namespace`] if it was made for another namespace than [`NAMESPACE`],
-    /// [`SignatureError::NotEd25519`] if the key is no Ed25519 key, and
+    /// [`SignatureError::NotEd25519`] if the key is neither an Ed25519 key nor a token key, and
     /// [`SignatureError::HashAlgorithm`] if the hash is not SHA-512.
     pub fn from_armored(text: &str) -> Result<Self, SignatureError> {
         let sig = SshSig::from_pem(text.trim()).map_err(|e| SignatureError::Malformed {
@@ -327,9 +342,10 @@ impl Signature {
                 found: sig.namespace().to_owned(),
             });
         }
-        if sig.public_key().algorithm() != Algorithm::Ed25519 {
+        let algorithm = sig.public_key().algorithm();
+        if !matches!(algorithm, Algorithm::Ed25519 | Algorithm::SkEd25519) {
             return Err(SignatureError::NotEd25519 {
-                found: sig.public_key().algorithm().to_string(),
+                found: algorithm.to_string(),
             });
         }
         if sig.hash_alg() != HashAlg::Sha512 {
@@ -354,7 +370,28 @@ impl Signature {
     pub fn signing_key(&self) -> PublicKey {
         PublicKey(ssh_key::PublicKey::from(self.0.public_key().clone()))
     }
+
+    /// Whether this is a signature of a token key that does not say that a user touched the
+    /// token. Always false for a key in a file, which has no such flag. The flag is part of the
+    /// signed data, so it is a claim until the signature is verified.
+    fn lacks_user_presence(&self) -> bool {
+        if !self.signing_key().is_token_key() {
+            return false;
+        }
+        // A signature of a token ends with one byte of flags and a counter of four bytes.
+        let flags = self.0.signature().as_bytes().iter().rev().nth(4);
+        flags.is_none_or(|flags| flags & USER_PRESENT == 0)
+    }
 }
+
+/// The bit "user present" in the flags of a signature of a token key (`SSH_SK_USER_PRESENCE_REQD`
+/// of OpenSSH, the bit UP of FIDO).
+const USER_PRESENT: u8 = 0x01;
+
+/// What is wrong with a signature that [`Signature::lacks_user_presence`], for the messages of
+/// the signer and of the verifier.
+const NO_USER_PRESENCE: &str = "the signature of the token key does not say that a user touched \
+                                the token; a key made with `no-touch-required` is not accepted";
 
 /// Something that signs bytes with a private key that Stemma does not hold.
 pub trait Signer {
@@ -408,12 +445,16 @@ pub fn sign(
 /// another namespace does not verify. The key that the signature names is no source of trust: it
 /// must be `key`, and a signature that names another key is refused.
 ///
+/// A signature of a token key must carry the flag "user present", for every type of payload
+/// (ADR-020). The flag "user verified" (a PIN) and the counter are not asked for.
+///
 /// # Errors
 ///
 /// [`VerifyError::UnsupportedVersion`] if `version` is not [`FORMAT_VERSION`],
-/// [`VerifyError::WrongKey`] if the signature names another key than `key`, and
+/// [`VerifyError::WrongKey`] if the signature names another key than `key`,
 /// [`VerifyError::Invalid`] if the signature does not match the type, the version, and the
-/// payload.
+/// payload, and [`VerifyError::NoUserPresence`] if it does, but is one of a token key that nobody
+/// touched the token for.
 pub fn verify(
     key: &PublicKey,
     kind: PayloadKind,
@@ -433,7 +474,12 @@ pub fn verify(
             &signed_bytes(kind, version, payload),
             &signature.0,
         )
-        .map_err(|_| VerifyError::Invalid)
+        .map_err(|_| VerifyError::Invalid)?;
+    // After the check of the signature, which covers the flags.
+    if signature.lacks_user_presence() {
+        return Err(VerifyError::NoUserPresence);
+    }
+    Ok(())
 }
 
 /// The implementation of [`Signer`] that calls `ssh-keygen -Y sign`.
@@ -442,6 +488,12 @@ pub fn verify(
 /// `SSH_AUTH_SOCK`), the public key. A private key with a passphrase needs a terminal, where
 /// `ssh-keygen` asks for it, and blocks the caller until it is answered. Without a terminal
 /// the signing fails with [`SignError::Failed`]; a key in `ssh-agent` avoids the question.
+///
+/// A token key waits for a touch. The request of `ssh-keygen` goes to its standard error, which
+/// is captured for the error, and for a key in `ssh-agent` it makes none, so the signer asks for
+/// the touch itself on the standard error of the process. It knows a token key by the public key
+/// file. A signature without a touch is refused with [`SignError::NoUserPresence`], before
+/// anything is written or sent.
 #[derive(Debug, Clone)]
 pub struct SshKeygen {
     program: PathBuf,
@@ -471,13 +523,10 @@ impl SshKeygen {
     }
 }
 
-impl Signer for SshKeygen {
-    /// The key of the file `<key file>.pub` next to a private key, or of the key file itself if
-    /// its name ends in `.pub`, read without a call of `ssh-keygen`, so that a key with a
-    /// passphrase asks once and not twice. A private key file is never read here. Where no such
-    /// file holds a public key, the key is read from a signature of the probe. A `.pub` file
-    /// that belongs to another key is found when the signature is checked against the key.
-    fn public_key(&self) -> Result<PublicKey, SignError> {
+impl SshKeygen {
+    /// The public key of the file `<key file>.pub` next to a private key, or of the key file
+    /// itself if its name ends in `.pub`. `None` where no such file holds a public key.
+    fn public_key_file(&self) -> Option<PublicKey> {
         let mut beside = self.key_file.clone().into_os_string();
         beside.push(".pub");
         let is_public = self.key_file.extension().is_some_and(|ext| ext == "pub");
@@ -485,19 +534,36 @@ impl Signer for SshKeygen {
             Some(PathBuf::from(beside)),
             is_public.then(|| self.key_file.clone()),
         ];
-        for path in candidates.into_iter().flatten() {
-            let key = std::fs::read_to_string(path)
-                .ok()
-                .and_then(|text| PublicKey::from_openssh(text.trim_end()).ok());
-            if let Some(key) = key {
-                return Ok(key);
-            }
+        candidates.into_iter().flatten().find_map(|path| {
+            let text = std::fs::read_to_string(path).ok()?;
+            PublicKey::from_openssh(text.trim_end()).ok()
+        })
+    }
+}
+
+impl Signer for SshKeygen {
+    /// The key of the file `<key file>.pub` next to a private key, or of the key file itself if
+    /// its name ends in `.pub`, read without a call of `ssh-keygen`, so that a key with a
+    /// passphrase asks once and not twice. A private key file is never read here. Where no such
+    /// file holds a public key, the key is read from a signature of the probe. A `.pub` file
+    /// that belongs to another key is found when the signature is checked against the key.
+    fn public_key(&self) -> Result<PublicKey, SignError> {
+        if let Some(key) = self.public_key_file() {
+            return Ok(key);
         }
         self.sign(KEY_PROBE)
             .map(|signature| signature.signing_key())
     }
 
     fn sign(&self, message: &[u8]) -> Result<Signature, SignError> {
+        if let Some(key) = self.public_key_file().filter(PublicKey::is_token_key) {
+            // Not `eprintln!`, which panics if the standard error is closed.
+            let _ = writeln!(
+                io::stderr(),
+                "Touch the hardware token to sign with the key {}.",
+                key.fingerprint()
+            );
+        }
         let mut child = Command::new(&self.program)
             .args(["-Y", "sign", "-n", NAMESPACE, "-f"])
             .arg(&self.key_file)
@@ -542,11 +608,18 @@ impl Signer for SshKeygen {
                 e.utf8_error()
             ),
         })?;
-        Signature::from_armored(&text).map_err(|e| SignError::Unreadable {
+        let signature = Signature::from_armored(&text).map_err(|e| SignError::Unreadable {
             reason: e.to_string(),
-        })
+        })?;
+        if signature.lacks_user_presence() {
+            return Err(SignError::NoUserPresence);
+        }
+        Ok(signature)
     }
 }
+
+/// The key types that a [`PublicKey`] and a [`Signature`] can have, for the messages.
+const ACCEPTED_TYPES: &str = "ssh-ed25519 and sk-ssh-ed25519@openssh.com";
 
 /// The error of reading a [`PublicKey`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -557,7 +630,7 @@ pub enum KeyError {
         /// What is wrong with it.
         reason: String,
     },
-    /// The key is of another type than Ed25519.
+    /// The key is neither an Ed25519 key nor a token key.
     NotEd25519 {
         /// The name of the type, such as `ssh-rsa`.
         algorithm: String,
@@ -569,7 +642,10 @@ impl fmt::Display for KeyError {
         match self {
             Self::Malformed { reason } => write!(f, "not an OpenSSH public key: {reason}"),
             Self::NotEd25519 { algorithm } => {
-                write!(f, "only Ed25519 keys are accepted, this one is {algorithm}")
+                write!(
+                    f,
+                    "only keys of the types {ACCEPTED_TYPES} are accepted, this one is {algorithm}"
+                )
             }
         }
     }
@@ -591,7 +667,7 @@ pub enum SignatureError {
         /// The namespace that it names.
         found: String,
     },
-    /// The key of the signature is not an Ed25519 key.
+    /// The key of the signature is neither an Ed25519 key nor a token key.
     NotEd25519 {
         /// The name of the type.
         found: String,
@@ -616,7 +692,8 @@ impl fmt::Display for SignatureError {
             Self::NotEd25519 { found } => {
                 write!(
                     f,
-                    "only Ed25519 signatures are accepted, this one is {found}"
+                    "only signatures of keys of the types {ACCEPTED_TYPES} are accepted, \
+                     this one is {found}"
                 )
             }
             Self::HashAlgorithm { found } => {
@@ -664,6 +741,9 @@ pub enum SignError {
         /// Why.
         reason: String,
     },
+    /// The program signed with a token key, but the signature does not say that a user touched
+    /// the token, so [`verify`] would refuse it.
+    NoUserPresence,
 }
 
 impl SignError {
@@ -671,7 +751,7 @@ impl SignError {
     pub fn io_error(&self) -> Option<&io::Error> {
         match self {
             Self::Spawn { source, .. } | Self::Io { source, .. } => Some(source),
-            Self::Failed { .. } | Self::Unreadable { .. } => None,
+            Self::Failed { .. } | Self::Unreadable { .. } | Self::NoUserPresence => None,
         }
     }
 }
@@ -694,6 +774,7 @@ impl fmt::Display for SignError {
             Self::Unreadable { reason } => {
                 write!(f, "the signer did not return a usable signature: {reason}")
             }
+            Self::NoUserPresence => f.write_str(NO_USER_PRESENCE),
         }
     }
 }
@@ -715,6 +796,8 @@ pub enum VerifyError {
     WrongKey,
     /// The signature does not match the key, the type, the version, and the payload.
     Invalid,
+    /// The signature matches, but it is one of a token key without the flag "user present".
+    NoUserPresence,
 }
 
 impl fmt::Display for VerifyError {
@@ -728,6 +811,7 @@ impl fmt::Display for VerifyError {
             Self::Invalid => {
                 f.write_str("the signature does not match the key, the type, and the payload")
             }
+            Self::NoUserPresence => f.write_str(NO_USER_PRESENCE),
         }
     }
 }
@@ -737,6 +821,7 @@ impl Error for VerifyError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::TokenSigner;
     use ssh_key::private::Ed25519Keypair;
     use ssh_key::PrivateKey;
 
@@ -750,6 +835,38 @@ YmgN3nnflLAAAADHN0ZW1tYS1wcm9vZgAAAAAAAAAGc2hhNTEyAAAAlAAAAAxyc2Etc2hh\n\
 Mi01MTIAAACALpUDjEPyba1iSP6Ik1lliwqvUfWrvzic3MZPddMWyPFpkB9MreKoKdrX3L\n\
 hNl5Y6D/vYCCljXYO2T97eDo07UyYzv4MdMiECaV7t1NN7T2/2q1fFDB8V5YgdXOYSQx2s\n\
 AVIRoZlxo88ExLG0/iVqNKMORmBJ7dsKhnfS9dIz37M=\n\
+-----END SSH SIGNATURE-----";
+
+    // Two token keys and their signatures over the payload `SK_PAYLOAD` of a sponsorship, made by
+    // `ssh-keygen` of OpenSSH 10.6p2 with the software authenticator `sk-dummy` of its test suite
+    // (docs/research/stemma-286-sk-ed25519.md), not by a hardware token. The second key was made
+    // with `no-touch-required`.
+    const SK_PAYLOAD: &[u8] = b"agent bot\nrole member\nsponsor human daniel\n";
+    const SK_TOUCH_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFzQ4F3nDGEzWE81scjx+VjB5eWMyuGaVqPpNsKrpSMnAAAABHNzaDo=";
+    const SK_TOUCH_SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\n\
+U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgXNDgXe\n\
+cMYTNYTzWxyPH5WMHl5YzK4ZpWo+k2wqulIycAAAAEc3NoOgAAAAxzdGVtbWEtcHJvb2YA\n\
+AAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAABAko\n\
+DpU+PPw87N745KUFZOdnIilB+DgApRcGgIcIDYbpHbDpK+4WZRc9Ci3QI/Lknd2riGlDlI\n\
+Gfwa3typ+rE0BQESNFZ4\n\
+-----END SSH SIGNATURE-----";
+    const SK_NO_TOUCH_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFm09YGZYtVgeW/T3vTXpKAbUH+xJ4DComHFmDyIvwd3AAAABHNzaDo=";
+    const SK_NO_TOUCH_SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\n\
+U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgWbT1gZ\n\
+li1WB5b9Pe9NekoBtQf7EngMKiYcWYPIi/B3cAAAAEc3NoOgAAAAxzdGVtbWEtcHJvb2YA\n\
+AAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAABAFb\n\
+xB83riD5IKRIfLc89stDLGwmT7uTREAoPjaANGLY+/UvHVFjrY8VhHf3UckuTO3bmsZwA0\n\
+HjYR2GkD+vrFCAASNFZ4\n\
+-----END SSH SIGNATURE-----";
+    /// A key of the type `ecdsa-sk` and a signature of it, made in the same way.
+    const SK_ECDSA_KEY: &str = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBDKbElpbut2y95FmnHq3pQtZyVV+6apMt3QjTfiQu8Pei0ZYa2y5kQrVPmkIpHpqN7dEWVfoLbA5VrwY7kVkfq8AAAAEc3NoOg==";
+    const SK_ECDSA_SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\n\
+U1NIU0lHAAAAAQAAAH8AAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\n\
+AAAAhuaXN0cDI1NgAAAEEEMpsSWlu63bL3kWacerelC1nJVX7pqky3dCNN+JC7w96LRlhr\n\
+bLmRCtU+aQikemo3t0RZV+gtsDlWvBjuRWR+rwAAAARzc2g6AAAADHN0ZW1tYS1wcm9vZg\n\
+AAAAAAAAAGc2hhNTEyAAAAeAAAACJzay1lY2RzYS1zaGEyLW5pc3RwMjU2QG9wZW5zc2gu\n\
+Y29tAAAASQAAACB7uU1W3aik5MVtDhidgnDIyEawH7mypOMHOhWurpWbbAAAACEArUGXUQ\n\
+iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
 -----END SSH SIGNATURE-----";
 
     /// A `Signer` that signs in process with a key from a fixed seed, so tests need no key file
@@ -1086,7 +1203,8 @@ AVIRoZlxo88ExLG0/iVqNKMORmBJ7dsKhnfS9dIz37M=\n\
         );
         assert_eq!(
             error.to_string(),
-            "only Ed25519 keys are accepted, this one is ssh-rsa"
+            "only keys of the types ssh-ed25519 and sk-ssh-ed25519@openssh.com are accepted, \
+             this one is ssh-rsa"
         );
         // A type that the crate is not built to read is refused as well, as a malformed key.
         assert!(PublicKey::from_openssh(ecdsa).is_err());
@@ -1281,7 +1399,7 @@ AVIRoZlxo88ExLG0/iVqNKMORmBJ7dsKhnfS9dIz37M=\n\
         let body = format!("cat > /dev/null; cat <<'EOF'\n{RSA_SIGNATURE}\nEOF");
         let error = sign_with_fake("rsa", &body, b"m");
         assert!(matches!(error, SignError::Unreadable { .. }), "{error:?}");
-        assert!(error.to_string().contains("Ed25519"), "{error}");
+        assert!(error.to_string().contains("ssh-ed25519"), "{error}");
     }
 
     #[cfg(unix)]
@@ -1339,5 +1457,170 @@ AVIRoZlxo88ExLG0/iVqNKMORmBJ7dsKhnfS9dIz37M=\n\
             assert_eq!(error, FingerprintError(bad.clone()));
             assert!(!error.to_string().is_empty());
         }
+    }
+
+    // Token keys (ADR-020, STEMMA-293).
+
+    /// Some payload kinds of every family: a proof of a log, a statement, a ref update, the
+    /// challenge of a hub, and an anchor. None is an exception.
+    const KINDS: [PayloadKind; 8] = [
+        PayloadKind::LogEntry,
+        PayloadKind::Approval,
+        PayloadKind::Sponsorship,
+        PayloadKind::RefUpdate,
+        PayloadKind::PullApproval,
+        PayloadKind::Challenge,
+        PayloadKind::Anchor,
+        PayloadKind::NamespaceGrant,
+    ];
+
+    #[test]
+    fn a_token_key_round_trips_and_is_told_from_a_key_in_a_file() {
+        for text in [SK_TOUCH_KEY, SK_NO_TOUCH_KEY] {
+            let key = PublicKey::from_openssh(&format!("{text} comment")).unwrap();
+            assert_eq!(key.to_openssh(), text);
+            assert!(key.is_token_key());
+        }
+        // `ssh-keygen -lf` shows this fingerprint for this key.
+        assert_eq!(
+            PublicKey::from_openssh(SK_TOUCH_KEY)
+                .unwrap()
+                .fingerprint()
+                .to_string(),
+            "SHA256:WAqo2GE32B7qRsMUGBeaFE3XT+VOgqjJHghek2742M0"
+        );
+        assert!(!FakeSigner::new(1).public_key().is_token_key());
+        // The same Ed25519 key in a file and on a token are two keys.
+        assert_ne!(
+            TokenSigner::new(1, USER_PRESENT).public(),
+            FakeSigner::new(1).public_key()
+        );
+    }
+
+    #[test]
+    fn a_signature_of_a_token_key_needs_the_flag_user_present_for_every_kind() {
+        for kind in KINDS {
+            // The flag alone, and together with "user verified" (a PIN).
+            for flags in [0x01, 0x05] {
+                let signer = TokenSigner::new(1, flags);
+                let sig = sign(&signer, kind, b"p").unwrap();
+                assert_eq!(
+                    verify(&signer.public(), kind, FORMAT_VERSION, b"p", &sig),
+                    Ok(()),
+                    "{kind:?} {flags:#x}"
+                );
+            }
+            // No flag, and every other flag without it.
+            for flags in [0x00, 0x04, 0xfe] {
+                let signer = TokenSigner::new(1, flags);
+                let sig = sign(&signer, kind, b"p").unwrap();
+                assert_eq!(
+                    verify(&signer.public(), kind, FORMAT_VERSION, b"p", &sig),
+                    Err(VerifyError::NoUserPresence),
+                    "{kind:?} {flags:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_signature_of_a_token_key_is_bound_to_the_key_the_kind_and_the_payload() {
+        let signer = TokenSigner::new(1, USER_PRESENT);
+        let sig = sign(&signer, PayloadKind::Approval, b"p").unwrap();
+        let check = |key: &PublicKey, kind, payload| verify(key, kind, 1, payload, &sig);
+        assert_eq!(
+            check(&signer.public(), PayloadKind::LogEntry, b"p"),
+            Err(VerifyError::Invalid)
+        );
+        assert_eq!(
+            check(&signer.public(), PayloadKind::Approval, b"q"),
+            Err(VerifyError::Invalid)
+        );
+        let other = TokenSigner::new(2, USER_PRESENT).public();
+        // The key of the same seed in a file is another key as well.
+        for key in [other, FakeSigner::new(1).public_key()] {
+            assert_eq!(
+                check(&key, PayloadKind::Approval, b"p"),
+                Err(VerifyError::WrongKey)
+            );
+        }
+    }
+
+    /// The signature with its inner signature replaced, as someone without the key can do it.
+    fn with_inner(sig: &Signature, algorithm: Algorithm, bytes: Vec<u8>) -> Signature {
+        let inner = ssh_key::Signature::new(algorithm, bytes).unwrap();
+        let key = sig.0.public_key().clone();
+        Signature(SshSig::new(key, NAMESPACE, HashAlg::Sha512, inner).unwrap())
+    }
+
+    #[test]
+    fn a_flag_that_was_set_afterwards_does_not_verify() {
+        let signer = TokenSigner::new(1, 0x00);
+        let sig = sign(&signer, PayloadKind::Approval, b"p").unwrap();
+        let mut bytes = sig.0.signature().as_bytes().to_vec();
+        let flags = bytes.len() - 5;
+        bytes[flags] = USER_PRESENT;
+        let forged = with_inner(&sig, Algorithm::SkEd25519, bytes);
+        assert!(!forged.lacks_user_presence());
+        assert_eq!(
+            verify(&signer.public(), PayloadKind::Approval, 1, b"p", &forged),
+            Err(VerifyError::Invalid)
+        );
+    }
+
+    #[test]
+    fn a_signature_without_flags_does_not_pass_for_a_token_key() {
+        // The private half of the same Ed25519 key signs as a key in a file does: there are no
+        // flags, and the last bytes of the signature must not be taken for them.
+        let file = FakeSigner::new(1);
+        let token = TokenSigner::new(1, USER_PRESENT);
+        let plain = sign(&file, PayloadKind::Approval, b"p").unwrap();
+        let sig = sign(&token, PayloadKind::Approval, b"p").unwrap();
+        let bytes = plain.0.signature().as_bytes().to_vec();
+        let forged = with_inner(&sig, Algorithm::Ed25519, bytes);
+        assert_eq!(
+            verify(&token.public(), PayloadKind::Approval, 1, b"p", &forged),
+            Err(VerifyError::Invalid)
+        );
+    }
+
+    #[test]
+    fn the_signatures_of_openssh_with_a_token_key_are_judged_by_the_flag() {
+        let check = |key: &str, signature: &str| {
+            verify(
+                &PublicKey::from_openssh(key).unwrap(),
+                PayloadKind::Sponsorship,
+                FORMAT_VERSION,
+                SK_PAYLOAD,
+                &Signature::from_armored(signature).unwrap(),
+            )
+        };
+        assert_eq!(check(SK_TOUCH_KEY, SK_TOUCH_SIGNATURE), Ok(()));
+        // The key was made with `no-touch-required`: the key reads, its signature is refused.
+        let error = check(SK_NO_TOUCH_KEY, SK_NO_TOUCH_SIGNATURE).unwrap_err();
+        assert_eq!(error, VerifyError::NoUserPresence);
+        assert!(error.to_string().contains("no-touch-required"), "{error}");
+    }
+
+    #[test]
+    fn a_token_key_of_another_type_is_refused() {
+        assert!(PublicKey::from_openssh(SK_ECDSA_KEY).is_err());
+        assert!(Signature::from_armored(SK_ECDSA_SIGNATURE).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_signer_takes_a_signature_with_a_touch_and_refuses_one_without() {
+        let body = |signature| format!("cat > /dev/null; cat <<'EOF'\n{signature}\nEOF");
+        let (dir, path) = fake_program("token-touch", &body(SK_TOUCH_SIGNATURE));
+        let signature = SshKeygen::with_program(&path, dir.join("key"))
+            .sign(b"m")
+            .unwrap();
+        assert!(signature.signing_key().is_token_key());
+        let _ = std::fs::remove_dir_all(&dir);
+        let error = sign_with_fake("token-no-touch", &body(SK_NO_TOUCH_SIGNATURE), b"m");
+        assert!(matches!(error, SignError::NoUserPresence), "{error:?}");
+        assert!(error.to_string().contains("no-touch-required"), "{error}");
+        assert!(error.io_error().is_none());
     }
 }

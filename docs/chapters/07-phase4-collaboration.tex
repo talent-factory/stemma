@@ -304,6 +304,8 @@ Bricht der Befehl zwischen der Erklärung und dem Eintrag ab, liegt eine Erklär
 die kein Eintrag nennt.
 Sie zählt nicht, und der Befehl lässt sich wiederholen: Eine Ed25519-Signatur ist
 deterministisch, die Wiederholung erzeugt also dieselbe Datei.
+Ein Hardware-Schlüssel (\in{Abschnitt}[sec:signatures]) zählt seine Signaturen mit; mit ihm
+erzeugt die Wiederholung eine zweite Datei, und die erste bleibt ohne Eintrag und ohne Wirkung.
 Den Zustand \quotation{Eintrag ohne Beweis}, den es bis zur Version 15 gab, gibt es nicht mehr.
 
 Die Menge der Erklärungen hat keine Ordnung.
@@ -879,11 +881,40 @@ Nennt die Signatur einen anderen, schlägt sie fehl.
 Welcher Schlüssel zu welchem Akteur gehört, entscheidet das Akteursregister des Basis-Commits
 (\in{Abschnitt}[sec:register]); das ist nicht Teil dieses Abschnitts.
 
-Angenommen werden nur Ed25519-Schlüssel und der Hash SHA-512.
+Angenommen werden nur der Hash SHA-512 und zwei Schlüsseltypen: \type{ssh-ed25519}, dessen
+privater Teil in einer Datei liegt, und \type{sk-ssh-ed25519@openssh.com}.
 Eine Signatur mit einem anderen Namensraum, Schlüsseltyp oder Hash lehnt schon das Einlesen ab.
 Eine unbekannte Formatversion lehnt die Prüfung ab, bevor sie die Signatur ansieht,
 und ein falscher Typ, eine falsche Version, ein anderer Schlüssel oder eine andere Nutzlast
 lassen die Prüfung fehlschlagen.
+{\bf Der Hardware-Schlüssel.}
+Der private Teil eines Schlüssels vom Typ \type{sk-ssh-ed25519@openssh.com} liegt auf einem
+Hardware-Token und verlässt es nie.
+Das Token signiert ausser der Nachricht ein Byte mit Merkmalen und einen Zähler, und eines der
+Merkmale sagt, dass jemand das Token berührt hat (\quotation{Benutzer anwesend}).
+Der Kern verlangt dieses Merkmal bei jeder Signatur eines solchen Schlüssels, ohne Ausnahme nach
+Typ des Beweises (ADR-020).
+Er liest es erst, nachdem die Signatur gilt: Die Merkmale sind mitsigniert, also kann niemand
+eines nachträglich setzen, ohne die Signatur zu zerstören.
+Weder \type{ssh-keygen -Y verify} noch die Bibliothek \type{ssh-key} prüft es; diese Prüfung
+gehört Stemma.
+Eine PIN verlangt der Kern nicht, und den Zähler wertet er nicht aus.
+
+\startwarnbox
+Ein Schlüssel, der mit \type{ssh-keygen -O no-touch-required} entstand, verlangt keine Berührung.
+Seinem öffentlichen Teil sieht man das nicht an, das Register nimmt ihn also auf.
+Seine Signaturen tragen das Merkmal nicht, und keine von ihnen zählt.
+Wer ein Repository mit einem solchen Schlüssel als einzigem Owner-Schlüssel in den durchsetzenden
+Modus führt, kann mit ihm dort nichts beweisen und muss zuerst einen anderen Schlüssel ins
+Register bringen; der Schritt in den Modus hat keinen Weg zurück.
+Eine Probe mit \type{stemma register cosign} zeigt vorher, ob der Schlüssel taugt.
+\stopwarnbox
+
+Die Aufforderung, das Token zu berühren, schreibt Stemma auf die Standardfehlerausgabe, bevor es
+\type{ssh-keygen} aufruft.
+Es erkennt den Schlüsseltyp an der Datei des öffentlichen Schlüssels.
+
+{\bf Tests.}
 Die Tests der Logik brauchen keinen Schlüssel auf der Platte: ein \type{Signer} im Test leitet
 einen Schlüssel aus einem festen Startwert ab.
 Nur die Tests der Implementierung mit \type{ssh-keygen} legen einen Schlüssel in einem
@@ -891,6 +922,9 @@ temporären Verzeichnis an und werden ohne \type{ssh-keygen} mit einem Hinweis �
 Ist \type{STEMMA_REQUIRE_SSH_KEYGEN} gesetzt, wie in \type{just ci} und im CI-Workflow,
 schlägt ein solcher Test stattdessen fehl,
 damit ein Lauf ohne \type{ssh-keygen} nicht unbemerkt nichts prüft.
+Die Signaturen eines Hardware-Schlüssels stammen in den Tests aus einem Nachbau im Prozess und aus
+\type{sk-dummy}, dem nachgebildeten Token von OpenSSH; mit einem echten Token ist der Weg noch
+nicht erprobt.
 
 \section[sec:policy-file]{Die Policy-Datei}
 
@@ -1284,7 +1318,29 @@ damit ein Schlüssel genau eine Identität nennt.
 Es gibt mindestens einen Owner mit einem aktiven Schlüssel, und nur ein Mensch kann Owner sein.
 Die Datei ist höchstens 64~KiB gross, hat höchstens 256 Einträge mit je höchstens 8 Schlüsseln,
 und Zeilenende, Leerzeilen und Leerzeichen am Zeilenende gelten wie bei der Policy-Datei.
-Ein Schlüssel steht in der Form von OpenSSH ohne Kommentar; nur Ed25519 ist erlaubt.
+Ein Schlüssel steht in der Form von OpenSSH ohne Kommentar: sein Typ, dann der Schlüssel in
+Base64.
+Erlaubt sind \type{ssh-ed25519} und der Hardware-Schlüssel \type{sk-ssh-ed25519@openssh.com}
+(\in{Abschnitt}[sec:signatures]).
+So sieht jeder Leser der Datei, welcher Owner wie geschützt ist; eine Regel, die einen Typ
+verlangt, gibt es nicht.
+
+Eine Datei mit einem Hardware-Schlüssel hat die Version~3:
+
+\starttyping
+stemma-register 3
+entry human daniel owner
+key sk-ssh-ed25519@openssh.com AAAAGnNrLXNz... active
+key ssh-ed25519 AAAAC3Nza... retired 12
+\stoptyping
+
+Die erste Zeile nennt immer die kleinste Version, die das Register fassen kann.
+Ein Register ohne Hardware-Schlüssel behält also seine Bytes, und ein älteres Programm lehnt eine
+Datei mit einem an der ersten Zeile ab, statt den Schlüssel für einen Schaden zu halten.
+Ein Hardware-Schlüssel in einer Datei der Version~1 oder~2 ist ebenso ein Fehler wie eine Version~3
+ohne einen.
+Das Format des Repositorys steigt aus demselben Grund auf Version~25, beim nächsten Eintrag des
+Logs (ADR-009).
 
 {\bf Agenten.}
 Ein Agent hat einen eigenen Eintrag mit eigenem Schlüssel und eigener Rolle.
@@ -1352,8 +1408,9 @@ entry human mia member
 key ssh-ed25519 AAAAC3Nzc... revoked 40 log 5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a
 \stoptyping
 
-Eine Datei der Version~2 nennt mindestens ein Log, sonst hat sie die Fassung der Version~1, und
-eine Grenze der Version~1 zählt wie bisher in jedem Log nach ihrer Nummer.
+Eine Datei der Version~2 nennt mindestens ein Log, sonst hat sie die Fassung der Version~1.
+In Version~3 darf eine Grenze ihr Log ebenfalls nennen.
+Eine Grenze der Version~1 zählt wie bisher in jedem Log nach ihrer Nummer.
 In jedem anderen Log ist die Grenze der Eintrag \type{fetch}, der den Commit mit dem Register
 brachte: Die Einträge davor zählen, die ab ihm nicht.
 Hat kein solcher Eintrag die Grenze gebracht, zählt kein Eintrag dieses Logs vor ihr.

@@ -12,6 +12,7 @@ use crate::object::{
     Blob, BlobId, Commit, Commit2, CommitId, FileMode, Kind, ObjectId, Tree, TreeEntry, TreeId,
 };
 use crate::repository::Repository;
+use crate::signature::{PublicKey, SignError, Signature, Signer, NAMESPACE};
 use crate::store::{sealed, FsObjectStore, ObjectStore, RawObject, StoreError};
 
 /// Makes a symbolic link to a file and says whether it did. Without the right to create one
@@ -244,4 +245,58 @@ pub(crate) fn write_remote_ref(root: &Path, name: &str, commit: CommitId) {
     let path = root.join("refs/remotes").join(name);
     fs::create_dir_all(path.parent().expect("a name with a directory")).expect("create dirs");
     fs::write(path, reference.encode()).expect("write the remote reference");
+}
+
+/// A signer that makes the signatures of a token key in process, from a fixed seed, as a hardware
+/// token does: the Ed25519 signature covers the hash of the application, the flags, the counter,
+/// and the hash of the data. A test chooses the flags; `0x01` says that a user touched the token.
+pub(crate) struct TokenSigner {
+    pair: ssh_key::private::Ed25519Keypair,
+    flags: u8,
+}
+
+impl TokenSigner {
+    /// The application that `ssh-keygen -t ed25519-sk` gives a key.
+    const APPLICATION: &'static str = "ssh:";
+
+    pub(crate) fn new(seed: u8, flags: u8) -> Self {
+        Self {
+            pair: ssh_key::private::Ed25519Keypair::from_seed(&[seed; 32]),
+            flags,
+        }
+    }
+
+    fn key_data(&self) -> ssh_key::public::KeyData {
+        ssh_key::public::SkEd25519::new(self.pair.public, Self::APPLICATION).into()
+    }
+
+    pub(crate) fn public(&self) -> PublicKey {
+        let key = ssh_key::PublicKey::from(self.key_data());
+        PublicKey::from_openssh(&key.to_openssh().unwrap()).unwrap()
+    }
+}
+
+impl Signer for TokenSigner {
+    fn sign(&self, message: &[u8]) -> Result<Signature, SignError> {
+        use ssh_key::{Algorithm, HashAlg, LineEnding, SshSig};
+        let data = SshSig::signed_data(NAMESPACE, HashAlg::Sha512, message).unwrap();
+        let mut trailer = vec![self.flags];
+        trailer.extend(7u32.to_be_bytes());
+        let mut signed = HashAlg::Sha256.digest(Self::APPLICATION.as_bytes());
+        signed.extend(&trailer);
+        signed.extend(HashAlg::Sha256.digest(&data));
+        // The bound brings the method of the trait `Signer` of a crate that is no dependency.
+        fn raw(key: &impl ssh_key::SigningKey, data: &[u8]) -> ssh_key::Signature {
+            key.try_sign(data).unwrap()
+        }
+        let inner = raw(&ssh_key::PrivateKey::from(self.pair.clone()), &signed);
+        let mut bytes = inner.as_bytes().to_vec();
+        bytes.extend(trailer);
+        let signature = ssh_key::Signature::new(Algorithm::SkEd25519, bytes).unwrap();
+        let armored = SshSig::new(self.key_data(), NAMESPACE, HashAlg::Sha512, signature)
+            .unwrap()
+            .to_pem(LineEnding::LF)
+            .unwrap();
+        Ok(Signature::from_armored(&armored).unwrap())
+    }
 }
