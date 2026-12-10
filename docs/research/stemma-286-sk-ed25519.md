@@ -28,7 +28,8 @@ source of `ssh-key` 0.6.7; nothing was run. This note records what was run on 20
   see it while the token waits. The `Signer` itself would still refuse the result today, because
   `Signature::from_armored` accepts Ed25519 only.
 - The `ssh-keygen` of macOS (`/usr/bin`, OpenSSH 10.5p1 with LibreSSL) has no built-in FIDO
-  support; it needs `SSH_SK_PROVIDER` or the OpenSSH of Homebrew.
+  support; it needs `SSH_SK_PROVIDER` or the OpenSSH of Homebrew. The provider that macOS ships
+  (`/usr/lib/ssh-keychain.dylib`) does not make keys of this type.
 - **Not verified: a real hardware token.** The YubiKey was not at hand. All signatures of a key
   of this type were made by `sk-dummy`, the software authenticator of the OpenSSH test suite.
 
@@ -105,6 +106,12 @@ Besides the script:
   `No FIDO SecurityKeyProvider specified` and `Key enrollment failed: invalid format`.
 - With the OpenSSH of Homebrew and no authenticator attached: `Key enrollment failed: device not
   found`.
+- The provider that macOS ships, `/usr/lib/ssh-keychain.dylib` (it exports `sk_enroll` and
+  `sk_sign`): `/usr/bin/ssh-keygen -t ed25519-sk -w /usr/lib/ssh-keychain.dylib` ends with
+  `Key enrollment failed: requested feature not supported`. The built-in way of macOS gives no
+  key of this type. Not tried, and not expected to work: a passkey of a password manager, which
+  speaks WebAuthn in the browser and not to `libfido2`, and TOTP (Google Authenticator), which
+  signs nothing.
 
 ## Source references
 
