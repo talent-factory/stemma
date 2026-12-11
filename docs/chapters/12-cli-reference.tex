@@ -100,9 +100,8 @@ stemma help [Befehl]
 Unterbefehl nennt man beide, etwa \type{stemma help op restore}.
 Ohne Befehl zeigt \type{stemma help} die Übersicht wie \type{stemma --help}.
 Der Aufruf \type{stemma} allein und jede Befehlsgruppe ohne Unterbefehl
-(etwa \type{stemma op}, \type{stemma remote} oder \type{stemma namespace}) schreiben die Hilfe auf
-die
-Fehlerausgabe und enden mit Exit-Code 2, denn es fehlt ein Befehl.
+(etwa \type{stemma op}, \type{stemma remote} oder \type{stemma namespace})
+schreiben die Hilfe auf die Fehlerausgabe und enden mit Exit-Code 2, denn es fehlt ein Befehl.
 Die Hilfe von \type{--help} und \type{help} braucht weder einen Akteur noch ein Repository,
 schreibt auf die Standardausgabe und endet mit Exit-Code 0.
 
@@ -113,8 +112,8 @@ unter \type{account} und \type{namespace}; sie haben die Option nicht. Es gibt k
 Positionsargument dafür, denn \type{track} braucht die Positionsargumente für die Pfade,
 \type{op restore} für die Nummer und \type{purge} für die ID des Blobs.
 Ausser \type{init} und diesen Befehlen öffnet jeder Befehl das Repository in diesem Verzeichnis
-oder, wenn es dort
-keines gibt, im nächsten übergeordneten Verzeichnis mit \type{.stemma} (ADR-009), wie Git.
+oder, wenn es dort keines gibt, im nächsten übergeordneten Verzeichnis mit \type{.stemma}
+(ADR-009), wie Git.
 Ist an der Stelle selbst etwas im Weg, etwa ein \type{.stemma}, das eine Datei ist, sucht der
 Befehl nicht weiter. Ein \type{.stemma} muss dem Benutzer gehören, der den Befehl
 ausführt, im Verzeichnis selbst wie oberhalb davon. Sonst könnte ein anderer Benutzer ein
@@ -232,7 +231,7 @@ und für jede spätere Stufe: Das ältere Programm meldet die unbekannte Version
 Die neueste Stufe ist Format 25, das den Hardware-Schlüssel in Register und Signaturen zulässt
 (ADR-020); was die Stufen dazwischen einführen, steht in ADR-009.
 Dieses Programm hebt ein älteres Repository mit dem nächsten Eintrag oder Purge direkt auf
-Format 25.
+diese Stufe.
 
 Ein Git-Worktree ist keine eigene Arbeitskopie für Stemma. Ohne ein eigenes \type{stemma init}
 öffnet ein Befehl im Worktree das \type{.stemma} der Wurzel, weil die Suche die übergeordneten
@@ -250,7 +249,7 @@ Die zweite Arbeitskopie von Stemma ist ein Worktree von Stemma, den \type{worktr
 Auch \type{op restore --dry-run}, \type{switch --dry-run} und \type{purge} ohne \type{--apply}
 verlangen einen Akteur,
 obwohl sie nichts schreiben; sie prüfen ihn, bevor sie das Repository öffnen.
-Dasselbe gilt für \type{diff} mit zwei Kennungen, \type{pr submit}, \type{pr show} mit
+Einen Akteur verlangen auch \type{diff} mit zwei Kennungen, \type{pr submit}, \type{pr show} mit
 \type{--remote}, \type{activity}, \type{remote visibility} und \type{register cosign}.
 Ohne Akteur laufen \type{log}, \type{op log}, \type{op verify}, \type{op anchor}, die Listenformen
 von \type{branch} und \type{tag}, \type{worktree list}, \type{pr list}, \type{pr show} ohne
@@ -332,8 +331,10 @@ Bei \type{diff}, \type{status}, \type{log}, \type{op log}, \type{op verify},
 \type{pr show}, \type{check list}, \type{lease show}, \type{activity},
 \type{--dry-run} und dem Plan von \type{purge} ist sie Code 1.
 Auch bei \type{remote visibility}, \type{account} und \type{namespace} ist sie Code 1, obwohl der
-Hub die Änderung dann schon hält; \type{namespace show} oder \type{namespace list} zeigt den
-Stand.
+Hub die Änderung dann schon hält.
+Den Stand zeigt nach \type{remote visibility} und den meisten Befehlen unter \type{namespace}
+\type{namespace list} oder \type{namespace show}, bei \type{account} ein neuer Aufruf;
+zu \type{namespace reserve} siehe dort.
 Code 3 hat Vorrang vor 5 und 6, wenn ein Ergebnis besteht, aber unvollständig oder nicht
 gesichert ist: Ein Zeiger bewegte sich nur zum Teil, ein Sichern auf den Datenträger scheiterte
 (auch das eines Snapshots, der vorher kam), oder die Ausgabe, die allein das Ergebnis nennt,
@@ -350,19 +351,23 @@ in kanonischer Form, ein Objekt, das ein Baum oder der Index nennt, fehlt oder l
 lesen, ein Commit, den eine Referenz oder ein Commit nennt, fehlt, lässt sich nicht lesen
 oder hat eine andere Art, oder ein Anker passt nicht
 (sein Eintrag fehlt, stammt aus der Zeit vor der Kette oder hat einen anderen Hash).
-Dazu gehören auch ein beschädigtes Register,
-eine beschädigte Erklärung und der Widerspruch zu einem
-Hub: eine gekürzte oder umgeschriebene Aufzeichnung (\type{remote verify}, \type{activity}) und ein
-Log, das einem bestätigten Anker nicht entspricht (\type{op anchor}, \type{op verify --hub}).
+Dazu gehören auch ein beschädigtes Register, eine beschädigte Erklärung
+und der Widerspruch zu einem Hub:
+eine gekürzte oder umgeschriebene Aufzeichnung (\type{remote verify}),
+eine gebrochene Kette oder Ordnung (\type{remote verify}, \type{activity})
+und ein Log, das einem bestätigten Anker nicht entspricht (\type{op anchor},
+\type{op verify --hub}).
 \type{op log} endet mit 5 und listet nichts, wenn sich die Referenzen wegen eines Schadens nicht
 lesen lassen oder der Eintrag vor dem ältesten gezeigten beschädigt ist.
 Ein Skript wiederholt den Befehl nicht; eine Person sieht sich das Repository an.
 \item {\bf 6:} Der Befehl ist gescheitert, weil eine Sperre gehalten ist: die Sperre der
 Referenzen, oder das Log, dessen Schreiber jede Nummer an einen anderen verlor.
 Bei den Befehlen, die einen Hub fragen, steht Code 6 auch für einen Hub, der beschäftigt ist (503)
-oder die Anfragen begrenzt (429), für eine abgelehnte Anmeldung und für einen Stand,
-den ein anderer
-Schreiber inzwischen bewegte.
+oder die Anfragen begrenzt (429), für eine abgelehnte Anmeldung
+und, ausser bei \type{push} und \type{activity}, für einen Stand, den ein anderer Schreiber
+inzwischen bewegte.
+Ein veralteter \type{push} (409) endet mit Code 1, denn vor der Wiederholung kommt ein
+\type{fetch}.
 Er hinterlässt höchstens die Spuren von Code 1, und ein späterer Aufruf kann gelingen:
 Ein Skript wartet und versucht es einige Male.
 Eine Sperre eines anderen Rechners oder in einer älteren Form übernimmt kein Befehl;
@@ -376,11 +381,14 @@ Ein unterbrochenes \type{op restore} entfernt ausserdem die temporäre Datei, di
 schrieb; liess sie sich nicht entfernen, nennt die Fehlermeldung sie.
 Was der Befehl bis dahin schrieb, bleibt wie nach einem Absturz: Objekte, die kein Commit nennt,
 und höchstens ein Eintrag ohne seine Zeigerbewegung. Ein erneuter Aufruf ist unbedenklich;
-nur in vier Fällen kommt vorher etwas anderes.
+in den folgenden Fällen kommt vorher etwas anderes.
 Nach einem unterbrochenen \type{purge --apply}, dessen Journal schon besteht, muss zuerst
 \type{purge --resume} oder \type{purge --abort} kommen, nach \type{push} zuerst \type{fetch}.
 Stand bei \type{pr open}, \type{pr close} oder \type{pr approve} der Eintrag schon, folgt
 \type{pr submit}; zu \type{lease override} siehe dort.
+Nach \type{clone} lehnt ein zweiter Aufruf das Verzeichnis ab, das der erste anlegte (siehe dort).
+Bleibt bei \type{register} die Datei \type{register.tmp} liegen, löscht man sie zuerst.
+Ein zweites \type{namespace reserve} kann den Namen als vergeben melden (siehe dort).
 \stopitemize
 
 \startplacetable[title={Exit-Code 3 und der nächste Schritt},reference=tab:exit3,location=split]
@@ -642,8 +650,9 @@ aber die Ausgabe liess sich nicht schreiben. \stopxcell
 \startxcell[width=0.35\textwidth] Der Eintrag steht im Log,
 aber die Datei der Lease oder der Beweis nicht,
 oder die Ausgabe liess sich nicht schreiben. \stopxcell
-\startxcell Den Aufruf wiederholen; nach \type{override} ohne Beweis
-\type{lease release} und \type{lease take}. \stopxcell
+\startxcell Fehlt die Datei der Lease, den Aufruf wiederholen;
+fehlt nach \type{override} der Beweis, \type{lease release} und \type{lease take}.
+Scheiterte nur die Ausgabe, nicht wiederholen; \type{lease show} zeigt den Stand. \stopxcell
 \stopxrow
 \startxrow
 \startxcell[width=0.26\textwidth] \type{pr open}, \type{pr close}, \type{pr approve},
@@ -658,16 +667,18 @@ ein Prüfergebnis nur für den Kopf eines Pull Requests. \stopxcell
 \startxcell[width=0.26\textwidth] \type{pr merge} eines Pull Requests, der nur im Klon gilt \stopxcell
 \startxcell[width=0.35\textwidth] Die Bewegung von \type{main} oder der Eintrag
 \type{pr-merge} kam nicht zu Ende,
-oder der Worktree mit \type{main} folgte nicht. \stopxcell
-\startxcell \type{pr merge} wiederholen; sagt die Meldung, dass der Pull Request gemergt ist,
-stattdessen \type{switch main} im Worktree. \stopxcell
+oder der Worktree mit \type{main} folgte nicht,
+oder die Ausgabe liess sich nicht schreiben. \stopxcell
+\startxcell \type{pr merge} wiederholen, solange \type{pr list} den Pull Request als \type{open}
+zeigt; ist er \type{merged}, nur noch \type{switch main} im Worktree. \stopxcell
 \stopxrow
 \startxrow[bottomframe=on]
 \startxcell[width=0.26\textwidth] \type{pr merge} eines Pull Requests eines Hubs \stopxcell
 \startxcell[width=0.35\textwidth] Der Hub hält den Merge vielleicht oder sicher, aber
-\type{pr-merge} ist nicht geschrieben. \stopxcell
-\startxcell \type{pr merge} wiederholen; er holt, findet die Änderung auf dem Hub und zeichnet
-den Merge auf. \stopxcell
+\type{pr-merge} ist nicht geschrieben,
+oder die Ausgabe liess sich nicht schreiben. \stopxcell
+\startxcell \type{pr merge} wiederholen, solange \type{pr list} den Pull Request als \type{open}
+zeigt; er holt, findet die Änderung auf dem Hub und zeichnet den Merge auf. \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
@@ -722,7 +733,11 @@ lehnen \type{track}, \type{commit}, \type{switch}, \type{merge}, \type{rebase}, 
 \type{worktree remove} und \type{diff} mit
 dem Working-Copy-Commit ab, wenn sie die Sperre nehmen,
 also bevor sie ein Objekt schreiben (Exit-Code 1).
-Dasselbe gilt für die Befehle der Zusammenarbeit und des Netzes, die der Absatz {\bf Sperre} nennt.
+Auch die Befehle der Zusammenarbeit und des Netzes, die der Absatz {\bf Sperre} nennt, lehnen ab,
+sobald sie die Sperre nehmen (Exit-Code 1);
+Objekte können \type{fetch} und \type{pr merge} dann schon geschrieben haben.
+Bei \type{push} hat der Hub das Ref-Update dann schon angenommen:
+Er endet mit Exit-Code 3, und nach dem Purge bringt \type{fetch} den Stand.
 Die Meldung nennt das Journal, \type{stemma purge --resume} und \type{--abort}.
 \type{purge --apply} lehnt ebenfalls ab, mit Exit-Code 3, denn ein Purge ist schon begonnen.
 Lesen bleibt möglich: \type{log}, \type{op log}, \type{op verify},
@@ -2763,7 +2778,7 @@ Ein Purge ersetzt ihn durch einen Stub, wenn er einen der beiden Commits umschre
 \stoptyping
 
 {\bf Schlüssel des Hubs.} Der Eintrag, mit dem ein Mensch den Schlüssel des Hubs eines Remote neu
-festhält (ADR-011, ADR-026), zeigt die Operation \type{remote-pin} und in der zweiten Zeile den
+festhält (ADR-011, ADR-026), zeigt die Operation \type{remote-pin} und in der zweiten Zeile das
 Remote, den Fingerabdruck des bisherigen Schlüssels (\type{old}, \type{-}, wenn die
 Konfiguration keinen hielt) und den des neuen (\type{new}).
 Er nennt keinen Zeiger und keinen Commit; sein Ausgang ist weder \type{!} noch \type{?}, ein
@@ -3528,7 +3543,7 @@ stemma register add-agent bot.pub --agent bot --sponsor mia --cosign bot.sig --a
 
 \section{pr}
 
-Eröffnet, schliesst und merget einen Pull Request, gibt ihn frei und listet die Pull Requests
+Eröffnet, schliesst und mergt einen Pull Request, gibt ihn frei und listet die Pull Requests
 (ADR-004, ADR-019). Die Belege eines Pull Requests sind signierte Erklärungen, die das Operation
 Log nennt (ADR-025); seine Nummer ist die Nummer des Eintrags, der ihn öffnet.
 Mit einem Remote erreichen die Erklärungen den Hub, und \type{pr show} liest sie dort mit den
@@ -3553,7 +3568,7 @@ stemma pr show [-C VERZEICHNIS] [--remote NAME] [--key SCHLÜSSELDATEI] [--json]
 \startitemize
 \item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories.
 Standard ist das aktuelle.
-\item {\bf BRANCH:} Der Branch, den der Pull Request in \type{main} merged. Seine Spitze ist der
+\item {\bf BRANCH:} Der Branch, den der Pull Request in \type{main} mergt. Seine Spitze ist der
 Kopf des Pull Requests.
 \item {\bf PULL:} Der Pull Request: seine Nummer in diesem Klon, wie \type{pr list} sie zeigt,
 oder mindestens acht hexadezimale Stellen in Kleinbuchstaben des Hashes seiner Eröffnung, mit oder
@@ -3570,9 +3585,9 @@ mit zwölf Stellen.
 \item {\bf \type{--remote} NAME:} Bei \type{open} macht der Befehl die Eröffnung für das
 Repository des Hubs dieses Remotes und übermittelt sie sofort. \type{close} und \type{approve}
 folgen der Eröffnung: Nennt sie ein Repository eines Hubs, nennen es auch ihre Erklärungen,
-und der
-Befehl übermittelt sie an das Remote mit diesem Repository; die Option wählt es, wenn mehrere
-Remotes es haben. Bei \type{submit} wählt sie das Remote ebenso, bei \type{show} liest der
+und der Befehl übermittelt sie an das Remote mit diesem Repository; die Option wählt es,
+wenn mehrere Remotes es haben.
+Bei \type{submit} wählt sie das Remote ebenso, bei \type{show} liest der
 Befehl mit ihr die Erklärungen, die der Hub hält.
 \item {\bf \type{--offline}:} Die Erklärung entsteht für den Hub, geht aber jetzt nicht hinaus;
 \type{pr submit} übermittelt sie später. Bei \type{open} braucht die Option \type{--remote}.
@@ -3627,12 +3642,12 @@ Register besteht, ein Owner.
 diesen Kopf; jeder spätere Commit macht sie ungültig. Wer den Pull Request öffnete oder einen
 Commit darin schrieb, gibt ihn nicht selbst frei. Die Signatur der Freigabe ist Teil ihrer
 Erklärung; eine Beweisdatei schreibt der Befehl nicht.
-\type{merge} führt den Pull Request durch das Merge-Gate (ADR-019): Das Gate merged den Branch auf
+\type{merge} führt den Pull Request durch das Merge-Gate (ADR-019): Das Gate mergt den Branch auf
 die Spitze von \type{main}, prüft, ob ein Ergebnis einer Prüfung für diese Stufe und diese Spitze
 zählt, bewegt \type{main} in einem Schritt und schreibt \type{pr-merge}. Hat \type{main} die
 Änderung schon, weil ein früherer Aufruf nach der Bewegung stoppte, schreibt der Befehl nur den
-fehlenden Eintrag \type{pr-merge}. Das Gate prüft die Freigaben nicht; \type{pr list} zeigt
-ihre Zahl.
+fehlenden Eintrag \type{pr-merge}. Bei einem Pull Request, der nur im Klon
+gilt, prüft das Gate die Freigaben nicht; \type{pr list} zeigt ihre Zahl.
 \type{list} liest nur und schreibt nichts.
 In einem durchsetzenden Repository gilt eine Eröffnung nur mit einer Signatur, die das Register
 für ihren Eröffner annimmt; ein Pull Request, der im offenen Modus geöffnet wurde, erscheint dort
@@ -3665,9 +3680,10 @@ ohne \type{--key}. Mit \type{--offline} und ohne \type{--remote} schreiben \type
 der Eröffnung hat; \type{submit} sendet sie, sobald eines es hat.
 \type{submit} und \type{show} schreiben nichts in den Klon.
 \type{show} zeigt den Pull Request und seine Erklärungen in diesem Klon.
-Nur mit \type{--remote} braucht er einen Akteur; dann
-liest er die Referenzliste und die Erklärungen des Hubs, prüft das Repository und den Schlüssel
-wie \type{fetch} und zeigt zu jeder Erklärung die Zeilen des Hubs. Eine Erklärung, die nur der
+Nur mit \type{--remote} braucht er einen Akteur;
+dann liest er die Referenzliste und die Erklärungen des Hubs,
+prüft das Repository und den Schlüssel wie \type{fetch}
+und zeigt zu jeder Erklärung die Zeilen des Hubs. Eine Erklärung, die nur der
 Hub hält, steht am Ende. Dass Erklärungen anderer Klone in den eigenen Klon kommen, bringt
 \type{fetch}.
 
@@ -3703,8 +3719,7 @@ Nach einer Übermittlung nennen \type{open}, \type{close}, \type{approve}, \type
 \type{check record} je
 Erklärung ihre Art, ihren Namen und die Antwort des Hubs: die laufende Nummer, den letzten
 Eintrag der Aufzeichnung und die Identität, die das Register nennt,
-oder den Grund der Ablehnung mit
-seinem Wort aus ADR-025.
+oder den Grund der Ablehnung mit seinem Wort aus ADR-025.
 
 \starttyping
 Opened pull request 8 (4ab8537678b1) for branch feat.
@@ -3766,7 +3781,7 @@ ist, wenn dieselbe Eröffnung schon einen Pull Request ergab, der beendet ist,
 wenn ein Reviewer im Register fehlt, wenn die Freigabe gegen das Verbot der
 Selbstfreigabe verstösst, wenn in einem durchsetzenden Repository der Schlüssel fehlt oder die
 Signatur das Register nicht überzeugt, wenn der Branch sich während der Signatur bewegte, wenn
-der Branch seit dem Öffnen einen neuen Kopf hat, wenn das Merge einen Konflikt enthält und wenn
+der Branch seit dem Öffnen einen neuen Kopf hat, wenn der Merge einen Konflikt enthält und wenn
 kein Ergebnis einer Prüfung zählt. Bei einem Konflikt spielt der Autor den Branch neu auf und
 eröffnet einen neuen Pull Request.
 Ebenfalls Exit-Code 1 ohne Schreiben meldet \type{Paused}, wenn eine Schranke von ADR-019 die
@@ -3786,8 +3801,10 @@ von \type{main}, die scheiterte (der Eintrag trägt dann die Zeile
 \type{! the move did not take effect}), oder eine Bewegung, deren Spülen nicht feststeht.
 Exit-Code 3 gilt auch, wenn der Eintrag steht und sich die Ausgabe nicht schreiben liess, auch bei
 einer geschlossenen Pipe.
-Ein erneuter \type{pr merge} mergt nach einer gescheiterten Bewegung neu und schliesst
-sonst die Bewegung von \type{main} ab.
+Steht \type{pr-merge} im Log, wiederholt man \type{pr merge} nicht; \type{pr list} zeigt den Pull
+Request als \type{merged}.
+Ohne \type{pr-merge} mergt ein erneuter \type{pr merge} nach einer gescheiterten Bewegung neu und
+schliesst sonst die Bewegung von \type{main} ab.
 Bricht \type{open}, \type{close} oder \type{approve} zwischen der Erklärung und ihrem Eintrag
 ab, bleibt eine Erklärung liegen, die kein Eintrag nennt; sie zählt nicht, und der Aufruf lässt
 sich wiederholen.
@@ -3881,9 +3898,8 @@ reparieren können; der Hub hält die Erklärung nicht, ein Eintrag im Klon gilt
 
 {\bf Wiederholung.} \type{open} und \type{close} lassen sich nach einem Erfolg nicht wiederholen
 (Exit-Code 1: der Pull Request ist offen oder nicht mehr offen), nach einem Fehler schon.
-Nach \type{close} öffnet \type{open} dieselbe Eröffnung nicht noch einmal (zählt ein
-Hardware-Token
-seine Signaturen mit, ist die neu signierte eine andere).
+Nach \type{close} öffnet \type{open} dieselbe Eröffnung nicht noch einmal
+(zählt ein Hardware-Token seine Signaturen mit, ist die neu signierte eine andere).
 \type{approve} lässt sich wiederholen; die Freigaben derselben Identität zählen einmal.
 \type{merge} lässt sich nach jedem Fehler und nach einem Absturz wiederholen, solange
 \type{pr-merge} nicht im Log steht; danach
@@ -4031,8 +4047,7 @@ der Standardfehlerausgabe, dass die Lease schon übernommen ist.
 Exit-Code 6 meldet eine gehaltene Sperre der Referenzen.
 Exit-Code 3 meldet einen Eintrag, der geschrieben ist, während die Datei der Lease nicht ersetzt
 wurde oder die Beweisdatei oder die Ausgabe sich nicht schreiben liess;
-der nächste Aufruf liest die Datei und
-entscheidet neu.
+der nächste Aufruf liest die Datei und entscheidet neu.
 Dazu gehört der Eintrag von \type{override}, dessen Signatur misslang, etwa weil die zweite
 Berührung ausblieb (nach Ctrl-C an dieser Stelle endet er mit 130):
 Ohne Beweis zählt er nicht, die Lease gehört dem Owner aber schon, und ein
@@ -4128,9 +4143,8 @@ löscht; schlägt das fehl, ist es ein Fehler von Stemma, und der Befehl bricht 
 {\bf Ablauf mit \type{--apply}.} Der Purge speichert zuerst das Verzeichnis in einem
 Snapshot, damit eine Änderung mit dem Geheimnis im Plan steht. Dann nimmt er die Sperre der
 Referenzen, hält sie bis zum Ende und plant unter ihr neu; sein Plan kann also von einem
-zuvor gezeigten abweichen. Er hebt das Repository auf das heutige Format (25),
-falls es tiefer steht;
-ältere Programme lehnen dieses Format ab. Dann schreibt er das Journal
+zuvor gezeigten abweichen. Er hebt das Repository auf das heutige Format,
+falls es tiefer steht; ältere Programme lehnen dieses Format ab. Dann schreibt er das Journal
 \type{.stemma/purge-pending}. Ab hier lehnt jeder andere Befehl ab, der schreibt (siehe die
 gemeinsamen Regeln). Dann schreibt der Purge die neuen
 Bäume und Commits, prüft jeden Zeiger, schreibt den Eintrag \type{purge} und bewegt die
@@ -4334,7 +4348,7 @@ ist ein Aufruffehler (Exit-Code 2).
 muss, in der Form von \type{ssh-keygen -l}: \type{SHA256:} und die Base64-Zeichen des Hashes.
 Er kommt über einen zweiten Kanal. Ohne die Option beruht der erste Kontakt auf Vertrauen, und
 die Ausgabe nennt den Fingerabdruck zum Vergleich. Eine andere Form ist ein Aufruffehler.
-\item {\bf \type{--ca-file} DATEI:} Eine Datei mit Zertifikaten in PEM, deren Wurzeln für diesen
+\item {\bf \type{--ca-file} DATEI:} Eine Datei mit Zertifikaten in PEM, deren Wurzeln für dieses
 Remote an die Stelle der eingebauten treten. Der Pfad ist absolut, denn alle Worktrees teilen
 die Konfiguration.
 \item {\bf \type{--sign-in}:} Der Hub verlangt eine Anmeldung (ADR-024). Jeder Befehl mit diesem
@@ -4693,8 +4707,9 @@ zu löschen und der Klon zu wiederholen ist.
 {\bf Wiederholen.} Nach Exit-Code 1 und 6 ist nichts angelegt, und der Aufruf lässt sich
 wiederholen. Nach einem Erfolg, nach Exit-Code 3 und nach einem Absturz, der das Verzeichnis
 zurückliess, lehnt ein zweiter Aufruf das Verzeichnis ab (Exit-Code 1).
-Zeigt \type{remote list} dort das Remote, setzt \type{fetch} fort; sonst löscht man das
-Verzeichnis und klont neu.
+Zeigt \type{remote list} dort das Remote, setzt \type{fetch} fort, und
+\type{switch -c main remotes/origin/heads/main} legt den Branch an, wenn er fehlt;
+sonst löscht man das Verzeichnis und klont neu.
 
 \starttyping
 $ stemma clone --actor "human mia" https://hub.example/talent-factory/stemma
@@ -4869,9 +4884,9 @@ Schlüssel als Owner hält, und eines ohne \type{.stemma-policy}, die sich verwe
 lesen lässt (\in{Abschnitt}[sec:cli-namespace]).
 Ebenso für einen gesperrten Schlüssel (403, \type{key-blocked}) wie bei \type{remote add}.
 Exit-Code 1 für einen Upload über einer Grenze des Hubs (413, \type{too-large}):
-Die Meldung nennt die Grenze, ein Objekt, die Anfrage oder das Kontingent des Repositorys,
-und ihren Wert in Bytes; ein zweiter Aufruf scheitert ebenso, solange die Grenze bleibt,
-und nichts bewegte sich.
+Die Meldung nennt die Grenze, ein Objekt, die Anfrage oder das Kontingent des Repositorys
+oder des Namespace, und ihren Wert in Bytes; ein zweiter Aufruf scheitert ebenso,
+solange die Grenze bleibt, und nichts bewegte sich.
 Exit-Code 1 für ein veraltetes Ref-Update (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.

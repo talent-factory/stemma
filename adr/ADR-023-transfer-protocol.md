@@ -13,8 +13,8 @@ receiving side"), and the answering side of the list of references and of a fetc
 `stemma_core::serve` (STEMMA-288, see "The answering side"), and the fetch and the clone of a
 clone exist as `Repository::fetch` and `Repository::clone_remote` (STEMMA-295), the push as
 `Repository::push` (STEMMA-309), with their commands (STEMMA-305, STEMMA-317). The repeated
-request to a busy hub is not built (see "Open items"). The status of `unknown-want` and the error of a 404 on the list of
-references and on a fetch were settled by the reading path of the hub (STEMMA-302), confirmed by
+request to a busy hub is not built (see "Open items"). The status of `unknown-want` and the
+error of a 404 on the list of references and on a fetch were settled by the reading path of the hub (STEMMA-302), confirmed by
 the author on 2026-11-30 and recorded by STEMMA-340 (see "Mapping to HTTP"). The errors
 `too-large` and `key-blocked` were added by STEMMA-354 (see "Error" and "Mapping to HTTP").
 The requests above the repository, their paths, their sign-in, and the error families
@@ -684,12 +684,13 @@ token signs in again.
 
 | Command | Requests |
 |---|---|
-| Fetch or clone of a public repository | 2 |
-| Fetch or clone of a private repository | 4 |
+| Fetch or clone of a public repository | 4: list, objects, statements, record; 3 if no object is missing |
+| Fetch or clone of a private repository | 6: the same and the sign-in |
 | Push | 5: sign-in, upload, ref update, and the anchor of the new tip of the log (ADR-026) |
 | Push without new objects | 4: the same without the upload |
 
-A fetch also reads the statements of open pull requests (ADR-025), which may add a request. The
+A fetch and a clone also read the statements and the record of the hub (ADR-025, STEMMA-325);
+the numbers above include both, the first design counted 2 and 4 without them. The
 namespace policy (ADR-027) adds none: the list of references names it in the line
 `namespace-policy`, with the commit of the namespace repository and the policy in its canonical
 form as lowercase hexadecimal digits of its bytes, so that the whole policy stands in one line
@@ -697,8 +698,8 @@ and a cut list never carries a part of it (STEMMA-311).
 
 ### No cache in the first version
 
-A public repository is read with the same two requests as a private one (the list of references
-and the fetch), without the sign-in and without a token; there is no second way of delivery. A
+A public repository is read with the same requests as a private one, without the
+sign-in and without a token; there is no second way of delivery. A
 later cache works on the clone, not on the object: a new GET endpoint with a precomputed stream,
 followed by an ordinary fetch, as a new protocol number that changes no existing request.
 
@@ -767,8 +768,8 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       what reaches them stand in "What would make a pack format necessary", the numbers of the
       lock in ADR-015.
 - [x] The level and the window of the compression, the bound that a receiver names for the window
-      and how the sender learns it. Decided in ADR-029: level 3, a window of 2^27 bytes, and the
-      same bound as a fixed rule of the protocol, so a sender learns it without a request. The media types are set by the HTTP client
+      and how the sender learns it. Decided in ADR-029: level 3, a window of 2^27 bytes, and
+      the same bound as a fixed rule of the protocol, so a sender learns it without a request. The media types are set by the HTTP client
       (ADR-028, "As built").
 - [x] The bounds for the size of an object and of a request: 1 GiB and 16 GiB as the defaults of
       the receiver (STEMMA-289), see "The receiving side".

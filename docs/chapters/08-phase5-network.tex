@@ -23,14 +23,13 @@ Operationen des Kerns wie lokal (ADR-025).
 \item Der Schlüssel auf einem Hardware-Token als zweiter Schlüsseltyp des Registers (ADR-020).
 \stopitemize
 
-Der Umfang ist im Kern und an der Kommandozeile umgesetzt.
+Der Umfang ist im Kern und an der Kommandozeile umgesetzt, bis auf drei Teile:
+ein Befehl, der den Purge von \type{main} auf einem Hub signiert und sendet,
+der Owner-Override auf dem Hub, den ein Hub noch ablehnt und kein Befehl einreicht,
+und die Erprobung des Hardware-Schlüssels mit einem echten Token.
 Die Befehle sind \type{remote}, \type{clone}, \type{fetch} und \type{push}, \type{pr merge} über
 den Hub, \type{pr submit}, \type{op anchor}, \type{op verify --hub}, \type{activity},
 \type{namespace} und \type{account} (\in{Kapitel}[chap:cli]).
-Drei Teile fehlen noch:
-ein Befehl, der den Purge von \type{main} auf einem Hub signiert und sendet,
-der Owner-Override auf dem Hub,
-und die Erprobung des Hardware-Schlüssels mit einem echten Token.
 Commits und Merges auf dem Hub für Agenten ohne Klon gehören zu Phase~6
 (\in{Kapitel}[chap:phase6]).
 Was sonst offen ist, sammelt \in{Abschnitt}[sec:phase5-open].
@@ -93,7 +92,7 @@ darin, sodass die Suche der Befehlszeile es nie findet:
 
 \starttyping
 <verzeichnis>/
-    format        stemma-repository 25
+    format        stemma-repository <Version>
     bare          stemma-bare (die Markierung eines Bare-Repositorys)
     objects/      Objekte (ADR-007)
     refs/heads/   Branches (ADR-008)
@@ -277,8 +276,7 @@ der Reihenfolge, durch Induktion über den Strom.
 Die Eltern eines Commits stehen vor ihm im Strom oder liegen unter einem \type{have}; der
 Empfänger hat sie also vollständig.
 Ein Objekt in den Trees des Commits hat ein Elternteil am selben Pfad mit derselben ID,
-oder es steht
-vor dem Commit im Strom, oder die Antwort hat es bei einem früheren Commit des Stroms
+oder es steht vor dem Commit im Strom, oder die Antwort hat es bei einem früheren Commit des Stroms
 ausgelassen, der selbst vollständig ist.
 Der Vergleich in Schritt 4 ist derselbe, den der Empfänger bei seiner Prüfung anstellt.
 
@@ -548,7 +546,7 @@ Einen Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat, beantwortet
 \type{key-blocked} ohne weitere Zeile (ADR-024).
 Ein abgelehntes Ref-Update beantworten \type{stale} und \type{refused}
 (\in{Abschnitt}[sec:accept-ref-update]), eine abgelehnte Erklärung \type{statement-refused},
-einen widersprechenden Anker \type{anchor-refused} und ein Repository, das fehlt oder nicht
+einen abgelehnten Anker \type{anchor-refused} und ein Repository, das fehlt oder nicht
 gelesen werden darf, \type{not-readable}.
 Die Ablehnungen oberhalb des Repositorys sind zwei Familien, \type{namespace-refused} und
 \type{account-refused}, mit einer Zeile \type{refused} (\in{Abschnitt}[sec:above-repository]).
@@ -742,9 +740,8 @@ Anfrage mit Bytes, die der Test vorgibt, und spricht mit einer Test-CA auch TLS.
 Die Tests gegen einen echten Hub liegen in stemma-hub (ADR-022).
 Den Upload eines Push sendet der Client an \type{objects}, den Anker an \type{anchors};
 die Anker eines Log liest er mit \type{anchors/log}.
-Noch nicht gebaut ist die Wiederholung einer Anfrage, die der Hub wegen Auslastung ablehnt;
-bis dahin enden die Befehle, auch \type{push}, mit Exit-Code 6, und ein späterer Aufruf kann
-gelingen.
+Eine Anfrage, die der Hub wegen Auslastung ablehnt, wiederholt der Client nicht
+(\in{Abschnitt}[sec:phase5-open]); der Befehl endet dann mit Exit-Code 6.
 \stopinfobox
 
 \section[sec:hub-auth]{Anmeldung am Hub}
@@ -1283,7 +1280,6 @@ bei einem besetzten mit 6.
 Wie \type{fetch} die Erklärungen anderer Klone in die Menge bringt, beschreibt
 \in{Abschnitt}[sec:fetch-statements], den Merge über den Hub
 \in{Abschnitt}[sec:push-command].
-Einen Owner-Override reicht noch kein Befehl ein; der Hub nimmt ihn noch nicht an.
 \stopinfobox
 
 \section[sec:fetch-statements]{Die Erklärungen anderer Klone mit dem Fetch}
@@ -1527,15 +1523,15 @@ Einen Lauf auf einer Spitze von \type{main} ohne Basis bringt er nicht mit
 Diese Form ersetzt die Einträge aus Phase 4 als Quelle des Gates und kostet eine neue Version des
 Formats, die Version 16.
 
-Jede der sieben Arten hat ihr Format mit Schreiber und strengem Leser; nur den Owner-Override nimmt
-ein Hub noch nicht an.
+Jede der sieben Arten hat ihr Format mit Schreiber und strengem Leser.
 Der Klon legt seine Erklärungen als Dateien unter \type{.stemma/statements/} ab, benannt nach
 ihrem Hash, und das lokale Gate liest Pull Requests, Freigaben und Prüfergebnisse aus ihnen
 (\in{Kapitel}[chap:phase4], \quotation{Erklärungen und Einträge}).
 Die Funktion, die sie faltet, nimmt die Erklärungen in der Ordnung dessen, der sie hält: im
 Klon in der Ordnung der Einträge des Logs, auf dem Hub in der Ordnung seiner Zeilen.
 Dass ein Pull Request gemergt ist, sagt keine Erklärung; der Klon weiss es aus dem Eintrag
-\type{pr-merge}, der Hub aus dem Eintrag der Aufzeichnung, der \type{main} bewegt hat.
+\type{pr-merge} oder aus einem Eintrag \type{fetch}, der den Merge nennt,
+der Hub aus dem Eintrag der Aufzeichnung, der \type{main} bewegt hat.
 Wie der Hub eine eingereichte Erklärung annimmt, beschreibt
 \in{Abschnitt}[sec:accept-statement], wie ein Fetch sie in einen anderen Klon bringt,
 \in{Abschnitt}[sec:fetch-statements].
@@ -1614,7 +1610,7 @@ Dieselbe Eröffnung nimmt er nicht zweimal an: Nach dem Ende eines Pull Requests
 nächste einen neuen Kopf oder andere Reviewer.
 Zählt ein Hardware-Token seine Signaturen mit, ergibt dieselbe Angabe, neu signiert, eine andere
 Eröffnung (ADR-025).
-Einen Owner-Override nimmt diese Fassung noch nicht an.
+Einen Owner-Override lehnt der Hub heute ab (\in{Abschnitt}[sec:phase5-open]).
 Die Zeit einer gehaltenen Erklärung liegt nie vor der Zeit der letzten Erklärung oder des
 letzten Eintrags der Aufzeichnung; ein Hub, dessen Uhr zurückgesprungen ist, wartet.
 Eine Ablehnung nennt einen Grund, etwa \type{head} mit dem Stand des Branch auf dem Hub oder
@@ -1882,8 +1878,7 @@ zusammensetzt.
 Der Hub übergibt das Ref-Update und einen Kontext: seine öffentliche Adresse, die ID des
 Repositorys, den Ort der Aufzeichnung, seine Zeit und seinen Signierer.
 Sie nimmt Bewegungen von Branches und Tags an, über \type{main} urteilt das Gate
-(\in{Abschnitt}[sec:hub-gate]) oder die Regel des Purge (\in{Abschnitt}[sec:hub-purge]);
-einen Owner-Override nimmt sie noch nicht an.
+(\in{Abschnitt}[sec:hub-gate]) oder die Regel des Purge (\in{Abschnitt}[sec:hub-purge]).
 
 \startitemize[n]
 \item Vor der Sperre vergleicht die Operation die Adresse und die ID mit dem Ref-Update.
@@ -2471,9 +2466,9 @@ und jeden dieser Schlüssel als aktiven Schlüssel dieser Identität; der Name a
 denn er ist nur eine Behauptung.
 Der Hub lehnt dann einen ersten Push und jede Bewegung von \type{main} ab, deren Register sie
 nicht enthält (Grund \type{namespace-owner}).
-So stellt ein Kurs sicher, dass die Lehrperson in jedem Repository Owner ist und den Owner-Override
-geben darf, sobald der Hub ihn annimmt, und \type{op verify} kommt ohne
-Hub zum selben Ergebnis, weil die Rolle im Register steht.
+So stellt ein Kurs sicher, dass die Lehrperson in jedem Repository Owner ist und damit einen
+Owner-Override geben darf.
+\type{op verify} kommt ohne Hub zum selben Ergebnis, weil die Rolle im Register steht.
 
 {\bf Der Gründungs-Commit.}
 Die Namespace-Policy ist Pflicht; für eine fehlende Datei gibt es keine Policy als Vorgabe, denn
@@ -2596,10 +2591,10 @@ ist.
 Die Faltung ist eine reine Funktion über die Liste (\type{protocol::namespace::fold}).
 Ihre Invariante: Jede Erklärung nach der Reservierung trägt die Nummer ihrer Vorgängerin in der
 Zeile \type{after}, und die Nummern folgen ohne Lücke aufeinander.
-Bei $k$ Erklärungen läuft sie in $O(k \log k)$, wegen der geordneten Tabellen der Konten, der
-Repositories und der vergebenen Namen.
-Nur Umbenennungen und Freigaben durchsuchen die bisherigen Namen der Reihe nach, im ungünstigsten
-Fall kostet die Faltung deshalb $O(k^2)$.
+Bei $k$ Erklärungen kostet sie $O(k \log k)$, wegen der geordneten Tabellen der Konten, der
+Repositories und der vergebenen Namen, solange niemand umbenennt oder einen alten Namen freigibt.
+Diese beiden Erklärungen durchsuchen Namen der Reihe nach; im ungünstigsten Fall sind es deshalb
+$O(k^2)$.
 Weil der Hub und ein Klon dieselbe Funktion auf dieselbe signierte Liste anwenden, kommen sie
 zum selben Zustand; den Register-Commit jeder Zeile kann ein Klon mit seinem Speicher
 nachprüfen.
@@ -2888,8 +2883,7 @@ Dessen Gründungs-Commit hält das Register mit dem Schlüssel der Reservierung 
 hinzu und pusht wie in \in{Abschnitt}[sec:push-command]; ohne \type{--public} ist es privat.
 \item Während der Prüfung friert die Lehrperson ein Repository mit einem Grund ein und hebt das
 Einfrieren danach mit \type{unfreeze} auf.
-\item Am Ende liest sie den Stand des Namespace und die Liste der Owner-Overrides, die heute noch
-leer bleibt.
+\item Am Ende liest sie den Stand des Namespace und die Liste der Owner-Overrides.
 \item Für das nächste Jahr benennt sie den Kurs in \type{course-2027} um und gibt den alten
 Namen frei; eine Studentin macht ihr Repository in ihrem Klon mit
 \type{stemma remote visibility} öffentlich, solange der Kurs nicht \quotation{nur privat}
@@ -2949,8 +2943,8 @@ Einen Namespace reservieren, darin ein Repository anlegen, seine Erklärungen le
 Schlüssel an ein Konto des Hubs binden betrifft aber kein einzelnes Repository.
 Für diese Anfragen gibt es zwei weitere Adressen, eine für den Hub als Ganzes und eine je
 Namespace, jede mit ihrer eigenen Anmeldung (ADR-030).
-Gebaut sind im Kern und im Klon die beiden Präfixe der Pfade, die Anmeldung unter jeder Adresse,
-der Rahmen der Fehler, die Anfragen eines Kontos und die eines Namespace, jeweils mit ihren
+Der Kern enthält die beiden Präfixe der Pfade, die Anmeldung unter jeder Adresse,
+den Rahmen der Fehler, die Anfragen eines Kontos und die eines Namespace, jeweils mit ihren
 Gründen der Ablehnung (\in{Abschnitt}[sec:namespace-requests]); die Seite des Hubs gehört zu
 stemma-hub.
 
@@ -2970,9 +2964,8 @@ Eine lesende Anfrage ohne Angaben ist ein \type{GET} ohne Rumpf, jede andere ein
 dessen Rumpf eine Nachricht des Kerns ist.
 Es gibt keine Query und weder \type{PUT} noch \type{DELETE}, sodass der Transport keinen Wert
 ausserhalb einer Nachricht schreibt und jeder Wert auf der Leitung nur eine Form hat.
-Die Tabelle zeigt die entschiedenen Pfade (\in{Tabelle}[tab:above-requests]); gebaut sind
-die beiden Anfragen der Anmeldung, die drei Anfragen eines Kontos und die Anfragen eines
-Namespace.
+Die Pfade nennt \in{Tabelle}[tab:above-requests]; wo sie mit drei Punkten beginnen, steht die
+Adresse des Hubs oder des Namespace davor.
 
 \startplacetable[title={Die Anfragen oberhalb des Repositorys},
 reference=tab:above-requests,location=split]
@@ -3002,24 +2995,24 @@ reference=tab:above-requests,location=split]
 \startxcell Die Reservierung eines Namespace. \stopxcell
 \stopxrow
 \startxrow
-\startxcell \type{POST <Hub>/<Namespace>/api/statements} \stopxcell
+\startxcell \type{POST .../api/statements} \stopxcell
 \startxcell Eine Erklärung des Namespace einreichen. \stopxcell
 \stopxrow
 \startxrow
-\startxcell \type{GET <Hub>/<Namespace>/api/statements} \stopxcell
-\startxcell Die ganze Liste der Erklärungen, nur für Owner. \stopxcell
+\startxcell \type{GET .../api/statements} \stopxcell
+\startxcell Die ganze Liste der Erklärungen des Namespace, nur für Owner. \stopxcell
 \stopxrow
 \startxrow
-\startxcell \type{POST <Hub>/<Namespace>/api/repositories} \stopxcell
-\startxcell Ein Repository anlegen; die Antwort ist seine ID. \stopxcell
+\startxcell \type{POST .../api/repositories} \stopxcell
+\startxcell Ein Repository im Namespace anlegen; die Antwort ist seine ID. \stopxcell
 \stopxrow
 \startxrow
-\startxcell \type{GET <Hub>/<Namespace>/api/repositories} \stopxcell
+\startxcell \type{GET .../api/repositories} \stopxcell
 \startxcell Die Repositories des Namespace, die der Absender lesen darf. \stopxcell
 \stopxrow
 \startxrow
-\startxcell \type{GET <Hub>/<Namespace>/api/overrides} \stopxcell
-\startxcell Die Owner-Overrides der lesbaren Repositories. \stopxcell
+\startxcell \type{GET .../api/overrides} \stopxcell
+\startxcell Die Owner-Overrides der lesbaren Repositories des Namespace. \stopxcell
 \stopxrow
 \startxrow[bottomframe=on]
 \startxcell \type{POST <Hub>/api/account/...} \stopxcell
@@ -3230,9 +3223,8 @@ location=split]
 \stopxtable
 \stopplacetable
 
-Gebaut sind im Kern die Nachrichten mit ihren strengen Lesern, die Gründe, der Ablauf des Klons
-mit seinen Wartezeiten und der Transport über HTTP, dazu die beiden Befehle
-(\in{Abschnitt}[sec:cli-account]).
+Der Kern enthält die Nachrichten mit ihren strengen Lesern, die Gründe und den Ablauf des Klons
+mit seinen Wartezeiten; die beiden Befehle beschreibt \in{Abschnitt}[sec:cli-account].
 Die Verbindung zum Anbieter baut stemma-hub.
 Die Befehle schreiben nichts: keine Konfiguration, keine Datei und keinen Eintrag eines Logs.
 Bricht der Mensch einen Befehl vor der Bestätigung mit Ctrl-C ab, bleibt nichts zurück, und der
