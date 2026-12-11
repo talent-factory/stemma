@@ -298,6 +298,8 @@ How it is built (STEMMA-300):
   retirement that a later fetch turned into a revocation counts from the first fetch. If no
   such entry exists, no entry of the log stands before the bound; a fetched commit that the
   store no longer holds is damage, as a purge does not rewrite what a remote reference names.
+  After a purge of the hub (STEMMA-378, not built) a clone purges the old history as well, and
+  the entries `fetch` that named it become stubs; ADR-014 says what follows for the bound.
   The checks of the proofs in `op verify` use this register; the other readers of the register
   (the recount of a pull, the gate of a merge) still compare a bound by its number.
 - **The order across clones** is the function `stands_before` of the protocol module: an entry
@@ -332,8 +334,8 @@ Rejected: a copy that an owner signs, and a copy that the hub signs.
 
 A stub keeps the hash of the entry it replaces (ADR-011), so a confirmed anchor stays checkable
 after a purge. The hub holds a number and a hash only, so nothing is purged there. The purge stays
-a local operation without a network; its `purge` entry is anchored with the next push or with the
-command.
+a local operation without a network, unless the person names a remote (decided in STEMMA-378,
+ADR-014; not built); its `purge` entry is anchored with the next push or with the command.
 
 ## Consequences
 

@@ -1019,17 +1019,16 @@ first") holds what a local purge does with remote references and statements.
 
 - **The command** is `stemma purge BLOB --remote <name>`, with a reason and the key of the owner.
   Without `--apply` it shows the plan. With `--apply` the steps are: a fetch; the plan of the local
-  purge, whose refusals (a local tag without `--move-tags`, an open pull request
-  that the purge does not void, a reference of another remote, an open conflict) end the command
-  before anything is sent; the rewrite of `main`
-  of the hub and of every reference of it that has to change, as new commits that nothing names
-  yet; the upload; the purge statement; the ref update, which names the hash of the statement as
-  the evidence of `heads/main`; after the receipt the entry `push` with the remote references; and
-  then the local purge (ADR-014), unless a branch was left out (below). `Stale` ends the command
-  and it does not repeat on its own, unlike a merge: the person agreed to a plan for another tip,
-  and the statement is bound to it. Rejected: a local purge first and the hub after it, as the
-  purge would have to remove the state that the update is signed against; and an option of `push`,
-  which would leave the rewrite of the shared history to the person.
+  purge, whose refusals (a local tag without `--move-tags`, a reference of another remote, an open
+  conflict) end the command before anything is sent; the rewrite of `main` of the hub and of every
+  reference of it that has to change, as new commits that nothing names yet; the upload; the purge
+  statement; the ref update, which names the hash of the statement as the evidence of
+  `heads/main`; after the receipt the entry `push` with the remote references; and then the local
+  purge (ADR-014), unless a branch or a pull request holds it back (below). `Stale` ends the
+  command and it does not repeat on its own, unlike a merge: the person agreed to a plan for
+  another tip, and the statement is bound to it. Rejected: a local purge first and the hub after
+  it, as the purge would have to remove the state that the update is signed against; and an option
+  of `push`, which would leave the rewrite of the shared history to the person.
 - **Branches are asked for as tags are.** The hub refuses a purge while a branch that stays after
   the update reaches a removed commit, with the new verdict `purge branch <name>`. The same update
   deletes the branch or moves it to a commit that reaches none. The command proposes the
@@ -1048,22 +1047,27 @@ first") holds what a local purge does with remote references and statements.
   the update if the ordinary rule allows the move, so if the owner is its write owner or its lease
   has ended. Otherwise it leaves the branch out, because its lease would refuse the whole update,
   and says that the secret stays on the hub in this branch, with the holder and the end of the
-  lease. `main` is clean at once; the local purge follows when the branch is moved or deleted.
-  Rejected: an exemption from the lease here too, as the hub cannot check that the branch holds the
-  blob, and an owner could move any branch in a purge.
+  lease. `main` is clean at once; the local purge follows when the branch is moved or deleted. An
+  open pull request on such a branch is not void and does not stop the purge of the hub either:
+  the command names it, and the local purge follows when a person has closed it. Rejected: an
+  exemption from the lease here too, as the hub cannot check that the branch holds the blob, and
+  an owner could move any branch in a purge.
 - **A statement about a commit that reaches a removed commit is void**, on the hub and in a
   clone. The rule as built voids a statement that names a removed commit itself. An opening names
   the head of its branch, which `main` does not reach, so the pull request of a branch that forked
   from the removed history would stay open. Once the old objects are gone the hub counts such a
-  head as removed already, so the new rule also makes the verdict the same before and after.
+  head as removed already, so for these branches the new rule also makes the verdict the same
+  before and after.
 - **The removed history does not come back.** After a purge the hub refuses an update that
   sets a branch or a tag to a commit that reaches a former tip of `main` which the present `main`
   does not reach. Without this rule one push of a clone that has not followed would undo the purge.
   The former tips are the values of `main` in the record, so the hub gets no state of its own, and
   the rule holds also after the old objects are gone. Its limit: the record names the tips of
   `main` and not the commits below the first push, so a branch that forked inside that older
-  history is not recognized. The rule knows commits and not the blob: a branch that holds the blob
-  in commits of its own can bring it back.
+  history is not recognized. Nor does it name the commits that an earlier purge rewrote below its
+  new tip, so after a second purge a branch that forked from one of them is not recognized. The
+  rule knows commits and not the blob: a branch that holds the blob in commits of its own can
+  bring it back.
 - **A clone recognizes the purge in the fetch.** An entry of the record that moved `main` with a
   held purge statement as its evidence is a purge. The remote reference moves as today. The fetch
   reports the purge with its owner and its reason and records it in the entry `fetch` with the old
@@ -1182,6 +1186,16 @@ revocation on `main` takes the effect from the statements of a key.
 - [x] A branch that holds the blob only in commits of its own (found in the review of STEMMA-378).
       Decided by the author on 2026-12-11: the command takes it along if the ordinary rule allows
       the move, and otherwise leaves it out and names it (see "The purge from a clone").
+- [ ] The verdict about a pull request whose branch held the blob only in commits of its own. When
+      the purge moved the branch, its old head counts until the old objects are gone and as removed
+      afterwards, so the verdict depends on when the hub removes them (STEMMA-378).
+- [ ] Statements that a clone makes after it fetched the purge and before it purged itself, such as
+      an opening on a branch that forked from the old `main`. They lie after the purge, so the rule
+      does not void them, and the guard does not cover `pr open`, `pr approve` and `check record`.
+      Such an opening would stop the local purge (STEMMA-378).
+- [ ] A pull request that only the clone closed, without submitting the closing. When the purge
+      replaced the entry `fetch` of its opening, the next fetch names the opening after the closing,
+      and the fold would read the pull request as open again (STEMMA-378).
 - [ ] Who the write owner of a branch is after a purge moved it. By the rule of the last record
       entry it is the owner who purged, so the former write owner waits for the end of that lease.
       The slice of the rule for branches decides it (STEMMA-378).

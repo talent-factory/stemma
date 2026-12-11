@@ -1106,9 +1106,10 @@ Er bewegt und entfernt aber keine: Zeigt eine auf einen Commit, den der Purge um
 lehnt er ab und nennt jede solche Referenz.
 Die Prüfung läuft unter der Sperre noch einmal und trifft dann auch einen Commit, den der Plan
 nur löscht: Eine Remote-Referenz, die jünger ist als der Plan, kann auf ihn zeigen.
-Dabei bleibt es. Den Weg macht ein Purge auf dem Hub mit dem \type{fetch} danach frei
-(\in{Abschnitt}[sec:phase5-open]), oder \type{remote remove}, das die Remote-Referenzen des
-Remotes entfernt.
+Dabei bleibt es.
+Den Weg macht heute \type{remote remove} frei, das die Remote-Referenzen des Remotes entfernt.
+Der Weg über einen Purge auf dem Hub ist entschieden, sein Befehl aber noch nicht gebaut
+(\in{Abschnitt}[sec:phase5-open]).
 \stopinfobox
 
 Ein veraltetes Ref-Update beantwortet der Hub mit dem Stand jeder betroffenen Referenz.

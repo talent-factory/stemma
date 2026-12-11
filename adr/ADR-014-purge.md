@@ -532,7 +532,8 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
 - [x] Which open pull requests stop the local purge that follows a purge of the hub (found in the
       review of STEMMA-378). Decided by the author on 2026-12-11: one whose branch forked from a
       removed commit is void, and an opening that came with the same entry `fetch` as the old
-      history stops nothing (see "A purge reaches the hub first").
+      history stops nothing if the purge does not rewrite its head (see "A purge reaches the hub
+      first").
 - [ ] What `purge --follow` compares in a clone that does not hold the old tip of the purge, because
       `main` moved between its last fetch and the purge. It cannot fetch that tip, as the hub
       serves only what a reference reaches (ADR-023). The slice of the command decides it.
