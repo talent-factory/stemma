@@ -212,7 +212,8 @@ beendet die Prüfung mit ihrem Fehler.
 und prüft ihn an seinem neuen Commit, falls er sich bewegt hat.
 Ein Purge, der während der Prüfung einen Zeiger versetzt und den alten Commit löscht,
 erzeugt so keinen Befund.
-Ein Branch, den eine andere Änderung während der Prüfung löscht, ist ebenfalls kein Befund.
+Ein Branch, den eine andere Änderung während der Prüfung löscht, ist ebenfalls kein Befund,
+auch wenn mit ihm das Verzeichnis verschwindet, dessen Einträge die Prüfung gerade liest.
 \item Eine Datei oder ein Verzeichnis unter \type{refs/heads}, deren Name kein Branch-Name ist,
 bleibt ein Schaden und beendet die Prüfung, etwa die Sicherung \type{main~} eines Editors;
 die Meldung nennt den Pfad. Namen, die mit einem Punkt beginnen, wie \type{.DS_Store},
