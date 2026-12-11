@@ -1019,12 +1019,13 @@ first") holds what a local purge does with remote references and statements.
 
 - **The command** is `stemma purge BLOB --remote <name>`, with a reason and the key of the owner.
   Without `--apply` it shows the plan. With `--apply` the steps are: a fetch; the plan of the local
-  purge, whose refusals (a local tag without `--move-tags`, an open pull request, a reference of
-  another remote, an open conflict) end the command before anything is sent; the rewrite of `main`
+  purge, whose refusals (a local tag without `--move-tags`, an open pull request
+  that the purge does not void, a reference of another remote, an open conflict) end the command
+  before anything is sent; the rewrite of `main`
   of the hub and of every reference of it that has to change, as new commits that nothing names
   yet; the upload; the purge statement; the ref update, which names the hash of the statement as
   the evidence of `heads/main`; after the receipt the entry `push` with the remote references; and
-  then the local purge (ADR-014). `Stale` ends the command and it does not repeat on its own,
+  then the local purge (ADR-014), unless a branch was left out (below). `Stale` ends the command and it does not repeat on its own,
   unlike a merge: the person agreed to a plan for another tip, and the statement is bound to it.
   Rejected: a local purge first and the hub after it, as the purge would have to remove the state
   that the update is signed against; and an option of `push`, which would leave the rewrite of the
@@ -1041,8 +1042,20 @@ first") holds what a local purge does with remote references and statements.
   only in the update of an accepted purge, the hub does not ask for the write ownership: the lease
   of another actor does not stop the owner. Otherwise an agent could hold up the removal of a
   secret for as long as its lease runs (60 minutes by default, 24 hours at most). Any other
-  branch moves by its ordinary rule, also one that holds the blob only in commits of its own (see
-  the open items).
+  branch moves by its ordinary rule.
+- **A branch that holds the blob only in commits of its own** reaches no removed commit, such as the
+  branch that brought the secret to `main`, as a merge keeps one parent. The command takes it into
+  the update if the ordinary rule allows the move, so if the owner is its write owner or its lease
+  has ended. Otherwise it leaves the branch out, because its lease would refuse the whole update,
+  and says that the secret stays on the hub in this branch, with the holder and the end of the
+  lease. `main` is clean at once; the local purge follows when the branch is moved or deleted.
+  Rejected: an exemption from the lease here too, as the hub cannot check that the branch holds the
+  blob, and an owner could move any branch in a purge.
+- **A statement about a commit that reaches a removed commit is void**, on the hub and in a
+  clone. The rule as built voids a statement that names a removed commit itself. An opening names the head of
+  its branch, which `main` does not reach, so the pull request of a branch that forked from the
+  removed history would stay open. Once the old objects are gone the hub counts such a head as
+  removed already, so the new rule also makes the verdict the same before and after.
 - **The removed history does not come back.** After a purge the hub refuses an update that
   sets a branch or a tag to a commit that reaches a former tip of `main` which the present `main`
   does not reach. Without this rule one push of a clone that has not followed would undo the purge.
@@ -1166,10 +1179,9 @@ revocation on `main` takes the effect from the statements of a key.
       recorded tip must be no root of the plan where the clone does not hold it. The guard has the
       same question for removed commits in a clone that never held the old tip; the former tips in
       the record can serve it. The slice of the fetch decides it (STEMMA-378).
-- [ ] A branch that holds the blob only in commits of its own, such as the branch that brought the
-      secret to `main`, as a merge keeps one parent. It reaches no removed commit, so the hub does
-      not ask for it and its lease counts; in the update of the purge that lease would refuse the
-      whole update, and without it the secret stays on the hub (found in the review of STEMMA-378).
+- [x] A branch that holds the blob only in commits of its own (found in the review of STEMMA-378).
+      Decided by the author on 2026-12-11: the command takes it along if the ordinary rule allows
+      the move, and otherwise leaves it out and names it (see "The purge from a clone").
 - [ ] Who the write owner of a branch is after a purge moved it. By the rule of the last record
       entry it is the owner who purged, so the former write owner waits for the end of that lease.
       The slice of the rule for branches decides it (STEMMA-378).

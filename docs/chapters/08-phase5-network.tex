@@ -3328,8 +3328,10 @@ einbrächten, lehnt er ab, bis ein Mensch den Purge auch dort ausführt.
 Erklärungen über entfernte Commits zählen im Klon dann nicht mehr, auch die geholten.
 Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
 auf einem Hub lag, muss in jedem Fall ersetzt werden.
-Offen ist noch, welche offenen Pull Requests den Purge im Klon aufhalten, und was mit einem Branch
-geschieht, der das Geheimnis nur in eigenen Commits hält.
+Ein offener Pull Request, dessen Branch von einem entfernten Commit ausging, zählt nicht mehr und
+wird auf dem bewegten Branch neu eröffnet.
+Einen Branch, der das Geheimnis nur in eigenen Commits hält, nimmt der Befehl mit, wenn die Lease
+es erlaubt; sonst nennt er ihn, und das Geheimnis bleibt dort, bis der Branch bereinigt ist.
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
 Vorschläge in ADR-015 und ADR-023 eingetragen

@@ -231,15 +231,20 @@ Facts that bound the design:
     bring the remote references of that remote to the new history, as no tag and no branch of the
     hub keeps a removed commit (ADR-025). A branch or a tag of the hub that holds the blob only in
     commits of its own is not covered by that rule: it stops the local purge until it is moved or
-    deleted there. For a remote that is not purged, `remote remove` takes its remote references away
-    (ADR-008). Rejected: a purge that removes them, as the next fetch
+    deleted there (ADR-025 says when the command takes it along). For a remote that is
+    not purged, `remote remove` takes its remote references away (ADR-008). Rejected: a purge that removes them, as the next fetch
     brings the secret back while the hub holds it, and a purge that moves them, as they would name
     a state that the hub never had.
   - **The statements about removed commits** no longer count in the clone, by the rule of the hub
-    (ADR-025). A pull request whose opening is void is not open, so it does not stop a purge. An
-    opening names the head of its branch, which `main` does not reach as a rule, so most openings
-    are not void, and the refusal of the next decision stays for them (see the open items). The
-    plan also reads the commits that received statements name: an entry `fetch` that received a
+    (ADR-025). A pull request whose opening is void is not open, so it does not stop a purge. That
+    holds for a pull request whose branch forked from a removed commit, as ADR-025 voids a
+    statement about a commit that reaches a removed one; the person opens it again on the moved
+    branch. An entry `fetch` that received the opening of a pull request whose head the purge does
+    not rewrite becomes a stub without a refusal, and the next fetch names the opening again, with
+    the number of its own entry. One case of the refusal stays (next decision): an open pull
+    request whose head the purge rewrites and that is not void, because its branch holds the blob
+    only in commits of its own. Rejected: closing every such pull request first, as the secret
+    stays on the hub for that time. The plan also reads the commits that received statements name: an entry `fetch` that received a
     statement about a rewritten commit becomes a stub. The statements of that entry that still
     count come back with the next fetch. The files of the set stay and count for nothing, as no
     entry names them. Rejected: deleting the files, as the set only grows and the journal would
@@ -524,11 +529,10 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       moved or deleted with the purge is decided in STEMMA-378 (see the decision above and
       ADR-025, "The purge from a clone"); every clone keeps the old objects until it purges itself.
       The implementation follows in slices of its own.
-- [ ] Which open pull requests stop the local purge that follows a purge of the hub (found in the
-      review of STEMMA-378). Two cases of the built refusal (`OpenPullRequest`) are ordinary there:
-      a pull request whose branch forked from a removed commit, so that the purge rewrites its
-      head, and one whose opening came with the same entry `fetch` as the old history, whatever its
-      head is. Both would refuse the local purge after the hub was purged.
+- [x] Which open pull requests stop the local purge that follows a purge of the hub (found in the
+      review of STEMMA-378). Decided by the author on 2026-12-11: one whose branch forked from a
+      removed commit is void, and an opening that came with the same entry `fetch` as the old
+      history stops nothing (see "A purge reaches the hub first").
 - [ ] What `purge --follow` compares in a clone that does not hold the old tip of the purge, because
       `main` moved between its last fetch and the purge. It cannot fetch that tip, as the hub
       serves only what a reference reaches (ADR-023). The slice of the command decides it.
