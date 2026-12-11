@@ -68,9 +68,12 @@ impl Removal {
     ///
     /// # Errors
     ///
-    /// [`AcceptError::History`] if the history of the old or the new tip cannot be read.
+    /// [`AcceptError::History`] if the history of the old or the new tip cannot be read, or the
+    /// store does not hold the old tip, which `main` names: that is damage, not a purge that
+    /// removes nothing.
     pub(super) fn of(store: &dyn ObjectStore, purge: &Purge) -> Result<Self, AcceptError> {
         let history = |error: HistoryError| AcceptError::History(Box::new(error));
+        history::read_commit(store, purge.old_tip(), None).map_err(history)?;
         let kept = reached_from(store, purge.new_tip()).map_err(history)?;
         let removed = reached_from(store, purge.old_tip())
             .map_err(history)?
@@ -308,7 +311,8 @@ impl Repository {
 
 /// The former tips of `main` that the present `main` does not reach, read once per update.
 pub(super) struct FormerTips {
-    /// The commits that the present `main` reaches; empty where no tip is unreached.
+    /// The commits that the present `main` reaches; empty where no entry moved `main` other than
+    /// by a fast-forward.
     present: HashSet<CommitId>,
     /// The former tips of `main` that the present `main` does not reach.
     unreached: HashSet<CommitId>,
@@ -325,9 +329,16 @@ impl FormerTips {
             unreached: HashSet::new(),
         };
         let main = main_reference();
-        let rewound = entries
-            .iter()
-            .any(|entry| entry.is_fast_forward(&main) == Some(false));
+        // The first push creates `main`, which the record counts as no fast-forward; only a move
+        // from one commit to another can leave a former tip behind.
+        let rewound = entries.iter().any(|entry| {
+            entry.is_fast_forward(&main) == Some(false)
+                && entry.update().payload().moves().iter().any(|moved| {
+                    moved.name() == &main
+                        && moved.old_commit().is_some()
+                        && moved.new_commit().is_some()
+                })
+        });
         let Some(present) = present.filter(|_| rewound) else {
             return Ok(none);
         };

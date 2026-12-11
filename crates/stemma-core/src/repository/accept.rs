@@ -677,8 +677,8 @@ impl Record {
         self.entries.last()
     }
 
-    /// The write owner of the branch `name`: the entry of the last record entry of the name, or
-    /// `None` if that entry deleted the branch. An entry of a purge that moved the branch does not
+    /// The write owner of the branch `name`: the last record entry of the name, or `None` if that
+    /// entry deleted the branch. An entry of a purge that moved the branch does not
     /// count (STEMMA-384): the write ownership stays with the entry before it, whose lease runs
     /// from its own time, so the holder of a branch that a purge rewrote goes on working on it.
     /// A branch that the purge set and that had no commit before belongs to the entry of the
@@ -734,7 +734,8 @@ fn names_purge(held: &[HeldStatement], hash: StatementHash) -> bool {
 }
 
 /// The held statements of the repository, read at most once per update and only where a rule
-/// asks for them, so that a refusal stays a refusal where they cannot be read.
+/// asks for them: for a move of `main` that the authorizer allowed, and for a branch whose last
+/// entry moved `main` with an evidence, which may be a purge (STEMMA-384).
 struct Held<'s> {
     statements: Option<&'s mut dyn StatementDestination>,
     last_entry: u64,
@@ -797,9 +798,11 @@ impl Repository {
     ///   stands in the register takes the branch. The write owner makes any move, and the entry
     ///   says whether it was a fast-forward. A name whose last entry deleted the branch has no
     ///   write owner. An entry of a purge that moved the branch does not count: the write owner
-    ///   stays the actor of the entry before it (STEMMA-384).
+    ///   stays the actor of the entry before it, unless the branch had no commit before the
+    ///   purge (STEMMA-384).
     /// - **A branch or a tag after a purge** (STEMMA-384). It is not set to a commit that reaches
-    ///   a former tip of `main` by the record which the present `main` does not reach
+    ///   a former tip of `main` (a value of `main` in the record) that the present `main` does not
+    ///   reach
     ///   ([`RefusalReason::Purged`]).
     /// - **A tag.** It is set and deleted by the authorizer, with the operations `tag` and
     ///   `untag`, and never moved from one commit to another (ADR-008).
@@ -983,8 +986,6 @@ impl Repository {
             }
             let verdict = match sender.ask(moved, also) {
                 Ok(allowed) if moved.name() == &main && !sender.first => {
-                    // The held statements are read only for a move of `main` that the
-                    // authorizer allowed, so a refusal stays a refusal.
                     let held = held.get()?;
                     // The purge of `main` on a hub (STEMMA-310): the evidence names a held
                     // purge statement, and the move goes past the gate.
