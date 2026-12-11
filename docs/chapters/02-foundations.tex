@@ -32,6 +32,8 @@ wird abgelehnt, damit jedes Objekt genau eine Kodierung und eine ID hat (ADR-005
 \section{Referenzen}
 
 Branches und Tags sind Zeiger auf Commits. HEAD zeigt auf den aktuellen Branch.
+Eine Remote-Referenz hält fest, wo ein Branch oder Tag auf einem Hub stand,
+als der Klon ihn zuletzt sah (\in{Kapitel}[chap:phase5]).
 Diese Trennung zwischen unveränderlichen Objekten und veränderlichen Zeigern ist für das Projekt
 wichtig: Schreibhoheit betrifft die Zeiger, nicht die Objekte.
 
@@ -119,7 +121,7 @@ Stemma teilt mit Scion die inhaltsadressierten Daten
 und übernimmt die API-Parität und die Idee der abgeleiteten Daten.
 Dass der Server jeden Commit und Merge ausführt, übernimmt es vorerst nicht;
 der Hub aus Phase 5 speichert Objekte und Referenzen und setzt Berechtigungen durch,
-Commits und Merges bleiben lokal.
+Commits und Merges entstehen im Klon (\in{Abschnitt}[sec:main-moves]).
 Stemma bleibt ein lokales System mit vollständigem Klon und zielt auf kleine Teams,
 nicht auf ein Monorepo; die Abwägung steht in ADR-015.
 \in{Abbildung}[fig:git-scion-stemma] stellt die drei Systeme einander gegenüber.

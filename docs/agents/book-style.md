@@ -31,6 +31,12 @@ why a guarantee holds, including after a crash.
   one.
 - Plane IDs (`STEMMA-n`) do not appear in the prose. A reader of the book cannot resolve them.
   ADR references (`ADR-011`) are welcome.
+- The chapter states what holds, not the order in which it was built. `Gebaut ist ...`, `folgt mit
+  ...` and `noch nicht ...` in the middle of a section go stale with the next slice. What is
+  missing stands in `Umfang` or in `Offene Fragen`; a section refers to it only where a reader
+  would otherwise rely on it.
+- A number that the code raises (the repository format, a list of commands) stands in one place;
+  elsewhere the text says since which version a feature exists.
 - A rule that needs more than a short box of edge cases belongs in the ADR, and the chapter
   points to it.
 
@@ -239,6 +245,7 @@ this table and to `GLOSSARY.md` (the English domain glossary) in the same pull r
 | Log-ID | | The random ID of the operation log of one `.stemma` (ADR-026) |
 | Namespace-Repository | | The repository of a namespace that holds its register and the namespace policy (ADR-027) |
 | Namespace-Policy | | The policy file of a namespace; combined with the policy of a repository by the maximum (ADR-027) |
+| Gründungs-Commit | | The commit of the first push into a namespace repository; it holds the register, the policy, and the namespace policy (ADR-027) |
 | Gewährung | Berechtigung, Rolle (for a grant) | The right `create` or `read` of an account in a namespace (ADR-027) |
 | einfrieren, das Einfrieren | sperren (for a repository) | The hub refuses every ref update and statement to a repository; reading goes on (ADR-027) |
 | Betreiber | Administrator | Whoever runs a hub |

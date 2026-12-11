@@ -16,6 +16,10 @@ The book serves four purposes, and the review checks each of them:
 
 - Before a phase counts as done. Each phase has a Plane issue `Review the book after phase N`
   with the label `docs` in the cycle of the phase; the cycle is not completed while it is open.
+- The book of the hub is reviewed for the same phase, in the repository stemma-hub and by its own
+  `docs/agents/book-review.md`. It has an issue of its own in the same cycle,
+  `Review the book of the hub after phase N`, and runs after the review of this book, so that its
+  references are checked against the final text.
 - In addition, after a slice that rewrote a chapter at large.
 
 ## How

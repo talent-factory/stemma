@@ -596,6 +596,12 @@ A policy file in the namespace repository that holds for every repository of the
 combined with the policy of a repository by the maximum, so it can only raise, and it is always
 level 3 (ADR-027). (Namespace-Policy)
 
+**Founding commit**:
+The commit of the first push into a namespace repository, with which the namespace comes into
+being. It holds the actor register with the key of the reservation as owner, `.stemma-policy`,
+and `.stemma-namespace-policy`; without one of them the hub refuses the push (ADR-027).
+(Gründungs-Commit)
+
 **Grant**:
 The right `create` or `read` that an owner of a namespace gives to an account with a signed
 statement (ADR-027). The grants of a namespace are the fold of its held statements in the
