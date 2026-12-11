@@ -440,6 +440,12 @@ merges and never signs for an actor. A hub is known by its address and its key. 
 stemma-hub, not in this repository. (Hub)
 _Avoid_: Server (for the role), origin
 
+**Stemmata**:
+The plural of Stemma, as a name for the hub: the place where the family trees of many projects
+come together. The domain of the project, `stemmata.dev`, takes its name from it. The project and
+the program are always called Stemma and `stemma`. (Stemmata)
+_Avoid_: Stemmata (for the program or the project)
+
 **Remote**:
 A repository on a hub as a clone knows it: a name, the address, the repository ID, and the pinned
 key of the hub, kept in one file per remote, `.stemma/remotes/<name>` (ADR-009). A remote is
