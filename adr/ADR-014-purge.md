@@ -5,11 +5,13 @@ the log (STEMMA-47), the purge itself with the journal, resume, abort, and forma
 (STEMMA-48), and the lock that a writer takes before its first object (STEMMA-49, agreed with
 the author on 2026-10-22). The hash that a stub keeps came with the hash chain of the log
 (STEMMA-41, ADR-011, agreed on 2026-10-22). The purge of `main` on a hub came with STEMMA-310
-(see "A synchronized repository stays open"). The decisions marked *(confirmed)* were
-agreed with the author on 2026-10-21 (STEMMA-26), and the author confirmed the whole ADR on the
-same day, including the steps, the journal, the lock, resume, and abort. The slices are listed at
-the end. The open items at the end are questions for the slices and for later; none of them
-changes a decision above.
+(see "A synchronized repository stays open"). How a clone purges the hub, how other clones follow,
+and what a local purge does with remote references and statements was decided on 2026-12-11
+(STEMMA-378, see "A purge reaches the hub first") and is not built. The decisions marked
+*(confirmed)* were agreed with the author on 2026-10-21 (STEMMA-26), and the author confirmed the
+whole ADR on the same day, including the steps, the journal, the lock, resume, and abort. The
+slices are listed at the end. The open items at the end are questions for the slices and for
+later; none of them changes a decision above.
 
 ## Context
 
@@ -201,10 +203,51 @@ Facts that bound the design:
   and a statement that lies before the entry and names a commit that the purge removed no longer
   counts. A tag that holds the old history is deleted by the rule of `untag` first or in the same
   update; a branch that holds it is not asked for and keeps the old objects on the hub, which
-  ADR-025 lists with the questions of clones. The old
+  ADR-025 decides to change ("The purge from a clone"). The old
   objects leave the hub with the removal of unreachable objects, whose roots are the references
-  alone (ADR-007). The purge itself stays a local operation without a network, and an anchor that
-  a hub confirmed stays valid (ADR-026).
+  alone (ADR-007). The purge of a clone stays a local operation without a network unless the
+  person names a remote (next item), and an anchor that a hub confirmed stays valid (ADR-026).
+- **A purge reaches the hub first, and every clone purges itself** *(decided 2026-12-11,
+  STEMMA-378; not built)*. The rules of the hub and the order of the requests are in ADR-025
+  ("The purge from a clone"). What holds for the purge of a clone:
+  - **The command** is `stemma purge BLOB --remote <name>` with a reason and a key. Without
+    `--apply` it shows the plan. With `--apply` it purges the hub first, and only after the receipt
+    does the local purge of this ADR run. A refusal of the hub moves no local branch. If the local
+    part fails after the receipt, `stemma purge BLOB --apply` does it later, and no journal of its
+    own is needed: the rewrite of a history without one blob has one result, so the local purge
+    makes the same commits as the ones that the hub holds.
+  - **Another clone follows by a purge of its own**, which a person starts. `fetch` recognizes the
+    purge and the clone is guarded until then (ADR-025). The person runs `stemma purge BLOB
+    --apply` with the blob ID from the owner, or `stemma purge --follow <name>`, which derives the
+    blobs from the old and the new history. It purges only if the rewrite of the old tip without
+    these blobs gives exactly the new tip of the hub. Otherwise the owner rewrote the history in
+    another way, the command refuses, and a new clone is the way out. The rule that only a human
+    purges holds for both. The purge statement does not name the blob: every reader would see the
+    ID for good, and for a short secret it allows a guess offline.
+  - **Remote references keep the refusal.** A purge neither moves nor removes a remote reference
+    and is refused (`PurgeError::RemoteReference`) while one names a commit that it would rewrite.
+    The message names the way: `purge --remote`, or a `fetch` after the purge on the hub. Both
+    bring the remote references of that remote to the new history, as no tag and no branch of the
+    hub keeps a removed commit (ADR-025). A branch of the hub that holds the blob only in commits
+    of its own is not covered by that rule: it stops the local purge until it is moved or deleted
+    there. For a remote that is not purged, `remote remove` takes its remote references away
+    (ADR-008). Rejected: a purge that removes them, as the next fetch
+    brings the secret back while the hub holds it, and a purge that moves them, as they would name
+    a state that the hub never had.
+  - **The statements about removed commits** no longer count in the clone, by the rule of the hub
+    (ADR-025). A pull request whose opening is void is not open, so it does not stop a purge. The
+    plan also reads the commits that received statements name: an entry `fetch` that received a
+    statement about a rewritten commit becomes a stub. The statements of that entry that still
+    count come back with the next fetch. The files of the set stay and count for nothing, as no
+    entry names them. Rejected: deleting the files, as the set only grows and the journal would
+    have to name them, and counting them on, as the local gate would judge wrongly and an open
+    pull request could stop the purge.
+  - **What follows for a key that was retired.** The entries `fetch` that named the old history
+    become stubs. The bound of a key that was retired or revoked in another log is the first entry
+    `fetch` that shows it (ADR-026), so it can move to a later entry, and an entry of the log that
+    the key signed in between counts again. The slice that lets a clone follow has to deal with it.
+  - Every clone keeps the old objects until it purges itself, and a pushed secret has to be
+    replaced in any case.
 - **An open pull request stops a purge** *(confirmed; STEMMA-238)*. The entries `pr-open` and
   `pr-merge` name commits, so the plan lists them like any entry that names a rewritten commit,
   and `pr-close` names none. A pull request is the sequence of its entries (ADR-004, ADR-011; from
@@ -459,26 +502,23 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       (STEMMA-177). The purge no longer fails with `DuplicateParent`; a merge with one parent is
       a valid commit.
 - [ ] The rewrite of commits that are signed (ADR-003): a signature does not survive a rewrite.
-- [ ] The reachability check of the last step has to know every kind of reference that holds
-      objects, including those that come later (remote references). Tags are known (STEMMA-54).
-      Remote references are decided as roots of the reachability and as part of the sealed
-      `RefStore` (ADR-008), and the plan walks from them (STEMMA-285). How a purge treats them
-      in a clone is open: it could move them, remove them, or wait for a fetch after the purge
-      on the hub. Until that is decided, a purge does neither and is refused
-      (`PurgeError::RemoteReference`) while a remote reference names a commit that it would
-      rewrite; the refusal names every such reference and is repeated under the lock, as for a
-      tag. The repeat also covers a commit that the plan only deletes, a leftover that nothing
-      reached when the plan was made: a remote reference that is younger than the plan may name
-      it. No command removes a remote reference yet, so such a purge waits for the decision.
+- [x] The reachability check of the last step has to know every kind of reference that holds
+      objects. Tags are known (STEMMA-54). Remote references are roots of the reachability and
+      part of the sealed `RefStore` (ADR-008), and the plan walks from them (STEMMA-285). A purge
+      that would rewrite the commit of one is refused; the refusal names every such reference and
+      is repeated under the lock, as for a tag. The repeat also covers a commit that the plan only
+      deletes, a leftover that nothing reached when the plan was made: a remote reference that is
+      younger than the plan may name it. Decided in STEMMA-378: the refusal stays, and the purge of
+      the hub or a fetch after it clears the way (see "A purge reaches the hub first").
 - [x] A purge that deals with a tag on a commit that it would rewrite, instead of refusing:
       the human who runs the purge may let it move the tag to the new commit (`--move-tags`),
       and the `purge` entry counts the tags that moved (STEMMA-185).
-- [ ] The removal on a hub and the rule for a repository that was synchronized (phase 5). The
-      acceptance rule is built on the hub (STEMMA-310, see the decision above). Open stay how
-      clones follow a `main` that was purged on the hub, that every clone keeps the old objects,
-      what becomes of the statements of a clone about removed commits, and whether a branch that
-      reaches a removed commit must be deleted with the purge, as a tag must. ADR-025 ("The
-      purge on a hub as built") holds what the slice found and proposes the next step.
+- [x] The removal on a hub and the rule for a repository that was synchronized (phase 5). The
+      acceptance rule is built on the hub (STEMMA-310). How clones follow, what becomes of their
+      statements about removed commits, and that a branch that reaches a removed commit must be
+      moved or deleted with the purge is decided in STEMMA-378 (see the decision above and
+      ADR-025, "The purge from a clone"); every clone keeps the old objects until it purges itself.
+      The implementation follows in slices of its own.
 - [ ] A secret blob whose file is damaged cannot be purged: the plan does not know that it is a
       blob. Deleting it needs no knowledge of its content, so a later version may allow it.
 
