@@ -216,6 +216,7 @@ this table and to `GLOSSARY.md` (the English domain glossary) in the same pull r
 | Git | git (lower case, except in a command) | The version control system |
 | Klon | Kopie, Checkout (for a clone) | A repository on the machine of an actor, with the full object store and a working copy (ADR-015); it may know a remote |
 | Hub | Server (for the role), Origin | The server that stores repositories and enforces their rules in addition to the local enforcement; known by its address and its key |
+| Stemmata | Stemmata (for the program or the project) | The plural of Stemma, as a name for the hub, where the family trees of many projects come together; explained in chapter 1, the chapters say \quotation{Hub} |
 | das Remote | die Remote, Gegenstelle | A repository on a hub as a clone knows it: name, address, repository ID, pinned key (ADR-022) |
 | Remote-Referenz | Remote-Branch, Tracking-Branch | The state of a branch or tag on the hub as the clone last saw it (ADR-008) |
 | Bare-Repository | nacktes Repository | A repository without a working copy, as a hub holds it (ADR-009) |
