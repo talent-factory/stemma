@@ -443,6 +443,9 @@ name <namespace>
 ```
 
 - **List of references.** A key is an Ed25519 public key in the OpenSSH form without a comment.
+  Where a message of this protocol carries the key of an actor, its type is `ssh-ed25519` or
+  `sk-ssh-ed25519@openssh.com` (ADR-020); the examples show the first. The protocol keeps its
+  number, because no release up to 0.4.0 spoke it.
   A former key names the range of record numbers that it signed (ADR-026); the ranges ascend and
   share no number. The current key signs the former keys, and the line `former-signature`
   follows them; the reader checks it against the `repository` and `key` lines (ADR-026). The references stand in the order of the bytes of their qualified names, each

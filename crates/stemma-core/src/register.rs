@@ -1,9 +1,9 @@
 //! The actor register: which key speaks for which identity (ADR-003, ADR-004).
 //!
 //! The register is the file [`FILE`] in the repository, level 3 (ADR-004). It binds an identity,
-//! a human or an agent, to Ed25519 keys. A signature counts only against the register of the base
-//! commit, and no clock is involved: the time of a key is a position in the operation log, the
-//! number of an entry.
+//! a human or an agent, to Ed25519 keys, in a file or on a hardware token. A signature counts
+//! only against the register of the base commit, and no clock is involved: the time of a key is a
+//! position in the operation log, the number of an entry.
 //!
 //! # The file
 //!
@@ -31,6 +31,20 @@
 //! An owner adds a further human with [`Register::add_human`]: an entry with a role and a first
 //! key, without a sponsor and without a co-signature. The owner signs the entry by approving the
 //! commit that carries the file (level 3).
+//!
+//! # Versions
+//!
+//! The first line names the lowest version that can hold the register, so a register has one
+//! encoding and a program that does not know a line refuses the file by its first line:
+//!
+//! - **1**: every key is of the type `ssh-ed25519`, and no bound names a log.
+//! - **2**: a bound names its log, `retired 12 log <id>` (ADR-026), and every key is of the type
+//!   `ssh-ed25519`.
+//! - **3**: a key is a token key, of the type `sk-ssh-ed25519@openssh.com` (ADR-020). A bound may
+//!   name its log.
+//!
+//! The type of a key is the word after `key`, so the file shows every reader which identity
+//! holds which key. No rule asks for a type.
 //!
 //! # Agents
 //!
@@ -94,7 +108,7 @@ use crate::protocol::record::RefUpdate;
 use crate::protocol::statement::Statement;
 use crate::pull;
 use crate::repository::Repository;
-use crate::signature::{self, PayloadKind, PublicKey, Signature};
+use crate::signature::{self, PayloadKind, PublicKey, Signature, VerifyError};
 use crate::store::{ObjectStore, ReadError};
 use crate::{Authorizer, Decision, OperationName};
 
@@ -119,6 +133,8 @@ pub const MAX_KEYS: usize = 8;
 const HEADER: &str = "stemma-register 1";
 /// The first line of a register whose bounds name the log that wrote them (ADR-026, ADR-009).
 const HEADER_2: &str = "stemma-register 2";
+/// The first line of a register that holds a token key (ADR-020, ADR-009).
+const HEADER_3: &str = "stemma-register 3";
 const PROOF_HEADER: &str = "stemma-proof-file 1";
 const MARKER_CONTENT: &str = "stemma-enforcing 1\n";
 
@@ -482,7 +498,8 @@ impl Register {
     /// [`RegisterError::TooManyEntries`], [`RegisterError::UnknownIdentity`] if the sponsor has no
     /// entry, [`RegisterError::SponsorNotHuman`], [`RegisterError::RoleAboveSponsor`], and
     /// [`RegisterError::BadCosign`] if the signature is not a signature of an active key of the
-    /// sponsor over [`sponsorship_payload`].
+    /// sponsor over [`sponsorship_payload`], and [`RegisterError::CosignWithoutTouch`] if it is
+    /// one, but of a token key and without the flag "user present".
     pub fn add_agent(
         &mut self,
         agent: Identity,
@@ -558,7 +575,10 @@ impl Register {
             &sponsorship_payload(agent, role, sponsor),
             cosign,
         )
-        .map_err(|_| RegisterError::BadCosign)
+        .map_err(|error| match error {
+            VerifyError::NoUserPresence => RegisterError::CosignWithoutTouch,
+            _ => RegisterError::BadCosign,
+        })
     }
 
     /// The entries, sorted.
@@ -837,11 +857,13 @@ impl Register {
             .split_inclusive('\n')
             .enumerate()
             .map(|(index, raw)| (index + 1, raw.strip_suffix('\n').unwrap_or(raw)));
-        // Version 2 names the log of a bound (ADR-026, STEMMA-300); a file of version 2 names
-        // at least one, so every register has one encoding.
-        let second = match lines.next() {
-            Some((_, HEADER)) => false,
-            Some((_, HEADER_2)) => true,
+        // Version 2 names the log of a bound (ADR-026, STEMMA-300), and version 3 holds a token
+        // key (ADR-020, STEMMA-293). The version is the lowest that can hold the register, so
+        // every register has one encoding.
+        let version = match lines.next() {
+            Some((_, HEADER)) => 1,
+            Some((_, HEADER_2)) => 2,
+            Some((_, HEADER_3)) => 3,
             Some((number, _)) => return Err(fail(number, RegisterProblem::BadHeader)),
             None => return Err(fail(0, RegisterProblem::BadHeader)),
         };
@@ -930,6 +952,9 @@ impl Register {
                     if key.to_openssh() != format!("{algorithm} {data}") {
                         return Err(fail(number, RegisterProblem::BadKey));
                     }
+                    if version < 3 && key.is_token_key() {
+                        return Err(fail(number, RegisterProblem::TokenKeyBeforeVersion3));
+                    }
                     let (state, log) = match state {
                         ["active"] => (KeyState::Active, None),
                         [word @ ("retired" | "revoked"), from, log @ ..] => {
@@ -937,7 +962,7 @@ impl Register {
                                 .ok_or_else(|| fail(number, RegisterProblem::BadState))?;
                             let log = match log {
                                 [] => None,
-                                ["log", id] if second => Some(
+                                ["log", id] if version >= 2 => Some(
                                     id.parse::<LogId>()
                                         .map_err(|_| fail(number, RegisterProblem::BadState))?,
                                 ),
@@ -969,8 +994,11 @@ impl Register {
             }
         }
         let register = Self { entries };
-        if second && !register.names_a_log() {
+        if version == 2 && !register.names_a_log() {
             return Err(fail(1, RegisterProblem::NoLogInVersion2));
+        }
+        if version == 3 && !register.holds_a_token_key() {
+            return Err(fail(1, RegisterProblem::NoTokenKeyInVersion3));
         }
         let mut seen = std::collections::HashSet::new();
         for held in register.entries.iter().flat_map(|entry| &entry.keys) {
@@ -1001,6 +1029,9 @@ impl Register {
                             RegisterError::UnknownIdentity(_) => RegisterProblem::UnknownSponsor,
                             RegisterError::SponsorNotHuman => RegisterProblem::UnknownSponsor,
                             RegisterError::RoleAboveSponsor => RegisterProblem::RoleAboveSponsor,
+                            RegisterError::CosignWithoutTouch => {
+                                RegisterProblem::CosignWithoutTouch
+                            }
                             _ => RegisterProblem::BadCosign,
                         },
                     )
@@ -1014,7 +1045,13 @@ impl Register {
 
     /// The bytes of the file. [`parse`](Self::parse) reads them back.
     pub fn encode(&self) -> String {
-        let header = if self.names_a_log() { HEADER_2 } else { HEADER };
+        let header = if self.holds_a_token_key() {
+            HEADER_3
+        } else if self.names_a_log() {
+            HEADER_2
+        } else {
+            HEADER
+        };
         let mut text = format!("{header}\n");
         for entry in &self.entries {
             let role = entry.role.name();
@@ -1211,7 +1248,15 @@ impl Register {
         })
     }
 
-    /// Whether a bound names its log, which makes the file version 2.
+    /// Whether a key is a token key, in whatever state, which makes the file version 3.
+    fn holds_a_token_key(&self) -> bool {
+        self.entries
+            .iter()
+            .flat_map(|entry| &entry.keys)
+            .any(|held| held.key.is_token_key())
+    }
+
+    /// Whether a bound names its log, which makes the file version 2 at least.
     fn names_a_log(&self) -> bool {
         self.entries
             .iter()
@@ -1398,6 +1443,11 @@ fn parse_position(text: &str) -> Option<u64> {
     text.parse().ok()
 }
 
+/// What is wrong with a co-signature without the flag "user present".
+const COSIGN_WITHOUT_TOUCH: &str = "the co-signature of the token key does not say that a user \
+                                    touched the token; a key made with `no-touch-required` is \
+                                    not accepted, so the sponsor needs another key";
+
 /// What is wrong with a register file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1408,7 +1458,7 @@ pub enum RegisterProblem {
     NotUtf8,
     /// The last line does not end with a newline.
     NoFinalNewline,
-    /// The first line is not `stemma-register 1` or `stemma-register 2`.
+    /// The first line is not `stemma-register 1`, `stemma-register 2`, or `stemma-register 3`.
     BadHeader,
     /// An empty line, a space at the end, a carriage return, or a line of no known form.
     BadLine,
@@ -1424,7 +1474,7 @@ pub enum RegisterProblem {
     NoKeys,
     /// A `key` line before the first entry.
     KeyOutsideEntry,
-    /// A key that is not an Ed25519 key in its canonical text.
+    /// A key that is neither an Ed25519 key nor a token key, or not in its canonical text.
     BadKey,
     /// A state that is not `active`, `retired <n>`, or `revoked <n>`, or an `n` that is not a
     /// decimal number from 1 without a leading zero.
@@ -1441,8 +1491,11 @@ pub enum RegisterProblem {
     NoSponsor,
     /// A `cosign` line that is not directly under the `entry` line of an agent, or stands twice.
     CosignOutsideAgent,
-    /// A `cosign` that is not a signature in the form that the file writes.
+    /// A `cosign` that is not a signature in the form that the file writes, or not one of a key
+    /// of the sponsor over the entry.
     BadCosign,
+    /// A `cosign` of a token key without the flag "user present" (ADR-020).
+    CosignWithoutTouch,
     /// An agent without a `cosign` line.
     NoCosign,
     /// The sponsor of an agent has no entry, or is an agent.
@@ -1455,6 +1508,10 @@ pub enum RegisterProblem {
     LogInVersion1,
     /// A file of version 2 names the log of no bound, so it has the encoding of version 1.
     NoLogInVersion2,
+    /// A token key in a file of version 1 or 2 (ADR-020).
+    TokenKeyBeforeVersion3,
+    /// A file of version 3 holds no token key, so it has the encoding of version 1 or 2.
+    NoTokenKeyInVersion3,
 }
 
 impl fmt::Display for RegisterProblem {
@@ -1463,8 +1520,18 @@ impl fmt::Display for RegisterProblem {
             Self::TooLarge => "the register is larger than 64 KiB",
             Self::NotUtf8 => "the register is not UTF-8",
             Self::NoFinalNewline => "the last line does not end with a newline",
-            Self::BadHeader => "the first line must be `stemma-register 1` or `stemma-register 2`",
-            Self::LogInVersion1 => "a bound names its log only in `stemma-register 2`",
+            Self::BadHeader => {
+                "the first line must be `stemma-register 1`, `stemma-register 2`, or \
+                 `stemma-register 3`"
+            }
+            Self::LogInVersion1 => "a bound names its log only from `stemma-register 2` on",
+            Self::TokenKeyBeforeVersion3 => {
+                "a key of the type `sk-ssh-ed25519@openssh.com` stands only in `stemma-register 3`"
+            }
+            Self::NoTokenKeyInVersion3 => {
+                "a register of version 3 holds at least one key of the type \
+                 `sk-ssh-ed25519@openssh.com`; without one it is version 1 or 2"
+            }
             Self::NoLogInVersion2 => {
                 "a register of version 2 names the log of at least one bound; without one it is \
                  version 1"
@@ -1479,7 +1546,10 @@ impl fmt::Display for RegisterProblem {
             Self::NotSorted => "entries and keys must be sorted",
             Self::NoKeys => "an entry needs at least one key",
             Self::KeyOutsideEntry => "a key before the first entry",
-            Self::BadKey => "not an Ed25519 key in OpenSSH form without a comment",
+            Self::BadKey => {
+                "not a key of the type `ssh-ed25519` or `sk-ssh-ed25519@openssh.com` in OpenSSH \
+                 form without a comment"
+            }
             Self::BadState => "the state is `active`, `retired <n>`, or `revoked <n>`",
             Self::TooManyEntries => "too many entries",
             Self::TooManyKeysInEntry => "too many keys in an entry",
@@ -1492,6 +1562,7 @@ impl fmt::Display for RegisterProblem {
             Self::BadCosign => {
                 "the co-signature is not a signature of a key of the sponsor over the entry"
             }
+            Self::CosignWithoutTouch => COSIGN_WITHOUT_TOUCH,
             Self::NoCosign => "an agent needs the co-signature of its sponsor",
             Self::UnknownSponsor => "the sponsor of an agent must be a human entry",
             Self::RoleAboveSponsor => "the role of an agent cannot exceed the role of its sponsor",
@@ -1569,6 +1640,8 @@ pub enum RegisterError {
     RoleAboveSponsor,
     /// The co-signature is no signature of an active key of the sponsor over the entry.
     BadCosign,
+    /// The co-signature is one of a token key of the sponsor, but nobody touched the token.
+    CosignWithoutTouch,
     /// The sponsorship of the agent does not hold: the key that co-signed is revoked, or the
     /// sponsor has no active key.
     SponsorRevoked,
@@ -1611,6 +1684,7 @@ impl fmt::Display for RegisterError {
                 "the co-signature is not a signature of an active key of the sponsor over the \
                  entry of the agent",
             ),
+            Self::CosignWithoutTouch => f.write_str(COSIGN_WITHOUT_TOUCH),
         }
     }
 }
@@ -2101,7 +2175,8 @@ pub fn check_proofs(
                 // longer has what the proof signed (pull request and head). Only the stub of an
                 // approval, or an older stub that does not say what it replaced, lets a signature
                 // that does not verify through; the stub of any other entry keeps the hash that
-                // the proof signed. A key that is not the actor's still fails.
+                // the proof signed. A key that is not the actor's still fails, and so does every
+                // signature of a token key that does not say that the token was touched.
                 .or_else(|error| {
                     let lenient = match entry.record() {
                         Record::Stub(stub) => match stub.replaced() {
@@ -2110,10 +2185,13 @@ pub fn check_proofs(
                         },
                         _ => false,
                     };
-                    if lenient && matches!(error, ProofError::Signature(_)) {
-                        Ok(())
-                    } else {
+                    let invalid = matches!(error, ProofError::Signature(VerifyError::Invalid));
+                    if !(lenient && invalid) {
                         Err(error)
+                    } else if proof.signature.lacks_user_presence() {
+                        Err(ProofError::Signature(VerifyError::NoUserPresence))
+                    } else {
+                        Ok(())
                     }
                 }),
         };
@@ -2126,6 +2204,7 @@ pub fn check_proofs(
 mod tests {
     use super::*;
     use crate::signature::{SignError, Signer, NAMESPACE};
+    use crate::testutil::TokenSigner;
     use ssh_key::private::Ed25519Keypair;
     use ssh_key::{HashAlg, LineEnding, PrivateKey};
 
@@ -2193,7 +2272,7 @@ mod tests {
         let ok = format!("{HEADER}\nentry human daniel owner\nkey {key1} active\n");
         assert!(Register::parse(ok.as_bytes()).is_ok());
         assert_eq!(problem(""), RegisterProblem::BadHeader);
-        assert_eq!(problem("stemma-register 3\n"), RegisterProblem::BadHeader);
+        assert_eq!(problem("stemma-register 4\n"), RegisterProblem::BadHeader);
         // Version 2 names the log of a bound, and a file of version 2 names at least one.
         assert_eq!(
             problem(&ok.replace(HEADER, HEADER_2)),
@@ -2394,6 +2473,109 @@ mod tests {
 
     fn log(byte: u8) -> LogId {
         LogId::from_bytes([byte; 16])
+    }
+
+    // Token keys (ADR-020, STEMMA-293).
+
+    #[test]
+    fn a_token_key_makes_the_file_version_3_and_names_its_type() {
+        let token = TokenSigner::new(7, 1).public();
+        let mut register = register();
+        register.add_key(&mia(), token.clone()).unwrap();
+        let text = register.encode();
+        assert!(text.starts_with("stemma-register 3\n"), "{text}");
+        assert!(
+            text.contains("\nkey sk-ssh-ed25519@openssh.com ")
+                && text.contains(&format!("\nkey {token} active\n")),
+            "{text}"
+        );
+        assert_eq!(Register::parse(text.as_bytes()).unwrap(), register);
+        // A lower version does not know the key, and version 3 is not written without one.
+        for header in [HEADER, HEADER_2] {
+            let problem = problem(&text.replace(HEADER_3, header));
+            assert_eq!(problem, RegisterProblem::TokenKeyBeforeVersion3);
+        }
+        let plain = super::tests::register().encode();
+        assert_eq!(
+            problem(&plain.replace(HEADER, HEADER_3)),
+            RegisterProblem::NoTokenKeyInVersion3
+        );
+        // A key of another type is no key of the register in any version.
+        let other = text.replace("sk-ssh-ed25519@", "sk-ecdsa-sha2-nistp256@");
+        assert_eq!(problem(&other), RegisterProblem::BadKey);
+        // The key stays in the file when it is revoked, so the version stays; a bound names
+        // its log as in version 2.
+        register
+            .revoke(&mia(), &token, Bound::in_log(20, log(0xab)))
+            .unwrap();
+        let text = register.encode();
+        assert!(text.starts_with("stemma-register 3\n"), "{text}");
+        assert!(text.contains(" revoked 20 log abab"), "{text}");
+        assert_eq!(Register::parse(text.as_bytes()).unwrap(), register);
+    }
+
+    #[test]
+    fn a_proof_of_a_token_key_counts_only_with_the_touch() {
+        let touched = TokenSigner::new(7, 1);
+        let untouched = TokenSigner::new(7, 0);
+        // The register cannot tell the two apart: they have one public key.
+        assert_eq!(touched.public(), untouched.public());
+        let register = Register::with_owner(Identity::of(&daniel()), touched.public()).unwrap();
+        let check = |signer: &TokenSigner| {
+            let proof = signature::sign(signer, PayloadKind::LogEntry, b"hash").unwrap();
+            let entry = register.verify_log_entry(&daniel(), 5, b"hash", &proof);
+            let proof = signature::sign(signer, PayloadKind::Approval, b"head").unwrap();
+            let approval = register.verify_approval(&daniel(), b"head", &proof, None);
+            (entry, approval)
+        };
+        let (entry, approval) = check(&touched);
+        assert_eq!(entry.unwrap().key(), &touched.public());
+        assert!(approval.is_ok());
+        let (entry, approval) = check(&untouched);
+        for error in [entry.unwrap_err(), approval.unwrap_err()] {
+            assert_eq!(
+                error,
+                ProofError::Signature(signature::VerifyError::NoUserPresence)
+            );
+        }
+    }
+
+    #[test]
+    fn the_co_signature_of_a_token_key_needs_the_touch_when_it_is_added_and_when_it_is_read() {
+        let bot: Identity = "agent bot".parse().unwrap();
+        let owner = Identity::of(&daniel());
+        let cosign = |flags| {
+            let payload = sponsorship_payload(&bot, Role::Member, &owner);
+            let signer = TokenSigner::new(7, flags);
+            signature::sign(&signer, PayloadKind::Sponsorship, &payload).unwrap()
+        };
+        let mut register =
+            Register::with_owner(owner.clone(), TokenSigner::new(7, 1).public()).unwrap();
+        let key = Seeded::new(3).public();
+        let add = |register: &mut Register, flags| {
+            let sponsor = owner.clone();
+            register.add_agent(
+                bot.clone(),
+                Role::Member,
+                sponsor,
+                key.clone(),
+                cosign(flags),
+            )
+        };
+        assert_eq!(
+            add(&mut register, 0),
+            Err(RegisterError::CosignWithoutTouch)
+        );
+        add(&mut register, 1).unwrap();
+        let text = register.encode();
+        assert_eq!(Register::parse(text.as_bytes()).unwrap(), register);
+        // The reader asks the same of a file that was written by hand.
+        let line = |flags| format!("cosign {}\n", signature_to_line(&cosign(flags)));
+        assert!(text.contains(&line(1)));
+        assert_eq!(
+            problem(&text.replace(&line(1), &line(0))),
+            RegisterProblem::CosignWithoutTouch
+        );
     }
 
     #[test]
@@ -3026,6 +3208,69 @@ mod tests {
             check_proofs(&metadata, &register(), &stubs),
             Err(CheckError::Proof { number: 2, .. })
         ));
+    }
+
+    /// `op verify` refuses a proof of a token key without a touch, for a log entry and for an
+    /// approval, and for their stubs: the lenience for a stub is for a signature over something
+    /// that the purge removed, not for a missing touch.
+    #[test]
+    fn a_proof_of_a_token_key_without_a_touch_is_refused_for_every_kind_of_entry() {
+        use crate::oplog::{Chain, PullEntry, Record};
+        let (_dir, repository) = enforcing_repository();
+        let metadata = repository.metadata_dir();
+        let register =
+            Register::with_owner(Identity::of(&daniel()), TokenSigner::new(7, 1).public()).unwrap();
+        let judge = |entry: &Entry, kind, payload: &[u8], flags| {
+            let proof = ProofFile {
+                actor: daniel(),
+                signature: signature::sign(&TokenSigner::new(7, flags), kind, payload).unwrap(),
+            };
+            write_proof(&metadata, entry.number(), &proof).unwrap();
+            let result = check_proofs(&metadata, &register, std::slice::from_ref(entry));
+            fs::remove_file(proof_path(&metadata, entry.number())).unwrap();
+            result
+        };
+        let written = repository.oplog().verify().unwrap().remove(0);
+        let legacy = {
+            let text = String::from_utf8(written.to_stub().unwrap().encode()).unwrap();
+            let text = text
+                .replace("stemma-oplog 4", "stemma-oplog 3")
+                .replace(" other\n", "\n");
+            Entry::parse(text.as_bytes()).unwrap()
+        };
+        let head = repository.refs().working_copy().unwrap();
+        let approval = PullEntry::approve(1, daniel(), 1, head).unwrap();
+        let approval = Entry::linked(2, Chain::Start, Record::Pull(approval)).unwrap();
+        let stub = approval.to_stub().unwrap();
+        let hash = |entry: &Entry| entry.hash().unwrap().to_string().into_bytes();
+        for (entry, kind, payload) in [
+            (&written, PayloadKind::LogEntry, hash(&written)),
+            (&legacy, PayloadKind::LogEntry, hash(&legacy)),
+            (
+                &approval,
+                PayloadKind::Approval,
+                pull::approval_payload(1, &head),
+            ),
+            (&stub, PayloadKind::LogEntry, hash(&stub)),
+            (
+                &stub,
+                PayloadKind::Approval,
+                pull::approval_payload(1, &head),
+            ),
+        ] {
+            assert_eq!(judge(entry, kind, &payload, 1).unwrap(), 1, "{entry:?}");
+            let refused = judge(entry, kind, &payload, 0);
+            assert!(
+                matches!(
+                    refused,
+                    Err(CheckError::Proof {
+                        error: ProofError::Signature(VerifyError::NoUserPresence),
+                        ..
+                    })
+                ),
+                "{entry:?}: {refused:?}"
+            );
+        }
     }
 
     #[test]

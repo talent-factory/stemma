@@ -266,7 +266,8 @@ struct RegisterAddHumanArgs {
     )]
     repository: PathBuf,
 
-    /// The file of the Ed25519 public key of the new human (a `.pub` file)
+    /// The file of the Ed25519 public key of the new human (a `.pub` file), of the type
+    /// `ssh-ed25519` or `sk-ssh-ed25519@openssh.com` (the type for a key on a hardware token)
     #[arg(value_name = "KEY_FILE")]
     key_file: PathBuf,
 
@@ -296,7 +297,8 @@ struct RegisterAddAgentArgs {
     )]
     repository: PathBuf,
 
-    /// The file of the Ed25519 public key of the agent (a `.pub` file)
+    /// The file of the Ed25519 public key of the agent (a `.pub` file), of the type
+    /// `ssh-ed25519` or `sk-ssh-ed25519@openssh.com` (the type for a key on a hardware token)
     #[arg(value_name = "KEY_FILE")]
     key_file: PathBuf,
 
@@ -355,7 +357,8 @@ struct RegisterKeyArgs {
     )]
     repository: PathBuf,
 
-    /// The file of an Ed25519 public key (a `.pub` file)
+    /// The file of an Ed25519 public key (a `.pub` file), of the type
+    /// `ssh-ed25519` or `sk-ssh-ed25519@openssh.com` (the type for a key on a hardware token)
     #[arg(value_name = "KEY_FILE")]
     key_file: PathBuf,
 
@@ -1028,10 +1031,11 @@ struct InitArgs {
     #[arg(long, env = ACTOR_ENV, value_name = "ACTOR")]
     actor: Option<OsString>,
 
-    /// Start an enforcing repository: the file of an Ed25519 public key (a `.pub` file) that
-    /// makes the actor, who must be a human, the owner of the actor register. The register is
-    /// written to the working copy and goes into the first commit. There is no way back to the
-    /// open mode
+    /// Start an enforcing repository: the file of an Ed25519 public key (a `.pub` file), of
+    /// the type `ssh-ed25519` or `sk-ssh-ed25519@openssh.com` (the type for a key on a hardware
+    /// token), that makes the actor, who must be a human, the owner of the actor register. The
+    /// register is written to the working copy and goes into the first commit. There is no way
+    /// back to the open mode
     #[arg(long, value_name = "FILE")]
     owner_key: Option<PathBuf>,
 }
@@ -1052,8 +1056,9 @@ struct EnforceArgs {
     #[arg(long, env = ACTOR_ENV, value_name = "ACTOR")]
     actor: Option<OsString>,
 
-    /// The file of an Ed25519 public key (a `.pub` file) that makes the actor, who must be a
-    /// human, the owner of the actor register
+    /// The file of an Ed25519 public key (a `.pub` file), of the type `ssh-ed25519` or
+    /// `sk-ssh-ed25519@openssh.com` (the type for a key on a hardware token), that makes the
+    /// actor, who must be a human, the owner of the actor register
     #[arg(long, value_name = "FILE", required = true)]
     owner_key: PathBuf,
 }

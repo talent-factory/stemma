@@ -29,9 +29,10 @@ places them in the repository and lets the core enforce them locally:
 ## Limit
 
 Local enforcement binds the processes that go through the core. What follows about a hub is
-decided for phase 5 and not implemented yet. A hub adds a second place that
-checks every proof again (ADR-024, ADR-025, ADR-026). What is left is the process that uses the key
-of the actor (STEMMA-275).
+decided for phase 5. The hub itself is the project stemma-hub; "What phase 5 builds against a used
+key" is implemented in the core and the client. A hub adds a second place that checks every proof
+again (ADR-024, ADR-025, ADR-026). What is left is the process that uses the key of the actor
+(STEMMA-275).
 
 ### Threat model
 
@@ -63,16 +64,18 @@ Root and the kernel are outside the model: no local measure would count any more
 
 ### What phase 5 builds against a used key
 
-Both are decided and not implemented yet. `ssh-keygen -Y sign` signs with a key of the type
-`sk-ssh-ed25519@openssh.com` when called with the arguments of the `Signer`, tried with a software
-authenticator; not verified with a real hardware token (ADR-020, STEMMA-286).
+Both are implemented (the key type with STEMMA-293, the report with STEMMA-314). The key type was
+tried with a software authenticator and not with a real hardware token (ADR-020, STEMMA-286).
 
 - The register accepts the key type `sk-ssh-ed25519@openssh.com`, a key on a hardware token, and
   the verifier of the core demands the flag "user present" on every signature of such a key
-  (ADR-020). The key type is voluntary and visible in the register: no rule and no policy line
-  asks for it, and the register shows every reader which owner is protected how. An entry that
+  (ADR-020). A key that was made to need no touch (`no-touch-required`) looks like any other in the
+  register, and no signature without the flag counts. The key type is voluntary and visible in the
+  register, as the first word of the key and in version 3 of the file (ADR-009): no rule and no
+  policy line asks for it, and the register shows every reader the type of each key. An entry that
   holds token keys only is protected against the process; an entry with a file key and a token key
-  is not.
+  is not. The type proves no hardware: a key of a software authenticator has the same type and sets
+  the same flag (ADR-020), so it protects only the owner who made the key on a token.
 - A command of the client reports from the record and the statements what a key did in a range of
   record numbers: the references it moved, its statements, and the merges to `main` that rested on
   them. Every reader can recompute it, because every entry carries the key. Cleaning up stays with

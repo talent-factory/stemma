@@ -6,6 +6,8 @@ use std::fs;
 use std::path::Path;
 
 use common::{ok, run, track_ok, write, Dir, ACTOR};
+#[cfg(unix)]
+use common::{path_with, NO_TOUCH_KEY, NO_TOUCH_SIGNATURE};
 
 const OTHER: &str = "human other";
 
@@ -422,6 +424,155 @@ fn an_owner_overrides_a_lease_with_a_signed_entry() {
     );
     let verified = ok(dir.path(), &["op", "verify"]);
     assert!(verified.stdout.contains("proofs"), "{}", verified.stdout);
+}
+
+/// A token key needs a second touch for the proof, after the one of the probe (ADR-020).
+#[cfg(unix)]
+#[test]
+fn an_override_whose_second_signature_fails_says_how_to_go_on() {
+    use std::os::unix::fs::PermissionsExt;
+    let keys = Dir::new();
+    let (Some(owner), Some(other)) = (
+        generate_key(keys.path(), "owner"),
+        generate_key(keys.path(), "other"),
+    ) else {
+        return;
+    };
+    let dir = enforcing(&owner, &other);
+    ok(dir.path(), &["lease", "take", "feat", "--actor", OTHER]);
+    // The script in place of `ssh-keygen` signs once, and then nobody touches the token.
+    let path = std::env::var("PATH").unwrap();
+    let used = keys.path().join("used");
+    let program = keys.path().join("ssh-keygen");
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{used}' ]; then echo 'no touch' >&2; exit 1; fi\n: > '{used}'\n\
+         PATH='{path}' exec ssh-keygen \"$@\"\n",
+        used = used.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let args = [
+        "lease", "override", "feat", "--reason", "stuck", "--key", &owner, "--actor", ACTOR,
+    ];
+    let result = common::stemma(dir.path(), &args, |command| {
+        command.env("PATH", format!("{}:{path}", keys.path().display()));
+    });
+    assert_eq!(result.code, 3, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("no touch")
+            && result
+                .stderr
+                .contains("run `lease release` and then `lease take`"),
+        "{}",
+        result.stderr
+    );
+    // What the message says holds: a repeat is refused, and the way that it names works.
+    assert_eq!(run(dir.path(), &args).code, 1);
+    ok(dir.path(), &["lease", "release", "feat", "--actor", ACTOR]);
+    ok(dir.path(), &["lease", "take", "feat", "--actor", ACTOR]);
+    ok(dir.path(), &["op", "verify"]);
+}
+
+/// A token key and its signature over the probe of `lease override`, made in process from a fixed
+/// seed as `TokenSigner` of the core does, with the flag "user present" set.
+#[cfg(unix)]
+const PROBE_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIsAAAABHNzaDo=";
+#[cfg(unix)]
+const PROBE_SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\n\
+U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAg6kpsY+\n\
+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iwAAAAEc3NoOgAAAAxzdGVtbWEtcHJvb2YA\n\
+AAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAABA4Z\n\
+wSPCT6TsSR7Jmb70MUQ9ew6sIi0P4XCTIxt7VyXbMZT/H+yG/7Xy25ylGuafUYQUA0HDzy\n\
+E7i5v+fSjBWuCAEAAAAH\n\
+-----END SSH SIGNATURE-----";
+
+/// An enforcing repository whose owner has the token key `key`, with the lease of `feat` held by
+/// `human other`; the key file; and a script `body` in place of `ssh-keygen` in the directory of
+/// the keys.
+#[cfg(unix)]
+fn with_token_owner(key: &str, body: &str) -> (Dir, Dir, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let keys = Dir::new();
+    let owner = keys.path().join("owner");
+    let other = keys.path().join("other");
+    fs::write(owner.with_extension("pub"), format!("{key}\n")).unwrap();
+    let file_key =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII7AEa9Zc0DvSxekMomLCSklfUdMJnm9WBbvZbqwYow/";
+    fs::write(other.with_extension("pub"), format!("{file_key}\n")).unwrap();
+    let owner = owner.to_str().unwrap().to_owned();
+    let dir = enforcing(&owner, other.to_str().unwrap());
+    ok(dir.path(), &["lease", "take", "feat", "--actor", OTHER]);
+    let program = keys.path().join("ssh-keygen");
+    fs::write(&program, format!("#!/bin/sh\ncat > /dev/null\n{body}\n")).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    (dir, keys, owner)
+}
+
+/// No command that writes leaves a trace of a signature without a touch (ADR-020).
+#[cfg(unix)]
+#[test]
+fn a_signature_without_a_touch_is_refused_before_anything_is_written() {
+    let body = format!("cat <<'EOF'\n{NO_TOUCH_SIGNATURE}\nEOF");
+    let (dir, keys, owner) = with_token_owner(NO_TOUCH_KEY, &body);
+    let state = || {
+        let log = ok(dir.path(), &["op", "log"]).stdout;
+        let lease = ok(dir.path(), &["lease", "show", "feat"]).stdout;
+        let pulls = ok(dir.path(), &["pr", "list"]).stdout;
+        (log, lease.contains(OTHER), pulls)
+    };
+    let before = state();
+    assert!(before.1, "the lease is that of {OTHER}");
+    for args in [
+        &["lease", "override", "feat", "--reason", "stuck"][..],
+        &["check", "record", "feat", "--result", "pass"][..],
+        &["pr", "open", "feat"][..],
+    ] {
+        let args = [args, &["--key", &owner, "--actor", ACTOR]].concat();
+        let result = common::stemma(dir.path(), &args, |command| {
+            command.env("PATH", path_with(keys.path()));
+        });
+        assert_eq!(result.code, 1, "{args:?}: {}", result.stderr);
+        assert!(result.stdout.is_empty(), "{args:?}: {}", result.stdout);
+        assert!(
+            result.stderr.contains("no-touch-required"),
+            "{args:?}: {}",
+            result.stderr
+        );
+        assert_eq!(state(), before, "{args:?}");
+    }
+    ok(dir.path(), &["op", "verify"]);
+}
+
+/// Who gives up at the second touch with Ctrl-C reads no message after it, so what has happened
+/// is said before it.
+#[cfg(unix)]
+#[test]
+fn an_override_with_a_token_key_says_before_the_second_touch_that_the_lease_is_taken() {
+    let body = format!(
+        "used=\"$(dirname \"$0\")/used\"\n\
+         if [ -e \"$used\" ]; then echo 'invalid format' >&2; exit 255; fi\n\
+         : > \"$used\"\ncat <<'EOF'\n{PROBE_SIGNATURE}\nEOF"
+    );
+    let (dir, keys, owner) = with_token_owner(PROBE_KEY, &body);
+    let args = [
+        "lease", "override", "feat", "--reason", "stuck", "--key", &owner, "--actor", ACTOR,
+    ];
+    let result = common::stemma(dir.path(), &args, |command| {
+        command.env("PATH", path_with(keys.path()));
+    });
+    assert_eq!(result.code, 3, "{}", result.stderr);
+    let lines: Vec<_> = result.stderr.lines().collect();
+    assert!(
+        matches!(lines[..], [first, taken, second, failed]
+            if first.starts_with("Touch the hardware token")
+                && taken.starts_with("The lease of feat is yours with entry")
+                && taken.contains("run `lease release` and then `lease take`")
+                && second.starts_with("Touch the hardware token")
+                && failed.contains("not touched in time")
+                && failed.contains("a repeat of `lease override` is refused")),
+        "{}",
+        result.stderr
+    );
 }
 
 #[test]

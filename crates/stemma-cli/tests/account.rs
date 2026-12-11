@@ -258,6 +258,23 @@ fn remove_key_prints_one_json_object_and_reads_a_key_file() {
     );
 }
 
+/// The key of a lost hardware token is given in the same way as that of a file.
+#[test]
+fn remove_key_takes_a_token_key_on_the_command_line() {
+    let hub = Hub::start(|_| vec![started(), answer(PollAnswer::Removed(daniel()))]);
+    let place = Dir::new();
+    let key = common::NO_TOUCH_KEY;
+    let result = run(place.path(), &["account", "remove-key", &hub.address, key]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let key = PublicKey::from_openssh(key).unwrap();
+    assert!(
+        result.stdout.contains(&key.fingerprint().to_string()),
+        "{}",
+        result.stdout
+    );
+    assert_eq!(hub.received()[0].body, RemovalStart::new(key).encode());
+}
+
 #[test]
 fn a_refusal_at_the_poll_ends_with_1_and_its_reason() {
     for (reason, words) in [

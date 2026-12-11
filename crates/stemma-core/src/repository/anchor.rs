@@ -761,7 +761,7 @@ impl Repository {
     /// the entries before it count and the ones from it on do not; a retirement that a later
     /// fetch turned into a revocation counts from the first fetch. If no `fetch` entry brought
     /// it, no entry of this log stands before the bound. A bound of this log and a bound without
-    /// a log (version 1 of the register) keep their number. `entries` are the entries of the
+    /// a log keep their number. `entries` are the entries of the
     /// log, which the caller verified. The ID of the log is read, not made: a log of a version
     /// before 19 without one has every bound with a log as one of another log.
     ///

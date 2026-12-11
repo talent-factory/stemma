@@ -7,6 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use common::{ok, run, track_ok, Dir, ACTOR};
+#[cfg(unix)]
+use common::{path_with, NO_TOUCH_KEY, NO_TOUCH_SIGNATURE};
 
 const OWNER_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMt6BisKCOOMdkWowXYqXUrS1zKF4aE6QenzZ1SSB/Md";
@@ -1130,4 +1132,218 @@ fn enforce_works_from_a_subdirectory_with_c() {
     ok(&sub, &["enforce", "--actor", ACTOR, "--owner-key", &owner]);
     assert!(dir.path().join(REGISTER).is_file());
     assert!(!sub.join(".stemma-actors").exists());
+}
+
+// Token keys (ADR-020, STEMMA-293).
+
+/// A token key and its signature over the sponsorship of `agent bot` by `human daniel`, made by
+/// `ssh-keygen` of OpenSSH 10.6p2 with the software authenticator `sk-dummy`, not by a hardware
+/// token.
+const TOUCH_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFzQ4F3nDGEzWE81scjx+VjB5eWMyuGaVqPpNsKrpSMnAAAABHNzaDo=";
+#[cfg(unix)]
+const TOUCH_SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\n\
+U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgXNDgXe\n\
+cMYTNYTzWxyPH5WMHl5YzK4ZpWo+k2wqulIycAAAAEc3NoOgAAAAxzdGVtbWEtcHJvb2YA\n\
+AAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAABAko\n\
+DpU+PPw87N745KUFZOdnIilB+DgApRcGgIcIDYbpHbDpK+4WZRc9Ci3QI/Lknd2riGlDlI\n\
+Gfwa3typ+rE0BQESNFZ4\n\
+-----END SSH SIGNATURE-----";
+
+#[test]
+fn init_enforce_and_add_key_take_a_token_key_and_the_register_names_its_type() {
+    let expected = format!("stemma-register 3\nentry human daniel owner\nkey {TOUCH_KEY} active\n");
+    let keys = Dir::new();
+    let token = key_file(&keys, "token.pub", TOUCH_KEY);
+    let made = Dir::new();
+    ok(
+        made.path(),
+        &["init", "--actor", ACTOR, "--owner-key", &token],
+    );
+    let read = |dir: &Dir| fs::read_to_string(dir.path().join(REGISTER)).unwrap();
+    assert_eq!(read(&made), expected);
+
+    let open = Dir::new();
+    ok(open.path(), &["init", "--actor", ACTOR]);
+    ok(
+        open.path(),
+        &["enforce", "--actor", ACTOR, "--owner-key", &token],
+    );
+    assert_eq!(read(&open), expected);
+    commit_register(open.path());
+    ok(open.path(), &["op", "verify"]);
+
+    // A register of version 1 becomes one of version 3 with its first token key.
+    let (dir, _keys) = enforcing();
+    ok(
+        dir.path(),
+        &["register", "add-key", &token, "--actor", ACTOR],
+    );
+    assert_eq!(
+        read(&dir),
+        format!(
+            "stemma-register 3\nentry human daniel owner\nkey {TOUCH_KEY} active\n\
+             key {OWNER_KEY} active\n"
+        )
+    );
+    commit_register(dir.path());
+    ok(dir.path(), &["op", "verify"]);
+}
+
+#[test]
+fn a_key_of_another_type_is_refused_with_the_types_that_are_accepted() {
+    let keys = Dir::new();
+    let rsa = key_file(
+        &keys,
+        "rsa.pub",
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQCXBd05Px5wE40nIIPlaxp8OFFtQUUxC8OSO9Xc0QM4HmCOn0LWhhBu2vMg/GJKsoq3K4xNrn7n50ImsVh+xsd24RxlC7GSqlN5hKNP15Jv9M+xBCOqjVF7Z2Lh9LSE2BAW5TmX5W5/3m57WaljZXHqFUcROkBIYNXGJoDd5535Sw==",
+    );
+    let (dir, _keys) = enforcing();
+    let before = fs::read_to_string(dir.path().join(REGISTER)).unwrap();
+    let result = run(dir.path(), &["register", "add-key", &rsa, "--actor", ACTOR]);
+    assert_eq!(result.code, 1, "{}", result.stdout);
+    assert!(
+        result
+            .stderr
+            .contains("ssh-ed25519 and sk-ssh-ed25519@openssh.com are accepted"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join(REGISTER)).unwrap(),
+        before
+    );
+}
+
+/// Runs `register cosign` with a script in place of `ssh-keygen` that answers with `signature`.
+#[cfg(unix)]
+fn cosign_with(dir: &Path, keys: &Dir, key: &str, signature: &str) -> common::Run {
+    use std::os::unix::fs::PermissionsExt;
+    let program = keys.path().join("ssh-keygen");
+    let script = format!("#!/bin/sh\ncat > /dev/null\ncat <<'EOF'\n{signature}\nEOF\n");
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = path_with(keys.path());
+    let args = [
+        "register", "cosign", key, "--agent", "bot", "--actor", ACTOR,
+    ];
+    common::stemma(dir, &args, |command| {
+        command.env("PATH", path);
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn a_token_key_co_signs_with_a_touch_and_not_without() {
+    let keys = Dir::new();
+    let token = key_file(&keys, "token.pub", TOUCH_KEY);
+    let dir = Dir::new();
+    ok(
+        dir.path(),
+        &["init", "--actor", ACTOR, "--owner-key", &token],
+    );
+    // The request to touch the token reaches the human, and the output holds the signature only.
+    let private = keys.path().join("token");
+    let signed = cosign_with(
+        dir.path(),
+        &keys,
+        private.to_str().unwrap(),
+        TOUCH_SIGNATURE,
+    );
+    assert_eq!(signed.code, 0, "{}", signed.stderr);
+    assert!(
+        signed.stderr.contains("Touch the hardware token")
+            && signed
+                .stderr
+                .contains("SHA256:WAqo2GE32B7qRsMUGBeaFE3XT+VOgqjJHghek2742M0"),
+        "{}",
+        signed.stderr
+    );
+    assert_eq!(signed.stdout.trim_end(), TOUCH_SIGNATURE);
+
+    let agent = key_file(&keys, "bot.pub", OTHER_KEY);
+    let add = |dir: &Dir, signature: &str| {
+        let file = keys.path().join("bot.sig");
+        fs::write(&file, signature).unwrap();
+        run(
+            dir.path(),
+            &[
+                "register",
+                "add-agent",
+                &agent,
+                "--agent",
+                "bot",
+                "--sponsor",
+                "daniel",
+                "--cosign",
+                file.to_str().unwrap(),
+                "--actor",
+                ACTOR,
+            ],
+        )
+    };
+    let added = add(&dir, &signed.stdout);
+    assert_eq!(added.code, 0, "{}", added.stderr);
+
+    // A key with `no-touch-required` reads like any other; its signature is refused by the
+    // signer, and by the register if it comes from elsewhere.
+    let token = key_file(&keys, "other.pub", NO_TOUCH_KEY);
+    let dir = Dir::new();
+    ok(
+        dir.path(),
+        &["init", "--actor", ACTOR, "--owner-key", &token],
+    );
+    let refused = cosign_with(dir.path(), &keys, &token, NO_TOUCH_SIGNATURE);
+    assert_eq!(refused.code, 1, "{}", refused.stdout);
+    assert!(refused.stdout.is_empty(), "{}", refused.stdout);
+    // The key file is the `.pub` file here, as for a key in `ssh-agent`.
+    assert!(
+        refused.stderr.contains("Touch the hardware token")
+            && refused.stderr.contains("no-touch-required"),
+        "{}",
+        refused.stderr
+    );
+    let before = fs::read_to_string(dir.path().join(REGISTER)).unwrap();
+    let refused = add(&dir, NO_TOUCH_SIGNATURE);
+    assert_eq!(refused.code, 1, "{}", refused.stdout);
+    assert!(
+        refused
+            .stderr
+            .contains("does not say that a user touched the token"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join(REGISTER)).unwrap(),
+        before
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_request_for_the_touch_comes_before_ssh_keygen_waits_for_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let keys = Dir::new();
+    let token = key_file(&keys, "token.pub", TOUCH_KEY);
+    // The script in place of `ssh-keygen` keeps what stands on the standard error when it runs.
+    let (shown, seen) = (keys.path().join("stderr"), keys.path().join("seen"));
+    let program = keys.path().join("ssh-keygen");
+    let script = format!(
+        "#!/bin/sh\ncp '{}' '{}'\ncat > /dev/null\ncat <<'EOF'\n{TOUCH_SIGNATURE}\nEOF\n",
+        shown.display(),
+        seen.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = path_with(keys.path());
+    let args = [
+        "register", "cosign", &token, "--agent", "bot", "--actor", ACTOR,
+    ];
+    let signed = common::stemma(keys.path(), &args, |command| {
+        command
+            .env("PATH", path)
+            .stderr(fs::File::create(&shown).unwrap());
+    });
+    assert_eq!(signed.code, 0, "{}", fs::read_to_string(&shown).unwrap());
+    let seen = fs::read_to_string(&seen).unwrap();
+    assert!(seen.contains("Touch the hardware token"), "{seen:?}");
 }

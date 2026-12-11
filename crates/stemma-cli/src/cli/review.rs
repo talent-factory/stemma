@@ -13,9 +13,11 @@
 //! whose move is not flushed. What to do after 3 depends on the command: `pr merge` repeated
 //! finishes the move, unless the message says that the pull request is merged and a worktree did
 //! not follow `main` (then `switch main` in that worktree brings it along), and a repeated
-//! `lease` command decides again from the lease file. The key of `lease override` is tried
-//! against the register before anything is written, so exit 3 after the proof step is left for
-//! a failure that the probe cannot see.
+//! `lease` command decides again from the lease file. The exception is a `lease override` that
+//! replaced the lease file and could not prove its entry. The lease is taken over then, so a
+//! repeat is refused: `lease release` and then `lease take` hold the branch without that entry
+//! (`HOLD_WITHOUT_PROOF`). Its key is tried against the register before anything is written,
+//! but a token key needs a second touch for the proof, which can be missing.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -37,7 +39,7 @@ use stemma_core::register::{self, Identity, Mode, ProofFile, Register};
 use stemma_core::repository::{
     Behind, CheckError, Followed, GateError, LeaseError, PullError, Repository, Revision,
 };
-use stemma_core::signature::{self, PayloadKind, SshKeygen};
+use stemma_core::signature::{self, PayloadKind, PublicKey, SshKeygen};
 use stemma_core::statements::SetError;
 use stemma_core::store::{ObjectStore, StoreError};
 use stemma_core::{Actor, AllowAll};
@@ -569,14 +571,15 @@ fn commit_of(repository: &Repository, revision: &Revision) -> Result<CommitId, R
 /// Tries the key before an entry is written: a key that cannot sign, or that the register does not
 /// accept as an active key of `actor`, is a refusal that leaves the log and the lease file alone,
 /// not an entry without a proof. The probe is signed in the namespace of an approval, because the
-/// register checks a new approval against the keys of the actor without an entry number.
+/// register checks a new approval against the keys of the actor without an entry number. Returns
+/// the key, or `None` in an open repository, where nothing is tried.
 fn probe_key(
     register: Option<&Register>,
     signing: &Signing,
     actor: &Actor,
-) -> Result<(), ReviewError> {
+) -> Result<Option<PublicKey>, ReviewError> {
     let Some(register) = register else {
-        return Ok(());
+        return Ok(None);
     };
     let key = signing.key.as_deref().ok_or_else(missing_key)?;
     let refuse = |why: String| ReviewError::refused(format!("{why}; nothing is written"));
@@ -589,12 +592,14 @@ fn probe_key(
     if !register.is_active_key(&Identity::of(actor), verified.key()) {
         return Err(refuse(format!("the key of {actor} is not active")));
     }
-    Ok(())
+    Ok(Some(verified.key().clone()))
 }
 
 /// Signs the hash of the entry with the key of `actor`, checks the signature and the key against
 /// the register, and only then writes the proof file, as the core asks the caller of an entry whose
-/// rule depends on who acts. Every failure is exit 3, because the entry is written already.
+/// rule depends on who acts. Every failure is exit 3, because the entry is written already. A
+/// token key needs a second touch here, after the one of [`probe_key`], so a missing signature is
+/// no rare case, and its message says how to go on. The entry is that of `lease override`.
 /// Nothing is done in an open repository.
 fn prove(
     repository: &Repository,
@@ -621,7 +626,7 @@ fn prove(
     .map_err(|error| {
         ReviewError::incomplete(format!(
             "entry {} is written, but cannot be signed: {error}; without a proof the entry does \
-             not count",
+             not count. {HOLD_WITHOUT_PROOF}",
             entry.number()
         ))
     })?;
@@ -638,14 +643,14 @@ fn prove(
         .map_err(|error| {
             ReviewError::incomplete(format!(
                 "entry {} is written, but the key does not prove it for {actor}: {error}; no \
-                 proof is written, and the entry does not count",
+                 proof is written, and the entry does not count. {HOLD_WITHOUT_PROOF}",
                 entry.number()
             ))
         })?;
     if !register.is_active_key(&Identity::of(actor), verified.key()) {
         return Err(ReviewError::incomplete(format!(
             "entry {} is written, but the key of {actor} is not active; no proof is written, \
-             and the entry does not count",
+             and the entry does not count. {HOLD_WITHOUT_PROOF}",
             entry.number()
         )));
     }
@@ -655,11 +660,16 @@ fn prove(
     };
     register::write_proof(&repository.metadata_dir(), entry.number(), &proof).map_err(|error| {
         ReviewError::incomplete(format!(
-            "entry {} is written, but its proof is not: {error}",
+            "entry {} is written, but its proof is not: {error}. {HOLD_WITHOUT_PROOF}",
             entry.number()
         ))
     })
 }
+
+/// How to go on after a `lease override` whose entry is written and has no proof.
+const HOLD_WITHOUT_PROOF: &str = "The lease is yours already, and a repeat of `lease override` \
+                                  is refused; to hold the branch without this entry, run \
+                                  `lease release` and then `lease take`";
 
 fn missing_key() -> ReviewError {
     ReviewError::refused(
@@ -1384,7 +1394,7 @@ fn lease_override(args: LeaseOverrideArgs, out: &mut dyn Write) -> Result<(), Cl
     let repository = open(&args.common.repository)?;
     let register = register_of(&repository)?;
     let register = require_leases(register.as_ref())?;
-    probe_key(Some(register), &args.signing, &who)?;
+    let key = probe_key(Some(register), &args.signing, &who)?;
     let claimed = repository
         .override_lease(
             &branch,
@@ -1396,6 +1406,17 @@ fn lease_override(args: LeaseOverrideArgs, out: &mut dyn Write) -> Result<(), Cl
         )
         .map_err(lease_error)?;
     let entry = claimed.entry.as_ref().expect("an override writes an entry");
+    if key.is_some_and(|key| key.is_token_key()) {
+        // Said before the second touch: who gives up there with Ctrl-C reads no message after.
+        // Not `eprintln!`, which panics if the standard error is closed.
+        let _ = writeln!(
+            io::stderr(),
+            "The lease of {branch} is yours with entry {}, and the next touch proves the entry. \
+             Without it the entry does not count; to hold the branch without this entry, run \
+             `lease release` and then `lease take`.",
+            entry.number()
+        );
+    }
     prove(&repository, Some(register), &args.signing, &who, entry)?;
     let text = format!(
         "Took the lease of {branch} over for {} minutes.\n",

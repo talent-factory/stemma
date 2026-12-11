@@ -713,11 +713,13 @@ Ein Name, der mit \type{heads/}, \type{tags/} oder \type{remotes/} beginnt, ist 
 (ADR-008): Er endet mit Exit-Code 1 und legt nichts an,
 denn ein solcher Branch liesse sich unter seinem einfachen Namen nicht erreichen.
 \item {\bf \type{--owner-key} DATEI:} Die Datei eines öffentlichen Ed25519-Schlüssels
-(eine \type{.pub}-Datei). Der Akteur, der ein Mensch sein muss, wird damit Owner des
-Akteursregisters, und das Repository ist durchsetzend (\in{Abschnitt}[sec:register]).
+(eine \type{.pub}-Datei), vom Typ \type{ssh-ed25519} oder \type{sk-ssh-ed25519@openssh.com}
+(Hardware-Schlüssel, siehe \type{register}).
+Der Akteur, der ein Mensch sein muss, wird damit Owner des Akteursregisters,
+und das Repository ist durchsetzend (\in{Abschnitt}[sec:register]).
 \type{init} schreibt das Register nach \type{.stemma-actors/register} im Arbeitsverzeichnis;
 es gehört in den ersten Commit. Der Schritt hat keinen Weg zurück.
-Ein Agent als Akteur, eine unlesbare Datei und ein Schlüssel einer anderen Art als Ed25519
+Ein Agent als Akteur, eine unlesbare Datei und ein Schlüssel eines anderen Typs
 enden mit Exit-Code 1, bevor etwas entsteht.
 Gelingt \type{init}, aber nicht das Schreiben des Registers, endet der Befehl mit Exit-Code 3
 und nennt das Repository; ein Skript ruft \type{init} dann nicht wieder auf.
@@ -774,8 +776,9 @@ stemma enforce [-C VERZEICHNIS] --owner-key DATEI --actor AKTEUR
 oder ein Verzeichnis darunter.
 Standard ist das aktuelle.
 \item {\bf \type{--owner-key} DATEI:} Die Datei eines öffentlichen Ed25519-Schlüssels
-(eine \type{.pub}-Datei). Die Angabe ist Pflicht; fehlt sie, ist das ein Aufruffehler
-(Exit-Code 2).
+(eine \type{.pub}-Datei), vom Typ \type{ssh-ed25519} oder \type{sk-ssh-ed25519@openssh.com}
+(Hardware-Schlüssel, siehe \type{register}).
+Die Angabe ist Pflicht; fehlt sie, ist das ein Aufruffehler (Exit-Code 2).
 \item {\bf \type{--actor} AKTEUR:} Siehe oben. Der Akteur muss ein Mensch sein und wird
 Owner des Registers.
 \stopitemize
@@ -801,7 +804,7 @@ das Repository schon durchsetzend und das Register committet ist
 im Arbeitsverzeichnis schon eine Datei \type{.stemma-actors/register} liegt,
 \type{.stemma-actors} ein Verweis oder kein Verzeichnis ist,
 der Akteur ein Agent ist, oder die Schlüsseldatei sich nicht lesen lässt
-oder keinen Ed25519-Schlüssel enthält.
+oder keinen Schlüssel eines der beiden Typen enthält.
 Ein beschädigtes Register oder Marker endet mit Exit-Code 5.
 Gelingt das Schreiben nicht vollständig oder die Ausgabe nicht, endet der Befehl mit Exit-Code 3;
 das Repository kann dann durchsetzend sein, und ein Skript ruft \type{enforce} nicht wieder auf.
@@ -2802,7 +2805,7 @@ denn \type{init} schreibt immer den Eintrag 1; diese Meldung kommt nur,
 wenn auch die Datei \type{oplog-tip} fehlt, sonst meldet der Befehl den Verlust mit
 der Nummer des fehlenden Eintrags. Mit Exit-Code 1 endet auch ein Verzeichnis,
 das kein Repository ist, und eine Datei \type{format}, die fehlt oder eine andere Version
-als 2 bis 7 nennt; ist sie nicht kanonisch, ist es ein Schaden (Exit-Code 5).
+als 2 bis 25 nennt; ist sie nicht kanonisch, ist es ein Schaden (Exit-Code 5).
 Lassen sich HEAD oder die Branches der gezeigten Einträge wegen eines Schadens nicht lesen
 (eine Referenz ist nicht kanonisch), endet der Befehl mit Exit-Code 5 und gibt nichts aus.
 Scheitert das Lesen aus einem anderen Grund, etwa weil die Datei nicht zugänglich ist,
@@ -3293,7 +3296,8 @@ stemma register add-agent [-C VERZEICHNIS] --agent KENNUNG --sponsor KENNUNG [--
 \startitemize
 \item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories.
 Standard ist das aktuelle.
-\item {\bf SCHLÜSSELDATEI:} Die Datei eines öffentlichen Ed25519-Schlüssels.
+\item {\bf SCHLÜSSELDATEI:} Die Datei eines öffentlichen Ed25519-Schlüssels, vom Typ
+\type{ssh-ed25519} oder \type{sk-ssh-ed25519@openssh.com} (siehe {\bf Hardware-Schlüssel}).
 \item {\bf \type{--identity} IDENTITÄT:} Die Identität, der der Schlüssel gehört, als
 \type{human <Kennung>} oder \type{agent <Kennung>}. Standard ist der Akteur.
 Den Eintrag einer anderen Identität ändert nur ein Owner.
@@ -3318,7 +3322,7 @@ Die Änderung ist ein Commit der Stufe~3, den ein Mensch mit der Rolle Owner fre
 \type{add-key} fügt einen aktiven Schlüssel hinzu, für eine Rotation.
 \type{retire} und \type{revoke} tragen die Nummer ein, die der nächste Eintrag des Logs
 erhält; ab ihr zählt der Schlüssel nicht mehr.
-Die Grenze nennt die ID des Logs, das sie geschrieben hat (\type{log <id>}, Version~2 der Datei);
+Die Grenze nennt die ID des Logs, das sie geschrieben hat (\type{log <id>}, ab Version~2 der Datei);
 ein Repository ohne ID bekommt sie dabei (ADR-026).
 In einem anderen Klon gilt als Grenze der Eintrag \type{fetch}, der den Commit mit dem Register
 brachte.
@@ -3338,6 +3342,61 @@ Die Ausgabe ist eine Zeile der Form
 \type{add-agent} legt den Eintrag des Agenten mit seinem Sponsor, der Signatur
 und dem Schlüssel an; nur ein Owner tut das.
 
+{\bf Hardware-Schlüssel.} Der Typ \type{sk-ssh-ed25519@openssh.com} ist für Schlüssel auf einem
+Hardware-Token bestimmt (\in{Abschnitt}[sec:signatures]); \type{ssh-keygen -t ed25519-sk} legt
+einen an.
+Der Typ beweist das Hardware-Token nicht, denn ein Nachbau in Software erzeugt gleiche Schlüssel.
+Erprobt ist der Weg nur mit dem Nachbau \type{sk-dummy}, nicht mit einem echten Hardware-Token
+(ADR-020).
+Alle Befehle nehmen ihn ohne eigene Option, und die Datei nennt den Typ jedes Schlüssels als
+erstes Wort nach \type{key}; mit einem Hardware-Schlüssel hat sie die Version~3.
+Jede Signatur braucht eine Berührung des Hardware-Tokens.
+Jeder Befehl, der mit dem Schlüssel signiert, schreibt dazu je Signatur eine Zeile auf die
+Standardfehlerausgabe, wenn die Datei des öffentlichen Schlüssels neben der des privaten liegt
+oder selbst angegeben ist:
+
+\starttyping
+Touch the hardware token to sign with the key SHA256:WAqo2GE32B7qRsMUGBea...
+\stoptyping
+
+Die Standardausgabe bleibt davon frei.
+Ist die Datei des öffentlichen Schlüssels da, aber unbrauchbar,
+steht auf der Standardfehlerausgabe stattdessen eine Warnung mit dem Grund.
+Für eine Anmeldung braucht der Befehl den öffentlichen Schlüssel; ohne brauchbare Datei scheitert
+sie vor der Signatur.
+Scheitert \type{ssh-keygen}, und die Datei enthält einen Hardware-Schlüssel, nennt die Meldung
+als mögliche Ursache auch ein Hardware-Token, das nicht eingesteckt ist oder nicht rechtzeitig
+berührt wurde.
+
+Ein Push und der Merge eines Pull Requests, der auf einem Hub liegt, brauchen mehrere
+Berührungen, die letzte für den Anker des Logs.
+Sie kommt, wenn der Hub die Bewegung schon angenommen hat, und die Aufforderung sagt das.
+Bleibt die Berührung aus, warnt der Befehl, der Push oder der Merge gilt, und der nächste Push
+sendet den Anker seiner eigenen Spitze.
+Auch Ctrl-C an dieser Stelle nimmt nichts zurück.
+Nach einem Merge fehlt dann aber das Nachziehen des Worktrees, das \type{switch main} nachholt.
+
+Verlangt der Remote eine Anmeldung, brauchen auch \type{pr open}, \type{pr close},
+\type{pr approve} und \type{check record} eine zweite Berührung, wenn sie ihre Erklärung an einen
+Hub übermitteln.
+Sie kommt, wenn der Eintrag schon geschrieben ist und im Klon zählt, und eine Zeile davor sagt das.
+Nach einem Abbruch sendet \type{pr submit} die Erklärung später, das Ergebnis von
+\type{check record} aber nur, wenn der geprüfte Commit der Head eines Pull Requests ist.
+
+Ein Schlüssel mit \type{no-touch-required} ist am öffentlichen Teil nicht zu erkennen,
+\type{add-key}, \type{init} und \type{enforce} nehmen ihn also an.
+Eine Signatur ohne Berührung zählt nicht: Der Befehl, der signiert, lehnt sie ab, bevor er sie
+verwendet, und die Meldung nennt \type{no-touch-required}.
+Kein Beweis entsteht, und kein Ref-Update und keine Erklärung erreicht einen Hub.
+Ob ein Schlüssel taugt, zeigt \type{register cosign} mit ihm, denn der Befehl signiert und schreibt
+nichts in das Repository.
+Das mitgelieferte \type{ssh-keygen} von macOS hat keine eingebaute Unterstützung für
+Hardware-Token.
+Es braucht einen Anbieter in \type{SSH_SK_PROVIDER}, oder das \type{ssh-keygen} von Homebrew steht
+im Suchpfad davor.
+Der Anbieter, den macOS mitliefert (\type{/usr/lib/ssh-keychain.dylib}), legt keine Schlüssel
+dieses Typs an.
+
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl und ändert nichts, wenn das Repository offen ist
 (\type{init --owner-key} beginnt ein durchsetzendes,
 \type{enforce --owner-key} führt ein bestehendes dorthin), wenn der Akteur kein Owner ist und eine
@@ -3347,8 +3406,8 @@ und wenn kein Owner mit einem aktiven Schlüssel übrig bliebe.
 Bei \type{add-human} kommen hinzu: der Akteur ist kein Owner (auch ein Mensch ohne Eintrag oder
 ein Agent), die Kennung ist leer oder enthält ein Leerzeichen oder ein Zeichen ausserhalb des
 sichtbaren ASCII, die Kennung hat schon einen Eintrag, der Schlüssel steht schon in einem Eintrag,
-die Schlüsseldatei fehlt oder enthält keinen Ed25519-Schlüssel, die Rolle ist weder
-\type{member} noch \type{owner}, und das Register hat schon 256 Einträge.
+die Schlüsseldatei fehlt oder enthält keinen Schlüssel eines der beiden Typen,
+die Rolle ist weder \type{member} noch \type{owner}, und das Register hat schon 256 Einträge.
 Bei \type{add-agent} kommen hinzu: der Akteur ist kein Owner, der Agent hat schon einen Eintrag,
 der Sponsor fehlt im Register oder ist ein Agent, die Rolle ist \type{owner} oder übersteigt die
 des Sponsors, und die Signatur gehört zu keinem aktiven Schlüssel des Sponsors oder nicht zu
@@ -3382,6 +3441,7 @@ weitere Aufruf mit Exit-Code 1, bis man sie von Hand löscht.
 
 \starttyping
 stemma register add-key neu.pub --actor "human daniel"
+stemma register add-key ~/.ssh/id_ed25519_sk.pub --actor "human daniel"
 stemma register retire alt.pub --actor "human daniel"
 stemma register revoke mia.pub --identity "human mia" --actor "human daniel"
 stemma register add-human mia.pub --human mia --actor "human daniel"
@@ -3478,6 +3538,8 @@ schreiben darf: In einem durchsetzenden Repository hält der Akteur dazu eine g�
 Ein beendeter Pull Request ist endgültig, und dieselbe Öffnung gilt kein zweites Mal: Der
 nächste Pull Request eines Branches braucht einen neuen Head, andere Reviewer oder eine andere
 Angabe bei \type{--repairs}.
+Die Signatur eines Hardware-Schlüssels enthält einen Zähler:
+Zählt das Hardware-Token mit, ergibt dieselbe Angabe, neu signiert, eine andere Öffnung (ADR-025).
 \type{close} beendet einen offenen Pull Request ohne Merge; das darf der Öffner und, wo ein
 Register besteht, ein Owner.
 \type{approve} genehmigt den Head, den der Branch beim Aufruf hat. Die Genehmigung bindet sich an
@@ -3733,7 +3795,8 @@ reparieren können; der Hub hält die Erklärung nicht, ein Eintrag im Klon gilt
 
 {\bf Wiederholung.} \type{open} und \type{close} lassen sich nach einem Erfolg nicht wiederholen
 (Exit-Code 1: der Pull Request ist offen oder nicht mehr offen), nach einem Fehler schon.
-Nach \type{close} öffnet \type{open} dieselbe Öffnung nicht noch einmal.
+Nach \type{close} öffnet \type{open} dieselbe Öffnung nicht noch einmal (zählt ein Hardware-Token
+seine Signaturen mit, ist die neu signierte eine andere).
 \type{approve} lässt sich wiederholen; die Genehmigungen derselben Identität zählen einmal.
 \type{merge} lässt sich nach jedem Fehler und nach einem Absturz wiederholen, solange
 \type{pr-merge} nicht im Log steht; danach
@@ -3871,10 +3934,18 @@ Lease hält (\type{take}), wenn der Akteur sie nicht hält oder keine gültige b
 (\type{release}), wenn der Akteur kein Owner ist, der Owner die Lease schon hält oder keine
 gültige besteht (\type{override}) und wenn der Schlüssel von \type{override} fehlt oder nicht
 signieren kann oder im Register nicht als aktiver Schlüssel des Owners steht; der Befehl probiert
-den Schlüssel, bevor er etwas schreibt. Exit-Code 6 meldet ein gehaltenes Lock der Referenzen.
+den Schlüssel, bevor er etwas schreibt.
+Ein Hardware-Schlüssel braucht hier deshalb zwei Berührungen; vor der zweiten sagt der Befehl auf
+der Standardfehlerausgabe, dass die Lease schon übernommen ist.
+Exit-Code 6 meldet ein gehaltenes Lock der Referenzen.
 Exit-Code 3 meldet einen Eintrag, der geschrieben ist, während die Datei der Lease nicht ersetzt
 wurde oder die Beweisdatei sich nicht schreiben liess; der nächste Aufruf liest die Datei und
 entscheidet neu.
+Dazu gehört der Eintrag von \type{override}, dessen Signatur misslang, etwa weil die zweite
+Berührung ausblieb (nach Ctrl-C an dieser Stelle endet er mit 130):
+Ohne Beweis zählt er nicht, die Lease gehört dem Owner aber schon, und ein
+zweites \type{override} endet mit Exit-Code 1.
+Mit \type{release} und danach \type{take} hält der Owner den Branch ohne diesen Eintrag.
 
 {\bf Wiederholung.} \type{take} lässt sich wiederholen: Wer die Lease hält, erneuert sie ohne
 Eintrag. \type{release} und \type{override} enden nach einem Erfolg mit Exit-Code 1, denn die
@@ -4745,7 +4816,7 @@ stemma activity [-C VERZEICHNIS] [--actor AKTEUR] [--key SCHLÜSSELDATEI] [--jso
 
 \startitemize
 \item {\bf PUBLIC\_KEY\_FILE:} Die Datei des öffentlichen Ed25519-Schlüssels, um den es geht
-(eine \type{.pub}-Datei).
+(eine \type{.pub}-Datei), auch die eines Hardware-Schlüssels.
 \item {\bf \type{--remote} NAME:} Der Remote, dessen Hub die Aufzeichnung führt, Standard
 \type{origin}.
 \item {\bf \type{--from} N, \type{--to} N:} Der Bereich der Nummern, beide eingeschlossen.
@@ -4922,6 +4993,7 @@ stemma account remove-key HUB SCHLÜSSEL [--ca-file DATEI] [--json]
 \startitemize
 \item {\bf HUB:} wie bei \type{account bind}.
 \item {\bf SCHLÜSSEL:} Der öffentliche Schlüssel, entweder als Zeile \type{ssh-ed25519 <Base64>}
+(bei einem Hardware-Schlüssel \type{sk-ssh-ed25519@openssh.com <Base64>})
 oder als Datei, die ihn hält; hält die Datei den privaten Schlüssel, liest der Befehl
 \type{SCHLÜSSEL.pub}.
 Signiert wird damit nichts.

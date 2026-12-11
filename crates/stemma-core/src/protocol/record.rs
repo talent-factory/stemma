@@ -119,14 +119,15 @@ pub enum RecordProblem {
     NoReference,
     /// The update names a reference twice.
     DuplicateReference,
-    /// A signature is not an SSHSIG signature of an Ed25519 key for the namespace of the proofs,
-    /// written on one line.
+    /// A signature is not an SSHSIG signature of an Ed25519 key or a token key for the
+    /// namespace of the proofs, written on one line.
     SignatureForm,
     /// The signature of the actor names another key than the `key` line of the update: another
     /// key signed, or the `key` line was changed.
     ActorKey,
     /// The signature of the actor names the key of the update and does not verify for it and
-    /// the payload: the payload was changed, or the signature is not one of a ref update.
+    /// the payload: the payload was changed, or the signature is not one of a ref update. Or it
+    /// is one of a token key without the flag "user present".
     ActorSignature,
     /// The signature of the hub does not verify for the key that it names and the hash of the
     /// entry.
@@ -162,13 +163,15 @@ impl fmt::Display for RecordProblem {
             Self::NoReference => "a ref update names at least one reference",
             Self::DuplicateReference => "a reference is named twice",
             Self::SignatureForm => {
-                "the signature is not an SSHSIG signature of an Ed25519 key on one line"
+                "the signature is not an SSHSIG signature of an Ed25519 key or a token key on one \
+                 line"
             }
             Self::ActorKey => {
                 "the signature was made by another key than the key of the ref update"
             }
             Self::ActorSignature => {
-                "the signature does not verify for the key and the payload of the ref update"
+                "the signature does not verify for the key and the payload of the ref update, or \
+                 nobody touched the hardware token of the key"
             }
             Self::HubSignature => {
                 "the signature of the hub does not verify for its key and the hash of the entry"
@@ -549,7 +552,8 @@ impl RefUpdate {
     /// The first problem is reported, with its line. A message whose form is right is refused
     /// last for its signature, at the `signature` line: as [`RecordProblem::ActorKey`] if the
     /// signature names another key than the `key` line, and as
-    /// [`RecordProblem::ActorSignature`] if it names that key and does not verify.
+    /// [`RecordProblem::ActorSignature`] if it names that key and does not verify, or is one of a
+    /// token key without the flag "user present".
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
         let mut lines = Lines::open(bytes)?;
         let update = read_update(&mut lines)?;

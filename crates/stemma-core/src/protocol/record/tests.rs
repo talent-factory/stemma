@@ -1665,6 +1665,15 @@ fn the_writer_refuses_before_it_writes_and_leaves_the_chain_where_it_was() {
     );
     assert!(error.io_error().is_none());
     check_rejection(&error);
+    // A token key of a hub that nobody touched the token for (ADR-020).
+    let untouched = crate::testutil::TokenSigner::new(7, 0);
+    let error = chain
+        .append(&next(), acceptance(&[main]), &untouched, &mut record)
+        .unwrap_err();
+    assert!(
+        matches!(error, WriteError::Signature(VerifyError::NoUserPresence)),
+        "{error}"
+    );
     assert_eq!((chain.clone(), record.clone()), before);
     // The writer borrows the update, so a refused update is still the caller's to write again.
     let kept = next();

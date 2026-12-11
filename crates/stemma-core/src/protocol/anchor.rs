@@ -186,7 +186,8 @@ pub enum AnchorProblem {
     SignatureForm,
     /// The signature of the actor names another key than the `key` line.
     ActorKey,
-    /// The signature of the actor does not verify.
+    /// The signature of the actor does not verify, or it is one of a token key without the flag
+    /// "user present".
     ActorSignature,
     /// A time is not seconds since the Unix epoch in canonical form.
     Time,
@@ -209,7 +210,10 @@ impl fmt::Display for AnchorProblem {
             Self::Confirmed => "the confirmed anchor does not lie before the tip",
             Self::SignatureForm => "the signature is not in its one-line form",
             Self::ActorKey => "the signature of the actor names another key than the `key` line",
-            Self::ActorSignature => "the signature of the actor does not verify",
+            Self::ActorSignature => {
+                "the signature of the actor does not verify, or nobody touched the hardware token \
+                 of the key"
+            }
             Self::Time => "the time is not seconds since the Unix epoch in canonical form",
             Self::Actor => "the actor is not `human <id>` or `agent <id>` in canonical form",
             Self::State => "the state is not `confirmed` or `contradicts`",

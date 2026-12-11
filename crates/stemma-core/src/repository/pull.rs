@@ -778,7 +778,10 @@ pub enum PullError {
         commit: CommitId,
     },
     /// The same opening made a pull request before, which has ended. An ended pull request is
-    /// final (ADR-025): the next one needs a new head, other reviewers, or another repair.
+    /// final (ADR-025): the next one needs a new head, other reviewers, or another repair. Two
+    /// openings are the same if their signed bytes and their signatures are. A signature of a
+    /// token key holds a counter: where the token counts up, the same choice signed again is
+    /// another opening.
     SameOpening {
         /// The number of the pull request that the opening made.
         number: u64,
@@ -1117,7 +1120,7 @@ mod tests {
         let pull = entry.pull().unwrap();
         assert_eq!(pull.kind(), PullKind::Open);
         assert_eq!(pull.commit(), Some(&start));
-        assert_eq!(format(&dir), "stemma-repository 24\n");
+        assert_eq!(format(&dir), "stemma-repository 25\n");
         let pulls = repository.pull_requests(None).unwrap();
         assert_eq!(pulls.len(), 1);
         assert_eq!(pulls[0].number(), entry.number());
@@ -2811,6 +2814,46 @@ mod tests {
         let opened = open_signed(&repository, &register).unwrap();
         let head = repository.refs().branch(&feature()).unwrap().unwrap();
         assert_eq!(opened.pull().unwrap().commit(), Some(&head));
+    }
+
+    /// A token counts its signatures, so the same choice signed again is another opening, and the
+    /// same one where the count stands still (ADR-025).
+    #[test]
+    fn a_choice_that_a_token_key_signs_again_is_another_opening_if_the_token_counts() {
+        use crate::testutil::TokenSigner;
+        let dir = TempDir::new();
+        let (repository, _) = enforcing(&dir);
+        let token = |counter| TokenSigner::new(7, 1).at_count(counter);
+        let register = Register::with_owner(Identity::of(&daniel()), token(1).public()).unwrap();
+        let open = |counter| {
+            repository.open_pull(
+                &feature(),
+                &daniel(),
+                vec![],
+                None,
+                Some(&register),
+                Some(&token(counter)),
+                &AllowAll,
+            )
+        };
+        let first = open(1).unwrap().number();
+        repository
+            .close_pull(
+                first,
+                &daniel(),
+                Some(&register),
+                Some(&token(2)),
+                &AllowAll,
+            )
+            .unwrap();
+        let before = written(&repository);
+        let error = open(1).unwrap_err();
+        assert!(
+            matches!(error, PullError::SameOpening { number } if number == first),
+            "{error:?}"
+        );
+        assert_eq!(written(&repository), before);
+        assert!(open(3).unwrap().number() > first);
     }
 
     #[test]

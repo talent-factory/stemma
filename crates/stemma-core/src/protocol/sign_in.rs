@@ -81,14 +81,15 @@ const MAX_NONCE_LEN: usize = 64;
 pub enum SignInProblem {
     /// The nonce is not 16 to 64 bytes, written as 32 to 128 lowercase hexadecimal digits.
     Nonce,
-    /// The signature is not an SSHSIG signature of an Ed25519 key for the namespace of the
-    /// proofs with SHA-512, written on one line.
+    /// The signature is not an SSHSIG signature of an Ed25519 key or a token key for the
+    /// namespace of the proofs with SHA-512, written on one line.
     SignatureForm,
     /// The signature names another key than the `key` line: another key signed, or the `key`
     /// line was changed.
     Key,
     /// The signature names the key of the message and does not verify for it and the payload:
-    /// the address or the nonce was changed, or the signature is not one of a challenge.
+    /// the address or the nonce was changed, or the signature is not one of a challenge. Or it is
+    /// one of a token key without the flag "user present".
     Signature,
     /// The token does not begin with at least one letter, digit, `-`, `.`, `_`, `~`, `+`, or
     /// `/`, or holds anything else than these and `=` at its end. A text of `=` alone is refused
@@ -101,12 +102,13 @@ impl fmt::Display for SignInProblem {
         f.write_str(match self {
             Self::Nonce => "a nonce is 32 to 128 lowercase hexadecimal digits, two for each byte",
             Self::SignatureForm => {
-                "the signature is not an SSHSIG signature of an Ed25519 key on one line"
+                "the signature is not an SSHSIG signature of an Ed25519 key or a token key on one \
+                 line"
             }
             Self::Key => "the signature was made by another key than the key of the sign-in",
             Self::Signature => {
                 "the signature does not verify for the key, the address and the nonce of the \
-                 challenge"
+                 challenge, or nobody touched the hardware token of the key"
             }
             Self::Token => {
                 "a token is letters, digits, `-`, `.`, `_`, `~`, `+` and `/`, with `=` at its \
@@ -410,22 +412,23 @@ impl SignedChallenge {
     /// Returns an error for input that is not UTF-8, a first line that is missing or malformed,
     /// another protocol version, a line that is missing, repeated, unknown, or out of order, a
     /// last line without a line feed, an address or a nonce that the reader of the challenge
-    /// refuses ([`Challenge::parse`]), a key that is no Ed25519 public key or is not in its
-    /// canonical form, and a signature that is not an SSHSIG signature of an Ed25519 key for the
-    /// namespace of the proofs with SHA-512, written on one line
+    /// refuses ([`Challenge::parse`]), a key that [`PublicKey`] does not accept or that is not in
+    /// its canonical form, and a signature that is not an SSHSIG signature of an Ed25519 key or a
+    /// token key for the namespace of the proofs with SHA-512, written on one line
     /// ([`SignInProblem::SignatureForm`]). The first problem is reported, with its line. A
     /// message whose form is right is refused last for its signature, at the `signature` line:
     /// as [`SignInProblem::Key`] if the signature names another key than the `key` line, and as
-    /// [`SignInProblem::Signature`] if it names that key and does not verify.
+    /// [`SignInProblem::Signature`] if it names that key and does not verify, or is one of a token
+    /// key without the flag "user present".
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
         let (unverified, line) = read_signed(bytes)?;
         Self::try_new(unverified.challenge, unverified.key, unverified.signature).map_err(|error| {
             let reason = match error {
                 VerifyError::WrongKey => SignInProblem::Key,
                 // The version is the one of this program, so only the signature can be wrong.
-                VerifyError::Invalid | VerifyError::UnsupportedVersion { .. } => {
-                    SignInProblem::Signature
-                }
+                VerifyError::Invalid
+                | VerifyError::NoUserPresence
+                | VerifyError::UnsupportedVersion { .. } => SignInProblem::Signature,
             };
             problem(line, reason)
         })

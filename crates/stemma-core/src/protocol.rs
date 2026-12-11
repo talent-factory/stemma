@@ -897,7 +897,7 @@ impl Error for FormerKeysError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FormerKeysProblem {
-    /// The signature is not an SSHSIG signature of an Ed25519 key on one line.
+    /// The signature is not an SSHSIG signature of an Ed25519 key or a token key on one line.
     SignatureForm,
     /// The signature does not verify for the `repository`, `key` and `former` lines: the list
     /// was changed, another key signed it, or it is the list of another repository.
@@ -908,7 +908,8 @@ impl fmt::Display for FormerKeysProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::SignatureForm => {
-                "the signature is not an SSHSIG signature of an Ed25519 key on one line"
+                "the signature is not an SSHSIG signature of an Ed25519 key or a token key on one \
+                 line"
             }
             Self::Signature => {
                 "the signature over the former keys does not verify for the repository and the \
@@ -1700,7 +1701,7 @@ pub enum Malformed {
     /// A line does not come after the one before it in the order of the message, or repeats it;
     /// in a `spoken` line, a version does not come after the version before it.
     Order,
-    /// A key is not in its canonical form: `ssh-ed25519`, a space, and the Base64 text, without
+    /// A key is not in its canonical form: its type, a space, and the Base64 text, without
     /// a comment.
     KeyForm,
     /// The kind of an error is not known to this version.
@@ -1743,7 +1744,7 @@ impl fmt::Display for Malformed {
                 f.write_str("the line or the version does not come after the one before it")
             }
             Self::KeyForm => {
-                f.write_str("the key is not in the form `ssh-ed25519 <base64>` without a comment")
+                f.write_str("the key is not in the form `<type> <base64>` without a comment")
             }
             Self::UnknownError => f.write_str("unknown kind of error"),
             Self::NotHighestVersion => {
@@ -1799,7 +1800,7 @@ pub enum ParseError {
         /// Why the ID is invalid.
         source: RepositoryIdParseError,
     },
-    /// A key is no Ed25519 public key in the OpenSSH format.
+    /// A key is no public key in the OpenSSH format of a type that [`PublicKey`] accepts.
     InvalidKey {
         /// Number of the line.
         line: usize,

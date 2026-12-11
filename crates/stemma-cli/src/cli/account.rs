@@ -90,7 +90,8 @@ pub(super) struct RemoveKeyArgs {
     hub: HubArgs,
 
     /// The public key to remove: a file that holds it (or the private key beside KEY.pub), or
-    /// the key itself as `ssh-ed25519 <base64>`; nothing is signed with it
+    /// the key itself as `ssh-ed25519 <base64>` or `sk-ssh-ed25519@openssh.com <base64>`;
+    /// nothing is signed with it
     #[arg(value_name = "KEY")]
     key: String,
 }

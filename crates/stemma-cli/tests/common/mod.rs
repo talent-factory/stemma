@@ -269,3 +269,23 @@ pub fn prepare_restore(dir: &Path) -> String {
     // The snapshot that saw the files removed.
     numbers(dir)[before].to_string()
 }
+
+/// A token key made with `no-touch-required`, and its signature over the sponsorship of
+/// `agent bot` by `human daniel`, which says that nobody touched the token. Made by `ssh-keygen`
+/// of OpenSSH 10.6p2 with the software authenticator `sk-dummy`, not by a hardware token.
+pub const NO_TOUCH_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFm09YGZYtVgeW/T3vTXpKAbUH+xJ4DComHFmDyIvwd3AAAABHNzaDo=";
+pub const NO_TOUCH_SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\n\
+U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgWbT1gZ\n\
+li1WB5b9Pe9NekoBtQf7EngMKiYcWYPIi/B3cAAAAEc3NoOgAAAAxzdGVtbWEtcHJvb2YA\n\
+AAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAABAFb\n\
+xB83riD5IKRIfLc89stDLGwmT7uTREAoPjaANGLY+/UvHVFjrY8VhHf3UckuTO3bmsZwA0\n\
+HjYR2GkD+vrFCAASNFZ4\n\
+-----END SSH SIGNATURE-----";
+
+/// The search path with `dir` in front, so that a script there stands in for a program.
+pub fn path_with(dir: &Path) -> std::ffi::OsString {
+    let mut path = dir.as_os_str().to_owned();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    path
+}

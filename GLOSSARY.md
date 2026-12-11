@@ -7,7 +7,7 @@ Each term names the German word that the book uses in parentheses. The book's te
 in `docs/agents/book-style.md` lists the same pairs.
 
 What an entry says about a hub, a remote, a namespace, or "from phase 5 on" is decided
-(ADR-022 to ADR-027) and not implemented yet, unless the entry says that it is built.
+(ADR-022 to ADR-027); chapter 8 of the book lists what is built.
 
 ## Content and history
 
@@ -417,15 +417,17 @@ and the file of a namespace policy are always level 3. (Mindeststufe)
 _Avoid_: Boden
 
 **Token key**:
-A key of the type `sk-ssh-ed25519@openssh.com`, whose private part lies on a hardware token. The
-verifier demands the flag "user present" on every signature of such a key, so a process cannot use
-it without a touch (ADR-020). Not the token of a hub. (Hardware-Schlüssel)
+A key of the type `sk-ssh-ed25519@openssh.com`, the type for a key whose private part lies on a
+hardware token. The verifier demands the flag "user present" on every signature of such a key, so
+a process cannot use a key on a token without a touch. The type does not prove that the key lies
+on hardware (ADR-020). A register that holds one has version 3 (ADR-009). Not the token of a hub.
+(Hardware-Schlüssel)
 _Avoid_: Security key, FIDO key
 
 ## Network and hub
 
-The terms of this section, and the token key above, belong to phase 5. They are decided in
-ADR-022 to ADR-027 and not implemented yet.
+The terms of this section belong to phase 5 and are decided in ADR-022 to ADR-027. Chapter 8 of the
+book lists what the core and the client build; the hub itself is the project stemma-hub.
 
 **Clone**:
 A repository on the machine of an actor, with the full object store and a working copy

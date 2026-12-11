@@ -14,7 +14,8 @@ getrandom = { version = "0.4.3", features = ["std"] }
 # prints a function body, so that two bodies can be compared without their formatting.
 quote = "1"
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit"] }
-# SSHSIG signatures and OpenSSH public keys, Ed25519 only (ADR-020).
+# SSHSIG signatures and OpenSSH public keys, of the types `ssh-ed25519` and
+# `sk-ssh-ed25519@openssh.com` only (ADR-020).
 ssh-key = { version = "0.7.0", default-features = false, features = ["alloc", "ed25519"] }
 unicode-general-category = "=1.1.0"
 unicode-normalization = "0.1.26"

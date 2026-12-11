@@ -938,14 +938,14 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     log that wrote it; the register names the ID of that log from now on. In every other log the
     bound is the `fetch` entry that brought the register commit, and across clones the order is
     the order of the hub (ADR-026). Built in STEMMA-300: the line of a bound reads
-    `revoked 40 log <ID>` in version 2 of the register, which the command `register` writes
+    `revoked 40 log <ID>` from version 2 of the register on, which the command `register` writes
     with the ID of its own log. `Repository::register_for_log` gives the register as it counts
     in one log: a bound of another log becomes the number of the first `fetch` entry that
     brought a commit whose register shows the key retired or revoked in that log, or 1 if none
     did, so no entry of the log stands before it; `op verify` checks the proofs against it. A
     retirement that a later fetch turns into a revocation counts from the first fetch, and a
-    fetched commit that the store no longer holds is damage. A bound of version 1, without a
-    log, counts by its number in every log, as before.
+    fetched commit that the store no longer holds is damage. A bound without a
+    log, as version 1 writes it, counts by its number in every log, as before.
   - **A receiving operation writes outside the lock**, the upload on a hub and the receiving
     side of a fetch alike (STEMMA-289). Its temporary files lie in a subdirectory of its own,
     `tmp/receive-<pid>-<n>-<random>/`, which the cleanup above leaves, because it removes files

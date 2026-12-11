@@ -284,7 +284,7 @@ hub (a clock would decide whether a proof counts).
 
 How it is built (STEMMA-300):
 
-- **The line of a bound** names its log in version 2 of the register: `retired 12 log <ID>` or
+- **The line of a bound** names its log from version 2 of the register on: `retired 12 log <ID>` or
   `revoked 40 log <ID>`, the ID as 32 lowercase hexadecimal digits. A file of version 2 names
   at least one log, so a register has one encoding; a bound of version 1 names none and counts
   by its number in every log, as before. The command `register` writes the ID of its own log.

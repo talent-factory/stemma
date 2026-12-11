@@ -13,7 +13,7 @@ receiving operation in `tmp/` (STEMMA-289) are implemented, and so are the signe
 (STEMMA-290, format 16), the line `remote` of the entry `fetch` (STEMMA-295, format 17), the
 entry `remote-pin` (STEMMA-297, format 18), the ID of the log with the last confirmation of an
 anchor (STEMMA-300, format 19), and the entries `remote-add` and `remote-remove` (STEMMA-305,
-format 20); the others are not yet.
+format 20), and the token key in the register (STEMMA-293, format 25); the others are not yet.
 
 ## Context
 
@@ -130,11 +130,11 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   newline, and nothing else. The version is decimal, without a leading zero. The reader accepts
   what the writer writes and nothing else, as for objects (ADR-005). `Repository::open` rejects a
   missing file, a file that is not in canonical form, and any version other than the ones it
-  supports: `init` and `init_bare` write version 24, the version of the line `opening` of the
-  entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331), and `open` reads the versions 2
-  to 24. Version 23 is the lines `statement` and `merge` of the entry `fetch` (STEMMA-325),
-  version 22 the directory `namespaces/` (STEMMA-311), and version 21 the entry `push` with its
-  line `receipt` (STEMMA-309).
+  supports: `init` and `init_bare` write version 25, the version of the token key (STEMMA-293,
+  ADR-020), and `open` reads the versions 2 to 25. Version 24 is the line `opening` of the
+  entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331), version 23 the lines `statement`
+  and `merge` of the entry `fetch` (STEMMA-325), version 22 the directory `namespaces/`
+  (STEMMA-311), and version 21 the entry `push` with its line `receipt` (STEMMA-309).
   A repository made before the purge existed (2), before the chain
   (3), before the owner (4), before the worktree of an entry (5), before the tags of a purge (6),
   before the leases (7, the entries `lease-acquire`, `lease-release`, `lease-takeover`, and
@@ -145,8 +145,8 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   repository (14), before the signed statements (15), before the line `remote` (16), or before
   the entry `remote-pin` (17), before the ID of the log (18), before the entries of a remote
   (19), before the entry `push` (20), before the directory `namespaces/` (21), or before the
-  lines `statement` and `merge` of the entry `fetch` (22), or before the line `opening` (23)
-  rises to the current version with its
+  lines `statement` and `merge` of the entry `fetch` (22), before the line `opening` (23),
+  or before the token key (24) rises to the current version with its
   next entry or purge (ADR-014, ADR-011, ADR-010). Version 21 changes no file: a program that
   knows only version 20 would refuse the line `receipt` of a `push` entry as damage, so it
   refuses the repository instead.
@@ -165,6 +165,13 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   the opening of their pull request (ADR-011, STEMMA-331), and a program that knows only
   version 23 would refuse the line as damage, so it refuses the repository instead. A
   repository rises to 24 with its next entry or purge.
+  Version 25 changes no file either: a key of the type `sk-ssh-ed25519@openssh.com` may stand
+  wherever a key or a signature stands, in the register, a statement, or a proof (ADR-020,
+  STEMMA-293). A program that knows only version 24 would refuse such a key as damage, so it
+  refuses the repository instead. A repository rises to 25 with its next entry or purge, at the
+  latest with the commit that carries the register; nothing in it is rewritten. A bare repository
+  writes no entry, so it keeps the version it was made with until a purge, although it may hold
+  such a key; only its hub reads it.
   Version 19 adds the file `log-id` and the directory `anchors/` (ADR-026, see "The layout in
   Phase 5"). `init` and `clone` write the ID; a repository of version 18 or before rises to 19
   when it gets its ID or keeps a confirmation, and with its next entry or purge, as every
@@ -210,6 +217,14 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   entry, because every ID carries its algorithm (ADR-001). `open` checks nothing but `format`
   (and that `.stemma` is a directory); the stores report what is wrong with the rest when they
   are used.
+- **The version of the register file.** The register has a version of its own in its first line,
+  because it is a file of the tree that travels with its commit, apart from `format`. The line names
+  the lowest version that can hold the register, so every register has one encoding and an old
+  register keeps its bytes: 1 without the two additions, 2 if a bound names its log (ADR-026,
+  STEMMA-300), and 3 if a key is a token key, in whatever state (ADR-020, STEMMA-293); a bound of
+  version 3 may name its log. The reader refuses a token key in version 1 or 2, and a file of
+  version 3 without one. There is no migration: the file rises with the key that is added. A
+  program that knows only version 2 refuses the first line.
 - **`init` is atomic** *(confirmed)*. The directory is built under a temporary name next to its
   final place and moved into place with one rename, so that a failure leaves no half-made
   repository. The name is `.stemma-init-<pid>-<n>-<random>`; `init` creates it itself, tries
