@@ -442,8 +442,9 @@ _Avoid_: Server (for the role), origin
 
 **Stemmata**:
 The plural of Stemma, as a name for the hub: the place where the family trees of many projects
-come together. The domain of the project, `stemmata.dev`, takes its name from it. The project and
-the program are always called Stemma and `stemma`. (Stemmata)
+come together. It explains the name only; the term in use is Hub. The domain of the project,
+`stemmata.dev`, is named after the plural, which says nothing about where a hub runs. The project
+and the program are always called Stemma and `stemma`. (Stemmata)
 _Avoid_: Stemmata (for the program or the project)
 
 **Remote**:
