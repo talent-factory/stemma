@@ -10,7 +10,7 @@
     <circle cx="40" cy="96" r="16" fill="#0F172A"/>
     <circle cx="40" cy="152" r="16" fill="#0F172A"/>
     <circle cx="40" cy="208" r="16" fill="#0F172A"/>
-    <circle cx="40" cy="264" r="16"/>
+    <circle cx="40" cy="264" r="16" fill="#0F172A"/>
     <circle cx="40" cy="320" r="16"/>
   </g>
   <g text-anchor="middle" font-size="15" font-weight="bold" fill="#0F172A">
@@ -18,7 +18,7 @@
     <text x="40" y="101" fill="#FFFFFF">2</text>
     <text x="40" y="157" fill="#FFFFFF">3</text>
     <text x="40" y="213" fill="#FFFFFF">4</text>
-    <text x="40" y="269">5</text>
+    <text x="40" y="269" fill="#FFFFFF">5</text>
     <text x="40" y="325">6</text>
   </g>
 
@@ -48,7 +48,7 @@
     <text x="680" y="92">Kapitel 5, abgeschlossen</text>
     <text x="680" y="148">Kapitel 6, abgeschlossen</text>
     <text x="680" y="204">Kapitel 7, abgeschlossen</text>
-    <text x="680" y="260">Kapitel 8, in Arbeit</text>
+    <text x="680" y="260">Kapitel 8, abgeschlossen</text>
     <text x="680" y="316">Kapitel 9</text>
   </g>
 </svg>
