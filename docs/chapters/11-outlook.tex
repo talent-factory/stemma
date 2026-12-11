@@ -14,7 +14,7 @@ Ein Purge braucht die ID des Blobs; ein Befehl, der sie zu einem Pfad nennt,
 fehlt noch, ebenso eine dauerhafte Liste der entfernten Blobs, die \type{track} und
 \type{status} prüfen (ADR-014).
 Einen Blob, dessen Datei beschädigt ist, kann der Purge nicht entfernen.
-Einen Anker, den der Akteur nicht ändern kann, liefert erst der Hub (ADR-026),
+Einen Anker, den der Akteur nicht ändern kann, liefert nur ein Hub (ADR-026),
 und einen Befehl, der eine gebrochene Hash-Kette repariert, gibt es nicht (ADR-011).
 
 Die Arbeitskopie gehört einem Akteur; das Programm erzwingt diese Regel seit Format 5 (ADR-010).
@@ -65,11 +65,14 @@ Die schreibenden Befehle erwerben und erneuern noch keine Lease,
 und die Befehle übergeben den Autorisierer des Registers noch nicht
 und prüfen den Akteur im durchsetzenden Modus noch nicht.
 Die Policy-Datei dieses Repositorys ist ein Entwurf ohne Signatur des Owners,
-\type{pr merge} leitet die Stufe nicht aus der Policy ab, und für eine ungültige Policy auf der
-Spitze von \type{main} gibt es keinen Reparaturweg.
-Das Merge-Gate ohne globale Sperre ist in ADR-019 angenommen; sein Kern ist umgesetzt, auch die
-Pause bei roter Spitze, die Schranken und die Policy-Anbindung im Kern; es fehlen die Prüfung der
-Freigaben und die Regel für registrierte Autoren.
+und für eine ungültige Policy auf der Spitze von \type{main} gibt es keinen Reparaturweg.
+Das Merge-Gate ohne globale Sperre (ADR-019) ist umgesetzt, samt der Pause bei roter Spitze und
+den Schranken.
+Für einen Pull Request auf einem Hub nimmt \type{pr merge} die Stufe aus der Policy und zählt die
+Freigaben (\in{Abschnitt}[sec:main-moves]).
+Für einen rein lokalen Pull Request tut der Befehl beides noch nicht: Die Stufe kommt aus
+\type{--level}, und die Freigaben prüft er nicht.
+Auch die Regel für registrierte Autoren fehlt.
 Offen ist dort, ob ein Ergebnis eine Menge getesteter Basis-Commits nennen darf
 (\in{Kapitel}[chap:phase4]).
 Strengere Mindeststufen für Firmenkunden werden erst mit konkreten Kunden relevant;
@@ -77,15 +80,18 @@ sie gehören zum getrennten Projekt stemma-hub.
 
 \section{Netzwerk und Agenten-Schnittstellen}
 
-Für den Hub ist der Entwurf entschieden und erst in Anfängen umgesetzt
-(\in{Kapitel}[chap:phase5]):
-das Übertragungsformat, von dem die ersten Nachrichten gebaut sind, die Anmeldung von Menschen
-und Agenten, die Durchsetzung auf dem Hub und die Namespaces.
+Phase 5 hat das Übertragungsprotokoll, die Anmeldung, die Durchsetzung auf dem Hub, die Anker und
+die Namespaces im Kern und in der Kommandozeile umgesetzt (\in{Kapitel}[chap:phase5]);
+den Hub selbst baut das Projekt stemma-hub.
 Ein Klon ist nie die Autorität über einen geteilten Branch; der Austausch zwischen zwei Klonen
 ohne Hub wird nicht gebaut (ADR-003).
 Merges für Agenten ohne Klon führt der Hub in Phase 5 nicht aus (ADR-015).
-Offen bleiben die Befehle, die Folgen eines Purge auf dem Hub für die Klone, die Messungen, aus
-denen die Schwellen für ein Pack-Format kommen, und die Weitergabe des Hubs an Dritte.
+Offen bleiben die Folgen eines Purge auf dem Hub für die Klone,
+die Antwort auf die gemessenen Schwellen für ein Pack-Format,
+der erste Push eines grossen Verlaufs,
+der länger dauert als ein Token gilt, die Erprobung des Hardware-Schlüssels mit einem echten Token
+und die Weitergabe des Hubs an Dritte.
+Die vollständige Liste steht in \in{Abschnitt}[sec:phase5-open].
 Policies und Signaturen liegen nach ADR-003 im Repository, nicht auf dem Hub.
 Für die Agenten-Schnittstellen sind die Körnung der Werkzeuge, die Authentifizierung und der
 Ablauf von Zugriffstoken, das Verhalten bei Konflikten paralleler Agenten und Commits auf dem

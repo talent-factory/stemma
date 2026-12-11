@@ -11,8 +11,9 @@ ADR-025), and the mapping of these requests to HTTP in `stemma-remote` (STEMMA-3
 receiving side of an object stream exists in `stemma_core::receive` (STEMMA-289, see "The
 receiving side"), and the answering side of the list of references and of a fetch exists in
 `stemma_core::serve` (STEMMA-288, see "The answering side"), and the fetch and the clone of a
-clone exist as `Repository::fetch` and `Repository::clone_remote` (STEMMA-295); nothing else of
-it is implemented yet. The status of `unknown-want` and the error of a 404 on the list of
+clone exist as `Repository::fetch` and `Repository::clone_remote` (STEMMA-295), the push as
+`Repository::push` (STEMMA-309), with their commands (STEMMA-305, STEMMA-317). The repeated
+request to a busy hub is not built (see "Open items"). The status of `unknown-want` and the error of a 404 on the list of
 references and on a fetch were settled by the reading path of the hub (STEMMA-302), confirmed by
 the author on 2026-11-30 and recorded by STEMMA-340 (see "Mapping to HTTP"). The errors
 `too-large` and `key-blocked` were added by STEMMA-354 (see "Error" and "Mapping to HTTP").
@@ -765,8 +766,9 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       Done in STEMMA-323 (`docs/research/store-measurement.md`): the thresholds and
       what reaches them stand in "What would make a pack format necessary", the numbers of the
       lock in ADR-015.
-- [ ] The level and the window of the compression, the bound that a receiver names for the window
-      and how the sender learns it. Left to the slices. The media types are set by the HTTP client
+- [x] The level and the window of the compression, the bound that a receiver names for the window
+      and how the sender learns it. Decided in ADR-029: level 3, a window of 2^27 bytes, and the
+      same bound as a fixed rule of the protocol, so a sender learns it without a request. The media types are set by the HTTP client
       (ADR-028, "As built").
 - [x] The bounds for the size of an object and of a request: 1 GiB and 16 GiB as the defaults of
       the receiver (STEMMA-289), see "The receiving side".
@@ -834,9 +836,12 @@ a new protocol number and, where it concerns the store, a new version of `stemma
       Decided in STEMMA-317: it does not. The hub answers a stale update with the state of each
       stale reference (409), the same report one request later, and a read before the update
       would not keep another writer from moving in between.
-- [ ] The list of references carries the former keys without the signature of the current key
+- [x] The list of references carries the former keys without the signature of the current key
       over them (ADR-026). The signature, its payload and its type tag belong to the slice that
       pins the key, which adds the line to protocol 1.
+      Done in STEMMA-297: the line `former-signature` (ADR-026, "How it is built").
+- [ ] The bounded repetition of a request that a busy hub (503) refuses, which "Mapping to HTTP"
+      gives the client, is not built: the commands end with code 6.
 - [ ] Whether the list of references needs a last line or a count, so that a list that is cut
       after a whole line is refused by its reader and not only by the carrier. A list that is
       cut reads as a list with fewer references.

@@ -9,33 +9,39 @@
     </marker>
   </defs>
 
-  <!-- Oberflaechen -->
-  <g stroke-width="1.5">
-    <rect x="30" y="20" width="140" height="64" rx="8" fill="#FFFFFF" stroke="#0F172A" stroke-width="2"/>
-    <rect x="196" y="20" width="140" height="64" rx="8" fill="#FFFFFF" stroke="#0F172A" stroke-width="2"/>
-    <rect x="362" y="20" width="140" height="64" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-dasharray="6 4"/>
-    <rect x="528" y="20" width="140" height="64" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-dasharray="6 4"/>
+  <!-- Oberflaechen, HTTP-Client und Hub -->
+  <g stroke-width="1.5" fill="#FFFFFF">
+    <rect x="30" y="20" width="116" height="64" rx="8" stroke="#0F172A" stroke-width="2"/>
+    <rect x="161" y="20" width="116" height="64" rx="8" stroke="#0F172A" stroke-width="2"/>
+    <rect x="292" y="20" width="116" height="64" rx="8" stroke="#0F172A" stroke-width="2"/>
+    <rect x="423" y="20" width="116" height="64" rx="8" stroke="#64748B" stroke-width="2"/>
+    <rect x="554" y="20" width="116" height="64" rx="8" stroke="#64748B" stroke-dasharray="6 4"/>
   </g>
   <g text-anchor="middle">
-    <text x="100" y="48" font-size="15" font-weight="bold" fill="#0F172A">stemma-cli</text>
-    <text x="100" y="68" font-size="12" fill="#64748B">Kommandozeile</text>
-    <text x="266" y="48" font-size="15" font-weight="bold" fill="#0F172A">stemma-tui</text>
-    <text x="266" y="68" font-size="12" fill="#64748B">Anzeige im Terminal</text>
-    <text x="432" y="48" font-size="15" font-weight="bold" fill="#0F172A">API-Server</text>
-    <text x="432" y="68" font-size="11" fill="#64748B">Operationen wie die CLI</text>
-    <text x="598" y="48" font-size="15" font-weight="bold" fill="#0F172A">MCP-Server</text>
-    <text x="598" y="68" font-size="12" fill="#64748B">Adapter für Agenten</text>
+    <text x="88" y="48" font-size="14" font-weight="bold" fill="#0F172A">stemma-tui</text>
+    <text x="88" y="68" font-size="11" fill="#64748B">Anzeige im Terminal</text>
+    <text x="219" y="48" font-size="14" font-weight="bold" fill="#0F172A">stemma-cli</text>
+    <text x="219" y="68" font-size="11" fill="#64748B">Kommandozeile</text>
+    <text x="350" y="48" font-size="14" font-weight="bold" fill="#0F172A">stemma-remote</text>
+    <text x="350" y="68" font-size="11" fill="#64748B">HTTP-Client zum Hub</text>
+    <text x="481" y="48" font-size="14" font-weight="bold" fill="#0F172A">Hub</text>
+    <text x="481" y="68" font-size="11" fill="#64748B">Projekt stemma-hub</text>
+    <text x="612" y="48" font-size="14" font-weight="bold" fill="#0F172A">API und MCP</text>
+    <text x="612" y="68" font-size="11" fill="#64748B">für Agenten, Phase 6</text>
   </g>
 
   <!-- Aufrufe des Kerns -->
   <g stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)">
-    <line x1="100" y1="84" x2="100" y2="128"/>
-    <line x1="432" y1="84" x2="432" y2="128" stroke-dasharray="6 4"/>
-    <line x1="598" y1="84" x2="598" y2="128" stroke-dasharray="6 4"/>
+    <line x1="219" y1="84" x2="219" y2="128"/>
+    <line x1="481" y1="84" x2="481" y2="128"/>
+    <line x1="612" y1="84" x2="612" y2="128" stroke-dasharray="6 4"/>
   </g>
 
-  <!-- Die Kommandozeile uebergibt den Diff an die Anzeige; die Anzeige ruft den Kern nicht auf -->
-  <line x1="170" y1="52" x2="195" y2="52" stroke="#64748B" stroke-width="2" marker-end="url(#arrow-grey)"/>
+  <!-- Die Kommandozeile benutzt die Anzeige (Diff) und den HTTP-Client (Transport) -->
+  <g stroke="#64748B" stroke-width="2" marker-end="url(#arrow-grey)">
+    <line x1="161" y1="52" x2="148" y2="52"/>
+    <line x1="277" y1="52" x2="290" y2="52"/>
+  </g>
 
   <!-- Kern -->
   <rect x="30" y="132" width="640" height="190" rx="12" fill="#FFFFFF" stroke="#0F172A" stroke-width="2"/>
@@ -62,7 +68,7 @@
   <!-- Autorisierung -->
   <rect x="50" y="250" width="600" height="56" rx="6" fill="#0F172A"/>
   <text x="350" y="274" text-anchor="middle" font-size="14" font-family="Courier, monospace" font-weight="bold" fill="#FFFFFF">authorize(actor, operation, target)</text>
-  <text x="350" y="294" text-anchor="middle" font-size="12" fill="#FFFFFF">bei jeder Operation; bis zur Policy von Phase 4 erlaubt die Prüfung alles</text>
+  <text x="350" y="294" text-anchor="middle" font-size="12" fill="#FFFFFF">die Befehle erlauben heute alles, ein Hub fragt das Akteursregister</text>
 
   <!-- Legende -->
   <g font-size="12" fill="#64748B">
@@ -70,9 +76,11 @@
     <text x="60" y="348">vorhanden</text>
     <rect x="140" y="338" width="22" height="12" rx="3" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3"/>
     <text x="170" y="348">folgt in einer späteren Phase</text>
+    <rect x="360" y="338" width="22" height="12" rx="3" fill="#FFFFFF" stroke="#64748B" stroke-width="2"/>
+    <text x="390" y="348">getrenntes Projekt</text>
     <line x1="30" y1="368" x2="52" y2="368" stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)"/>
     <text x="60" y="372">ruft den Kern auf</text>
     <line x1="200" y1="368" x2="222" y2="368" stroke="#64748B" stroke-width="2" marker-end="url(#arrow-grey)"/>
-    <text x="230" y="372">übergibt den Diff; die Anzeige ruft den Kern nicht auf</text>
+    <text x="230" y="372">wird von der Kommandozeile benutzt</text>
   </g>
 </svg>

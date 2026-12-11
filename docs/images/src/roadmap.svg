@@ -38,7 +38,7 @@
     <text x="72" y="111">Änderungen zwischen Working-Copy-Commit und Commits lesbar anzeigen</text>
     <text x="72" y="167">Parallele Arbeit lokal: Branches, Merge, Rebase und eine Arbeitskopie je Akteur</text>
     <text x="72" y="223">Schreibhoheit, Pull Requests und Freigaben im System erzwingen</text>
-    <text x="72" y="279">Klone und Server synchronisieren, der Server setzt Berechtigungen durch</text>
+    <text x="72" y="279">Klone und Hub synchronisieren, der Hub setzt Berechtigungen durch</text>
     <text x="72" y="335">Agenten arbeiten über Werkzeuge, jeder Aufruf autorisiert und protokolliert</text>
   </g>
 
@@ -48,7 +48,7 @@
     <text x="680" y="92">Kapitel 5, abgeschlossen</text>
     <text x="680" y="148">Kapitel 6, abgeschlossen</text>
     <text x="680" y="204">Kapitel 7, abgeschlossen</text>
-    <text x="680" y="260">Kapitel 8</text>
+    <text x="680" y="260">Kapitel 8, in Arbeit</text>
     <text x="680" y="316">Kapitel 9</text>
   </g>
 </svg>
