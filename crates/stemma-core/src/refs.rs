@@ -2263,14 +2263,14 @@ impl FsRefStore {
             // Every directory but the first was seen to be a directory, and the first has to be
             // one if it exists: the caller saw it (`refs/heads`, `refs/tags`, or `refs/remotes`),
             // and a file in its place is damage and not "no references".
-            let entries = match settled(|| fault::read_dir(&dir)) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Lookup::Absent),
-                Err(error) => return Err(io_error("list the references in", &dir)(error)),
+            // A directory that is gone holds no name. One that goes during the listing ends it, and
+            // a name that was read before is inspected below.
+            let Some(entries) = list_directory(&dir)? else {
+                return Ok(Lookup::Absent);
             };
             let (mut exact, mut variant) = (false, None);
             for entry in entries {
-                let entry = entry.map_err(io_error("list the references in", &dir))?;
+                let entry = entry?;
                 let found = entry.file_name().to_string_lossy().into_owned();
                 if found == *component {
                     exact = true;
@@ -2414,15 +2414,16 @@ struct Current {
 /// The directory itself may be gone: a lookup without the lock may race with a change that deletes
 /// the last branch below it, and nothing is below it then. A directory below it that was listed
 /// and cannot be opened, or an entry whose kind cannot be inspected because it is gone, counts as
-/// a file, since it was there a moment ago and may still hold one.
+/// a file, since it was there a moment ago and may still hold one. So does any directory, also
+/// this one, that is reported gone while it is listed: another one may be at its path by now.
 fn has_files_below(dir: &Path) -> Result<bool, RefError> {
     let Some(entries) = list_directory(dir)? else {
         return Ok(false);
     };
-    let mut pending = vec![(dir.to_path_buf(), entries)];
-    while let Some((dir, entries)) = pending.pop() {
-        for entry in entries {
-            let entry = entry.map_err(io_error("list the references in", &dir))?;
+    let mut pending = vec![entries];
+    while let Some(mut entries) = pending.pop() {
+        for entry in entries.by_ref() {
+            let entry = entry?;
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
@@ -2436,9 +2437,12 @@ fn has_files_below(dir: &Path) -> Result<bool, RefError> {
                 return Ok(true);
             }
             match list_directory(&path)? {
-                Some(below) => pending.push((path, below)),
+                Some(entries) => pending.push(entries),
                 None => return Ok(true),
             }
+        }
+        if entries.gone {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -2462,13 +2466,75 @@ fn remove_empty_directories(dir: &Path, top: &Path) {
 /// The entries of a directory of branches, or `None` if the directory is gone: a listing runs
 /// without the lock, and a change that deletes the last branch below a directory removes the
 /// directory (see [`FsRefStore::delete_reference_file`]), so a directory that was listed a moment
-/// ago may be gone.
-fn list_directory(dir: &Path) -> Result<Option<fs::ReadDir>, RefError> {
+/// ago may be gone. It may also go while its entries are read; see [`Entries`].
+fn list_directory(dir: &Path) -> Result<Option<Entries>, RefError> {
     match settled(|| fault::read_dir(dir)) {
-        Ok(entries) => Ok(Some(entries)),
+        Ok(entries) => Ok(Some(Entries {
+            dir: dir.to_path_buf(),
+            entries,
+            gone: false,
+            #[cfg(test)]
+            read: 0,
+        })),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(io_error("list the references in", dir)(error)),
     }
+}
+
+/// The entries of a directory that [`list_directory`] opened. A change may remove the directory
+/// while they are read, and `readdir` on macOS may then report `NotFound` instead of the end
+/// (STEMMA-376). That ends the listing: the directory that was opened is gone, though another one
+/// may be at its path by now, and the entries read before it went were there a moment ago. Any
+/// other failure is an error.
+struct Entries {
+    dir: PathBuf,
+    entries: fs::ReadDir,
+    /// Set once the directory was found gone, so that no entry follows.
+    gone: bool,
+    /// The number of entries read, for [`FAILING_LISTINGS`].
+    #[cfg(test)]
+    read: usize,
+}
+
+impl Iterator for Entries {
+    type Item = Result<fs::DirEntry, RefError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.gone {
+            return None;
+        }
+        #[cfg(test)]
+        let injected = FAILING_LISTINGS.with_borrow(|failing| {
+            let (.., kind) = failing
+                .iter()
+                .find(|(dir, after, _)| *dir == self.dir && *after == self.read)?;
+            Some(Err(io::Error::from(*kind)))
+        });
+        #[cfg(test)]
+        {
+            self.read += 1;
+        }
+        #[cfg(not(test))]
+        let injected = None;
+        match injected.or_else(|| self.entries.next())? {
+            Ok(entry) => Some(Ok(entry)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.gone = true;
+                None
+            }
+            Err(error) => Some(Err(io_error("list the references in", &self.dir)(error))),
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The directories whose listing fails on this thread, each with the number of entries that are
+    /// read before and the kind of the error. `NotFound` stands for what `readdir` on macOS may
+    /// report for a directory that a change removes while it is listed, see [`Entries`]. That race
+    /// is too rare to be met by a test.
+    static FAILING_LISTINGS: std::cell::RefCell<Vec<(PathBuf, usize, io::ErrorKind)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn join_name(prefix: &str, component: &str) -> String {
@@ -4347,7 +4413,7 @@ impl FsRefStore {
                 continue;
             };
             for entry in entries {
-                let entry = entry.map_err(io_error("list the references in", &dir))?;
+                let entry = entry?;
                 let path = entry.path();
                 let file_name = entry.file_name().to_string_lossy().into_owned();
                 // No branch name starts with a dot, and file managers and editors leave files
@@ -4429,14 +4495,15 @@ impl FsRefStore {
 }
 
 /// The entries of a directory with their names, without those whose name starts with a dot,
-/// which file managers leave. A directory that is gone has none.
+/// which file managers leave. A directory that is gone has none, and one that goes during the
+/// listing ends it, see [`Entries`].
 fn visible_entries(dir: &Path) -> Result<Vec<(PathBuf, String)>, RefError> {
     let Some(entries) = list_directory(dir)? else {
         return Ok(Vec::new());
     };
     let mut found = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(io_error("list the references in", dir))?;
+        let entry = entry?;
         let file_name = entry.file_name().to_string_lossy().into_owned();
         if !file_name.starts_with('.') {
             found.push((entry.path(), file_name));
@@ -7643,6 +7710,105 @@ mod tests {
                 );
             }
         });
+    }
+
+    /// Makes the listing of each directory in `dirs` fail with `kind` on this thread once `after`
+    /// entries were read, until the guard is dropped, see [`FAILING_LISTINGS`].
+    fn fail_listings_of(dirs: &[PathBuf], after: usize, kind: io::ErrorKind) -> impl Drop {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                FAILING_LISTINGS.with_borrow_mut(Vec::clear);
+            }
+        }
+        FAILING_LISTINGS.with_borrow_mut(|failing| {
+            failing.extend(dirs.iter().map(|dir| (dir.clone(), after, kind)));
+        });
+        Guard
+    }
+
+    #[test]
+    fn a_directory_that_goes_while_it_is_listed_holds_nothing() {
+        // `readdir` on macOS may report `NotFound` for a directory that a change removes while a
+        // listing without the lock reads it (STEMMA-376). It is gone, and not an error.
+        let (dir, objects, refs) = setup();
+        let id = commit(&objects, "c");
+        for branch in ["main", "a/b", "c/d/e"] {
+            refs.update_branch(&name(branch), None, id, &objects, &Allowed::granted())
+                .unwrap();
+        }
+        write_remote(&dir, "origin/heads/main", id);
+        write_remote(&dir, "hub/heads/main", id);
+        let heads = dir.path().join("refs/heads");
+        let hub = dir.path().join("refs/remotes/hub");
+        let vanishing = fail_listings_of(
+            &[heads.join("a"), heads.join("c/d"), hub],
+            0,
+            io::ErrorKind::NotFound,
+        );
+
+        assert_eq!(refs.branches().unwrap(), [(name("main"), id)]);
+        assert_eq!(refs.branch(&name("a/b")).unwrap(), None);
+        let remote: Vec<String> = refs
+            .remote_refs()
+            .unwrap()
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect();
+        assert_eq!(remote, ["remotes/origin/heads/main"]);
+        // A change removes a directory without files with all that is in it, so one that is
+        // reported gone counts as one with files: another one may be at its path by now.
+        assert!(has_files_below(&heads.join("a")).unwrap());
+        assert!(has_files_below(&heads.join("c")).unwrap());
+        // A listing that found its directory gone stays at its end.
+        let mut entries = list_directory(&heads.join("a")).unwrap().unwrap();
+        assert!(entries.next().is_none());
+        drop(vanishing);
+        assert!(entries.next().is_none());
+        assert_eq!(refs.branches().unwrap().len(), 3);
+
+        // The directory may also go after an entry was read. What was read is inspected as ever.
+        let _vanishing = fail_listings_of(&[heads.join("a")], 1, io::ErrorKind::NotFound);
+        let mut entries = list_directory(&heads.join("a")).unwrap().unwrap();
+        assert!(entries.next().unwrap().is_ok());
+        assert!(entries.next().is_none() && entries.gone);
+        assert_eq!(refs.branch(&name("a/b")).unwrap(), Some(id));
+        assert_eq!(refs.branches().unwrap().len(), 3);
+        // A directory that held only an empty one when it went is in doubt as well.
+        fs::create_dir_all(heads.join("x/y")).unwrap();
+        assert!(!has_files_below(&heads.join("x")).unwrap());
+        let _vanishing = fail_listings_of(&[heads.join("x")], 1, io::ErrorKind::NotFound);
+        assert!(has_files_below(&heads.join("x")).unwrap());
+    }
+
+    #[test]
+    fn any_other_failure_while_a_directory_is_listed_is_an_error() {
+        // A directory that cannot be read to its end may hold more. If it counted as empty, a
+        // change would remove it with the branches in it.
+        let (dir, objects, refs) = setup();
+        let id = commit(&objects, "c");
+        refs.update_branch(&name("a/b"), None, id, &objects, &Allowed::granted())
+            .unwrap();
+        write_remote(&dir, "hub/heads/main", id);
+        let a = dir.path().join("refs/heads/a");
+        let hub = dir.path().join("refs/remotes/hub");
+        let _failing = fail_listings_of(
+            &[a.clone(), hub.clone()],
+            0,
+            io::ErrorKind::PermissionDenied,
+        );
+
+        let failed_at = |error: RefError, dir: &Path| {
+            assert!(
+                matches!(&error, RefError::Io { path, source, .. }
+                    if path == dir && source.kind() == io::ErrorKind::PermissionDenied),
+                "{error:?}"
+            );
+        };
+        failed_at(refs.branches().unwrap_err(), &a);
+        failed_at(refs.branch(&name("a/b")).unwrap_err(), &a);
+        failed_at(has_files_below(&a).unwrap_err(), &a);
+        failed_at(refs.remote_refs().unwrap_err(), &hub);
     }
 
     #[test]
