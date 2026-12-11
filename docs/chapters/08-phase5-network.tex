@@ -2458,6 +2458,18 @@ Namespace-Policy (\in{Abschnitt}[sec:policy-file]).
 Durchgesetzt wird die Namespace-Policy aber vom Hub allein: Der Klon prüft die Policy, die er
 zuletzt geholt hat, und kann ihre Herkunft nicht nachrechnen.
 
+{\bf Wer das Namespace-Repository liest.}
+Die Herkunft prüfen kann nur, wer das Namespace-Repository lesen darf.
+Das sind die Akteure seines Registers, die Owner des Namespace, die Konten mit dem Recht
+\type{read} und jeder Schlüssel, den das Register eines Repositorys des Namespace als aktiv führt;
+solange ein Repository noch kein \type{main} hat, zählt dafür der Schlüssel, der es angelegt hat.
+Ein öffentliches Repository öffnet das Namespace-Repository niemandem, auch nicht mit einem Token.
+Ein Token gibt der Hub jedem Schlüssel, den er nicht sperrt.
+Mit einem einzigen öffentlichen Repository könnte sonst jeder frisch erzeugte Schlüssel die Namen
+und Schlüssel der Owner lesen, in einem Kurs die der Lehrpersonen.
+Die Grenze der Regel: Wer ein öffentliches Repository liest, aber in keinem Register des Namespace
+steht und kein Recht \type{read} hat, muss dem Hub die Herkunft der Policy glauben.
+
 Das Register bleibt die einzige Quelle der Rollen in einem Repository.
 Owner eines Namespace haben Rechte nur oberhalb des Repositorys: anlegen, umbenennen, löschen,
 Leser bestimmen.

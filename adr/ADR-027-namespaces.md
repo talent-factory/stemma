@@ -113,9 +113,18 @@ owner.
 - Who may read a repository (it is public, the register of `main`, or the grant `read`) reads all
   its branches and tags, the record, the statements and the anchors. What not everyone should see
   belongs in a repository of its own.
-- The namespace repository is readable by everyone who may read a repository of the namespace, so
-  without a token if one of them is public. Otherwise a clone could not recompute the namespace
-  policy.
+- The namespace repository is read by the actors of its own register, by the owners of the
+  namespace, by the accounts with the grant `read`, and by every key that is active in the
+  register of a repository of the namespace (before that repository has a `main`: the key of its
+  creator). A public repository of the namespace does not count, with or without a token.
+  *(Decided by the author on 2026-12-11, STEMMA-398; it replaces the rule under "Rejected".)*
+  - The reason: a hub gives a token to every key that is not blocked (ADR-024). One public
+    repository would let any freshly made key read the names and the keys of the owners, in a
+    course those of the teachers.
+  - A clone does not need the namespace repository for the gate: the list of references brings
+    the namespace policy with its commit (line `namespace-policy`, ADR-023).
+  - The limit: a reader of a public repository who stands in no register of the namespace and
+    has no grant cannot check where that policy comes from. They have the word of the hub for it.
 - An owner of the namespace may set "private only" with a signed statement. The hub then refuses
   to make a repository of this namespace public and treats those that are public as private while
   the setting holds. A namespace cannot make a repository public.
@@ -126,8 +135,12 @@ owner.
   again.
 
 Rejected: a coarse role from the token of the identity provider, a list changed with the token
-alone (the token is transport and no proof), readers per repository in addition, and reading per
-reference (ADR-015: every clone holds the full store).
+alone (the token is transport and no proof), readers per repository in addition, reading per
+reference (ADR-015: every clone holds the full store), and a namespace repository that everyone
+reads who may read a repository of the namespace, so without a token if one of them is public.
+That was the rule until 2026-12-11. Its reason, that a clone could not recompute the namespace
+policy otherwise, does not carry: a clone takes the policy from the list of references and does
+not read the namespace repository for it.
 
 ### Names and IDs
 
