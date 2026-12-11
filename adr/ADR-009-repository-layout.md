@@ -362,8 +362,7 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
     `tmp/`, with one directory `receive-<pid>-<n>-<random>/` in it for each upload that runs
     (ADR-023). `refs/tags/` (made by the first tag, ADR-008) and `refs.lock` with
     `refs.lock.guard` (while a writer holds the lock, and the guard stays) come with the first
-    writer of a reference, which is the accepting operation of ADR-025; nothing that is built
-    yet makes them. It has no `HEAD`, no `working-copy`
+    writer of a reference, which is the accepting operation of ADR-025 (STEMMA-296). It has no `HEAD`, no `working-copy`
     (so no index, which is the tree of the working-copy commit, ADR-010), no `oplog/` and
     `oplog-tip` (ADR-011), no `leases/`, no `worktrees/`, no `purge-pending`, no
     `fetch-pending`, and no `derived/`.
@@ -413,8 +412,7 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
     `rename_branch`, `create_tag`, `delete_tag`), the leases, the pull requests with their
     approvals, the checks and the bounds of the gate that read them, the merge gate, and the
     purge. A reference of a bare repository moves through the accepting operation of ADR-025,
-    which writes the record of the hub in place of the log; until that slice no call of the core
-    moves one.
+    which writes the record of the hub in place of the log; no other call of the core moves one.
     The reference store of a bare repository refuses every read and write of `HEAD` and of the
     working-copy commit itself with the same error, so code that is not behind a check of
     `Repository` neither takes the missing file for damage nor makes it.

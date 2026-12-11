@@ -15,8 +15,12 @@ mit Befehlen wie \type{init}, \type{commit} und \type{op log}.
 In Phase 2 kommt die Terminal-Oberfläche (TUI) hinzu (\type{stemma-tui}). Sie ruft den Kern nicht
 selbst auf: Die Kommandozeile liest den Diff aus dem Kern und übergibt ihn bei \type{diff --tui}
 an die Terminal-Oberfläche.
-Der Hub folgt in Phase~5, ein API-Server mit denselben Operationen wie die CLI
-und ein MCP-Server als Adapter für Agenten in Phase~6.
+In Phase~5 kommt der HTTP-Client hinzu (\type{stemma-remote}),
+mit dem die Kommandozeile einen Hub erreicht.
+Der Hub selbst ist ein eigenes Programm im getrennten Projekt stemma-hub;
+er ruft für seine Prüfungen denselben Kern auf.
+Ein API-Server mit denselben Operationen wie die CLI
+und ein MCP-Server als Adapter für Agenten folgen in Phase~6.
 
 \startplacefigure[title={Schichtenmodell von Stemma},reference=fig:layers,location=here]
 \externalfigure[images/layers.pdf][width=\textwidth]
@@ -45,8 +49,10 @@ oder der Umgebungsvariablen \type{STEMMA_ACTOR}
 und kennt keinen Standardwert,
 damit ein Agent nie stillschweigend als Mensch auftritt.
 Geprüft wird nur, ob die Zeile den Regeln für Akteure entspricht.
-Sie belegt nicht, wer einen Befehl wirklich ausführt;
-das sollen später Signaturen der Einträge leisten (ADR-003).
+Sie belegt nicht, wer einen Befehl wirklich ausführt.
+Das leisten erst Signaturen (ADR-003): für die Belege eines Pull Requests
+(\in{Kapitel}[chap:phase4]) und für jede Bewegung einer Referenz auf einem Hub
+(\in{Abschnitt}[sec:ref-update]).
 
 \section{Autorisierung}
 
@@ -54,15 +60,16 @@ Bei jeder solchen Operation fragt der Kern,
 ob der Akteur sie am Ziel ausführen darf (\type{authorize(actor, operation, target)}).
 Das gilt auch für einen Plan wie \type{purge} ohne \type{--apply},
 denn er liest, was die Änderung berühren würde.
-Die Befehle, die keinen Akteur verlangen
-(\type{log}, \type{op log}, \type{op verify}, die Listenformen von \type{branch} und \type{tag}
-und \type{worktree list}), fragen nicht.
+Die Befehle, die keinen Akteur verlangen, etwa \type{log} und \type{op log}, fragen nicht;
+ihre Liste steht in \in{Kapitel}[chap:cli].
 Der Diff fragt nur, wenn eine Seite der Working-Copy-Commit ist,
 weil er dann einen Snapshot der Arbeitskopie speichert.
 Mit zwei Kennungen fragt er nicht, verlangt aber trotzdem einen Akteur.
 Der Kern hat einen Autorisierer, der in einem durchsetzenden Repository einen Akteur verlangt,
 dessen Beweis das Register geprüft hat (\in{Abschnitt}[sec:register]).
 Die Befehle des Programms übergeben ihn noch nicht; für sie erlaubt die Prüfung heute alles.
+Die Operation, mit der ein Hub ein Ref-Update annimmt, fragt ihn dagegen immer
+(\in{Abschnitt}[sec:accept-ref-update]).
 Zwei Dinge verweigert der Kern einem Agenten schon vorher, fest im Code:
 einen Purge, denn er lässt sich nicht rückgängig machen (ADR-002, ADR-014),
 und \type{--take-over}, denn die Übernahme entscheidet, wessen Änderungen ein Snapshot speichert
@@ -87,15 +94,14 @@ Objekte, die jemand direkt im Objektspeicher ablegt, fragt der Kern ebenfalls ni
 
 \section{Ort der Berechtigungen}
 
-Ab Phase~4 sollen Rollen und Policies im Repository liegen, nicht auf einem Server
-(zum Teil umgesetzt, \in{Kapitel}[chap:phase4]): Das Akteursregister bindet
+Seit Phase~4 liegen Rollen und Policies im Repository, nicht auf einem Server
+(\in{Kapitel}[chap:phase4]): Das Akteursregister bindet
 jeden Akteur an seinen Schlüssel, und die Policy-Datei legt die Risikostufen fest.
 Der Kern setzt beide über den Autorisierer durch (ADR-003).
 Signaturen der Freigaben liegen ebenfalls im Repository und lassen sich ohne Server prüfen.
 Das Register und die Policy-Datei sind selbst Stufe~3 aus ADR-004.
-ADR-003 ist für Phase~4 angenommen.
 Den Hub selbst, also den Server und seinen Betrieb, baut das getrennte Projekt stemma-hub.
-In diesem Repository entstehen das Übertragungsprotokoll, die Seite des Klons und die
+Dieses Repository enthält das Übertragungsprotokoll, die Seite des Klons und die
 Operationen des Kerns, die ein Hub aufruft, darunter die Aufzeichnung der Ref-Updates und die
 Durchsetzung (\in{Kapitel}[chap:phase5]).
 
@@ -147,9 +153,10 @@ Purge \stopxcell
 \stopxrow
 \startxrow
 \startxcell 5 \stopxcell
-\startxcell Netzwerk und Hub: Sync, Server, Berechtigungen \stopxcell
-\startxcell Teamarbeit über einen Server \stopxcell
-\startxcell offen \stopxcell
+\startxcell Netzwerk und Hub: \type{clone}, \type{fetch}, \type{push}, Merge über den Hub,
+Anker, Namespaces \stopxcell
+\startxcell Teamarbeit über einen Hub \stopxcell
+\startxcell abgeschlossen \stopxcell
 \stopxrow
 \startxrow[topframe=on,bottomframe=on]
 \startxcell 6 \stopxcell

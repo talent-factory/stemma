@@ -28,10 +28,11 @@ die Befehle \type{lease}, \type{pr}, \type{check}, \type{register} und \type{enf
 sie (\in{Kapitel}[chap:cli]).
 Als Folgearbeit bleiben die Anbindung der Lease an die übrigen schreibenden Befehle,
 die Regel für registrierte Autoren,
-die Ableitung der Stufe aus der Policy in \type{pr merge} und die Policy-Datei dieses Repositorys
-selbst.
-Die Prüfung der Freigaben im Gate ist mit Phase 5 im Kern dazugekommen
-(\in{Abschnitt}[sec:main-verdict]); \type{pr merge} ruft sie noch nicht auf.
+die Ableitung der Stufe aus der Policy in \type{pr merge} für einen rein lokalen Pull Request
+und die Policy-Datei dieses Repositorys selbst.
+Die Prüfung der Freigaben im Gate ist mit Phase 5 dazugekommen
+(\in{Abschnitt}[sec:main-verdict]); \type{pr merge} ruft sie für einen Pull Request auf einem Hub
+auf, für einen rein lokalen noch nicht.
 Das Kapitel kennzeichnet an jeder Stelle, was davon noch fehlt, und Kapitel
 \in{}[chap:outlook] sammelt es.
 
@@ -193,7 +194,7 @@ In einem Log heisst er nach der Nummer seines Eintrags \type{pr-open}, und diese
 die Befehle.
 Für Menschen, die über zwei Klone hinweg vom selben Pull Request sprechen, nehmen die Befehle
 auch die ersten Stellen dieses Hashes, mindestens acht, und vor Stellen nur aus Ziffern
-\type{b3:}; \type{pr list} zeigt zwölf davon (STEMMA-312). Die Nummer bleibt der kurze Name im
+\type{b3:}; \type{pr list} zeigt zwölf davon. Die Nummer bleibt der kurze Name im
 eigenen Klon, der Hash der gemeinsame.
 Wie die Erklärungen eines Pull Requests den Hub erreichen und ein zweiter Klon ihn weiterführt,
 zeigt \in{Abschnitt}[sec:pr-two-clones].
@@ -459,16 +460,17 @@ abgeschwächten Tests, mit derselben Funktion, die ein Hub aufruft
 (\in{Abschnitt}[sec:main-verdict]).
 Noch nicht umgesetzt ist die Regel, dass die Autoren einer Änderung registrierte Akteure sind;
 bis dahin muss der Aufrufer des Kerns sie durchsetzen.
-Der Befehl \type{pr merge} ruft das Gate mit der Stufe aus \type{--level} auf (Standard 3),
-denn die Ableitung der Stufe aus der Policy ist in ihm noch nicht angeschlossen;
+Für einen rein lokalen Pull Request ruft \type{pr merge} das Gate mit der Stufe aus
+\type{--level} auf (Standard 3), denn die Ableitung der Stufe aus der Policy ist in ihm noch nicht
+angeschlossen;
 mit einer eigenen Stufe fragt das Gate keine Freigaben ab.
 Folgt \type{main} einem Remote, läuft der optimistische Tausch seit Phase 5 über das Netz
 (\in{Abschnitt}[sec:main-moves]): Der Kern baut $M$ auf der Spitze des Hubs, ohne etwas zu
 bewegen, und das lokale \type{main} folgt erst der Quittung des Hubs.
 Ein \type{Stale} des Hubs startet den nächsten Versuch wie ein \type{Stale} der lokalen Sperre,
 mit derselben Obergrenze von acht Versuchen.
-\type{pr merge} ruft diesen Weg noch nicht auf; das kommt mit den Befehlen für Pull Requests mit
-einem Remote.
+\type{pr merge} geht diesen Weg, sobald die Eröffnung das Repository eines Hubs nennt
+(\in{Abschnitt}[sec:push-command]).
 
 \subsection[sec:main-verdict]{Das Urteil über main}
 
@@ -1746,8 +1748,8 @@ Der Befehl endet mit Exit-Code 3 und der Meldung, dass der Pull Request gemergt 
 \stopitemize
 Der Eigentümer holt den Worktree dann mit \type{stemma switch main} nach:
 Zeigt HEAD schon auf den Branch und steht der Working-Copy-Commit nicht auf dessen Spitze,
-zieht \type{switch} die Arbeitskopie nach, statt \type{Already on main} zu melden.
-Ein zweiter \type{pr merge} hilft nicht, denn der Pull Request ist nicht mehr offen.
+zieht \type{switch} die Arbeitskopie nach und meldet nicht \type{Already on main}.
+Es hilft nicht, \type{pr merge} zu wiederholen, denn der Pull Request ist nicht mehr offen.
 \stopinfobox
 
 {\bf Die Garantien.}

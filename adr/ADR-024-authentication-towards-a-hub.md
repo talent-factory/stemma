@@ -3,8 +3,8 @@
 **Status:** Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-271) and carried
 into the ADRs by STEMMA-280. The three messages of the sign-in, its type of proof, the check of a
 signed challenge against a register, and the step of the sign-in in `Transport` are built
-(STEMMA-294, see "The sign-in as built"); the hub, its nonce and its token, the accounts, and the
-carriage of the token over HTTP are not. The answer to a refused sign-in and the issue of a token
+(STEMMA-294, see "The sign-in as built"), and `stemma-remote` carries the token over HTTP
+(STEMMA-301); the hub, its nonce, its token and its accounts belong to stemma-hub. The answer to a refused sign-in and the issue of a token
 without the register were settled by the reading path of the hub (STEMMA-302), confirmed by the
 author on 2026-11-30 and recorded by STEMMA-340 (see "A refused sign-in" and "The token is issued
 without the register"). The answer to a blocked key, the error `key-blocked`, was added by
