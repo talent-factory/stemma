@@ -481,8 +481,8 @@ pub enum NamespaceProblem {
     /// The reason of a freeze is empty, longer than [`MAX_REASON_LEN`] bytes, has a control
     /// character or a line or paragraph separator, or begins or ends with a space.
     Reason,
-    /// A signature is not an SSHSIG signature of an Ed25519 key for the namespace of the
-    /// proofs, written on one line.
+    /// A signature is not an SSHSIG signature of an Ed25519 key or a token key for the
+    /// namespace of the proofs, written on one line.
     SignatureForm,
     /// The signature names another key than the `key` line.
     Key,

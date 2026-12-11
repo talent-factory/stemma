@@ -119,8 +119,8 @@ pub enum RecordProblem {
     NoReference,
     /// The update names a reference twice.
     DuplicateReference,
-    /// A signature is not an SSHSIG signature of an Ed25519 key for the namespace of the proofs,
-    /// written on one line.
+    /// A signature is not an SSHSIG signature of an Ed25519 key or a token key for the
+    /// namespace of the proofs, written on one line.
     SignatureForm,
     /// The signature of the actor names another key than the `key` line of the update: another
     /// key signed, or the `key` line was changed.
@@ -163,7 +163,8 @@ impl fmt::Display for RecordProblem {
             Self::NoReference => "a ref update names at least one reference",
             Self::DuplicateReference => "a reference is named twice",
             Self::SignatureForm => {
-                "the signature is not an SSHSIG signature of an Ed25519 key on one line"
+                "the signature is not an SSHSIG signature of an Ed25519 key or a token key on one \
+                 line"
             }
             Self::ActorKey => {
                 "the signature was made by another key than the key of the ref update"

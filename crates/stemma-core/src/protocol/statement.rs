@@ -206,8 +206,8 @@ pub enum StatementProblem {
     Visibility,
     /// The hash of the previous visibility statement is not in canonical form.
     Previous,
-    /// A signature is not `-` or an SSHSIG signature of an Ed25519 key for the namespace of the
-    /// proofs, written on one line.
+    /// A signature is not `-` or an SSHSIG signature of an Ed25519 key or a token key for
+    /// the namespace of the proofs, written on one line.
     SignatureForm,
     /// The statement names a key and no signature, or a signature and no key.
     HalfSigned,

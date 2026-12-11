@@ -2728,3 +2728,73 @@ fn a_token_key_signs_every_message_of_an_actor_and_only_with_the_touch() {
         );
     }
 }
+
+/// The flag is demanded of a hub as of an actor (ADR-020): a signature of a token key without a
+/// touch seals nothing. The readers check the signature with the same function.
+#[test]
+fn a_token_key_of_a_hub_signs_only_with_the_touch() {
+    let touched = TokenSigner::new(7, 1);
+    let untouched = TokenSigner::new(7, 0);
+    let refused = crate::signature::VerifyError::NoUserPresence;
+
+    let former = |signer: &TokenSigner| {
+        FormerKeys::sign(
+            REPOSITORY.parse().unwrap(),
+            &signer.public(),
+            vec![FormerKey::try_new(1, 10, key(1)).unwrap()],
+            signer,
+        )
+    };
+    former(&touched).unwrap();
+    let error = former(&untouched).unwrap_err();
+    assert!(
+        matches!(error, FormerKeysError::Verify(found) if found == refused),
+        "{error:?}"
+    );
+
+    let example = held::tests::example_held();
+    let seal = |signer: &TokenSigner| {
+        held::HeldStatement::seal(example.statement().clone(), example.lines().clone(), signer)
+    };
+    let made = seal(&touched).unwrap();
+    assert_eq!(held::HeldStatement::parse(&made.encode()).unwrap(), made);
+    let error = seal(&untouched).unwrap_err();
+    assert!(
+        matches!(error, record::SealError::Verify(found) if found == refused),
+        "{error:?}"
+    );
+
+    let example = anchor::tests::example_held();
+    let seal = |signer: &TokenSigner| {
+        anchor::HeldAnchor::seal(example.anchor().clone(), example.lines().clone(), signer)
+    };
+    let made = seal(&touched).unwrap();
+    assert_eq!(anchor::HeldAnchor::parse(&made.encode()).unwrap(), made);
+    let error = seal(&untouched).unwrap_err();
+    assert!(
+        matches!(error, record::SealError::Verify(found) if found == refused),
+        "{error:?}"
+    );
+
+    let example = namespace::tests::example_held();
+    let seal = |signer: &TokenSigner| {
+        namespace::HeldNamespaceStatement::seal(
+            example.statement().clone(),
+            example.lines().clone(),
+            signer,
+        )
+    };
+    let made = seal(&touched).unwrap();
+    assert_eq!(
+        namespace::HeldNamespaceStatement::parse(&made.encode()).unwrap(),
+        made
+    );
+    let error = seal(&untouched).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            namespace::NamespaceSealError::Seal(record::SealError::Verify(found)) if *found == refused
+        ),
+        "{error:?}"
+    );
+}

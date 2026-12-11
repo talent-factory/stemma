@@ -897,7 +897,7 @@ impl Error for FormerKeysError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FormerKeysProblem {
-    /// The signature is not an SSHSIG signature of an Ed25519 key on one line.
+    /// The signature is not an SSHSIG signature of an Ed25519 key or a token key on one line.
     SignatureForm,
     /// The signature does not verify for the `repository`, `key` and `former` lines: the list
     /// was changed, another key signed it, or it is the list of another repository.
@@ -908,7 +908,8 @@ impl fmt::Display for FormerKeysProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::SignatureForm => {
-                "the signature is not an SSHSIG signature of an Ed25519 key on one line"
+                "the signature is not an SSHSIG signature of an Ed25519 key or a token key on one \
+                 line"
             }
             Self::Signature => {
                 "the signature over the former keys does not verify for the repository and the \

@@ -70,7 +70,7 @@ tried with a software authenticator and not with a real hardware token (ADR-020,
 - The register accepts the key type `sk-ssh-ed25519@openssh.com`, a key on a hardware token, and
   the verifier of the core demands the flag "user present" on every signature of such a key
   (ADR-020). A key that was made to need no touch (`no-touch-required`) looks like any other in the
-  register, and none of its signatures counts. The key type is voluntary and visible in the
+  register, and no signature without the flag counts. The key type is voluntary and visible in the
   register, as the first word of the key and in version 3 of the file (ADR-009): no rule and no
   policy line asks for it, and the register shows every reader the type of each key. An entry that
   holds token keys only is protected against the process; an entry with a file key and a token key

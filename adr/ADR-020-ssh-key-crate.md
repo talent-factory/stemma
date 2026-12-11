@@ -148,7 +148,9 @@ How it is built (STEMMA-293):
   challenge, an anchor, an account. `PublicKey::is_token_key` tells the two apart.
 - **The check.** `signature::verify`, the one function through which every proof goes, reads the
   flags after the signature has verified, because the flags are part of the signed data, and
-  refuses a signature without the bit `0x01` (`VerifyError::NoUserPresence`). The other flags and
+  refuses a signature without the bit `0x01` (`VerifyError::NoUserPresence`). `op verify` lets a
+  signature that does not verify pass for some stubs of a purge, because the purge removed what it
+  signed; a signature that matches and only lacks the flag does not pass there. The other flags and
   the counter are not read. The counter proves nothing without a memory of the last one, and the
   repository keeps none.
 - **The signer.** `SshKeygen` refuses a signature without the flag right after `ssh-keygen`
@@ -156,9 +158,10 @@ How it is built (STEMMA-293):
   `ssh-keygen` writes its request for the touch to the standard error, which the signer captures,
   and for a key in `ssh-agent` it makes none (read in `ssh-keygen.c`, not run). The signer
   therefore asks on the standard error of the process itself, when the public key file beside the
-  key, or the key file itself, names a token key. Without such a file the token waits without a
-  message, and a command that needs the key before it signs costs one touch more, for the signature
-  of the probe.
+  key, or the key file itself, names a token key. Where that file is there and holds no usable key,
+  the signer says so and asks for the touch in case there is a token. Without such a file the token
+  waits without a message, and a command that needs the key before it signs costs one touch more,
+  for the signature of the probe.
 - **The register** names the type as the word after `key`, and a file with a token key has version 3
   (ADR-009). `register add-key`, `register add-human`, `register add-agent`, `init --owner-key`, and
   `enforce --owner-key` take the key as they take every other, without an option. None of them can
@@ -170,8 +173,10 @@ How it is built (STEMMA-293):
   does not refuse a token key there, and the flag is demanded as everywhere; a hub that signs
   under a lock without a human cannot use one.
 - `lease override` signs twice, a probe before the lease changes hands and the proof of the entry,
-  so it costs two touches. If the second one is missing, the lease has changed hands without a
-  proof; the command ends with code 3 and says how to go on.
+  so it costs two touches. Before the second one it says that the lease is taken over, because who
+  gives up there with Ctrl-C reads no message after it; the request for the touch of an anchor says
+  in the same way that a push before it has happened. If the second one is missing, the lease has
+  changed hands without a proof; the command ends with code 3 and says how to go on.
 - **Tests.** The check is tested with signatures built in process (refused: the flags `0x00`,
   `0x04`, and `0xfe`; accepted: `0x01` and `0x05`) and with keys and signatures that `ssh-keygen`
   made with `sk-dummy`, with and without `no-touch-required`. A real hardware token was not used.

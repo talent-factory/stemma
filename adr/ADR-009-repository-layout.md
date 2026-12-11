@@ -132,9 +132,9 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   missing file, a file that is not in canonical form, and any version other than the ones it
   supports: `init` and `init_bare` write version 25, the version of the token key (STEMMA-293,
   ADR-020), and `open` reads the versions 2 to 25. Version 24 is the line `opening` of the
-  entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331), version 23 the lines `statement` and
-  `merge` of the entry `fetch` (STEMMA-325), version 22 the directory `namespaces/` (STEMMA-311),
-  and version 21 the entry `push` with its line `receipt` (STEMMA-309).
+  entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331), version 23 the lines `statement`
+  and `merge` of the entry `fetch` (STEMMA-325), version 22 the directory `namespaces/`
+  (STEMMA-311), and version 21 the entry `push` with its line `receipt` (STEMMA-309).
   A repository made before the purge existed (2), before the chain
   (3), before the owner (4), before the worktree of an entry (5), before the tags of a purge (6),
   before the leases (7, the entries `lease-acquire`, `lease-release`, `lease-takeover`, and

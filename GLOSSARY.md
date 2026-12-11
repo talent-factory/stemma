@@ -7,7 +7,7 @@ Each term names the German word that the book uses in parentheses. The book's te
 in `docs/agents/book-style.md` lists the same pairs.
 
 What an entry says about a hub, a remote, a namespace, or "from phase 5 on" is decided
-(ADR-022 to ADR-027) and not implemented yet, unless the entry says that it is built.
+(ADR-022 to ADR-027); chapter 8 of the book lists what is built.
 
 ## Content and history
 

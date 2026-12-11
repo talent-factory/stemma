@@ -1445,7 +1445,8 @@ fn parse_position(text: &str) -> Option<u64> {
 
 /// What is wrong with a co-signature without the flag "user present".
 const COSIGN_WITHOUT_TOUCH: &str = "the co-signature of the token key does not say that a user \
-                                    touched the token";
+                                    touched the token; a key made with `no-touch-required` is \
+                                    not accepted, so the sponsor needs another key";
 
 /// What is wrong with a register file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2174,7 +2175,8 @@ pub fn check_proofs(
                 // longer has what the proof signed (pull request and head). Only the stub of an
                 // approval, or an older stub that does not say what it replaced, lets a signature
                 // that does not verify through; the stub of any other entry keeps the hash that
-                // the proof signed. A key that is not the actor's still fails.
+                // the proof signed. A key that is not the actor's still fails, and so does a
+                // signature that matches the hash and only lacks the touch of a token.
                 .or_else(|error| {
                     let lenient = match entry.record() {
                         Record::Stub(stub) => match stub.replaced() {
@@ -2183,7 +2185,7 @@ pub fn check_proofs(
                         },
                         _ => false,
                     };
-                    if lenient && matches!(error, ProofError::Signature(_)) {
+                    if lenient && matches!(error, ProofError::Signature(VerifyError::Invalid)) {
                         Ok(())
                     } else {
                         Err(error)
@@ -3203,6 +3205,64 @@ mod tests {
             check_proofs(&metadata, &register(), &stubs),
             Err(CheckError::Proof { number: 2, .. })
         ));
+    }
+
+    /// `op verify` refuses a proof of a token key without a touch, for a log entry and for an
+    /// approval, and for the stub of an entry whose proof signs the hash: the lenience for a stub
+    /// is for a signature over something that the purge removed, not for a missing touch.
+    #[test]
+    fn a_proof_of_a_token_key_without_a_touch_is_refused_for_every_kind_of_entry() {
+        use crate::oplog::{Chain, PullEntry, Record};
+        let (_dir, repository) = enforcing_repository();
+        let metadata = repository.metadata_dir();
+        let register =
+            Register::with_owner(Identity::of(&daniel()), TokenSigner::new(7, 1).public()).unwrap();
+        let judge = |entry: &Entry, kind, payload: &[u8], flags| {
+            let proof = ProofFile {
+                actor: daniel(),
+                signature: signature::sign(&TokenSigner::new(7, flags), kind, payload).unwrap(),
+            };
+            write_proof(&metadata, entry.number(), &proof).unwrap();
+            let result = check_proofs(&metadata, &register, std::slice::from_ref(entry));
+            fs::remove_file(proof_path(&metadata, entry.number())).unwrap();
+            result
+        };
+        let written = repository.oplog().verify().unwrap().remove(0);
+        let legacy = {
+            let text = String::from_utf8(written.to_stub().unwrap().encode()).unwrap();
+            let text = text
+                .replace("stemma-oplog 4", "stemma-oplog 3")
+                .replace(" other\n", "\n");
+            Entry::parse(text.as_bytes()).unwrap()
+        };
+        let head = repository.refs().working_copy().unwrap();
+        let approval = PullEntry::approve(1, daniel(), 1, head).unwrap();
+        let approval = Entry::linked(2, Chain::Start, Record::Pull(approval)).unwrap();
+        let stub = approval.to_stub().unwrap();
+        let hash = |entry: &Entry| entry.hash().unwrap().to_string().into_bytes();
+        for (entry, kind, payload) in [
+            (&written, PayloadKind::LogEntry, hash(&written)),
+            (&legacy, PayloadKind::LogEntry, hash(&legacy)),
+            (
+                &approval,
+                PayloadKind::Approval,
+                pull::approval_payload(1, &head),
+            ),
+            (&stub, PayloadKind::LogEntry, hash(&stub)),
+        ] {
+            assert_eq!(judge(entry, kind, &payload, 1).unwrap(), 1, "{entry:?}");
+            let refused = judge(entry, kind, &payload, 0);
+            assert!(
+                matches!(
+                    refused,
+                    Err(CheckError::Proof {
+                        error: ProofError::Signature(VerifyError::NoUserPresence),
+                        ..
+                    })
+                ),
+                "{entry:?}: {refused:?}"
+            );
+        }
     }
 
     #[test]

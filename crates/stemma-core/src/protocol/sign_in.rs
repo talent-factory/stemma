@@ -81,8 +81,8 @@ const MAX_NONCE_LEN: usize = 64;
 pub enum SignInProblem {
     /// The nonce is not 16 to 64 bytes, written as 32 to 128 lowercase hexadecimal digits.
     Nonce,
-    /// The signature is not an SSHSIG signature of an Ed25519 key for the namespace of the
-    /// proofs with SHA-512, written on one line.
+    /// The signature is not an SSHSIG signature of an Ed25519 key or a token key for the
+    /// namespace of the proofs with SHA-512, written on one line.
     SignatureForm,
     /// The signature names another key than the `key` line: another key signed, or the `key`
     /// line was changed.
@@ -102,7 +102,8 @@ impl fmt::Display for SignInProblem {
         f.write_str(match self {
             Self::Nonce => "a nonce is 32 to 128 lowercase hexadecimal digits, two for each byte",
             Self::SignatureForm => {
-                "the signature is not an SSHSIG signature of an Ed25519 key on one line"
+                "the signature is not an SSHSIG signature of an Ed25519 key or a token key on one \
+                 line"
             }
             Self::Key => "the signature was made by another key than the key of the sign-in",
             Self::Signature => {
@@ -411,9 +412,9 @@ impl SignedChallenge {
     /// Returns an error for input that is not UTF-8, a first line that is missing or malformed,
     /// another protocol version, a line that is missing, repeated, unknown, or out of order, a
     /// last line without a line feed, an address or a nonce that the reader of the challenge
-    /// refuses ([`Challenge::parse`]), a key that is no Ed25519 public key or is not in its
-    /// canonical form, and a signature that is not an SSHSIG signature of an Ed25519 key for the
-    /// namespace of the proofs with SHA-512, written on one line
+    /// refuses ([`Challenge::parse`]), a key that [`PublicKey`] does not accept or that is not in
+    /// its canonical form, and a signature that is not an SSHSIG signature of an Ed25519 key or a
+    /// token key for the namespace of the proofs with SHA-512, written on one line
     /// ([`SignInProblem::SignatureForm`]). The first problem is reported, with its line. A
     /// message whose form is right is refused last for its signature, at the `signature` line:
     /// as [`SignInProblem::Key`] if the signature names another key than the `key` line, and as

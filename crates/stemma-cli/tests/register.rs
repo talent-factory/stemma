@@ -7,6 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use common::{ok, run, track_ok, Dir, ACTOR};
+#[cfg(unix)]
+use common::{path_with, NO_TOUCH_KEY, NO_TOUCH_SIGNATURE};
 
 const OWNER_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMt6BisKCOOMdkWowXYqXUrS1zKF4aE6QenzZ1SSB/Md";
@@ -1134,24 +1136,17 @@ fn enforce_works_from_a_subdirectory_with_c() {
 
 // Token keys (ADR-020, STEMMA-293).
 
-/// Two token keys and the signature of each over the sponsorship of `agent bot` by
-/// `human daniel`, made by `ssh-keygen` of OpenSSH 10.6p2 with the software authenticator
-/// `sk-dummy`, not by a hardware token. The second key was made with `no-touch-required`.
+/// A token key and its signature over the sponsorship of `agent bot` by `human daniel`, made by
+/// `ssh-keygen` of OpenSSH 10.6p2 with the software authenticator `sk-dummy`, not by a hardware
+/// token.
 const TOUCH_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFzQ4F3nDGEzWE81scjx+VjB5eWMyuGaVqPpNsKrpSMnAAAABHNzaDo=";
+#[cfg(unix)]
 const TOUCH_SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\n\
 U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgXNDgXe\n\
 cMYTNYTzWxyPH5WMHl5YzK4ZpWo+k2wqulIycAAAAEc3NoOgAAAAxzdGVtbWEtcHJvb2YA\n\
 AAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAABAko\n\
 DpU+PPw87N745KUFZOdnIilB+DgApRcGgIcIDYbpHbDpK+4WZRc9Ci3QI/Lknd2riGlDlI\n\
 Gfwa3typ+rE0BQESNFZ4\n\
------END SSH SIGNATURE-----";
-const NO_TOUCH_KEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFm09YGZYtVgeW/T3vTXpKAbUH+xJ4DComHFmDyIvwd3AAAABHNzaDo=";
-const NO_TOUCH_SIGNATURE: &str = "-----BEGIN SSH SIGNATURE-----\n\
-U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgWbT1gZ\n\
-li1WB5b9Pe9NekoBtQf7EngMKiYcWYPIi/B3cAAAAEc3NoOgAAAAxzdGVtbWEtcHJvb2YA\n\
-AAAAAAAABnNoYTUxMgAAAGcAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAABAFb\n\
-xB83riD5IKRIfLc89stDLGwmT7uTREAoPjaANGLY+/UvHVFjrY8VhHf3UckuTO3bmsZwA0\n\
-HjYR2GkD+vrFCAASNFZ4\n\
 -----END SSH SIGNATURE-----";
 
 #[test]
@@ -1227,9 +1222,7 @@ fn cosign_with(dir: &Path, keys: &Dir, key: &str, signature: &str) -> common::Ru
     let script = format!("#!/bin/sh\ncat > /dev/null\ncat <<'EOF'\n{signature}\nEOF\n");
     fs::write(&program, script).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut path = keys.path().as_os_str().to_owned();
-    path.push(":");
-    path.push(std::env::var_os("PATH").unwrap());
+    let path = path_with(keys.path());
     let args = [
         "register", "cosign", key, "--agent", "bot", "--actor", ACTOR,
     ];
@@ -1341,9 +1334,7 @@ fn the_request_for_the_touch_comes_before_ssh_keygen_waits_for_it() {
     );
     fs::write(&program, script).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut path = keys.path().as_os_str().to_owned();
-    path.push(":");
-    path.push(std::env::var_os("PATH").unwrap());
+    let path = path_with(keys.path());
     let args = [
         "register", "cosign", &token, "--agent", "bot", "--actor", ACTOR,
     ];

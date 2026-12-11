@@ -393,7 +393,8 @@ const USER_PRESENT: u8 = 0x01;
 /// What is wrong with a signature that [`Signature::lacks_user_presence`], for the messages of
 /// the signer and of the verifier.
 const NO_USER_PRESENCE: &str = "the signature of the token key does not say that a user touched \
-                                the token; a key made with `no-touch-required` is not accepted";
+                                the token; a key made with `no-touch-required` is not accepted, \
+                                so use another key";
 
 /// Something that signs bytes with a private key that Stemma does not hold.
 pub trait Signer {
@@ -402,7 +403,9 @@ pub trait Signer {
     /// # Errors
     ///
     /// [`SignError`] if the key is not available, the process fails, or the answer is not a
-    /// signature that [`Signature::from_armored`] accepts.
+    /// signature that [`Signature::from_armored`] accepts. A signer should also refuse a
+    /// signature of a token key without a touch ([`SignError::NoUserPresence`]); [`verify`]
+    /// refuses it in any case.
     fn sign(&self, message: &[u8]) -> Result<Signature, SignError>;
 
     /// The public key that [`sign`](Self::sign) signs with. A payload that names its key, such
@@ -494,9 +497,11 @@ pub fn verify(
 /// A token key waits for a touch. The request of `ssh-keygen` goes to its standard error, which
 /// is captured for the error, and for a key in `ssh-agent` it makes none, so the signer asks for
 /// the touch itself on the standard error of the process. It knows a token key by the public key
-/// file. Without such a file it asks for nothing, and the token waits without a message. A
-/// signature without a touch is refused with [`SignError::NoUserPresence`], so the caller never
-/// gets one.
+/// file. Without such a file it asks for nothing, and the token waits without a message; a file
+/// that is there and holds no key that [`PublicKey`] accepts is named on the standard error. For
+/// an anchor the request says that a push before it has happened already, because giving up at
+/// that touch does not take the push back. A signature without a touch is refused with
+/// [`SignError::NoUserPresence`], so the caller never gets one.
 #[derive(Debug, Clone)]
 pub struct SshKeygen {
     program: PathBuf,
@@ -526,10 +531,22 @@ impl SshKeygen {
     }
 }
 
+/// What [`SshKeygen`] finds where the public key file should be.
+enum PublicKeyFile {
+    Key(PublicKey),
+    /// There is no such file.
+    Missing,
+    /// The file cannot be read, or holds no key that [`PublicKey`] accepts.
+    Unusable {
+        path: PathBuf,
+        reason: String,
+    },
+}
+
 impl SshKeygen {
     /// The public key of the file `<key file>.pub` next to a private key, or of the key file
-    /// itself if its name ends in `.pub`. `None` where no such file holds a public key.
-    fn public_key_file(&self) -> Option<PublicKey> {
+    /// itself if its name ends in `.pub`.
+    fn public_key_file(&self) -> PublicKeyFile {
         let mut beside = self.key_file.clone().into_os_string();
         beside.push(".pub");
         let is_public = self.key_file.extension().is_some_and(|ext| ext == "pub");
@@ -537,10 +554,44 @@ impl SshKeygen {
             Some(PathBuf::from(beside)),
             is_public.then(|| self.key_file.clone()),
         ];
-        candidates.into_iter().flatten().find_map(|path| {
-            let text = std::fs::read_to_string(path).ok()?;
-            PublicKey::from_openssh(text.trim_end()).ok()
-        })
+        let mut unusable = None;
+        for path in candidates.into_iter().flatten() {
+            let reason = match std::fs::read_to_string(&path) {
+                Ok(text) => match PublicKey::from_openssh(text.trim_end()) {
+                    Ok(key) => return PublicKeyFile::Key(key),
+                    Err(error) => error.to_string(),
+                },
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => error.to_string(),
+            };
+            unusable.get_or_insert(PublicKeyFile::Unusable { path, reason });
+        }
+        unusable.unwrap_or(PublicKeyFile::Missing)
+    }
+
+    /// The line that asks for the touch before `message` is signed. `None` for a key in a file,
+    /// and where no file says which key it is.
+    fn touch_request(file: &PublicKeyFile, message: &[u8]) -> Option<String> {
+        match file {
+            PublicKeyFile::Key(key) if key.is_token_key() => {
+                let key = key.fingerprint();
+                let anchor = signed_bytes(PayloadKind::Anchor, FORMAT_VERSION, b"");
+                Some(if message.starts_with(&anchor) {
+                    format!(
+                        "Touch the hardware token to sign the anchor of the log with the key \
+                         {key}. A push or merge before it has happened already."
+                    )
+                } else {
+                    format!("Touch the hardware token to sign with the key {key}.")
+                })
+            }
+            PublicKeyFile::Unusable { path, reason } => Some(format!(
+                "stemma: warning: cannot use the public key file {}: {reason}. If the key lies \
+                 on a hardware token, touch it now.",
+                path.display()
+            )),
+            PublicKeyFile::Key(_) | PublicKeyFile::Missing => None,
+        }
     }
 }
 
@@ -551,7 +602,7 @@ impl Signer for SshKeygen {
     /// file holds a public key, the key is read from a signature of the probe. A `.pub` file
     /// that belongs to another key is found when the signature is checked against the key.
     fn public_key(&self) -> Result<PublicKey, SignError> {
-        if let Some(key) = self.public_key_file() {
+        if let PublicKeyFile::Key(key) = self.public_key_file() {
             return Ok(key);
         }
         self.sign(KEY_PROBE)
@@ -559,13 +610,10 @@ impl Signer for SshKeygen {
     }
 
     fn sign(&self, message: &[u8]) -> Result<Signature, SignError> {
-        if let Some(key) = self.public_key_file().filter(PublicKey::is_token_key) {
+        let file = self.public_key_file();
+        if let Some(request) = Self::touch_request(&file, message) {
             // Not `eprintln!`, which panics if the standard error is closed.
-            let _ = writeln!(
-                io::stderr(),
-                "Touch the hardware token to sign with the key {}.",
-                key.fingerprint()
-            );
+            let _ = writeln!(io::stderr(), "{request}");
         }
         let mut child = Command::new(&self.program)
             .args(["-Y", "sign", "-n", NAMESPACE, "-f"])
@@ -597,6 +645,7 @@ impl Signer for SshKeygen {
             return Err(SignError::Failed {
                 status: output.status.to_string(),
                 stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                token: matches!(&file, PublicKeyFile::Key(key) if key.is_token_key()),
             });
         }
         written.map_err(|source| SignError::Io {
@@ -744,6 +793,9 @@ pub enum SignError {
         status: String,
         /// What the program wrote to its standard error.
         stderr: String,
+        /// Whether the key is a token key. The program does not say clearly that the token is
+        /// not plugged in or was not touched in time, so the message names these causes.
+        token: bool,
     },
     /// The program answered with something that [`Signature::from_armored`] does not accept.
     Unreadable {
@@ -776,10 +828,23 @@ impl fmt::Display for SignError {
                 operation,
                 source,
             } => write!(f, "cannot {operation} {}: {source}", program.display()),
-            Self::Failed { status, stderr } if stderr.is_empty() => {
-                write!(f, "signing failed: {status}")
+            Self::Failed {
+                status,
+                stderr,
+                token,
+            } => {
+                write!(f, "signing failed: {status}")?;
+                if !stderr.is_empty() {
+                    write!(f, ": {stderr}")?;
+                }
+                if *token {
+                    f.write_str(
+                        " (a hardware token that is not plugged in or not touched in time can \
+                         be the cause)",
+                    )?;
+                }
+                Ok(())
             }
-            Self::Failed { status, stderr } => write!(f, "signing failed: {status}: {stderr}"),
             Self::Unreadable { reason } => {
                 write!(f, "the signer did not return a usable signature: {reason}")
             }
@@ -830,6 +895,7 @@ impl Error for VerifyError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::record::tests::Seeded;
     use crate::testutil::TokenSigner;
     use ssh_key::private::Ed25519Keypair;
     use ssh_key::PrivateKey;
@@ -1451,7 +1517,7 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
         );
         assert_eq!(text.len(), "SHA256:".len() + 43);
         assert_eq!(text.parse::<KeyFingerprint>(), Ok(fingerprint));
-        let other = crate::protocol::record::tests::Seeded::new(9).public();
+        let other = Seeded::new(9).public();
         assert_ne!(other.fingerprint(), fingerprint);
         for bad in [
             String::new(),
@@ -1704,5 +1770,68 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
         assert!(matches!(error, SignError::NoUserPresence), "{error:?}");
         assert!(error.to_string().contains("no-touch-required"), "{error}");
         assert!(error.io_error().is_none());
+    }
+
+    /// `ssh-keygen` does not say that nobody touched the token in time, so the message does, for
+    /// a token key only.
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_with_a_token_key_names_the_token_as_a_possible_cause() {
+        let (dir, path) = fake_program(
+            "token-failure",
+            "cat > /dev/null; echo 'invalid format' >&2; exit 255",
+        );
+        let failure = |key: &PublicKey| {
+            std::fs::write(dir.join("key.pub"), format!("{key}\n")).unwrap();
+            SshKeygen::with_program(&path, dir.join("key"))
+                .sign(b"m")
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            failure(&TokenSigner::new(7, 1).public()),
+            "signing failed: exit status: 255: invalid format (a hardware token that is not \
+             plugged in or not touched in time can be the cause)"
+        );
+        assert_eq!(
+            failure(&Seeded::new(1).public()),
+            "signing failed: exit status: 255: invalid format"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_request_for_the_touch_follows_the_public_key_file_and_the_payload() {
+        let dir = scratch_dir("touch-request");
+        let signer = SshKeygen::new(dir.join("key"));
+        let request = |message: &[u8]| SshKeygen::touch_request(&signer.public_key_file(), message);
+        // Without the file nobody knows the type of the key.
+        assert_eq!(request(b"m"), None);
+        let file = dir.join("key.pub");
+        std::fs::write(&file, Seeded::new(1).public().to_string()).unwrap();
+        assert_eq!(request(b"m"), None);
+        // A file that is there and is of no use is said, and does not pass for a missing one.
+        std::fs::write(&file, "not a key\n").unwrap();
+        let warned = request(b"m").unwrap();
+        assert!(
+            warned.contains("cannot use the public key file") && warned.contains("touch it now"),
+            "{warned}"
+        );
+        let token = TokenSigner::new(7, 1).public();
+        std::fs::write(&file, token.to_string()).unwrap();
+        let key = token.fingerprint();
+        assert_eq!(
+            request(&signed_bytes(PayloadKind::RefUpdate, FORMAT_VERSION, b"m")).unwrap(),
+            format!("Touch the hardware token to sign with the key {key}.")
+        );
+        // The anchor is signed after the hub accepted a push: giving up here undoes nothing.
+        assert_eq!(
+            request(&signed_bytes(PayloadKind::Anchor, FORMAT_VERSION, b"m")).unwrap(),
+            format!(
+                "Touch the hardware token to sign the anchor of the log with the key {key}. A \
+                 push or merge before it has happened already."
+            )
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

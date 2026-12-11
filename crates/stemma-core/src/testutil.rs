@@ -253,6 +253,7 @@ pub(crate) fn write_remote_ref(root: &Path, name: &str, commit: CommitId) {
 pub(crate) struct TokenSigner {
     pair: ssh_key::private::Ed25519Keypair,
     flags: u8,
+    counter: u32,
 }
 
 impl TokenSigner {
@@ -263,7 +264,13 @@ impl TokenSigner {
         Self {
             pair: ssh_key::private::Ed25519Keypair::from_seed(&[seed; 32]),
             flags,
+            counter: 7,
         }
+    }
+
+    /// The same key at another count: a token counts its signatures.
+    pub(crate) fn at_count(self, counter: u32) -> Self {
+        Self { counter, ..self }
     }
 
     fn key_data(&self) -> ssh_key::public::KeyData {
@@ -281,7 +288,7 @@ impl Signer for TokenSigner {
         use ssh_key::{Algorithm, HashAlg, LineEnding, SshSig};
         let data = SshSig::signed_data(NAMESPACE, HashAlg::Sha512, message).unwrap();
         let mut trailer = vec![self.flags];
-        trailer.extend(7u32.to_be_bytes());
+        trailer.extend(self.counter.to_be_bytes());
         let mut signed = HashAlg::Sha256.digest(Self::APPLICATION.as_bytes());
         signed.extend(&trailer);
         signed.extend(HashAlg::Sha256.digest(&data));

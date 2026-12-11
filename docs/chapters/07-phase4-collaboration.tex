@@ -204,8 +204,9 @@ Ein Pull Request ist \type{open}, solange er weder geschlossen noch gemergt ist,
 Pull Request mit neuer Nummer.
 Dieselbe Eröffnung nimmt der Kern kein zweites Mal an, der nächste Pull Request eines Branches
 braucht also einen neuen Kopf, andere Reviewer oder eine andere Angabe bei \type{repairs}.
-Mit einem Hardware-Schlüssel ergibt dieselbe Angabe, neu signiert, eine andere Eröffnung, denn die
-Signatur enthält einen Zähler (ADR-025).
+Die Signatur eines Hardware-Schlüssels enthält einen Zähler:
+Zählt das Hardware-Token mit, ergibt dieselbe Angabe,
+neu signiert, eine andere Eröffnung (ADR-025).
 Ob ein offener Pull Request freigegeben ist, ist kein Zustand; es folgt aus den Freigaben
 auf dem aktuellen Kopf (ADR-004, Regel 4).
 Jede Freigabe ist eine eigene Erklärung mit ihrem Eintrag \type{pr-approve}; sie ändert den
@@ -306,8 +307,9 @@ Bricht der Befehl zwischen der Erklärung und dem Eintrag ab, liegt eine Erklär
 die kein Eintrag nennt.
 Sie zählt nicht, und der Befehl lässt sich wiederholen: Eine Ed25519-Signatur ist
 deterministisch, die Wiederholung erzeugt also dieselbe Datei.
-Ein Hardware-Schlüssel (\in{Abschnitt}[sec:signatures]) zählt seine Signaturen mit; mit ihm
-erzeugt die Wiederholung eine zweite Datei, und die erste bleibt ohne Eintrag und ohne Wirkung.
+Die Signatur eines Hardware-Schlüssels (\in{Abschnitt}[sec:signatures]) enthält einen Zähler:
+Zählt das Hardware-Token mit, erzeugt die Wiederholung eine zweite Datei, und die erste bleibt
+ohne Eintrag und ohne Wirkung.
 Den Zustand \quotation{Eintrag ohne Beweis}, den es bis zur Version 15 gab, gibt es nicht mehr.
 
 Die Menge der Erklärungen hat keine Ordnung.
@@ -910,7 +912,8 @@ hat, und ist für andere kein Nachweis.
 \startwarnbox
 Ein Schlüssel, der mit \type{ssh-keygen -O no-touch-required} entstand, verlangt keine Berührung.
 Seinem öffentlichen Teil sieht man das nicht an, das Register nimmt ihn also auf.
-Seine Signaturen tragen das Merkmal nicht, und keine von ihnen zählt.
+Eine Signatur ohne das Merkmal zählt nie, und mit \type{sk-dummy} trägt keine seiner Signaturen
+das Merkmal; mit einem echten Hardware-Token ist das nicht erprobt.
 Wer ein Repository mit einem solchen Schlüssel als einzigem Owner-Schlüssel in den durchsetzenden
 Modus führt, kann mit ihm dort nichts beweisen und muss zuerst einen anderen Schlüssel ins
 Register bringen; der Schritt in den Modus hat keinen Weg zurück.
@@ -921,6 +924,11 @@ Die Aufforderung, das Hardware-Token zu berühren, schreibt Stemma auf die Stand
 bevor es \type{ssh-keygen} aufruft.
 Es erkennt den Schlüsseltyp an der Datei des öffentlichen Schlüssels; fehlt sie, wartet das
 Hardware-Token ohne Aufforderung.
+Ist die Datei da, aber unbrauchbar, nennt eine Warnung den Grund und bittet für den Fall eines
+Hardware-Tokens um die Berührung.
+Wer eine spätere Berührung auslässt, macht nicht rückgängig, was vorher geschah.
+Vor der Berührung für den Anker sagt die Aufforderung deshalb, dass der Push schon geschehen ist,
+und \type{lease override} sagt vor der zweiten, dass die Lease schon übernommen ist.
 
 {\bf Tests.}
 Die Tests der Logik brauchen keinen Schlüssel auf der Platte: ein \type{Signer} im Test leitet
