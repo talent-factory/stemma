@@ -864,6 +864,8 @@ der CI ist ein Agent mit einem Eintrag im Register.
 Ob ein Repository öffentlich ist, gilt je Repository, und die Voreinstellung ist privat.
 Ein öffentliches Repository wird ohne Anmeldung gelesen, ein privates von den Akteuren seines
 Registers und von den Konten, denen der Namespace das Lesen gewährt.
+Eine Ausnahme ist das Namespace-Repository, das auch aktive Schlüssel aus den Registern der
+anderen Repositories des Namespace lesen (\in{Abschnitt}[sec:namespaces]).
 Auf eine Anfrage ohne Leserecht antwortet ein privates Repository wie eines, das es nicht gibt.
 Die Sichtbarkeit ändert ein menschlicher Owner des Registers an der Spitze von \type{main} mit
 einer signierten Erklärung (\in{Abschnitt}[sec:release-visibility]).
@@ -2456,17 +2458,24 @@ Urteil wie der Hub.
 \type{pr merge} mit der Stufe aus \type{--level} liest wie bisher keine Policy, also auch keine
 Namespace-Policy (\in{Abschnitt}[sec:policy-file]).
 Durchgesetzt wird die Namespace-Policy aber vom Hub allein: Der Klon prüft die Policy, die er
-zuletzt geholt hat, und kann ihre Herkunft nicht nachrechnen.
+zuletzt geholt hat, und kann ihre Herkunft aus seinen eigenen Objekten nicht nachrechnen.
 
 {\bf Wer das Namespace-Repository liest.}
-Die Herkunft prüfen kann nur, wer das Namespace-Repository lesen darf.
+Prüfen kann die Herkunft nur, wer auch das Namespace-Repository lesen darf.
 Das sind die Akteure seines Registers, die Owner des Namespace, die Konten mit dem Recht
 \type{read} und jeder Schlüssel, den das Register eines Repositorys des Namespace als aktiv führt;
-solange ein Repository noch kein \type{main} hat, zählt dafür der Schlüssel, der es angelegt hat.
-Ein öffentliches Repository öffnet das Namespace-Repository niemandem, auch nicht mit einem Token.
-Ein Token gibt der Hub jedem Schlüssel, den er nicht sperrt.
-Mit einem einzigen öffentlichen Repository könnte sonst jeder frisch erzeugte Schlüssel die Namen
-und Schlüssel der Owner lesen, in einem Kurs die der Lehrpersonen.
+solange ein Repository noch kein \type{main} hat, zählt dafür der Schlüssel, der es angelegt hat,
+falls sein Konto im Namespace noch Repositories anlegen darf.
+Dass ein Repository des Namespace öffentlich ist, gibt niemandem dieses Recht, auch nicht mit
+einem Token; sein Register zählt aber wie jedes andere.
+Sonst könnte mit einem einzigen öffentlichen Repository jeder die Namen und Schlüssel der Owner
+lesen, in einem Kurs die der Lehrpersonen.
+Ein Token zu verlangen würde daran nichts ändern, denn der Hub gibt es jedem Schlüssel, den er
+nicht sperrt.
+Verlangt die Namespace-Policy die Owner des Namespace, stehen sie mit ihren aktiven Schlüsseln
+allerdings in jedem Register, auch in dem eines öffentlichen Repositorys;
+dort verbirgt sie nur \quotation{nur privat}.
+Weitere Grenzen nennt ADR-027.
 Die Grenze der Regel: Wer ein öffentliches Repository liest, aber in keinem Register des Namespace
 steht und kein Recht \type{read} hat, muss dem Hub die Herkunft der Policy glauben.
 
