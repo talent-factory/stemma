@@ -596,7 +596,8 @@ _Avoid_: Organisation, group (as a type)
 **Namespace repository**:
 The one Stemma repository of a namespace that holds its register and the namespace policy. The
 human owners of its register are the owners of the namespace. It has the reserved name
-`namespace` (ADR-027). (Namespace-Repository)
+`namespace`. A public repository of the namespace does not make it readable (ADR-027).
+(Namespace-Repository)
 
 **Namespace policy**:
 A policy file in the namespace repository that holds for every repository of the namespace. It is
