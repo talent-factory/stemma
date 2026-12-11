@@ -232,9 +232,9 @@ Facts that bound the design:
     hub keeps a removed commit (ADR-025). A branch or a tag of the hub that holds the blob only in
     commits of its own is not covered by that rule: it stops the local purge until it is moved or
     deleted there (ADR-025 says when the command takes it along). For a remote that is
-    not purged, `remote remove` takes its remote references away (ADR-008). Rejected: a purge that removes them, as the next fetch
-    brings the secret back while the hub holds it, and a purge that moves them, as they would name
-    a state that the hub never had.
+    not purged, `remote remove` takes its remote references away (ADR-008). Rejected: a purge that
+    removes them, as the next fetch brings the secret back while the hub holds it, and a purge
+    that moves them, as they would name a state that the hub never had.
   - **The statements about removed commits** no longer count in the clone, by the rule of the hub
     (ADR-025). A pull request whose opening is void is not open, so it does not stop a purge. That
     holds for a pull request whose branch forked from a removed commit, as ADR-025 voids a
@@ -244,12 +244,12 @@ Facts that bound the design:
     the number of its own entry. One case of the refusal stays (next decision): an open pull
     request whose head the purge rewrites and that is not void, because its branch holds the blob
     only in commits of its own. Rejected: closing every such pull request first, as the secret
-    stays on the hub for that time. The plan also reads the commits that received statements name: an entry `fetch` that received a
-    statement about a rewritten commit becomes a stub. The statements of that entry that still
-    count come back with the next fetch. The files of the set stay and count for nothing, as no
-    entry names them. Rejected: deleting the files, as the set only grows and the journal would
-    have to name them, and counting them on, as the local gate would judge wrongly and an open
-    pull request could stop the purge.
+    stays on the hub for that time. The plan also reads the commits that received statements name:
+    an entry `fetch` that received a statement about a rewritten commit becomes a stub. The
+    statements of that entry that still count come back with the next fetch. The files of the set
+    stay and count for nothing, as no entry names them. Rejected: deleting the files, as the set
+    only grows and the journal would have to name them, and counting them on, as the local gate
+    would judge wrongly and an open pull request could stop the purge.
   - **What follows for a key that was retired.** The entries `fetch` that named the old history
     become stubs. The bound of a key that was retired or revoked in another log is the first entry
     `fetch` that shows it (ADR-026). If no entry that is left shows it, no entry of the log stands

@@ -1025,11 +1025,11 @@ first") holds what a local purge does with remote references and statements.
   of the hub and of every reference of it that has to change, as new commits that nothing names
   yet; the upload; the purge statement; the ref update, which names the hash of the statement as
   the evidence of `heads/main`; after the receipt the entry `push` with the remote references; and
-  then the local purge (ADR-014), unless a branch was left out (below). `Stale` ends the command and it does not repeat on its own,
-  unlike a merge: the person agreed to a plan for another tip, and the statement is bound to it.
-  Rejected: a local purge first and the hub after it, as the purge would have to remove the state
-  that the update is signed against; and an option of `push`, which would leave the rewrite of the
-  shared history to the person.
+  then the local purge (ADR-014), unless a branch was left out (below). `Stale` ends the command
+  and it does not repeat on its own, unlike a merge: the person agreed to a plan for another tip,
+  and the statement is bound to it. Rejected: a local purge first and the hub after it, as the
+  purge would have to remove the state that the update is signed against; and an option of `push`,
+  which would leave the rewrite of the shared history to the person.
 - **Branches are asked for as tags are.** The hub refuses a purge while a branch that stays after
   the update reaches a removed commit, with the new verdict `purge branch <name>`. The same update
   deletes the branch or moves it to a commit that reaches none. The command proposes the
@@ -1052,10 +1052,10 @@ first") holds what a local purge does with remote references and statements.
   Rejected: an exemption from the lease here too, as the hub cannot check that the branch holds the
   blob, and an owner could move any branch in a purge.
 - **A statement about a commit that reaches a removed commit is void**, on the hub and in a
-  clone. The rule as built voids a statement that names a removed commit itself. An opening names the head of
-  its branch, which `main` does not reach, so the pull request of a branch that forked from the
-  removed history would stay open. Once the old objects are gone the hub counts such a head as
-  removed already, so the new rule also makes the verdict the same before and after.
+  clone. The rule as built voids a statement that names a removed commit itself. An opening names
+  the head of its branch, which `main` does not reach, so the pull request of a branch that forked
+  from the removed history would stay open. Once the old objects are gone the hub counts such a
+  head as removed already, so the new rule also makes the verdict the same before and after.
 - **The removed history does not come back.** After a purge the hub refuses an update that
   sets a branch or a tag to a commit that reaches a former tip of `main` which the present `main`
   does not reach. Without this rule one push of a clone that has not followed would undo the purge.
