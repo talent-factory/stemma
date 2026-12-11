@@ -1105,8 +1105,9 @@ Er bewegt und entfernt aber keine: Zeigt eine auf einen Commit, den der Purge um
 lehnt er ab und nennt jede solche Referenz.
 Die Prüfung läuft unter der Sperre noch einmal und trifft dann auch einen Commit, den der Plan
 nur löscht: Eine Remote-Referenz, die jünger ist als der Plan, kann auf ihn zeigen.
-Dabei bleibt es: Erst der Purge auf dem Hub oder ein \type{fetch} danach macht den Weg frei
-(\in{Abschnitt}[sec:phase5-open]).
+Dabei bleibt es. Den Weg macht ein Purge auf dem Hub mit dem \type{fetch} danach frei
+(\in{Abschnitt}[sec:phase5-open]), oder \type{remote remove}, das die Remote-Referenzen des
+Remotes entfernt.
 \stopinfobox
 
 Ein veraltetes Ref-Update beantwortet der Hub mit dem Stand jeder betroffenen Referenz.
@@ -1487,8 +1488,8 @@ Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
 Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
 nicht, bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,
 prüft \type{op verify} das Log; sonst sendet der nächste Push den Anker seiner eigenen Spitze.
-Das Entfernen von \type{main} auf dem Hub mit einer Purge-Erklärung bekommt seine Option,
-wenn sein Teil im Kern gebaut ist (STEMMA-310).
+Für den Purge von \type{main} auf dem Hub ist ein eigener Befehl entschieden, aber noch nicht
+gebaut (\in{Abschnitt}[sec:phase5-open]).
 \stopinfobox
 
 \section[sec:hub-enforcement]{Durchsetzung auf dem Hub}
@@ -3327,6 +3328,8 @@ einbrächten, lehnt er ab, bis ein Mensch den Purge auch dort ausführt.
 Erklärungen über entfernte Commits zählen im Klon dann nicht mehr, auch die geholten.
 Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
 auf einem Hub lag, muss in jedem Fall ersetzt werden.
+Offen ist noch, welche offenen Pull Requests den Purge im Klon aufhalten, und was mit einem Branch
+geschieht, der das Geheimnis nur in eigenen Commits hält.
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
 Vorschläge in ADR-015 und ADR-023 eingetragen

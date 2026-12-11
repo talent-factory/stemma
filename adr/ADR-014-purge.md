@@ -220,22 +220,25 @@ Facts that bound the design:
     purge and the clone is guarded until then (ADR-025). The person runs `stemma purge BLOB
     --apply` with the blob ID from the owner, or `stemma purge --follow <name>`, which derives the
     blobs from the old and the new history. It purges only if the rewrite of the old tip without
-    these blobs gives exactly the new tip of the hub. Otherwise the owner rewrote the history in
-    another way, the command refuses, and a new clone is the way out. The rule that only a human
-    purges holds for both. The purge statement does not name the blob: every reader would see the
+    these blobs gives exactly the new tip that the record entry of the purge names; `main` of the
+    hub may have moved on since. Otherwise the command refuses, and a new clone is the way out.
+    A clone whose last fetch lies before the old tip does not hold it (see the open items).
+    The rule that only a human purges holds for both. The purge statement does not name the blob: every reader would see the
     ID for good, and for a short secret it allows a guess offline.
   - **Remote references keep the refusal.** A purge neither moves nor removes a remote reference
     and is refused (`PurgeError::RemoteReference`) while one names a commit that it would rewrite.
     The message names the way: `purge --remote`, or a `fetch` after the purge on the hub. Both
     bring the remote references of that remote to the new history, as no tag and no branch of the
-    hub keeps a removed commit (ADR-025). A branch of the hub that holds the blob only in commits
-    of its own is not covered by that rule: it stops the local purge until it is moved or deleted
-    there. For a remote that is not purged, `remote remove` takes its remote references away
+    hub keeps a removed commit (ADR-025). A branch or a tag of the hub that holds the blob only in
+    commits of its own is not covered by that rule: it stops the local purge until it is moved or
+    deleted there. For a remote that is not purged, `remote remove` takes its remote references away
     (ADR-008). Rejected: a purge that removes them, as the next fetch
     brings the secret back while the hub holds it, and a purge that moves them, as they would name
     a state that the hub never had.
   - **The statements about removed commits** no longer count in the clone, by the rule of the hub
-    (ADR-025). A pull request whose opening is void is not open, so it does not stop a purge. The
+    (ADR-025). A pull request whose opening is void is not open, so it does not stop a purge. An
+    opening names the head of its branch, which `main` does not reach as a rule, so most openings
+    are not void, and the refusal of the next decision stays for them (see the open items). The
     plan also reads the commits that received statements name: an entry `fetch` that received a
     statement about a rewritten commit becomes a stub. The statements of that entry that still
     count come back with the next fetch. The files of the set stay and count for nothing, as no
@@ -244,8 +247,10 @@ Facts that bound the design:
     pull request could stop the purge.
   - **What follows for a key that was retired.** The entries `fetch` that named the old history
     become stubs. The bound of a key that was retired or revoked in another log is the first entry
-    `fetch` that shows it (ADR-026), so it can move to a later entry, and an entry of the log that
-    the key signed in between counts again. The slice that lets a clone follow has to deal with it.
+    `fetch` that shows it (ADR-026). If no entry that is left shows it, no entry of the log stands
+    before the bound, so what the key signed in good time does not count. A later `fetch` that
+    shows it puts the bound after the place where it was, and an entry that the key signed in
+    between counts again. The slice that lets a clone follow has to deal with it.
   - Every clone keeps the old objects until it purges itself, and a pushed secret has to be
     replaced in any case.
 - **An open pull request stops a purge** *(confirmed; STEMMA-238)*. The entries `pr-open` and
@@ -519,6 +524,14 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       moved or deleted with the purge is decided in STEMMA-378 (see the decision above and
       ADR-025, "The purge from a clone"); every clone keeps the old objects until it purges itself.
       The implementation follows in slices of its own.
+- [ ] Which open pull requests stop the local purge that follows a purge of the hub (found in the
+      review of STEMMA-378). Two cases of the built refusal (`OpenPullRequest`) are ordinary there:
+      a pull request whose branch forked from a removed commit, so that the purge rewrites its
+      head, and one whose opening came with the same entry `fetch` as the old history, whatever its
+      head is. Both would refuse the local purge after the hub was purged.
+- [ ] What `purge --follow` compares in a clone that does not hold the old tip of the purge, because
+      `main` moved between its last fetch and the purge. It cannot fetch that tip, as the hub
+      serves only what a reference reaches (ADR-023). The slice of the command decides it.
 - [ ] A secret blob whose file is damaged cannot be purged: the plan does not know that it is a
       blob. Deleting it needs no knowledge of its content, so a later version may allow it.
 
