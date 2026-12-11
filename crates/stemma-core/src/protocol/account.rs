@@ -368,8 +368,8 @@ impl RemovalStart {
     ///
     /// Returns an error for input that is not UTF-8, a first line that is missing or malformed,
     /// another protocol version, a line that is missing, repeated, unknown, or out of order, a
-    /// last line without a line feed, and a key that [`PublicKey`] does not accept or that is not in
-    /// its canonical form. The first problem is reported, with its line.
+    /// last line without a line feed, and a key that [`PublicKey`] does not accept or that is not
+    /// in its canonical form. The first problem is reported, with its line.
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
         let mut lines = Lines::open(bytes)?;
         let (line, value) = lines.require("key")?;

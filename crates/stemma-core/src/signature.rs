@@ -13,8 +13,8 @@
 //! token keys, and the hash algorithm SHA-512 are accepted.
 //!
 //! A token key is a key of the type `sk-ssh-ed25519@openssh.com`, the type for a key whose private
-//! part lies on a hardware token ([`PublicKey::is_token_key`]). [`verify`] demands the flag "user present" on
-//! every signature of such a key, whatever the proof signs. Neither `ssh-key` nor
+//! part lies on a hardware token ([`PublicKey::is_token_key`]). [`verify`] demands the flag "user
+//! present" on every signature of such a key, whatever the proof signs. Neither `ssh-key` nor
 //! `ssh-keygen -Y verify` asks for it. A key made with `no-touch-required` has a public key like
 //! any other, so it is its signatures that are refused. The type and the flag are what the signing
 //! side claims: a software authenticator can set the flag as well, and nothing here proves that
@@ -794,8 +794,8 @@ pub enum SignError {
         status: String,
         /// What the program wrote to its standard error.
         stderr: String,
-        /// Whether the public key file names a token key. The program does not say clearly that the token is
-        /// not plugged in or was not touched in time, so the message names these causes.
+        /// Whether the public key file names a token key. The program does not say clearly that the
+        /// token is not plugged in or was not touched in time, so the message names these causes.
         token: bool,
     },
     /// The program answered with something that [`Signature::from_armored`] does not accept.

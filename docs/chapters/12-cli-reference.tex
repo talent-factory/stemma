@@ -3380,7 +3380,8 @@ Verlangt der Remote eine Anmeldung, brauchen auch \type{pr open}, \type{pr close
 \type{pr approve} und \type{check record} eine zweite Berührung, wenn sie ihre Erklärung an einen
 Hub übermitteln.
 Sie kommt, wenn der Eintrag schon geschrieben ist und im Klon zählt, und eine Zeile davor sagt das.
-Nach einem Abbruch sendet \type{pr submit} die Erklärung später.
+Nach einem Abbruch sendet \type{pr submit} die Erklärung später, das Ergebnis von
+\type{check record} aber nur, wenn der geprüfte Commit der Head eines Pull Requests ist.
 
 Ein Schlüssel mit \type{no-touch-required} ist am öffentlichen Teil nicht zu erkennen,
 \type{add-key}, \type{init} und \type{enforce} nehmen ihn also an.
