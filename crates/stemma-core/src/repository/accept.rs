@@ -19,14 +19,16 @@ use crate::merge_base::merge_bases;
 use crate::namespace::Namespace;
 use crate::object::CommitId;
 use crate::policy::Policy;
+use crate::protocol::held::HeldStatement;
 use crate::protocol::namespace::Visibility;
 use crate::protocol::record::{
     read_record, Acceptance, Chain, ChainError, HubAddress, Move, RecordEntry, RecordParseError,
-    RefUpdate, Stale, WriteError,
+    RefUpdate, Stale, StatementHash, WriteError,
 };
 use crate::protocol::refusal::{
     RefOperation, RefusalReason, Refused, RefusedReference, RefusedReferences,
 };
+use crate::protocol::statement::Body;
 use crate::protocol::{ErrorMessage, QualifiedName, Reason, RepositoryId};
 use crate::pull::TARGET;
 use crate::receive::ConnectivityError;
@@ -617,6 +619,8 @@ impl Sender {
 /// What the record says about a name: the actor and the time of its last entry, who is the
 /// write owner of a branch, and the commit that this entry left.
 struct Owner {
+    /// The number of the entry.
+    entry: u64,
     actor: Identity,
     time: i64,
     /// The commit that the entry left the reference at, or `None` if it deleted it. A branch
@@ -629,7 +633,8 @@ struct Record {
     chain: Chain,
     /// The entries, in their order. The last one's moves may not be made yet.
     entries: Vec<RecordEntry>,
-    owners: BTreeMap<QualifiedName, Owner>,
+    /// The entries of every name, in the order of the record.
+    owners: BTreeMap<QualifiedName, Vec<Owner>>,
 }
 
 impl Record {
@@ -649,14 +654,15 @@ impl Record {
                 .accept(entry)
                 .map_err(|error| AcceptError::Chain(Box::new(error)))?;
             for moved in entry.update().payload().moves() {
-                owners.insert(
-                    moved.name().clone(),
-                    Owner {
+                owners
+                    .entry(moved.name().clone())
+                    .or_insert_with(Vec::new)
+                    .push(Owner {
+                        entry: entry.number(),
                         actor: entry.actor().clone(),
                         time: entry.time(),
                         commit: moved.new_commit(),
-                    },
-                );
+                    });
             }
         }
         Ok(Self {
@@ -669,6 +675,92 @@ impl Record {
     /// The last entry, whose moves may not be made yet.
     fn last(&self) -> Option<&RecordEntry> {
         self.entries.last()
+    }
+
+    /// The write owner of the branch `name`: the entry of the last record entry of the name, or
+    /// `None` if that entry deleted the branch. An entry of a purge that moved the branch does not
+    /// count (STEMMA-384): the write ownership stays with the entry before it, whose lease runs
+    /// from its own time, so the holder of a branch that a purge rewrote goes on working on it.
+    /// A branch that the purge set and that had no commit before belongs to the entry of the
+    /// purge. `is_purge` tells a purge statement from another evidence by its hash; it is asked
+    /// only for an entry that moved `main` with an evidence.
+    fn write_owner<E>(
+        &self,
+        name: &QualifiedName,
+        mut is_purge: impl FnMut(StatementHash) -> Result<bool, E>,
+    ) -> Result<Option<&Owner>, E> {
+        let Some(owners) = self.owners.get(name) else {
+            return Ok(None);
+        };
+        let mut owners = owners.iter().rev();
+        let Some(mut owner) = owners.next().filter(|owner| owner.commit.is_some()) else {
+            return Ok(None);
+        };
+        while self
+            .purge_evidence(owner.entry)
+            .map_or(Ok(false), &mut is_purge)?
+        {
+            match owners.next() {
+                Some(before) if before.commit.is_some() => owner = before,
+                _ => break,
+            }
+        }
+        Ok(Some(owner))
+    }
+
+    /// The evidence of the move of `main` in the entry `number`, which names the statement of a
+    /// purge where the entry is one.
+    fn purge_evidence(&self, number: u64) -> Option<StatementHash> {
+        let main = main_reference();
+        self.entries
+            .iter()
+            .find(|entry| entry.number() == number)
+            .and_then(|entry| {
+                entry
+                    .update()
+                    .payload()
+                    .moves()
+                    .iter()
+                    .find(|moved| moved.name() == &main)
+            })
+            .and_then(Move::evidence)
+    }
+}
+
+/// Whether `hash` names a held purge statement.
+fn names_purge(held: &[HeldStatement], hash: StatementHash) -> bool {
+    held.iter()
+        .any(|one| one.hash() == hash && matches!(one.statement().body(), Body::Purge(_)))
+}
+
+/// The held statements of the repository, read at most once per update and only where a rule
+/// asks for them, so that a refusal stays a refusal where they cannot be read.
+struct Held<'s> {
+    statements: Option<&'s mut dyn StatementDestination>,
+    last_entry: u64,
+    read: Option<Vec<HeldStatement>>,
+}
+
+impl<'s> Held<'s> {
+    fn new(statements: Option<&'s mut dyn StatementDestination>, last_entry: u64) -> Self {
+        Self {
+            statements,
+            last_entry,
+            read: None,
+        }
+    }
+
+    /// The held statements; none without a destination.
+    fn get(&mut self) -> Result<&[HeldStatement], AcceptError> {
+        if self.read.is_none() {
+            let held = match &mut self.statements {
+                Some(statements) => statement::read_destination(&mut **statements, self.last_entry)
+                    .map_err(|error| AcceptError::Statements(Box::new(error)))?,
+                None => Vec::new(),
+            };
+            self.read = Some(held);
+        }
+        Ok(self.read.as_deref().unwrap_or_default())
     }
 }
 
@@ -704,7 +796,11 @@ impl Repository {
     ///   the tip of `main` names. Before its end another actor is refused; after it, whoever
     ///   stands in the register takes the branch. The write owner makes any move, and the entry
     ///   says whether it was a fast-forward. A name whose last entry deleted the branch has no
-    ///   write owner.
+    ///   write owner. An entry of a purge that moved the branch does not count: the write owner
+    ///   stays the actor of the entry before it (STEMMA-384).
+    /// - **A branch or a tag after a purge** (STEMMA-384). It is not set to a commit that reaches
+    ///   a former tip of `main` by the record which the present `main` does not reach
+    ///   ([`RefusalReason::Purged`]).
     /// - **A tag.** It is set and deleted by the authorizer, with the operations `tag` and
     ///   `untag`, and never moved from one commit to another (ADR-008).
     /// - **`main`.** It is set by the first push into an empty repository, whose pushed register
@@ -728,12 +824,14 @@ impl Repository {
     ///   sender is a human owner by the register of `T` and signed the statement, the statement
     ///   names the old and the new commit of the move and was named by no entry before, the
     ///   register and the policy of the new tip can be used (in a namespace repository also its
-    ///   namespace), that register holds the sender as an owner, and no tag that stays after the
-    ///   update reaches a commit that the purge removes from `main`. Every refusal is
-    ///   [`RefusalReason::Purge`]. The owners that a namespace demands are asked as for every
+    ///   namespace), that register holds the sender as an owner, and no tag and no branch other
+    ///   than `main` that stays after the update reaches a commit that the purge removes from
+    ///   `main`. Every refusal is [`RefusalReason::Purge`]. For a branch whose commit before the
+    ///   update reaches such a commit, the update of an accepted purge asks for no write
+    ///   ownership (STEMMA-384). The owners that a namespace demands are asked as for every
     ///   move of `main`, and the entry then names the namespace policy; it names no policy of
-    ///   `T`. From the entry on, a statement that lies before it and names a commit that the
-    ///   purge removed no longer counts.
+    ///   `T`. From the entry on, a statement that lies before it and names a commit that reaches
+    ///   a commit that the purge removed no longer counts.
     ///
     /// The operation demands nothing from the sender that only a clone has: no operation log, no
     /// anchor, and no ID of a log (ADR-025). It reads the whole record under the lock; the
@@ -863,6 +961,22 @@ impl Repository {
             .unwrap_or_default();
         let mut policies = Vec::new();
         let mut proof = None;
+        let mut held = Held::new(context.statements.take(), record.chain.last_number());
+        // A purge moves or deletes a branch that reaches the old history past its lease
+        // (STEMMA-384). The branches are found before the loop, as a branch may come before
+        // `main` in the update.
+        let mut removal = None;
+        let mut exempt = BTreeSet::new();
+        if let Some(moved) = moves.iter().find(|moved| moved.name() == &main) {
+            if !sender.first && !refused.contains_key(&main) && sender.ask(moved, also).is_ok() {
+                if let Some(purge) = purge::purge_in(moves, held.get()?) {
+                    let found = purge::Removal::of(self.objects(), purge)?;
+                    exempt = found.exempt(self.objects(), moves)?;
+                    removal = Some(found);
+                }
+            }
+        }
+        let mut former = None;
         for moved in moves {
             if refused.contains_key(moved.name()) {
                 continue;
@@ -871,24 +985,17 @@ impl Repository {
                 Ok(allowed) if moved.name() == &main && !sender.first => {
                     // The held statements are read only for a move of `main` that the
                     // authorizer allowed, so a refusal stays a refusal.
-                    let held = match &mut context.statements {
-                        Some(statements) => statement::read_destination(
-                            &mut **statements,
-                            record.chain.last_number(),
-                        )
-                        .map_err(|error| AcceptError::Statements(Box::new(error)))?,
-                        None => Vec::new(),
-                    };
+                    let held = held.get()?;
                     // The purge of `main` on a hub (STEMMA-310): the evidence names a held
                     // purge statement, and the move goes past the gate.
-                    if let Some(purge) = purge::purge_of(moved, &held) {
+                    if let Some(purge) = purge::purge_of(moved, held) {
                         let verdict = self.purge_on_hub(
-                            moved,
                             purge,
                             &sender,
                             &record,
                             moves,
                             context.namespace_repository,
+                            removal.as_ref(),
                         )?;
                         if verdict.is_ok() {
                             proof = Some(allowed);
@@ -898,7 +1005,7 @@ impl Repository {
                         let state = main::HubState {
                             tip: sender.register,
                             record: &record,
-                            held: &held,
+                            held,
                             register: sender.register_of(),
                             policies: &further,
                             now: context.time,
@@ -914,7 +1021,25 @@ impl Repository {
                 }
                 Ok(allowed) => {
                     proof = Some(allowed);
-                    self.write_ownership(moved, &record, &sender, &identity, context.time)?
+                    // The removed history does not come back (STEMMA-384).
+                    let back = match moved.new_commit().filter(|_| moved.name() != &main) {
+                        Some(new) => {
+                            self.former_tip_reached(&record.entries, main_tip, new, &mut former)?
+                        }
+                        None => None,
+                    };
+                    match back {
+                        Some(tip) => Err(RefusalReason::Purged(tip)),
+                        None if exempt.contains(moved.name()) => Ok(None),
+                        None => self.write_ownership(
+                            moved,
+                            &record,
+                            &mut held,
+                            &sender,
+                            &identity,
+                            context.time,
+                        )?,
+                    }
                 }
                 Err(reason) => Err(reason),
             };
@@ -932,6 +1057,26 @@ impl Repository {
             match verdict {
                 Ok(policy) => policies.extend(policy),
                 Err(reason) => {
+                    refused.insert(moved.name().clone(), reason);
+                }
+            }
+        }
+        if refused.contains_key(&main) {
+            // Only the update of an accepted purge passes a lease: where the purge is refused,
+            // the branches that it would have moved are judged by their ordinary rule as well.
+            for moved in moves.iter().filter(|moved| exempt.contains(moved.name())) {
+                if refused.contains_key(moved.name()) {
+                    continue;
+                }
+                let verdict = self.write_ownership(
+                    moved,
+                    &record,
+                    &mut held,
+                    &sender,
+                    &identity,
+                    context.time,
+                )?;
+                if let Err(reason) = verdict {
                     refused.insert(moved.name().clone(), reason);
                 }
             }
@@ -1192,6 +1337,7 @@ impl Repository {
         &self,
         moved: &Move,
         record: &Record,
+        held: &mut Held<'_>,
         sender: &Sender,
         identity: &Identity,
         now: i64,
@@ -1199,8 +1345,10 @@ impl Repository {
         if moved.name().kind() != RefKind::Branch {
             return Ok(Ok(None));
         }
-        let owner = match record.owners.get(moved.name()) {
-            Some(owner) if owner.commit.is_some() && &owner.actor != identity => owner,
+        let owner = match record.write_owner(moved.name(), |hash| {
+            held.get().map(|held| names_purge(held, hash))
+        })? {
+            Some(owner) if &owner.actor != identity => owner,
             _ => return Ok(Ok(None)),
         };
         let policy = match self.policy_at(&sender.register, true) {
@@ -1319,16 +1467,22 @@ impl Repository {
             .chain(tags)
             .map(|(kind, (name, commit))| (QualifiedName::new(kind, name), commit))
             .collect();
-        let recorded = record
-            .owners
-            .iter()
-            .filter_map(|(name, owner)| owner.commit.map(|commit| (name, commit)));
+        let recorded = record.owners.iter().filter_map(|(name, owners)| {
+            owners
+                .last()
+                .and_then(|owner| owner.commit)
+                .map(|commit| (name, commit))
+        });
         let names: BTreeSet<&QualifiedName> = found
             .keys()
             .chain(recorded.clone().map(|(name, _)| name))
             .collect();
         for name in names {
-            let recorded = record.owners.get(name).and_then(|owner| owner.commit);
+            let recorded = record
+                .owners
+                .get(name)
+                .and_then(|owners| owners.last())
+                .and_then(|owner| owner.commit);
             let found = found.get(name).copied();
             if found != recorded {
                 return Err(AcceptError::Diverged {

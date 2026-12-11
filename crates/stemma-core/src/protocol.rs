@@ -2586,6 +2586,9 @@ pub mod examples {
         // The purge of `main` on a hub (STEMMA-310).
         example!("statement-purge", Statement),
         example!("error-refused-purge", Error),
+        // Branches in a purge and the removed history (STEMMA-384).
+        example!("error-refused-purge-branch", Error),
+        example!("error-refused-purged", Error),
         // The statements of a namespace (ADR-027, STEMMA-298).
         example!(
             "namespace-statement-namespace-reservation",

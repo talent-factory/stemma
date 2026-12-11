@@ -1803,6 +1803,9 @@ Bewegung kein Fast-Forward war.
 Vor dem Ende der Lease lehnt der Hub einen anderen Akteur ab, danach übernimmt den Branch, wer
 im Register steht.
 Ein gelöschter Branch hat keinen Schreibinhaber.
+Ein Eintrag, mit dem ein Purge den Branch bewegt hat, zählt dabei nicht: Schreibinhaber bleibt der
+Akteur des Eintrags davor, und seine Lease läuft ab dessen Zeit weiter.
+Wer am Branch gearbeitet hat, arbeitet so an der umgeschriebenen Fassung weiter.
 Ein Owner-Override ist eine signierte Erklärung mit Begründung, die alle Leser sehen.
 
 Ein Tag wird nach derselben Regel gesetzt und gelöscht wie lokal.
@@ -1836,24 +1839,48 @@ Ref-Update liest sie, und das Register führt den Absender als Owner.
 Entfernt ist, was die alte Spitze erreicht und die neue nicht.
 Ein Tag auf der alten Geschichte wird vorher oder im selben Update gelöscht, nach der Regel von
 \type{untag}.
+\item Ebenso erreicht kein Branch ausser \type{main}, der nach dem Update bleibt, einen
+entfernten Commit.
+Dasselbe Update löscht einen solchen Branch oder bewegt ihn auf einen Commit, der keinen
+entfernten erreicht, etwa auf seine umgeschriebene Fassung.
 \stopitemize
 
-Jede Ablehnung nennt ihren Grund unter \type{purge}, etwa \type{purge not-owner -} oder
-\type{purge tag v1}.
-Nach dem Eintrag zählt eine Erklärung, die vor ihm liegt und einen entfernten Commit nennt, nicht
-mehr: weder im Gate noch bei den Regeln für neue Erklärungen noch in der Auswahl eines Fetch.
+Jede Ablehnung nennt ihren Grund unter \type{purge}, etwa \type{purge not-owner -},
+\type{purge tag v1} oder \type{purge branch feature}.
+Für einen Branch, der vor dem Update einen entfernten Commit erreicht, fragt der Hub im Update
+eines angenommenen Purge nicht nach der Schreibhoheit.
+Sonst könnte ein Agent das Entfernen eines Geheimnisses aufhalten, solange seine Lease läuft.
+Jeden anderen Branch bewegt dasselbe Update nach seiner gewöhnlichen Regel, und die Lease eines
+anderen Akteurs hält ihn auf.
+
+Nach dem Eintrag zählt eine Erklärung nicht mehr, die vor ihm liegt und einen Commit nennt, der
+einen entfernten Commit erreicht: weder im Gate noch bei den Regeln für neue Erklärungen noch in
+der Auswahl eines Fetch.
+Das trifft auch die Eröffnung eines Pull Requests, dessen Branch von der entfernten Geschichte
+abzweigt, denn ihr Kopf ist selbst kein entfernter Commit.
 Eine Erklärung, die der Hub nach dem Purge angenommen hat, wurde an der neuen Geschichte geprüft
 und zählt weiter.
 Die alten Objekte gehen mit dem nächsten Entfernen unerreichbarer Objekte.
 
+Die entfernte Geschichte kommt auch nicht zurück.
+Nach einem Purge lehnt der Hub ein Update ab, das einen Branch oder einen Tag auf einen Commit
+setzt, der eine frühere Spitze von \type{main} erreicht, die das heutige \type{main} nicht
+erreicht, mit dem Grund \type{purged} und dieser Spitze.
+Sonst brächte ein einziger Push eines Klons, der dem Purge nicht gefolgt ist, alles zurück.
+Die früheren Spitzen sind die Werte von \type{main} in der Aufzeichnung, also braucht der Hub
+keinen eigenen Zustand, und die Regel hält auch, nachdem die alten Objekte entfernt sind.
+
 \startinfobox
 {\bf Was der Purge auf dem Hub nicht abdeckt.}
 \startitemize
-\item Ein Branch, der einen entfernten Commit erreicht, hält die alten Objekte auf dem Hub;
-das Löschen verlangt der Hub nur für Tags.
-Wer ein Geheimnis vom Hub entfernen will, löscht solche Branches mit ihren Schreibinhabern.
-Hat der Hub die alte Spitze entfernt, lässt sich ein Commit, den ein solcher Branch behält, nicht
-mehr als entfernt erkennen, und eine Erklärung über ihn zählt wieder.
+\item Ein Branch, der das Geheimnis nur in eigenen Commits hält, erreicht keinen entfernten
+Commit, etwa der Branch, der es nach \type{main} gebracht hat.
+Der Hub verlangt ihn nicht, und für ihn gilt die Lease auch in einem Purge.
+\item Die Aufzeichnung nennt die Spitzen von \type{main}, nicht die Commits darunter.
+Ein Branch, der unterhalb des ersten Push oder unterhalb der neuen Spitze eines früheren Purge
+von der alten Geschichte abzweigt, wird nicht erkannt.
+Die Regel kennt Commits und nicht den Blob: Ein Branch, der den Blob in eigenen Commits hält,
+kann ihn zurückbringen.
 \item Ein Befehl, der den Purge signiert und sendet, fehlt noch, und ein Klon erkennt einen
 Purge beim Fetch nicht.
 Seine Erklärungen über entfernte Commits zählen in seinem lokalen Gate weiter.
@@ -2016,8 +2043,13 @@ nicht verwenden. \stopxcell
 \startxrow
 \startxcell \type{purge} \stopxcell
 \startxcell Der Hub lehnt den Purge ab, den der Beleg nennt; dahinter steht das Urteil, etwa
-\type{not-owner}, \type{tips} oder \type{tag} mit dem Namen des Tags
-(\in{Abschnitt}[sec:hub-purge]). \stopxcell
+\type{not-owner}, \type{tips}, \type{tag} mit dem Namen des Tags oder \type{branch} mit dem
+Namen des Branch (\in{Abschnitt}[sec:hub-purge]). \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{purged} \stopxcell
+\startxcell Der Branch oder Tag erreicht die genannte frühere Spitze von \type{main}, die ein
+Purge entfernt hat (\in{Abschnitt}[sec:hub-purge]). \stopxcell
 \stopxrow
 \startxrow[bottomframe=on]
 \startxcell \type{namespace-owner} \stopxcell
@@ -3406,8 +3438,6 @@ Hardware (ADR-020).
 \item Purge auf dem Hub: Die Regel der Annahme ist gebaut (\in{Abschnitt}[sec:hub-purge]).
 Die Seite des Klons ist entschieden, aber noch nicht gebaut (ADR-014, ADR-025).
 Ein Befehl entfernt das Geheimnis zuerst auf dem Hub und danach im eigenen Klon.
-Branches, die einen entfernten Commit erreichen, verlangt der Hub dann wie Tags:
-Dasselbe Update löscht sie oder bewegt sie auf ihre umgeschriebene Fassung.
 Ein anderer Klon erkennt den Purge beim \type{fetch}. Befehle, die entfernte Commits wieder
 einbrächten, lehnt er ab, bis ein Mensch den Purge auch dort ausführt.
 Erklärungen über entfernte Commits zählen im Klon dann nicht mehr, auch die geholten.

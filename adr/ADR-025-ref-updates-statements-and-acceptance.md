@@ -16,7 +16,8 @@ built"), and the client side of a push and the merge of a pull request with a re
 a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on a hub as
 built"), and the fetch that brings the statements of a hub into a clone (STEMMA-325, see "The
 statements on a hub as built"). The side of a clone in a purge of `main` was decided on 2026-12-11
-(STEMMA-378, see "The purge from a clone") and is not built. The reason `frozen` of a ref update
+(STEMMA-378, see "The purge from a clone"); its rules on the hub are built (STEMMA-384, see
+"The purge from a clone"), and the command and the clone are not. The reason `frozen` of a ref update
 and of a statement came with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen
 repository"), and the statement that sets the visibility of a repository with its rule and its
 command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as built"). A
@@ -428,7 +429,8 @@ that is taken back after a refusal.
   purge: a human owner by the register of `T` presents, with the ref update, a signed purge
   statement (the old tip, the new tip, a reason), and the new history must carry a register that
   holds this owner. The hub applies no gate, the entry is visible to all readers, and statements
-  about removed commits no longer count (ADR-014).
+  about removed commits no longer count (ADR-014). An entry of a purge that moved a branch does
+  not count for its write ownership (STEMMA-384, see "The purge from a clone").
 - A tag is set and deleted by the same rule as locally: the authorizer grants `tag` or `untag` by
   the register at the tip of `main`. The chain of the name survives the deletion, so the record
   shows that a tag was deleted and set again.
@@ -553,7 +555,8 @@ All refusals come before step 8, so only accepted updates are recorded, and a re
 moves none of its references. Step 2 may write before a refusal: it makes the moves of an
 earlier, accepted update.
 
-**Branches.** The write owner is the actor of the last record entry of the name, and the lease
+**Branches.** The write owner is the actor of the last record entry of the name that is no entry
+of a purge which moved the branch (see "The purge from a clone"), and the lease
 ends at the time of that entry plus the duration that `.stemma-policy` at the tip of `main`
 names. Another actor is refused before that time, with the holder and the end of the lease, and
 takes the branch from that time on. Every accepted move of a name is its next entry, so a move of
@@ -620,7 +623,9 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
   `bad-register <text>`, `not-owner -`, `bad-policy <text>` (a first push whose commit holds no
   policy that can be used, ADR-024, ADR-027, STEMMA-367), `conflict <the name in the way>`,
   `incomplete <text>`, `policy <text>`, `namespace-owner <human or agent> <id>` (ADR-027,
-  STEMMA-311), and `purge <verdict> <facts>` (STEMMA-310, see "The purge on a hub as built").
+  STEMMA-311), `purge <verdict> <facts>` (STEMMA-310, see "The purge on a hub as built"), and
+  `purged <commit>` for a branch or a tag that would bring back a former tip of `main` that a
+  purge removed (STEMMA-384, see "The purge from a clone").
   A reference that is not named was not refused itself, and it did not move either. A refusal with an `incomplete` reference is the 422 of ADR-023: the client uploads
   once more.
 - After a refusal of the names or of the connectivity of the commit of a first push, the other
@@ -629,7 +634,7 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
 A reason fits its reference, for the constructor and for the reader: `gate`, `no-register`,
 `bad-register`, `not-owner`, `bad-policy` and `namespace-owner` are reasons of `heads/main`,
 `leased` and `policy` of another
-branch, and `denied` names `push` for a branch and `tag` or `untag` for a tag. The name of a
+branch, `purged` of a branch other than `main` or of a tag, and `denied` names `push` for a branch and `tag` or `untag` for a tag. The name of a
 `conflict` is a reference of the same kind or a directory of them, written as a branch name.
 
 The reasons are one type, `Refused`, which the hub answers and the client reads. The holder of a
@@ -967,17 +972,21 @@ no longer count.
   unusable <text>          the register or the policy of the new tip cannot be used
   owner-missing -          the register of the new tip does not hold the sender as an owner
   tag <name>               a tag that stays after the update reaches a removed commit
+  branch <name>            a branch other than `main` that stays after the update reaches one
   ```
 
   The removed commits are those that the old tip reaches and the new tip does not. A tag that
-  the same update deletes (by `untag`) does not stay, and one that it sets does. The owners that
+  the same update deletes (by `untag`) does not stay, and one that it sets does. A branch that
+  the same update deletes does not stay, and one that it sets or moves stays at its new commit
+  (`branch` came with STEMMA-384). The owners that
   a namespace demands stand in the register of the new tip as in every `M` (ADR-027). The entry
   names no policy of `T`, as the purge rests on none; in a namespace it names the commit of the
   namespace policy, whose owners were asked, as for every move of `main`. Its
   `fast-forward` line says `no` where the new tip is no descendant of the old one.
 - **Statements about removed commits.** A held statement that lies before the entry of a purge
-  and names a commit that the new tip does not reach and that the old tip reaches no longer
-  counts: the fold of the gate, the rules of `accept_statement`, and the selection of a fetch
+  and names a commit that reaches a commit which the new tip does not reach and the old tip
+  reaches no longer counts (since STEMMA-384; before, only a statement that named such a commit
+  itself): the fold of the gate, the rules of `accept_statement`, and the selection of a fetch
   (`statements_of_open_pulls`) leave it out. The removal of unreachable objects takes the old
   history from the store of the hub, so there a commit that the store no longer holds and that
   no branch and no tag reaches counts as removed as well; one that a reference reaches and the
@@ -1004,6 +1013,7 @@ What this slice found, and what "The purge from a clone" answers:
   its deletion; only tags are asked for. Once the removal of unreachable objects
   has taken the old tip, a commit of the old history that such a branch keeps can no longer be
   told from a commit that the old tip never reached, so a statement about it counts again.
+  Answered and built in STEMMA-384: the hub asks for such branches as for tags.
 - No command signs a purge. The push of the core carries the hash of a statement as the evidence
   of a move (`PushTarget::evidence`, STEMMA-309), but no command submits a purge statement or names
   one. The entry `push` of a clone records a move of `main` that is no fast-forward like any other.
@@ -1068,6 +1078,20 @@ first") holds what a local purge does with remote references and statements.
   new tip, so after a second purge a branch that forked from one of them is not recognized. The
   rule knows commits and not the blob: a branch that holds the blob in commits of its own can
   bring it back.
+- **Built on the hub (STEMMA-384).** The verdict `purge branch <name>` with the check of the
+  branches after the tags (`PurgeRefusal::Branch`); the pass of the lease for a branch whose
+  commit before the update reaches a removed commit, decided before the references are judged
+  and taken back where the purge is refused, so such a branch then gets its ordinary verdict
+  too; the voiding of a statement about a commit that reaches a removed commit, by a walk from
+  that commit that stops at the history of the new tip and counts an absent commit as on the hub
+  (removed where no reference reaches it) and as in a clone (kept); and the rule of the former
+  tips with the reason `purged <commit>` (`RefusalReason::Purged`), which names the first former
+  tip that the commit reaches. That rule walks the whole history of the present `main` once per
+  update that sets a branch or a tag, and only where an entry moved `main` other than by a
+  fast-forward. The write owner after a purge was decided by the author on 2026-12-11 (see the
+  open items): an entry of a purge that moved a branch does not count for its write ownership,
+  for a ref update and for an opening alike. The checked-in examples are
+  `error-refused-purge-branch` and `error-refused-purged`.
 - **A clone recognizes the purge in the fetch.** An entry of the record that moved `main` with a
   held purge statement as its evidence is a purge. The remote reference moves as today. The fetch
   reports the purge with its owner and its reason and records it in the entry `fetch` with the old
@@ -1196,8 +1220,12 @@ revocation on `main` takes the effect from the statements of a key.
 - [ ] A pull request that only the clone closed, without submitting the closing. When the purge
       replaced the entry `fetch` of its opening, the next fetch names the opening after the closing,
       and the fold would read the pull request as open again (STEMMA-378).
-- [ ] Who the write owner of a branch is after a purge moved it. By the rule of the last record
-      entry it is the owner who purged, so the former write owner waits for the end of that lease.
+- [x] Who the write owner of a branch is after a purge moved it. By the rule of the last record
+      entry it would be the owner who purged, so the former write owner would wait for the end of
+      that lease. Decided by the author on 2026-12-11 and built in STEMMA-384: the entry of a
+      purge that moved the branch does not count, so the write owner stays the actor of the entry
+      before it, with the lease from the time of that entry. A branch that the purge set and that
+      had no commit before belongs to the owner who purged.
       The slice of the rule for branches decides it (STEMMA-378).
 - [ ] The statements that the writers of a clone make name no repository of a hub
       (`repository -`), so they count locally only. Which remote gives a statement its ID, and
