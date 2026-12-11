@@ -1035,7 +1035,8 @@ first") holds what a local purge does with remote references and statements.
   move to the rewritten version of the branch, so that the work on it stays. A tag knows no move on
   a hub, so the update deletes it, and a later one can set it again. This closes the gap of the
   statements that count again, up to the limit of the rule on former tips below.
-  Rejected: a warning only, which leaves the secret on the hub and the local purge of every clone refused.
+  Rejected: a warning only, which leaves the secret on the hub and the local purge of every
+  clone refused.
 - **The purge moves the branch of another actor.** For a branch that reaches a removed commit, and
   only in the update of an accepted purge, the hub does not ask for the write ownership: the lease
   of another actor does not stop the owner. Otherwise an agent could hold up the removal of a

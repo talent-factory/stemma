@@ -223,8 +223,8 @@ Facts that bound the design:
     these blobs gives exactly the new tip that the record entry of the purge names; `main` of the
     hub may have moved on since. Otherwise the command refuses, and a new clone is the way out.
     A clone whose last fetch lies before the old tip does not hold it (see the open items).
-    The rule that only a human purges holds for both. The purge statement does not name the blob: every reader would see the
-    ID for good, and for a short secret it allows a guess offline.
+    The rule that only a human purges holds for both. The purge statement does not name the
+    blob: every reader would see the ID for good, and for a short secret it allows a guess offline.
   - **Remote references keep the refusal.** A purge neither moves nor removes a remote reference
     and is refused (`PurgeError::RemoteReference`) while one names a commit that it would rewrite.
     The message names the way: `purge --remote`, or a `fetch` after the purge on the hub. Both
