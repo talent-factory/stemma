@@ -363,9 +363,11 @@ Ein Skript wiederholt den Befehl nicht; eine Person sieht sich das Repository an
 \item {\bf 6:} Der Befehl ist gescheitert, weil eine Sperre gehalten ist: die Sperre der
 Referenzen, oder das Log, dessen Schreiber jede Nummer an einen anderen verlor.
 Bei den Befehlen, die einen Hub fragen, steht Code 6 auch für einen Hub, der beschäftigt ist (503)
-oder die Anfragen begrenzt (429), für eine abgelehnte Anmeldung
-und, ausser bei \type{push} und \type{activity}, für einen Stand, den ein anderer Schreiber
-inzwischen bewegte.
+oder die Anfragen begrenzt (429), und für eine abgelehnte Anmeldung.
+Bei \type{account} und \type{namespace} gilt das auch für einen Hub, der als Gateway scheitert
+(502); die übrigen Befehle enden dann mit Code 1.
+Bei \type{fetch}, \type{pr merge}, \type{remote visibility} und \type{namespace} steht er ausserdem
+für einen Stand, den ein anderer Schreiber inzwischen bewegte.
 Ein veralteter \type{push} (409) endet mit Code 1, denn vor der Wiederholung kommt ein
 \type{fetch}.
 Er hinterlässt höchstens die Spuren von Code 1, und ein späterer Aufruf kann gelingen:
@@ -650,9 +652,9 @@ aber die Ausgabe liess sich nicht schreiben. \stopxcell
 \startxcell[width=0.35\textwidth] Der Eintrag steht im Log,
 aber die Datei der Lease oder der Beweis nicht,
 oder die Ausgabe liess sich nicht schreiben. \stopxcell
-\startxcell Fehlt die Datei der Lease, den Aufruf wiederholen;
+\startxcell Zeigt \type{lease show} noch den alten Stand, den Aufruf wiederholen;
 fehlt nach \type{override} der Beweis, \type{lease release} und \type{lease take}.
-Scheiterte nur die Ausgabe, nicht wiederholen; \type{lease show} zeigt den Stand. \stopxcell
+Zeigt \type{lease show} den neuen Stand, scheiterte nur die Ausgabe: nicht wiederholen. \stopxcell
 \stopxrow
 \startxrow
 \startxcell[width=0.26\textwidth] \type{pr open}, \type{pr close}, \type{pr approve},
@@ -677,8 +679,11 @@ zeigt; ist er \type{merged}, nur noch \type{switch main} im Worktree. \stopxcell
 \startxcell[width=0.35\textwidth] Der Hub hält den Merge vielleicht oder sicher, aber
 \type{pr-merge} ist nicht geschrieben,
 oder die Ausgabe liess sich nicht schreiben. \stopxcell
-\startxcell \type{pr merge} wiederholen, solange \type{pr list} den Pull Request als \type{open}
-zeigt; er holt, findet die Änderung auf dem Hub und zeichnet den Merge auf. \stopxcell
+\startxcell \type{pr merge} wiederholen, auch wenn \type{pr list} nach einem \type{fetch} schon
+\type{merged} zeigt: Er holt, zeichnet den Merge auf, wenn der Eintrag fehlt, und bewegt das lokale
+\type{main}.
+Endet er mit Exit-Code 1, weil der Pull Request nicht mehr offen ist, war der Merge schon
+aufgezeichnet; dann bringt \type{switch main} den Worktree nach. \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
@@ -738,6 +743,8 @@ sobald sie die Sperre nehmen (Exit-Code 1);
 Objekte können \type{fetch} und \type{pr merge} dann schon geschrieben haben.
 Bei \type{push} hat der Hub das Ref-Update dann schon angenommen:
 Er endet mit Exit-Code 3, und nach dem Purge bringt \type{fetch} den Stand.
+Auch \type{op anchor} nimmt die Sperre erst, wenn der Hub den Anker schon hält: Er endet mit
+Exit-Code 1, ohne die Bestätigung festzuhalten, und lässt sich nach dem Purge wiederholen.
 Die Meldung nennt das Journal, \type{stemma purge --resume} und \type{--abort}.
 \type{purge --apply} lehnt ebenfalls ab, mit Exit-Code 3, denn ein Purge ist schon begonnen.
 Lesen bleibt möglich: \type{log}, \type{op log}, \type{op verify},
@@ -4705,7 +4712,9 @@ ein \type{fetch} dort setzt fort, und die Meldung nennt den Aufruf \type{switch}
 zu löschen und der Klon zu wiederholen ist.
 
 {\bf Wiederholen.} Nach Exit-Code 1 und 6 ist nichts angelegt, und der Aufruf lässt sich
-wiederholen. Nach einem Erfolg, nach Exit-Code 3 und nach einem Absturz, der das Verzeichnis
+wiederholen. Eine Ausnahme ist Exit-Code 1, wenn das Repository angelegt ist und nur das Sichern
+seines Verzeichnisses scheiterte: Dann löscht man das Verzeichnis zuerst.
+Nach einem Erfolg, nach Exit-Code 3 und nach einem Absturz, der das Verzeichnis
 zurückliess, lehnt ein zweiter Aufruf das Verzeichnis ab (Exit-Code 1).
 Zeigt \type{remote list} dort das Remote, setzt \type{fetch} fort, und
 \type{switch -c main remotes/origin/heads/main} legt den Branch an, wenn er fehlt;

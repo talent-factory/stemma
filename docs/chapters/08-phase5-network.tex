@@ -1978,7 +1978,8 @@ reference=tab:refusal-reasons,location=split]
 \stopxrow
 \startxrow
 \startxcell \type{gate} \stopxcell
-\startxcell \type{main} bewegt sich nach dem ersten Push nur durch das Merge-Gate:
+\startxcell \type{main} bewegt sich nach dem ersten Push nur durch das Merge-Gate, ausser bei einem
+Purge:
 \type{gate -} für eine Bewegung, die kein Merge ist, wie das Löschen, sonst das Urteil des Gates
 (\in{Tabelle}[tab:gate-verdicts]). \stopxcell
 \stopxrow
@@ -2029,8 +2030,9 @@ Commits von \type{main} führt den genannten nicht als Owner mit seinen Schlüss
 Der erste Push setzt \type{main}, allein oder zusammen mit weiteren Referenzen; für alle gilt
 das Register des hochgeladenen Commits.
 Ein Repository ohne \type{main} nimmt kein Ref-Update an, das \type{main} nicht setzt.
-Jedes spätere Ref-Update von \type{main} geht durch das Gate, auch das eines Owners; ein Push
-ohne Pull Request als Beleg scheitert also ebenso wie das Löschen von \type{main}.
+Jedes spätere Ref-Update von \type{main} geht durch das Gate, auch das eines Owners, ausser wenn
+sein Beleg eine Purge-Erklärung ist (\in{Abschnitt}[sec:hub-purge]).
+Ein Push ohne Beleg scheitert also ebenso wie das Löschen von \type{main}.
 Jede angenommene Bewegung eines Branch ist sein nächster Eintrag, deshalb beginnt mit jeder
 Bewegung des Schreibinhabers eine neue Lease.
 Der Eintrag nennt den Commit einer Policy genau dann, wenn das Urteil auf ihr beruht: bei einem
