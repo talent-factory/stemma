@@ -1260,6 +1260,55 @@ fn signed_clone_with_feature(
     Some((copy, daniel, mia))
 }
 
+/// With a remote that asks for a sign-in, a token key needs one more touch after the entry is
+/// written. Who gives up there with Ctrl-C reads no message after it, so it is said before.
+#[cfg(unix)]
+#[test]
+fn an_opening_says_before_the_touch_for_the_sign_in_that_its_entry_is_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let hub = Hub::start();
+    let (place, keys) = (Dir::new(), Dir::new());
+    let Some((copy, daniel, _)) = signed_clone_with_feature(&hub, &place, &keys) else {
+        return;
+    };
+    let config = copy.join(".stemma/remotes/origin");
+    let text = std::fs::read_to_string(&config).unwrap();
+    assert!(text.contains("sign-in no\n"), "{text}");
+    std::fs::write(&config, text.replace("sign-in no\n", "sign-in yes\n")).unwrap();
+    hub.set(KEY, Mode::DropToken);
+    // No test can sign any payload with a token key through `ssh-keygen`. The script in its place
+    // therefore signs the opening with the key in the file, and then puts a token key in the
+    // public key file, so that the sign-in meets one; there it fails.
+    let script = format!(
+        "#!/bin/sh\nif grep -q '^sk-' '{daniel}.pub'; then cat > /dev/null; exit 255; fi\n\
+         PATH='{path}' ssh-keygen \"$@\" || exit 1\nprintf '%s\\n' '{token}' > '{daniel}.pub'\n",
+        path = std::env::var("PATH").unwrap(),
+        token = common::NO_TOUCH_KEY,
+    );
+    let program = keys.path().join("ssh-keygen");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let args = [
+        "pr", "open", "--actor", ACTOR, "--key", &daniel, "feat", "--remote", "origin",
+    ];
+    let opened = common::stemma(&copy, &args, |command| {
+        command.env("PATH", common::path_with(keys.path()));
+    });
+    assert_ne!(opened.code, 0, "{}", opened.stderr);
+    let lines: Vec<_> = opened.stderr.lines().collect();
+    assert!(
+        matches!(lines[..], [written, touch, failed]
+            if written.starts_with("Now entry")
+                && written.contains("counts in this clone")
+                && written.contains("stemma pr submit")
+                && touch.starts_with("Touch the hardware token")
+                && failed.contains("did not finish")),
+        "{}",
+        opened.stderr
+    );
+    assert!(ok(&copy, &["pr", "list"]).stdout.contains(" hub\n"));
+}
+
 #[test]
 fn an_opening_for_a_hub_counts_in_the_clone_when_it_cannot_be_submitted() {
     let hub = Hub::start();

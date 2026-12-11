@@ -893,8 +893,8 @@ und ein falscher Typ, eine falsche Version, ein anderer Schlüssel oder eine and
 lassen die Prüfung fehlschlagen.
 
 {\bf Der Hardware-Schlüssel.}
-Der private Teil eines Schlüssels vom Typ \type{sk-ssh-ed25519@openssh.com} liegt auf einem
-Hardware-Token und verlässt es nie.
+Der Typ \type{sk-ssh-ed25519@openssh.com} ist für Schlüssel bestimmt, deren privater Teil auf
+einem Hardware-Token liegt und es nie verlässt.
 Das Hardware-Token signiert ausser der Nachricht ein Byte mit Merkmalen und einen Zähler, und
 eines der Merkmale sagt, dass jemand es berührt hat (\quotation{Benutzer anwesend}).
 Der Kern verlangt dieses Merkmal bei jeder Signatur eines solchen Schlüssels, ohne Ausnahme nach
@@ -927,8 +927,11 @@ Hardware-Token ohne Aufforderung.
 Ist die Datei da, aber unbrauchbar, nennt eine Warnung den Grund und bittet für den Fall eines
 Hardware-Tokens um die Berührung.
 Wer eine spätere Berührung auslässt, macht nicht rückgängig, was vorher geschah.
-Vor der Berührung für den Anker sagt die Aufforderung deshalb, dass der Push schon geschehen ist,
-und \type{lease override} sagt vor der zweiten, dass die Lease schon übernommen ist.
+Wo eine Berührung auf etwas Geschriebenes folgt, sagt Stemma das deshalb vorher: vor dem Anker,
+dass der Push schon geschehen ist, vor der zweiten Berührung von \type{lease override},
+dass die Lease schon übernommen ist, und vor der Anmeldung, mit der ein Befehl seine Erklärung an
+einen Hub übermittelt, dass der Eintrag schon geschrieben ist.
+Das geht nur, wo die Datei des öffentlichen Schlüssels da ist.
 
 {\bf Tests.}
 Die Tests der Logik brauchen keinen Schlüssel auf der Platte: ein \type{Signer} im Test leitet

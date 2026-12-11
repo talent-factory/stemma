@@ -150,8 +150,8 @@ How it is built (STEMMA-293):
   flags after the signature has verified, because the flags are part of the signed data, and
   refuses a signature without the bit `0x01` (`VerifyError::NoUserPresence`). `op verify` lets a
   signature that does not verify pass for some stubs of a purge, because the purge removed what it
-  signed; a signature that matches and only lacks the flag does not pass there. The other flags and
-  the counter are not read. The counter proves nothing without a memory of the last one, and the
+  signed; a signature of a token key without the flag does not pass there either. The other flags
+  and the counter are not read. The counter proves nothing without a memory of the last one, and the
   repository keeps none.
 - **The signer.** `SshKeygen` refuses a signature without the flag right after `ssh-keygen`
   returned it, so no command ever gets one, and names `no-touch-required` as the likely cause.
@@ -165,7 +165,7 @@ How it is built (STEMMA-293):
 - **The register** names the type as the word after `key`, and a file with a token key has version 3
   (ADR-009). `register add-key`, `register add-human`, `register add-agent`, `init --owner-key`, and
   `enforce --owner-key` take the key as they take every other, without an option. None of them can
-  tell a key with `no-touch-required`; its first signature is refused.
+  tell a key with `no-touch-required`; a signature without the flag is refused.
 - **A signature of a token key is not deterministic**, because the counter is part of it: where the
   token counts up (the counter of `sk-dummy` is a constant), signing the same payload twice gives
   two signatures, and two statements with two hashes (ADR-025).
@@ -174,9 +174,11 @@ How it is built (STEMMA-293):
   under a lock without a human cannot use one.
 - `lease override` signs twice, a probe before the lease changes hands and the proof of the entry,
   so it costs two touches. Before the second one it says that the lease is taken over, because who
-  gives up there with Ctrl-C reads no message after it; the request for the touch of an anchor says
-  in the same way that a push before it has happened. If the second one is missing, the lease has
-  changed hands without a proof; the command ends with code 3 and says how to go on.
+  gives up there with Ctrl-C reads no message after it. The request for the touch of an anchor says
+  in the same way that a push before it has happened, and a command that submits its statement to a
+  hub says before the touch of the sign-in that its entry is written. If the second touch of
+  `lease override` is missing, the lease has changed hands without a proof; the command ends with
+  code 3 and says how to go on.
 - **Tests.** The check is tested with signatures built in process (refused: the flags `0x00`,
   `0x04`, and `0xfe`; accepted: `0x01` and `0x05`) and with keys and signatures that `ssh-keygen`
   made with `sk-dummy`, with and without `no-touch-required`. A real hardware token was not used.

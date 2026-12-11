@@ -52,8 +52,8 @@ use stemma_core::repository::{FetchError, Outcome, Repository, Submission, Submi
 use stemma_core::{Actor, AllowAll};
 
 use super::network::{
-    connect, connect_noting, key_hint, parse_remote_name, renamed, renamed_to, unchanged,
-    with_status, NetworkError,
+    connect, connect_noting, key_hint, parse_remote_name, read_public_key, renamed, renamed_to,
+    unchanged, with_status, NetworkError,
 };
 use super::review::{pull_error, pull_kind, register_of};
 use super::{actor, mask_controls, open, short_id, CliError, ACTOR_ENV};
@@ -523,6 +523,9 @@ impl Destination {
     /// line of the command, and the error to end with if the submission did not finish or the
     /// hub refused `own`, the statement of the command; the refusal of an older statement is a
     /// line only. `later` names the call of `pr submit` that sends them later.
+    ///
+    /// A remote that asks for a sign-in needs one more touch of a token key. What is written is
+    /// said before it, as who gives up there with Ctrl-C reads no message after it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn submit_after(
         &self,
@@ -552,6 +555,18 @@ impl Destination {
             "entry {} is written and counts in this clone",
             entry.number()
         );
+        let token = key
+            .filter(|_| config.sign_in)
+            .and_then(|key| read_public_key(key).ok())
+            .is_some_and(|key| key.is_token_key());
+        if token {
+            // Not `eprintln!`, which panics if the standard error is closed.
+            let _ = writeln!(
+                io::stderr(),
+                "Now {written}; the next touch is for the sign-in to `{remote}` only. Without \
+                 it, {later} sends the statement later."
+            );
+        }
         match send(repository, remote, config, hashes, key, who, "") {
             Ok(submitted) => {
                 let mut text = format!("Submitted to `{remote}`:\n");

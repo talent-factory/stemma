@@ -12,8 +12,8 @@
 //! the crate `ssh-key` ([`verify`]) and needs no file and no child process. Only Ed25519 keys,
 //! token keys, and the hash algorithm SHA-512 are accepted.
 //!
-//! A token key is a key of the type `sk-ssh-ed25519@openssh.com`, whose private part lies on a
-//! hardware token ([`PublicKey::is_token_key`]). [`verify`] demands the flag "user present" on
+//! A token key is a key of the type `sk-ssh-ed25519@openssh.com`, the type for a key whose private
+//! part lies on a hardware token ([`PublicKey::is_token_key`]). [`verify`] demands the flag "user present" on
 //! every signature of such a key, whatever the proof signs. Neither `ssh-key` nor
 //! `ssh-keygen -Y verify` asks for it. A key made with `no-touch-required` has a public key like
 //! any other, so it is its signatures that are refused. The type and the flag are what the signing
@@ -376,7 +376,7 @@ impl Signature {
     /// Whether this is a signature of a token key that does not say that a user touched the
     /// token. Always false for a key in a file, which has no such flag. The flag is part of the
     /// signed data, so it is a claim until the signature is verified.
-    fn lacks_user_presence(&self) -> bool {
+    pub(crate) fn lacks_user_presence(&self) -> bool {
         if !self.signing_key().is_token_key() {
             return false;
         }
@@ -572,22 +572,23 @@ impl SshKeygen {
     /// The line that asks for the touch before `message` is signed. `None` for a key in a file,
     /// and where no file says which key it is.
     fn touch_request(file: &PublicKeyFile, message: &[u8]) -> Option<String> {
+        let anchor = signed_bytes(PayloadKind::Anchor, FORMAT_VERSION, b"");
+        let (what, happened) = if message.starts_with(&anchor) {
+            (
+                "sign the anchor of the log",
+                " A push or merge before the anchor has happened already.",
+            )
+        } else {
+            ("sign", "")
+        };
         match file {
-            PublicKeyFile::Key(key) if key.is_token_key() => {
-                let key = key.fingerprint();
-                let anchor = signed_bytes(PayloadKind::Anchor, FORMAT_VERSION, b"");
-                Some(if message.starts_with(&anchor) {
-                    format!(
-                        "Touch the hardware token to sign the anchor of the log with the key \
-                         {key}. A push or merge before it has happened already."
-                    )
-                } else {
-                    format!("Touch the hardware token to sign with the key {key}.")
-                })
-            }
+            PublicKeyFile::Key(key) if key.is_token_key() => Some(format!(
+                "Touch the hardware token to {what} with the key {}.{happened}",
+                key.fingerprint()
+            )),
             PublicKeyFile::Unusable { path, reason } => Some(format!(
                 "stemma: warning: cannot use the public key file {}: {reason}. If the key lies \
-                 on a hardware token, touch it now.",
+                 on a hardware token, touch it now to {what}.{happened}",
                 path.display()
             )),
             PublicKeyFile::Key(_) | PublicKeyFile::Missing => None,
@@ -793,7 +794,7 @@ pub enum SignError {
         status: String,
         /// What the program wrote to its standard error.
         stderr: String,
-        /// Whether the key is a token key. The program does not say clearly that the token is
+        /// Whether the public key file names a token key. The program does not say clearly that the token is
         /// not plugged in or was not touched in time, so the message names these causes.
         token: bool,
     },
@@ -1817,6 +1818,9 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
             warned.contains("cannot use the public key file") && warned.contains("touch it now"),
             "{warned}"
         );
+        let anchor = signed_bytes(PayloadKind::Anchor, FORMAT_VERSION, b"m");
+        let warned = request(&anchor).unwrap();
+        assert!(warned.contains("has happened already"), "{warned}");
         let token = TokenSigner::new(7, 1).public();
         std::fs::write(&file, token.to_string()).unwrap();
         let key = token.fingerprint();
@@ -1826,10 +1830,10 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
         );
         // The anchor is signed after the hub accepted a push: giving up here undoes nothing.
         assert_eq!(
-            request(&signed_bytes(PayloadKind::Anchor, FORMAT_VERSION, b"m")).unwrap(),
+            request(&anchor).unwrap(),
             format!(
                 "Touch the hardware token to sign the anchor of the log with the key {key}. A \
-                 push or merge before it has happened already."
+                 push or merge before the anchor has happened already."
             )
         );
         let _ = std::fs::remove_dir_all(&dir);

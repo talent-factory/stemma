@@ -2175,8 +2175,8 @@ pub fn check_proofs(
                 // longer has what the proof signed (pull request and head). Only the stub of an
                 // approval, or an older stub that does not say what it replaced, lets a signature
                 // that does not verify through; the stub of any other entry keeps the hash that
-                // the proof signed. A key that is not the actor's still fails, and so does a
-                // signature that matches the hash and only lacks the touch of a token.
+                // the proof signed. A key that is not the actor's still fails, and so does every
+                // signature of a token key that does not say that the token was touched.
                 .or_else(|error| {
                     let lenient = match entry.record() {
                         Record::Stub(stub) => match stub.replaced() {
@@ -2185,10 +2185,13 @@ pub fn check_proofs(
                         },
                         _ => false,
                     };
-                    if lenient && matches!(error, ProofError::Signature(VerifyError::Invalid)) {
-                        Ok(())
-                    } else {
+                    let invalid = matches!(error, ProofError::Signature(VerifyError::Invalid));
+                    if !(lenient && invalid) {
                         Err(error)
+                    } else if proof.signature.lacks_user_presence() {
+                        Err(ProofError::Signature(VerifyError::NoUserPresence))
+                    } else {
+                        Ok(())
                     }
                 }),
         };
@@ -3208,8 +3211,8 @@ mod tests {
     }
 
     /// `op verify` refuses a proof of a token key without a touch, for a log entry and for an
-    /// approval, and for the stub of an entry whose proof signs the hash: the lenience for a stub
-    /// is for a signature over something that the purge removed, not for a missing touch.
+    /// approval, and for their stubs: the lenience for a stub is for a signature over something
+    /// that the purge removed, not for a missing touch.
     #[test]
     fn a_proof_of_a_token_key_without_a_touch_is_refused_for_every_kind_of_entry() {
         use crate::oplog::{Chain, PullEntry, Record};
@@ -3249,6 +3252,11 @@ mod tests {
                 pull::approval_payload(1, &head),
             ),
             (&stub, PayloadKind::LogEntry, hash(&stub)),
+            (
+                &stub,
+                PayloadKind::Approval,
+                pull::approval_payload(1, &head),
+            ),
         ] {
             assert_eq!(judge(entry, kind, &payload, 1).unwrap(), 1, "{entry:?}");
             let refused = judge(entry, kind, &payload, 0);

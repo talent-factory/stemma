@@ -3362,15 +3362,25 @@ Touch the hardware token to sign with the key SHA256:WAqo2GE32B7qRsMUGBea...
 Die Standardausgabe bleibt davon frei.
 Ist die Datei des öffentlichen Schlüssels da, aber unbrauchbar,
 steht auf der Standardfehlerausgabe stattdessen eine Warnung mit dem Grund.
-Scheitert \type{ssh-keygen} mit einem Hardware-Schlüssel, nennt die Meldung als mögliche Ursache
-auch ein Hardware-Token, das nicht eingesteckt ist oder nicht rechtzeitig berührt wurde.
+Für eine Anmeldung braucht der Befehl den öffentlichen Schlüssel; ohne brauchbare Datei scheitert
+sie vor der Signatur.
+Scheitert \type{ssh-keygen}, und die Datei enthält einen Hardware-Schlüssel, nennt die Meldung
+als mögliche Ursache auch ein Hardware-Token, das nicht eingesteckt ist oder nicht rechtzeitig
+berührt wurde.
 
-Ein Push und ein Merge mit \type{--remote} brauchen mehrere Berührungen, die letzte für den Anker
-des Logs.
-Sie kommt, wenn der Hub die Bewegung schon angenommen hat, und die Aufforderung sagt das:
-Ein Abbruch an dieser Stelle, auch mit Ctrl-C, nimmt den Push nicht zurück, und der nächste Push
+Ein Push und der Merge eines Pull Requests, der auf einem Hub liegt, brauchen mehrere
+Berührungen, die letzte für den Anker des Logs.
+Sie kommt, wenn der Hub die Bewegung schon angenommen hat, und die Aufforderung sagt das.
+Bleibt die Berührung aus, warnt der Befehl, der Push oder der Merge gilt, und der nächste Push
 sendet den Anker seiner eigenen Spitze.
-Nach einem Merge fehlt dann auch das Nachziehen des Worktrees, das \type{switch main} nachholt.
+Auch Ctrl-C an dieser Stelle nimmt nichts zurück.
+Nach einem Merge fehlt dann aber das Nachziehen des Worktrees, das \type{switch main} nachholt.
+
+Verlangt der Remote eine Anmeldung, brauchen auch \type{pr open}, \type{pr close},
+\type{pr approve} und \type{check record} eine zweite Berührung, wenn sie ihre Erklärung an einen
+Hub übermitteln.
+Sie kommt, wenn der Eintrag schon geschrieben ist und im Klon zählt, und eine Zeile davor sagt das.
+Nach einem Abbruch sendet \type{pr submit} die Erklärung später.
 
 Ein Schlüssel mit \type{no-touch-required} ist am öffentlichen Teil nicht zu erkennen,
 \type{add-key}, \type{init} und \type{enforce} nehmen ihn also an.

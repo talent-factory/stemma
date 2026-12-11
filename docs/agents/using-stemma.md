@@ -106,7 +106,7 @@ codes are a contract. The message of a failure helps a person find the cause; do
 | 4 | Only `diff --exit-code`: a file differs | Not an error. |
 | 5 | The command found damage | Do not repeat. Stop and call the human. |
 | 6 | A lock is held | Wait, try a few times, then report. A lock of another machine or in an older form is never taken over, so it stays: report it. |
-| 129, 130, 143 | Interrupted | A repeat is safe, except after an interrupted `purge --apply`. |
+| 129, 130, 143 | Interrupted | A repeat damages nothing, except after an interrupted `purge --apply`. Look first at what is written (`op log`, `pr list`, `lease show`): a repeated `pr approve` or `check record` writes a second entry. |
 
 Exit code 3, by case (the table `tab:exit3` of the reference has all of them):
 
@@ -193,7 +193,7 @@ report holder and expiry to the human, or wait until it expires.
 | Code | Where | What the agent does |
 | ---- | ----- | ------------------- |
 | 1 | `lease`, `pr`, `check` | Nothing was written. Typical causes: another actor holds the lease, the pull request is not open, self-approval, a missing or inactive key, no result of a check counts for the gate, or `Paused` from the merge gate. Fix the cause or report it; for `Paused` repeat after the next run changes the state. |
-| 3 | `pr`, `check`, `lease` | An entry is written, but a part is missing (a proof file, the move of `main`, the lease file). Do not repeat blindly. `pr merge` can be repeated: it repeats or completes the move. The exception is a message that starts with `pull request <n> is merged`: the merge is complete, and the switch that brings a worktree along wrote its entry and did not finish; do not repeat `pr merge`, and run `stemma switch main` in that worktree if it is yours. A repeated `pr approve` writes a second approval, which is meant to be. `check record` that says the proof is missing: the result does not count, so run it again; if it is only unclear whether the entry is saved, `check list` shows it. After `lease`, run `lease show <branch>`, then repeat `take` or `release` if the state is not what you wanted. After a `lease override` whose proof is missing, the lease is yours but the entry does not count: run `lease release` and then `lease take`. |
+| 3 | `pr`, `check`, `lease` | An entry is written, but a part is missing (a proof file, the move of `main`, the lease file). Do not repeat blindly. `pr merge` can be repeated: it repeats or completes the move. The exception is a message that starts with `pull request <n> is merged`: the merge is complete, and the switch that brings a worktree along wrote its entry and did not finish; do not repeat `pr merge`, and run `stemma switch main` in that worktree if it is yours. A repeated `pr approve` writes a second approval, which is meant to be. `check record` that says the proof is missing: the result does not count, so run it again; if it is only unclear whether the entry is saved, `check list` shows it. After `lease`, run `lease show <branch>`, then repeat `take` or `release` if the state is not what you wanted. After a `lease override` that says that the lease is yours already, the entry does not count: run `lease release` and then `lease take`. |
 | 6 | `pr`, `lease`, `check` | The lock of the references is held. Wait, try a few times, then report. |
 
 Codes 2 and 5 are as in the table above. Any command of this section that ends with 5 means

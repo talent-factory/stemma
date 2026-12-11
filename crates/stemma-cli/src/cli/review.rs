@@ -13,11 +13,11 @@
 //! whose move is not flushed. What to do after 3 depends on the command: `pr merge` repeated
 //! finishes the move, unless the message says that the pull request is merged and a worktree did
 //! not follow `main` (then `switch main` in that worktree brings it along), and a repeated
-//! `lease take` or `lease release` decides again from the lease file. A `lease override` whose
-//! entry has no proof is not repeated, because the lease is taken over already: `lease release`
-//! and then `lease take` hold the branch without that entry. Its key is tried against the
-//! register before anything is written, but a token key needs a second touch for the proof,
-//! which can be missing.
+//! `lease` command decides again from the lease file. The exception is a `lease override` that
+//! replaced the lease file and could not prove its entry. The lease is taken over then, so a
+//! repeat is refused: `lease release` and then `lease take` hold the branch without that entry
+//! (`HOLD_WITHOUT_PROOF`). Its key is tried against the register before anything is written,
+//! but a token key needs a second touch for the proof, which can be missing.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -626,8 +626,7 @@ fn prove(
     .map_err(|error| {
         ReviewError::incomplete(format!(
             "entry {} is written, but cannot be signed: {error}; without a proof the entry does \
-             not count. The lease is yours already, and a repeat of `lease override` is refused; \
-             to hold the branch without this entry, run `lease release` and then `lease take`",
+             not count. {HOLD_WITHOUT_PROOF}",
             entry.number()
         ))
     })?;
@@ -644,14 +643,14 @@ fn prove(
         .map_err(|error| {
             ReviewError::incomplete(format!(
                 "entry {} is written, but the key does not prove it for {actor}: {error}; no \
-                 proof is written, and the entry does not count",
+                 proof is written, and the entry does not count. {HOLD_WITHOUT_PROOF}",
                 entry.number()
             ))
         })?;
     if !register.is_active_key(&Identity::of(actor), verified.key()) {
         return Err(ReviewError::incomplete(format!(
             "entry {} is written, but the key of {actor} is not active; no proof is written, \
-             and the entry does not count",
+             and the entry does not count. {HOLD_WITHOUT_PROOF}",
             entry.number()
         )));
     }
@@ -661,11 +660,16 @@ fn prove(
     };
     register::write_proof(&repository.metadata_dir(), entry.number(), &proof).map_err(|error| {
         ReviewError::incomplete(format!(
-            "entry {} is written, but its proof is not: {error}",
+            "entry {} is written, but its proof is not: {error}. {HOLD_WITHOUT_PROOF}",
             entry.number()
         ))
     })
 }
+
+/// How to go on after a `lease override` whose entry is written and has no proof.
+const HOLD_WITHOUT_PROOF: &str = "The lease is yours already, and a repeat of `lease override` \
+                                  is refused; to hold the branch without this entry, run \
+                                  `lease release` and then `lease take`";
 
 fn missing_key() -> ReviewError {
     ReviewError::refused(

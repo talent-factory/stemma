@@ -568,7 +568,8 @@ fn an_override_with_a_token_key_says_before_the_second_touch_that_the_lease_is_t
                 && taken.starts_with("The lease of feat is yours with entry")
                 && taken.contains("run `lease release` and then `lease take`")
                 && second.starts_with("Touch the hardware token")
-                && failed.contains("not touched in time")),
+                && failed.contains("not touched in time")
+                && failed.contains("a repeat of `lease override` is refused")),
         "{}",
         result.stderr
     );

@@ -417,10 +417,11 @@ and the file of a namespace policy are always level 3. (Mindeststufe)
 _Avoid_: Boden
 
 **Token key**:
-A key of the type `sk-ssh-ed25519@openssh.com`, whose private part lies on a hardware token. The
-verifier demands the flag "user present" on every signature of such a key, so a process cannot use
-a key on a token without a touch. The type does not prove that the key lies on hardware (ADR-020).
-A register that holds one has version 3 (ADR-009). Not the token of a hub. (Hardware-Schlüssel)
+A key of the type `sk-ssh-ed25519@openssh.com`, the type for a key whose private part lies on a
+hardware token. The verifier demands the flag "user present" on every signature of such a key, so
+a process cannot use a key on a token without a touch. The type does not prove that the key lies
+on hardware (ADR-020). A register that holds one has version 3 (ADR-009). Not the token of a hub.
+(Hardware-Schlüssel)
 _Avoid_: Security key, FIDO key
 
 ## Network and hub
