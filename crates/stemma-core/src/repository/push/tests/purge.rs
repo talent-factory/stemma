@@ -991,6 +991,11 @@ fn the_former_holder_stays_the_write_owner_of_a_branch_that_a_purge_moved() {
     )
     .unwrap();
 
+    // While the entry of the purge is the last one of the branch, Mia opens a pull request on it.
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("hers"), again, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    p.submit(&opening).unwrap();
     // Ana is refused by the lease of Mia, which the purge did not take over.
     let mia_id = Identity::human("mia").unwrap();
     let answer = p.send(vec![p.move_to("heads/hers", Some(rewritten))], &ana());
@@ -998,15 +1003,11 @@ fn the_former_holder_stays_the_write_owner_of_a_branch_that_a_purge_moved() {
         refusal_of(answer, "heads/hers"),
         RefusalReason::Leased { holder, .. } if holder == mia_id
     ));
-    // Mia goes on working on her rewritten branch, and so does an opening of hers.
+    // Mia goes on working on her rewritten branch.
     let next = p.child_of("mia", again, "docs/next.md");
     p.send(vec![p.move_to("heads/hers", Some(next))], &mia())
         .unwrap();
     assert_eq!(p.hub().branch("hers"), Some(next));
-    let opening =
-        Opening::try_new(Some(repository_id()), branch("hers"), next, vec![], None).unwrap();
-    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
-    p.submit(&opening).unwrap();
 }
 
 #[test]

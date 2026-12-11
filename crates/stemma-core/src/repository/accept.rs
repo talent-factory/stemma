@@ -310,8 +310,8 @@ pub enum AcceptError {
     /// been completed.
     Write(Box<WriteError>),
     // The gate on a hub (STEMMA-303).
-    /// The held statements, which the gate on a hub folds for a move of `main`, cannot be read
-    /// or are damaged. No entry was written and no reference of this update moved.
+    /// The held statements, which the gate on a hub folds for a move of `main` and which tell
+    /// the entry of a purge for the write owner of a branch, cannot be read or are damaged. No entry was written and no reference of this update moved.
     Statements(Box<StatementError>),
     /// The verdict about `main` could not be reached: the store failed while the tree merge,
     /// the difference, or the history was read. A verdict that refuses is
@@ -616,8 +616,8 @@ impl Sender {
     }
 }
 
-/// What the record says about a name: the actor and the time of its last entry, who is the
-/// write owner of a branch, and the commit that this entry left.
+/// One record entry of a name: its number, its actor and time, and the commit that it left the
+/// reference at. [`Record::write_owner`] finds the write owner of a branch among them.
 struct Owner {
     /// The number of the entry.
     entry: u64,
@@ -734,8 +734,8 @@ fn names_purge(held: &[HeldStatement], hash: StatementHash) -> bool {
 }
 
 /// The held statements of the repository, read at most once per update and only where a rule
-/// asks for them: for a move of `main` that the authorizer allowed, and for a branch whose last
-/// entry moved `main` with an evidence, which may be a purge (STEMMA-384).
+/// asks for them: for a move of `main` that the authorizer allowed, and for a branch with an
+/// entry that moved `main` with an evidence, which may be a purge (STEMMA-384).
 struct Held<'s> {
     statements: Option<&'s mut dyn StatementDestination>,
     last_entry: u64,

@@ -1806,6 +1806,7 @@ Ein gelöschter Branch hat keinen Schreibinhaber.
 Ein Eintrag, mit dem ein Purge den Branch bewegt hat, zählt dabei nicht: Schreibinhaber bleibt der
 Akteur des Eintrags davor, und seine Lease läuft ab dessen Zeit weiter.
 Wer am Branch gearbeitet hat, arbeitet so an der umgeschriebenen Fassung weiter.
+Hatte der Branch vor dem Purge keinen Commit, gehört er dem Owner, der den Purge ausgeführt hat.
 Ein Owner-Override ist eine signierte Erklärung mit Begründung, die alle Leser sehen.
 
 Ein Tag wird nach derselben Regel gesetzt und gelöscht wie lokal.

@@ -17,8 +17,8 @@ a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on 
 built"), and the fetch that brings the statements of a hub into a clone (STEMMA-325, see "The
 statements on a hub as built"). The side of a clone in a purge of `main` was decided on 2026-12-11
 (STEMMA-378, see "The purge from a clone"); its rules on the hub are built (STEMMA-384, see
-"The purge from a clone"), and the command and the clone are not. The reason `frozen` of a ref update
-and of a statement came with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen
+"The purge from a clone"), and the command and the clone are not. The reason `frozen` of a ref
+update and of a statement came with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen
 repository"), and the statement that sets the visibility of a repository with its rule and its
 command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as built"). A
 statement to a repository of a namespace whose rules cannot be told is answered as a ref update
@@ -634,7 +634,8 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
 A reason fits its reference, for the constructor and for the reader: `gate`, `no-register`,
 `bad-register`, `not-owner`, `bad-policy` and `namespace-owner` are reasons of `heads/main`,
 `leased` and `policy` of another
-branch, `purged` of a branch other than `main` or of a tag, and `denied` names `push` for a branch and `tag` or `untag` for a tag. The name of a
+branch, `purged` of a branch other than `main` or of a tag, and `denied` names `push` for a
+branch and `tag` or `untag` for a tag. The name of a
 `conflict` is a reference of the same kind or a directory of them, written as a branch name.
 
 The reasons are one type, `Refused`, which the hub answers and the client reads. The holder of a
@@ -705,8 +706,8 @@ error not-readable                                             may not read
   `pr-approve`, `pr-close` or `check`, and the rules of the kind hold:
   - an opening: the opener is none of its reviewers, the branch is at the head of the opening on
     the hub, the opener is the write owner of the branch where a lease applies (the actor of the
-    last record entry of the branch, before the end of the lease that the policy at the tip of
-    `main` names), the branch has no open pull request, every reviewer is in the register, and a
+    last record entry of the branch that is no entry of a purge which moved it, STEMMA-384,
+    before the end of the lease that the policy at the tip of `main` names), the branch has no open pull request, every reviewer is in the register, and a
     repaired commit is reached by a reference;
   - an approval: the pull request is known and open, its branch is at the approved head on the
     hub, and the approver is neither the opener nor a writer of a commit that the pull request

@@ -561,9 +561,8 @@ pub(super) fn voided_by_purges(
 /// Whether `commit` reaches a commit that one purge removed: one that the old tip reaches
 /// (`old`) and the new tip does not (`kept`). The walk stops at a commit that the new tip
 /// reaches. A commit that the store does not hold was removed as well where `live` is known and
-/// does not hold it, and where `live` holds it the history is damaged. Without `live`, an absent
-/// commit that a statement names counts as kept, and an absent parent of a commit that the store
-/// holds is damage.
+/// does not hold it, and where `live` holds it the history is damaged. Without `live`, as in the
+/// store of a clone, an absent commit counts as kept.
 fn reaches_removed(
     store: &dyn ObjectStore,
     commit: CommitId,
@@ -582,13 +581,12 @@ fn reaches_removed(
         }
         match history::read_commit(store, id, child) {
             Ok(read) => stack.extend(read.parents().iter().map(|&parent| (parent, Some(id)))),
-            Err(error @ HistoryError::Missing { .. }) => match (live, child) {
-                (None, None) => {}
-                // A reference that reaches an absent commit has a damaged history, and so has a
-                // commit of a clone whose parent is absent.
-                (None, Some(_)) => return Err(error),
-                (Some(live), _) if live.contains(&id) => return Err(error),
-                (Some(_), _) => return Ok(true),
+            Err(error @ HistoryError::Missing { .. }) => match live {
+                // The store of a clone may lack any commit, so absence proves nothing there.
+                None => {}
+                // A reference that reaches an absent commit has a damaged history.
+                Some(live) if live.contains(&id) => return Err(error),
+                Some(_) => return Ok(true),
             },
             Err(error) => return Err(error),
         }
@@ -1085,9 +1083,10 @@ impl Repository {
         }
     }
 
-    /// The rule of the write ownership for an opening (ADR-025): the opener is the actor of the
-    /// last record entry of the branch, and the lease that this entry began has not ended by
-    /// the time of the hub. A branch that the record left deleted has no write owner.
+    /// The rule of the write ownership for an opening (ADR-025): the opener is the write owner
+    /// of the branch ([`Record::write_owner`]: the actor of the last record entry of the branch
+    /// that is no entry of a purge which moved it), and the lease that this entry began has not
+    /// ended by the time of the hub. A branch that the record left deleted has no write owner.
     fn require_write_owner(
         &self,
         branch: &BranchName,

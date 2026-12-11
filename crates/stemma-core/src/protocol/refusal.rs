@@ -121,7 +121,8 @@ pub enum RefusalReason {
     },
     /// Another actor holds the write ownership of the branch, and its lease has not ended.
     Leased {
-        /// The write owner: the actor of the last record entry of the name.
+        /// The write owner: the actor of the last record entry of the name that is no entry of a
+        /// purge which moved the branch (STEMMA-384).
         holder: Identity,
         /// The end of the lease, in seconds since the Unix epoch, by the time of the hub.
         expires: i64,

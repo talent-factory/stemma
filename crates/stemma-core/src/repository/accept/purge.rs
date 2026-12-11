@@ -156,8 +156,8 @@ impl Repository {
     ///
     /// [`AcceptError::Register`], [`AcceptError::Policy`], and [`AcceptError::Namespace`] if the
     /// register, the policy, or the namespace of the new tip cannot be read from the store, and
-    /// [`AcceptError::History`] if the history of the old tip, the new tip, or a tag cannot be
-    /// read.
+    /// [`AcceptError::History`] if the history of the old tip, the new tip, a tag, or a branch
+    /// cannot be read.
     pub(super) fn purge_on_hub(
         &self,
         held: &HeldStatement,
@@ -312,7 +312,7 @@ impl Repository {
 /// The former tips of `main` that the present `main` does not reach, read once per update.
 pub(super) struct FormerTips {
     /// The commits that the present `main` reaches; empty where no entry moved `main` other than
-    /// by a fast-forward.
+    /// by a fast-forward, or `main` has no tip.
     present: HashSet<CommitId>,
     /// The former tips of `main` that the present `main` does not reach.
     unreached: HashSet<CommitId>,
