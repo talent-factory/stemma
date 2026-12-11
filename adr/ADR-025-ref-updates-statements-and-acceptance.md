@@ -15,14 +15,15 @@ built"), and the client side of a push and the merge of a pull request with a re
 (STEMMA-309, see "The push and the merge with a remote as built"), and the purge of `main` on
 a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on a hub as
 built"), and the fetch that brings the statements of a hub into a clone (STEMMA-325, see "The
-statements on a hub as built"). The reason `frozen` of a ref update and of a statement came
-with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen repository"), and the
-statement that sets the visibility of a repository with its rule and its command (ADR-030,
-decision 22, STEMMA-364, see "The visibility of a repository as built"). A statement to a
-repository of a namespace whose rules cannot be told is answered as a ref update is, with
-`update namespace-rules` and 409 (STEMMA-370, see "The statements on a hub as built"). The owner
-override on a hub is not built. The names of
-functions that are not built yet are a direction for the slices.
+statements on a hub as built"). The side of a clone in a purge of `main` was decided on 2026-12-11
+(STEMMA-378, see "The purge from a clone") and is not built. The reason `frozen` of a ref update
+and of a statement came with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen
+repository"), and the statement that sets the visibility of a repository with its rule and its
+command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as built"). A
+statement to a repository of a namespace whose rules cannot be told is answered as a ref update
+is, with `update namespace-rules` and 409 (STEMMA-370, see "The statements on a hub as built").
+The owner override on a hub is not built. The names of functions that are not built yet are a
+direction for the slices.
 
 ## Context
 
@@ -997,28 +998,92 @@ no longer count.
   its references is not at its new commit, as only the completion of a stopped update needs
   them (ADR-007).
 
-What this slice found, for the open item on clones (see the open items):
+What this slice found, and what "The purge from a clone" answers:
 
 - A branch that reaches a removed commit keeps the old objects on the hub, as no rule asks for
-  its deletion; only tags are asked for. A purge that is to remove a secret from the hub has to
-  delete such branches as well, by their write owners. Once the removal of unreachable objects
+  its deletion; only tags are asked for. Once the removal of unreachable objects
   has taken the old tip, a commit of the old history that such a branch keeps can no longer be
-  told from a commit that the old tip never reached, so a statement about it counts again. A
-  rule that asks for these branches as for tags would close this as well; keeping the removed
-  set beside the entry would give the hub a state of its own, which ADR-025 avoids.
-- The push of a clone takes `previous` and `old` from its remote references, so a clone signs no
-  purge yet: there is no command, and `push` names no evidence. The entry `push` of a clone
-  records a move of `main` that is no fast-forward like any other.
+  told from a commit that the old tip never reached, so a statement about it counts again.
+- No command signs a purge. The push of the core carries the hash of a statement as the evidence
+  of a move (`PushTarget::evidence`, STEMMA-309), but no command submits a purge statement or names
+  one. The entry `push` of a clone records a move of `main` that is no fast-forward like any other.
 - A clone that fetches after a purge receives a `main` that is no descendant of its remote
-  reference, and its local `main` still holds the old history. Its statements about removed
-  commits stay in its set and count in its local gate, which knows no purge.
+  reference. The fetch moves the remote reference, as it checks no fast-forward, and says nothing
+  of the purge; the local `main` still holds the old history. The statements of the clone about
+  removed commits stay in its set and count in its local gate, which knows no purge.
 
-The proposal for the next step: a command `stemma purge --remote <name>` that signs and submits
-the statement and the update; a fetch that recognizes the entry of a purge (its evidence names a
-held purge statement), moves the remote reference without the check of a fast-forward, refuses
-to move the local `main` past it until a person runs a local purge or a reset, and leaves the
-statements of the clone about removed commits out of the local fold by the same rule as the hub;
-and a rule for branches that reach removed commits, either the demand of the tags or a warning.
+### The purge from a clone
+
+Decided by the author on 2026-12-11 (STEMMA-378); not built. ADR-014 ("A purge reaches the hub
+first") holds what a local purge does with remote references and statements.
+
+- **The command** is `stemma purge BLOB --remote <name>`, with a reason and the key of the owner.
+  Without `--apply` it shows the plan. With `--apply` the steps are: a fetch; the plan of the local
+  purge, whose refusals (a local tag without `--move-tags`, a reference of another remote, an open
+  conflict) end the command before anything is sent; the rewrite of `main` of the hub and of every
+  reference of it that has to change, as new commits that nothing names yet; the upload; the purge
+  statement; the ref update, which names the hash of the statement as the evidence of
+  `heads/main`; after the receipt the entry `push` with the remote references; and then the local
+  purge (ADR-014), unless a branch or a pull request holds it back (below). `Stale` ends the
+  command and it does not repeat on its own, unlike a merge: the person agreed to a plan for
+  another tip, and the statement is bound to it. Rejected: a local purge first and the hub after
+  it, as the purge would have to remove the state that the update is signed against; and an option
+  of `push`, which would leave the rewrite of the shared history to the person.
+- **Branches are asked for as tags are.** The hub refuses a purge while a branch that stays after
+  the update reaches a removed commit, with the new verdict `purge branch <name>`. The same update
+  deletes the branch or moves it to a commit that reaches none. The command proposes the
+  move to the rewritten version of the branch, so that the work on it stays. A tag knows no move on
+  a hub, so the update deletes it, and a later one can set it again. This closes the gap of the
+  statements that count again, up to the limit of the rule on former tips below.
+  Rejected: a warning only, which leaves the secret on the hub and the local purge of every
+  clone refused.
+- **The purge moves the branch of another actor.** For a branch that reaches a removed commit, and
+  only in the update of an accepted purge, the hub does not ask for the write ownership: the lease
+  of another actor does not stop the owner. Otherwise an agent could hold up the removal of a
+  secret for as long as its lease runs (60 minutes by default, 24 hours at most). Any other
+  branch moves by its ordinary rule.
+- **A branch that holds the blob only in commits of its own** reaches no removed commit, such as the
+  branch that brought the secret to `main`, as a merge keeps one parent. The command takes it into
+  the update if the ordinary rule allows the move, so if the owner is its write owner or its lease
+  has ended. Otherwise it leaves the branch out, because its lease would refuse the whole update,
+  and says that the secret stays on the hub in this branch, with the holder and the end of the
+  lease. `main` is clean at once; the local purge follows when the branch is moved or deleted. An
+  open pull request on such a branch is not void and does not stop the purge of the hub either:
+  the command names it, and the local purge follows when a person has closed it. Rejected: an
+  exemption from the lease here too, as the hub cannot check that the branch holds the blob, and
+  an owner could move any branch in a purge.
+- **A statement about a commit that reaches a removed commit is void**, on the hub and in a
+  clone. The rule as built voids a statement that names a removed commit itself. An opening names
+  the head of its branch, which `main` does not reach, so the pull request of a branch that forked
+  from the removed history would stay open. Once the old objects are gone the hub counts such a
+  head as removed already, so for these branches the new rule also makes the verdict the same
+  before and after.
+- **The removed history does not come back.** After a purge the hub refuses an update that
+  sets a branch or a tag to a commit that reaches a former tip of `main` which the present `main`
+  does not reach. Without this rule one push of a clone that has not followed would undo the purge.
+  The former tips are the values of `main` in the record, so the hub gets no state of its own, and
+  the rule holds also after the old objects are gone. Its limit: the record names the tips of
+  `main` and not the commits below the first push, so a branch that forked inside that older
+  history is not recognized. Nor does it name the commits that an earlier purge rewrote below its
+  new tip, so after a second purge a branch that forked from one of them is not recognized. The
+  rule knows commits and not the blob: a branch that holds the blob in commits of its own can
+  bring it back.
+- **A clone recognizes the purge in the fetch.** An entry of the record that moved `main` with a
+  held purge statement as its evidence is a purge. The remote reference moves as today. The fetch
+  reports the purge with its owner and its reason and records it in the entry `fetch` with the old
+  and the new tip; this is a new line and so a new format version (ADR-009, ADR-011).
+  The entry `push` of `purge --remote` records the same.
+- **The clone is guarded until it has purged itself.** `merge`, `rebase`, `pr merge` and `push`
+  refuse while they would bring removed commits along. A `rebase` of the old `main` onto the new one
+  would replay the removed commits, and with them the secret. The way on is a local purge
+  by a person, with the blob ID or with `stemma purge --follow <name>` (ADR-014). No fetch moves a
+  local branch (ADR-008). Rejected: a fetch that rewrites the clone, which removes history that
+  nobody asked to remove.
+- **The local fold leaves out** a statement about a removed commit, by the rule of the hub ("The
+  purge on a hub as built"), with the recorded tips of the purge, also for the statements that
+  were made in the clone. A clone that has purged itself no longer holds the old tip, and an absent
+  commit counts as kept in a clone today, so the selection of a fetch would bring the void
+  statements back (see the open items).
 
 ### A frozen repository
 
@@ -1102,13 +1167,38 @@ revocation on `main` takes the effect from the statements of a key.
 
 ## Open items
 
-- [ ] How clones follow a `main` that was purged on the hub, how a purge treats remote references
-      in a clone, and what becomes of the statements of a clone about removed commits (ADR-014).
-      The purge on the hub is built (STEMMA-310); what it found and the proposal for the next
-      step stand in "The purge on a hub as built". Until it is decided, a local purge makes stubs of the entries and leaves the set alone:
+- [x] How clones follow a `main` that was purged on the hub, how a purge treats remote references
+      in a clone, and what becomes of the statements of a clone about removed commits: decided in
+      STEMMA-378 (see "The purge from a clone", and ADR-014, "A purge reaches the hub first"). Until
+      it is built, a local purge makes stubs of the entries and leaves the set alone:
       the statement of a stub stays as a file that no entry names and counts for nothing
       (STEMMA-290). It names the IDs of removed commits, as the name of a purged blob does on
       the command line (ADR-011).
+- [ ] How the selection of a fetch leaves out the void statements in a clone that no longer holds,
+      or never held, the old tip of a purge: an absent commit counts as kept there. The slice of the
+      fold decides it (STEMMA-378).
+- [ ] How a later fetch knows that the clone has followed. The entry that records the purge names
+      the old tip, so the local purge makes a stub of it, and every fetch reads the record from
+      number 1 on. Writing the old tip again would keep what the purge removes (ADR-014), and the
+      recorded tip must be no root of the plan where the clone does not hold it. The guard has the
+      same question for removed commits in a clone that never held the old tip; the former tips in
+      the record can serve it. The slice of the fetch decides it (STEMMA-378).
+- [x] A branch that holds the blob only in commits of its own (found in the review of STEMMA-378).
+      Decided by the author on 2026-12-11: the command takes it along if the ordinary rule allows
+      the move, and otherwise leaves it out and names it (see "The purge from a clone").
+- [ ] The verdict about a pull request whose branch held the blob only in commits of its own. When
+      the purge moved the branch, its old head counts until the old objects are gone and as removed
+      afterwards, so the verdict depends on when the hub removes them (STEMMA-378).
+- [ ] Statements that a clone makes after it fetched the purge and before it purged itself, such as
+      an opening on a branch that forked from the old `main`. They lie after the purge, so the rule
+      does not void them, and the guard does not cover `pr open`, `pr approve` and `check record`.
+      Such an opening would stop the local purge (STEMMA-378).
+- [ ] A pull request that only the clone closed, without submitting the closing. When the purge
+      replaced the entry `fetch` of its opening, the next fetch names the opening after the closing,
+      and the fold would read the pull request as open again (STEMMA-378).
+- [ ] Who the write owner of a branch is after a purge moved it. By the rule of the last record
+      entry it is the owner who purged, so the former write owner waits for the end of that lease.
+      The slice of the rule for branches decides it (STEMMA-378).
 - [ ] The statements that the writers of a clone make name no repository of a hub
       (`repository -`), so they count locally only. Which remote gives a statement its ID, and
       whether a statement made before the first push is signed again, belongs to the slice that
@@ -1125,8 +1215,9 @@ revocation on `main` takes the effect from the statements of a key.
       writer refuses such a number with their hashes and takes the hash of one of them, and the
       entries `pr-close`, `pr-approve`, and `pr-merge` name the opening in the line `opening`
       since format 24, so the fold tells the openings of one fetch apart (STEMMA-331, ADR-011).
-- [ ] A local purge does not look at the commits that received statements name: the entry
-      `fetch` names them by hash only (STEMMA-325). It belongs to the first open item.
+- [x] A local purge does not look at the commits that received statements name: the entry
+      `fetch` names them by hash only (STEMMA-325). Decided in STEMMA-378: the plan reads them, and
+      such an entry becomes a stub (ADR-014); not built.
 - [ ] How commands name a pull request for people (a prefix of the hash, a running number in the
       lines of the hub). It belongs to the command surface.
 - [ ] A policy that names the writers of checks. Possible later without a break, because it only

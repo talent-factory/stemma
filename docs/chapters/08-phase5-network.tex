@@ -1106,7 +1106,10 @@ Er bewegt und entfernt aber keine: Zeigt eine auf einen Commit, den der Purge um
 lehnt er ab und nennt jede solche Referenz.
 Die Prüfung läuft unter der Sperre noch einmal und trifft dann auch einen Commit, den der Plan
 nur löscht: Eine Remote-Referenz, die jünger ist als der Plan, kann auf ihn zeigen.
-Was ein Purge am Ende mit ihnen tut, ist offen (\in{Abschnitt}[sec:phase5-open]).
+Dabei bleibt es.
+Den Weg macht heute \type{remote remove} frei, das die Remote-Referenzen des Remotes entfernt.
+Der Weg über einen Purge auf dem Hub ist entschieden, sein Befehl aber noch nicht gebaut
+(\in{Abschnitt}[sec:phase5-open]).
 \stopinfobox
 
 Ein veraltetes Ref-Update beantwortet der Hub mit dem Stand jeder betroffenen Referenz.
@@ -1854,7 +1857,7 @@ mehr als entfernt erkennen, und eine Erklärung über ihn zählt wieder.
 \item Ein Befehl, der den Purge signiert und sendet, fehlt noch, und ein Klon erkennt einen
 Purge beim Fetch nicht.
 Seine Erklärungen über entfernte Commits zählen in seinem lokalen Gate weiter.
-ADR-025 schlägt den nächsten Schritt vor.
+ADR-025 legt den nächsten Schritt fest (\in{Abschnitt}[sec:phase5-open]).
 \item Hat der Hub die alten Commits schon entfernt, gilt ein Commit, den sein Speicher nicht mehr
 hält und den kein Branch und kein Tag erreicht, ebenfalls als entfernt.
 Fehlt ein Commit, den eine Referenz erreicht, ist der Speicher beschädigt.
@@ -3389,12 +3392,19 @@ die annehmende Operation lehnt ihn noch ab (ADR-025).
 \item Der Hardware-Schlüssel ist nur mit einem nachgebildeten Token erprobt, nicht mit echter
 Hardware (ADR-020).
 \item Purge auf dem Hub: Die Regel der Annahme ist gebaut (\in{Abschnitt}[sec:hub-purge]).
-Offen ist, wie Klone einem \type{main} folgen, das ein Purge auf dem Hub umgeschrieben hat,
-wie ein Purge Remote-Referenzen behandelt (bis dahin lehnt er ab, wenn eine auf einen Commit
-zeigt, den er umschreiben würde),
-was aus den Erklärungen eines Klons über entfernte Commits wird, auch aus den geholten, und ob
-ein Branch, der einen entfernten Commit erreicht, mit dem Purge gelöscht werden muss wie ein Tag
-(ADR-014, ADR-025).
+Die Seite des Klons ist entschieden, aber noch nicht gebaut (ADR-014, ADR-025).
+Ein Befehl entfernt das Geheimnis zuerst auf dem Hub und danach im eigenen Klon.
+Branches, die einen entfernten Commit erreichen, verlangt der Hub dann wie Tags:
+Dasselbe Update löscht sie oder bewegt sie auf ihre umgeschriebene Fassung.
+Ein anderer Klon erkennt den Purge beim \type{fetch}. Befehle, die entfernte Commits wieder
+einbrächten, lehnt er ab, bis ein Mensch den Purge auch dort ausführt.
+Erklärungen über entfernte Commits zählen im Klon dann nicht mehr, auch die geholten.
+Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
+auf einem Hub lag, muss in jedem Fall ersetzt werden.
+Ein offener Pull Request, dessen Branch von einem entfernten Commit ausging, zählt nicht mehr und
+wird auf dem bewegten Branch neu eröffnet.
+Einen Branch, der das Geheimnis nur in eigenen Commits hält, nimmt der Befehl mit, wenn die Lease
+es erlaubt; sonst nennt er ihn, und das Geheimnis bleibt dort, bis der Branch bereinigt ist.
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
 Vorschläge in ADR-015 und ADR-023 eingetragen

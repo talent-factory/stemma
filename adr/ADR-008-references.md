@@ -328,8 +328,9 @@ in parallel (ADR-004), so the second case is not rare. The implementation is
   - **Remote references are roots of the reachability.** The level and the target for the
     authorizer are set by the slice according to ADR-004. The plan of a purge walks from them as
     it does from a branch (STEMMA-285). A purge neither moves nor removes one, so it is refused
-    (`RemoteReference`) while a remote reference names a commit that it would rewrite; what a
-    purge does with them in the end is open (ADR-014).
+    (`RemoteReference`) while a remote reference names a commit that it would rewrite. The refusal
+    stays (decided in STEMMA-378, ADR-014): `remote remove` clears the way, and so will a purge of
+    the hub with the fetch after it, whose command is not built.
   - **The compare-and-swap on a hub** names the hash of the last record entry of the reference in
     place of the bare commit ID, so an update counts once even when an old value returns
     (ADR-025). The local compare-and-swap is unchanged.
@@ -455,7 +456,7 @@ in parallel (ADR-004), so the second case is not rare. The implementation is
       Decided in STEMMA-56: the layout and the moves of a remote reference are in the decision
       above, the signed ref update and the record of a hub in ADR-025. The files, the names,
       and the readers are built (STEMMA-285), and so are the moves by `fetch` (STEMMA-295)
-      and by `push` (STEMMA-309). Open stay
-      how a purge treats remote references in a clone (ADR-014; until then it is refused).
+      and by `push` (STEMMA-309). A purge that would rewrite the commit of a remote reference is
+      refused, and that stays so (STEMMA-378, ADR-014).
       Which local branch follows which remote reference is decided by the command surface
       (STEMMA-305, "Which local branch follows").

@@ -764,8 +764,9 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     because the register of the hub can be newer than that of the clone.
   - **Purge.** The entries are replaced by stubs as before (above). The purge does not touch
     the set: the statement of a stub stays as a statement that no entry names. A closing names
-    no commit and stays; that its opening is a stub is no damage. What a purge does with such
-    statements is an open item of ADR-025. The purge asks by the hash of the opening whether
+    no commit and stays; that its opening is a stub is no damage. A purge leaves the file
+    of such a statement in the set, where it counts for nothing (decided in STEMMA-378, ADR-014).
+    The purge asks by the hash of the opening whether
     a pull request is open, not by the number of an entry. It also refuses to replace an
     entry `pr-open` whose opening the fold does not know, because its statement is missing,
     damaged, or says something else (`PurgeError::UnreadableOpening`, exit code 5): whether
@@ -835,9 +836,12 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     the entry by a stub. As for `pr-merge` (STEMMA-238), the entry `fetch` that received the
     opening of that merge is replaced with it, so that the pull request does not open again. A
     purge refuses to replace an entry `fetch` that received the opening of a pull request that
-    is still open, as it refuses for an entry `pr-open`. A `statement` line names no commit, and
-    what a purge does with the commits of received statements belongs to the open item of
-    ADR-025 on clones and purges.
+    is still open, as it refuses for an entry `pr-open`. A `statement` line names no commit, so a
+    purge does not see the commits of received statements. Both change by the decision of
+    STEMMA-378 (ADR-014, "A purge reaches the hub first"), which is not built: the plan reads the
+    commits of received statements and replaces an entry `fetch` that received one about a
+    rewritten commit, and an opening whose head the purge does not rewrite stops nothing, as the
+    next fetch names it again.
   - **The format rises to 23.** An older program would read the lines as an unknown pointer,
     which is damage, so it has to refuse the repository (ADR-009). The encoding stays
     `stemma-oplog 3`.
