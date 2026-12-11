@@ -113,18 +113,27 @@ owner.
 - Who may read a repository (it is public, the register of `main`, or the grant `read`) reads all
   its branches and tags, the record, the statements and the anchors. What not everyone should see
   belongs in a repository of its own.
-- The namespace repository is read by the actors of its own register, by the owners of the
-  namespace, by the accounts with the grant `read`, and by every key that is active in the
-  register of a repository of the namespace (before that repository has a `main`: the key of its
-  creator). A public repository of the namespace does not count, with or without a token.
+- The namespace repository has a rule of its own: it is read by the actors of its own register, by
+  the owners of the namespace, by the accounts with the grant `read`, and by every key that is
+  active in the register of a repository of the namespace. Before that repository has a `main`,
+  the key of its creator counts instead, and only while the account of the creator may create
+  repositories in the namespace (as an owner, or with the grant `create`). That a repository of the namespace is public gives nobody this right,
+  with or without a token; the register of a public repository counts like every other.
   *(Decided by the author on 2026-12-11, STEMMA-398; it replaces the rule under "Rejected".)*
-  - The reason: a hub gives a token to every key that is not blocked (ADR-024). One public
-    repository would let any freshly made key read the names and the keys of the owners, in a
-    course those of the teachers.
+  - The reason: one public repository would otherwise let anyone read the names and the keys of
+    the owners, in a course those of the teachers. Demanding a token would not help, because a hub
+    gives one to every key that is not blocked (ADR-024).
   - A clone does not need the namespace repository for the gate: the list of references brings
     the namespace policy with its commit (line `namespace-policy`, ADR-023).
   - The limit: a reader of a public repository who stands in no register of the namespace and
     has no grant cannot check where that policy comes from. They have the word of the hub for it.
+  - The limit for the owners: where the namespace policy demands them
+    (`demand-namespace-owners`), the register of every repository of the namespace names the
+    human owners of the namespace and their active keys. A public repository therefore still
+    shows them to everyone who reads it; only "private only" hides them there.
+  - The limit for a withdrawn `create`: the creator of an empty repository may still make its
+    first push (ADR-024), then stands in a register and reads the namespace repository again. An
+    owner of the namespace closes that by deleting the empty repository.
 - An owner of the namespace may set "private only" with a signed statement. The hub then refuses
   to make a repository of this namespace public and treats those that are public as private while
   the setting holds. A namespace cannot make a repository public.
@@ -446,6 +455,8 @@ the hub answers them in its own repository.
 - [ ] The change of a namespace by a repository. The model does not rule it out, because the ID
       stays, but it would need the consent of both sides and changes the namespace policy that
       holds without a commit.
+- [ ] Whether an owner may make the namespace repository itself public with a statement
+      `visibility` (ADR-030, decision 22). The rule on who reads it does not decide this.
 - [ ] A list of refused attempts per namespace (trigger: a course asks for it).
 - [ ] The settings of a hub (who may create a namespace, the bounds, the grace periods) and its
       file formats belong to stemma-hub.

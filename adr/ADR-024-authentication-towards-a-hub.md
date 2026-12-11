@@ -286,8 +286,9 @@ built: it needs a clock in a proof and a chain behind the sponsor. The hub issue
 - A private repository is read by whoever stands in the register of `main` with an active key,
   human or agent, and by the accounts that the namespace grants reading (ADR-027). An agent has no
   account, so it reads only where the register names it. The one exception is the namespace
-  repository: the keys in the registers of the other repositories of the namespace read it as
-  well (ADR-027, "Accounts, grants and reading").
+  repository: the keys that are active in the register of another repository of the namespace
+  read it as well, and before that repository has a `main` the key of its creator while its
+  account may create repositories (ADR-027, "Accounts, grants and reading").
 - A private repository answers a sender without the right to read like a missing one (ADR-023).
 - The visibility is a setting of the repository on the hub, changed only by an owner according to
   the register of `main`. It does not stand in `.stemma-policy`, because the core cannot enforce
