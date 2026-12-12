@@ -15,6 +15,11 @@
 //! entries `pr-close`, `pr-approve`, and `pr-merge` name the opening as well, in the line
 //! `opening` (STEMMA-331, [`opening_named`]).
 //!
+//! An entry `fetch` that recognized a purge of `main` on the hub names its tips (STEMMA-386).
+//! A statement that an entry before it placed and that names a commit which reaches a removed
+//! commit no longer counts in the clone, by the rule of the hub (ADR-025): the statements that
+//! the clone made and those that it received alike ([`Repository::placed`]).
+//!
 //! The reading is tolerant, as every reading of evidence is: an entry whose statement is
 //! missing, is damaged, or says something else than the entry places nothing, so what it would
 //! have been does not count. `stemma op verify` is the reader that reports it
@@ -24,12 +29,16 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 
+use super::accept::{reached_from_all, reaches_past};
 use super::Repository;
 use crate::evidence::{self, Evidence, Merge, Placed};
-use crate::oplog::{CheckResult, Entry, OpLogError, PullEntry, PullKind, Received, Record};
+use crate::history::HistoryError;
+use crate::object::CommitId;
+use crate::oplog::{CheckResult, Entry, Moved, OpLogError, PullEntry, PullKind, Received, Record};
 use crate::protocol::statement::{Body, Checked, Closing, Statement, StatementHash, StatementKind};
-use crate::refs::RefError;
+use crate::refs::{BranchName, RefError, RefKind};
 use crate::register::{Identity, IdentityKind, ProofError, Register};
+use crate::remote::RemoteRef;
 use crate::statements::{SetError, StatementSet, STATEMENT_DIR};
 use crate::Actor;
 
@@ -98,6 +107,10 @@ impl Repository {
     /// received closing whatever its signature, as above. A received statement that the set
     /// does not hold, or holds damaged, places nothing: its line names no pull request that a
     /// stand-in could end (ADR-011).
+    ///
+    /// A statement that an entry places before an entry `fetch` that recognized a purge of the
+    /// hub, and that names a commit which reaches a removed commit, is left out
+    /// ([`void_by_purges`]), and so is a stand-in of one.
     pub(super) fn placed(
         &self,
         entries: &[Entry],
@@ -182,6 +195,10 @@ impl Repository {
             }
         }
         merges.sort_by_key(|merge| merge.number);
+        let void = void_by_purges(self.objects(), entries, &placed);
+        if !void.is_empty() {
+            placed.retain(|one| !void.contains(&one.hash()));
+        }
         Ok((placed, merges))
     }
 
@@ -467,6 +484,135 @@ fn placed_opening(number: u64, placed: &[Placed]) -> Option<StatementHash> {
     });
     let opening = openings.next()?;
     openings.next().is_none().then(|| opening.hash())
+}
+
+/// A purge of `main` on a hub that an entry `fetch` recorded (STEMMA-386).
+struct RecordedCut {
+    /// The number of the entry `fetch`: a statement that an entry before it placed lies before
+    /// the purge.
+    number: u64,
+    /// The old tip of the purge, and the old commit of every remote reference `main` that the
+    /// entry moved: what the clone held of the old history, where it never held the old tip.
+    old: Vec<CommitId>,
+    /// The new tip of the purge, and the new commit of every remote reference `main` that the
+    /// entry moved: the tip of `main` on the hub after the fetch, whose history no purge before
+    /// it removed. It stands in for the new tip of a purge that a later one removed.
+    new: Vec<CommitId>,
+}
+
+/// The purges that the entries `fetch` of the log recorded, in their order. A stub names none.
+fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
+    let main = BranchName::try_new("main").expect("`main` is a branch name");
+    let mut cuts = Vec::new();
+    for entry in entries {
+        let Some(change) = entry.change() else {
+            continue;
+        };
+        let mains: Vec<&Moved<RemoteRef>> = change
+            .remotes()
+            .iter()
+            .filter(|(name, _)| name.kind == RefKind::Branch && name.name == main)
+            .map(|(_, moved)| moved)
+            .collect();
+        let side = |pick: fn(&Moved<RemoteRef>) -> Option<&RemoteRef>| -> Vec<CommitId> {
+            mains
+                .iter()
+                .filter_map(|moved| pick(moved).map(|reference| reference.commit))
+                .collect()
+        };
+        let (followed, present) = (side(Moved::before), side(Moved::after));
+        for purge in change.purges() {
+            let mut old = vec![purge.old];
+            old.extend(followed.iter().copied());
+            let mut new = vec![purge.new];
+            new.extend(present.iter().copied());
+            cuts.push(RecordedCut {
+                number: entry.number(),
+                old,
+                new,
+            });
+        }
+    }
+    cuts
+}
+
+/// The placed statements that a purge of the hub, recorded by an entry `fetch`, voids in this
+/// clone (STEMMA-386, ADR-025): a statement placed before the entry that names a commit which
+/// reaches a commit that the old history reaches and the new tip does not. The old history is
+/// what the old tip reaches, and where the clone never held it, what the remote reference `main`
+/// reached before the fetch, which was a former tip of `main` on the hub.
+///
+/// A commit that the store of the clone lacks counts as removed, as in the selection of a fetch,
+/// where no listed reference reaches it: every commit that a placed statement names came into the
+/// store with the fetch or the command that placed it, and only a purge or a damage takes it
+/// away. Where the store fails, every statement before a recorded purge that names a commit is
+/// void, as a failure must not let a statement count.
+///
+/// A failing run is never void: it only makes its commit red, and the line `purge` names no
+/// statement that a reader could check, so a line that no fetch wrote must not take a red tip
+/// away (ADR-011).
+fn void_by_purges(
+    store: &dyn crate::store::ObjectStore,
+    entries: &[Entry],
+    placed: &[Placed],
+) -> HashSet<StatementHash> {
+    let cuts = recorded_cuts(entries);
+    if cuts.is_empty() {
+        return HashSet::new();
+    }
+    let judged = || -> Result<HashSet<StatementHash>, HistoryError> {
+        let mut void = HashSet::new();
+        for cut in &cuts {
+            let before: Vec<&Placed> = placed
+                .iter()
+                .filter(|one| one.number() < cut.number && !void.contains(&one.hash()))
+                .filter(|one| voidable(one))
+                .collect();
+            if before.is_empty() {
+                continue;
+            }
+            let kept = reached_from_all(store, cut.new.iter().copied())?;
+            let old = reached_from_all(store, cut.old.iter().copied())?;
+            let mut removed: HashMap<CommitId, bool> = HashMap::new();
+            for one in before {
+                for commit in one.statement().body().commits() {
+                    if kept.contains(&commit) {
+                        continue;
+                    }
+                    let gone = match removed.get(&commit) {
+                        Some(known) => *known,
+                        None => {
+                            let verdict =
+                                reaches_past(store, commit, &kept, &old, |_, _| Ok(true))?;
+                            removed.insert(commit, verdict);
+                            verdict
+                        }
+                    };
+                    if gone {
+                        void.insert(one.hash());
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(void)
+    };
+    judged().unwrap_or_else(|_| {
+        placed
+            .iter()
+            .filter(|one| voidable(one))
+            .filter(|one| cuts.iter().any(|cut| one.number() < cut.number))
+            .map(Placed::hash)
+            .collect()
+    })
+}
+
+/// Whether a recorded purge can void `placed`: a statement that names a commit, other than a
+/// failing run.
+fn voidable(placed: &Placed) -> bool {
+    let body = placed.statement().body();
+    let failing = matches!(body, Body::Check(checked) if checked.result() == CheckResult::Fail);
+    !failing && !body.commits().is_empty()
 }
 
 /// The actor of an identity that a hub named (ADR-025): the one that `register` names for it,

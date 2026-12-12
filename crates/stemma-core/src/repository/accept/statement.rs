@@ -430,17 +430,19 @@ pub(super) fn placed_in_order(
 
 /// A purge that the record holds: an entry that moves `main` with a held purge statement as its
 /// evidence.
-struct Cut {
+pub(crate) struct Cut {
     /// The number of the entry.
-    entry: u64,
+    pub(crate) entry: u64,
     /// The tip of `main` before the purge.
-    old: CommitId,
+    pub(crate) old: CommitId,
     /// The tip of `main` after the purge.
-    new: CommitId,
+    pub(crate) new: CommitId,
+    /// The hash of the held purge statement that the entry names as its evidence.
+    pub(crate) statement: StatementHash,
 }
 
 /// The purges of the record, in its order.
-fn cuts(held: &[HeldStatement], entries: &[RecordEntry]) -> Vec<Cut> {
+pub(crate) fn cuts(held: &[HeldStatement], entries: &[RecordEntry]) -> Vec<Cut> {
     let main = branch_reference(&BranchName::try_new(TARGET).expect("`main` is a branch name"));
     let purges: HashSet<StatementHash> = held
         .iter()
@@ -464,6 +466,7 @@ fn cuts(held: &[HeldStatement], entries: &[RecordEntry]) -> Vec<Cut> {
                 entry: entry.number(),
                 old: moved.old_commit()?,
                 new: moved.new_commit()?,
+                statement: evidence,
             })
         })
         .collect()
@@ -476,8 +479,18 @@ pub(super) fn reached_from(
     store: &dyn ObjectStore,
     tip: CommitId,
 ) -> Result<HashSet<CommitId>, HistoryError> {
+    reached_from_all(store, [tip])
+}
+
+/// The commits that any of `tips` reaches, as [`reached_from`] gives them for one tip, in one
+/// walk.
+pub(crate) fn reached_from_all(
+    store: &dyn ObjectStore,
+    tips: impl IntoIterator<Item = CommitId>,
+) -> Result<HashSet<CommitId>, HistoryError> {
     let mut reached = HashSet::new();
-    let mut stack = vec![(tip, None)];
+    let mut stack: Vec<(CommitId, Option<CommitId>)> =
+        tips.into_iter().map(|tip| (tip, None)).collect();
     while let Some((id, child)) = stack.pop() {
         if reached.contains(&id) {
             continue;
@@ -508,6 +521,11 @@ pub(super) fn reached_from(
 /// commits, such as that of a clone, counts an absent commit as kept, because absence proves
 /// nothing there.
 ///
+/// The history of the present tip of `main`, the last value of `main` in the record, is kept for
+/// every cut: no purge removed a commit that it reaches, as a rewritten commit has a new ID. It
+/// stands in for the new tip of an earlier purge that a later one removed, which the store may no
+/// longer hold (STEMMA-386).
+///
 /// # Errors
 ///
 /// The error of the history if the store fails, a parent of a commit is missing, or a commit
@@ -519,7 +537,29 @@ pub(super) fn voided_by_purges(
     live: Option<&HashSet<CommitId>>,
 ) -> Result<HashSet<StatementHash>, HistoryError> {
     let mut void = HashSet::new();
-    for cut in cuts(held, entries) {
+    let cuts = cuts(held, entries);
+    if cuts.is_empty() {
+        return Ok(void);
+    }
+    let main = branch_reference(&BranchName::try_new(TARGET).expect("`main` is a branch name"));
+    let present = entries
+        .iter()
+        .rev()
+        .find_map(|entry| {
+            let moved = entry
+                .update()
+                .payload()
+                .moves()
+                .iter()
+                .find(|moved| moved.name() == &main)?;
+            Some(moved.new_commit())
+        })
+        .flatten();
+    let present = match present {
+        Some(tip) => reached_from(store, tip)?,
+        None => HashSet::new(),
+    };
+    for cut in cuts {
         let before: Vec<&HeldStatement> = held
             .iter()
             .filter(|one| one.lies_before(cut.entry) && !void.contains(&one.hash()))
@@ -528,7 +568,8 @@ pub(super) fn voided_by_purges(
         if before.is_empty() {
             continue;
         }
-        let kept = reached_from(store, cut.new)?;
+        let mut kept = reached_from(store, cut.new)?;
+        kept.extend(present.iter().copied());
         let old = reached_from(store, cut.old)?;
         // The verdict for every commit that was asked, so a commit is judged once per cut.
         let mut removed_by_cut: HashMap<CommitId, bool> = HashMap::new();
@@ -586,7 +627,7 @@ fn reaches_removed(
 /// # Errors
 ///
 /// The error of `absent`, or of the history if the store fails.
-pub(super) fn reaches_past(
+pub(crate) fn reaches_past(
     store: &dyn ObjectStore,
     tip: CommitId,
     kept: &HashSet<CommitId>,
@@ -615,15 +656,19 @@ pub(super) fn reaches_past(
     Ok(false)
 }
 
-/// [`voided_by_purges`] for the store of a clone, without tips: an absent commit counts as kept.
-/// A failure of the store must not let a statement count, so every statement that lies before a
-/// purge and names a commit is void then; the selection has no way to report the error.
+/// [`voided_by_purges`] for the store of a clone, with what the listed references reach as
+/// `live` where the caller knows it (the selection of a fetch, STEMMA-386) and without it
+/// otherwise, where an absent commit counts as kept. A failure of the store, or a commit that a
+/// listed reference reaches and the store lacks, must not let a statement count, so every
+/// statement that lies before a purge and names a commit is void then; the selection has no way
+/// to report the error.
 fn voided_or_all(
     held: &[HeldStatement],
     entries: &[RecordEntry],
     store: &dyn ObjectStore,
+    live: Option<&HashSet<CommitId>>,
 ) -> HashSet<StatementHash> {
-    voided_by_purges(held, entries, store, None).unwrap_or_else(|_| {
+    voided_by_purges(held, entries, store, live).unwrap_or_else(|_| {
         let cuts = cuts(held, entries);
         held.iter()
             .filter(|one| !one.statement().body().commits().is_empty())
@@ -722,14 +767,31 @@ fn evidence_of(
 ///
 /// `held` and `record` are what the hub answered to the two reading requests from number 1 on,
 /// `register` is the one at the tip of `main`, and `store` the store of the clone; both name
-/// the actors of the identities.
+/// the actors of the identities. A commit that `store` lacks counts as kept here; the fetch of a
+/// clone judges it by what the listed references reach.
 pub fn statements_of_open_pulls(
     held: &[HeldStatement],
     record: &[RecordEntry],
     register: &Register,
     store: &dyn ObjectStore,
 ) -> Vec<HeldStatement> {
-    let void = voided_or_all(held, record, store);
+    statements_of_open_pulls_in(held, record, register, store, None)
+}
+
+/// [`statements_of_open_pulls`] with `live`, what the references of the hub reach, which a fetch
+/// knows from its list once every listed commit is complete in the store of the clone
+/// (STEMMA-386, decided by the author on 2026-12-12). A commit that the store lacks and that no
+/// listed reference reaches then counts as removed, as on a hub after the removal of
+/// unreachable objects; so a clone that purged itself, or never held the old tip, does not get
+/// the void statements back.
+pub(crate) fn statements_of_open_pulls_in(
+    held: &[HeldStatement],
+    record: &[RecordEntry],
+    register: &Register,
+    store: &dyn ObjectStore,
+    live: Option<&HashSet<CommitId>>,
+) -> Vec<HeldStatement> {
+    let void = voided_or_all(held, record, store, live);
     let evidence = evidence_of(held, record, &Actors::new(register, store), &void);
     let open: Vec<_> = evidence
         .pulls
@@ -753,14 +815,15 @@ pub fn statements_of_open_pulls(
 /// The merges of the record, in its order (ADR-025, STEMMA-325): every entry that moved `main`
 /// with the opening of a pull request as its evidence, which the fold of the hub counts. A fetch
 /// names those that end a pull request which the clone holds open. The arguments are those of
-/// [`statements_of_open_pulls`], and an opening that a purge voided names no merge, as there.
+/// [`statements_of_open_pulls_in`], and an opening that a purge voided names no merge, as there.
 pub(crate) fn merges_of_record(
     held: &[HeldStatement],
     record: &[RecordEntry],
     register: &Register,
     store: &dyn ObjectStore,
+    live: Option<&HashSet<CommitId>>,
 ) -> Vec<Merge> {
-    let void = voided_or_all(held, record, store);
+    let void = voided_or_all(held, record, store, live);
     let (_, merges, _) = placed_in_order(held, record, &Actors::new(register, store), &void);
     merges
 }

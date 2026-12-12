@@ -490,8 +490,9 @@ fn statements_about_removed_commits_no_longer_count() {
     );
     // The hub keeps to it after the removal of unreachable objects took the merge from its
     // store: what no reference reaches and the store no longer holds was removed. The selection
-    // of a fetch reads the store of a clone, which may lack any commit, so there an absent
-    // commit proves nothing and the opening is selected again; what a clone does with it is open.
+    // without `live` reads a store that may lack any commit, so there an absent commit proves
+    // nothing and the opening is selected again; the fetch of a clone passes what the listed
+    // references reach and leaves it out (STEMMA-386, `purge::fetch`).
     remove_unreachable(&p);
     assert!(open(&p));
     assert_eq!(
@@ -1177,3 +1178,6 @@ fn the_lease_after_a_purge_runs_from_the_entry_before_it() {
     p.send(vec![p.move_to("heads/hers", None)], &ana()).unwrap();
     assert_eq!(p.hub().branch("hers"), None);
 }
+
+// A fetch after a purge on the hub (STEMMA-386).
+mod fetch;

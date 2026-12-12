@@ -1884,20 +1884,92 @@ Ein Branch, der unterhalb des ersten Push oder unterhalb der neuen Spitze eines 
 von der alten Geschichte abzweigt, wird nicht erkannt.
 Die Regel kennt Commits und nicht den Blob: Ein Branch, der den Blob in eigenen Commits hält,
 kann ihn zurückbringen.
-\item Ein Befehl, der den Purge signiert und sendet, fehlt noch, und ein Klon erkennt einen
-Purge beim Fetch nicht.
-Seine Erklärungen über entfernte Commits zählen in seinem lokalen Gate weiter.
-ADR-025 legt den nächsten Schritt fest (\in{Abschnitt}[sec:phase5-open]).
+\item Ein Befehl, der den Purge signiert und sendet, fehlt noch
+(\in{Abschnitt}[sec:phase5-open]).
+Wie ein anderer Klon den Purge erkennt, steht in \in{Abschnitt}[sec:fetch-purge].
 \item Hat der Hub die alten Commits schon entfernt, gilt ein Commit, den sein Speicher nicht mehr
 hält und den kein Branch und kein Tag erreicht, ebenfalls als entfernt.
 Fehlt ein Commit, den eine Referenz erreicht, ist der Speicher beschädigt.
-Im Klon beweist ein fehlender Commit nichts, und die Auswahl eines Fetch zählt ihn als behalten.
+Die Auswahl eines Fetch urteilt im Klon ebenso, mit den Referenzen der Liste
+(\in{Abschnitt}[sec:fetch-purge]).
 \item Die Register der entfernten Spitzen fehlen dann ebenfalls, und der Hub scheitert nicht
 daran.
 Führt das Register an der Spitze die Identität einer alten Zeile nicht mehr, nimmt er den Akteur
 aus der Identität allein.
 Ein Eintrag, der \type{main} auf eine entfernte Spitze bewegt hat, beendet einen Schlüssel, der
 an der Spitze nicht mehr aktiv ist.
+\stopitemize
+\stopinfobox
+
+\subsection[sec:fetch-purge]{Ein Klon erkennt den Purge beim Fetch}
+
+Nach einem Purge auf dem Hub hält jeder andere Klon die alte Geschichte noch, mit Erklärungen
+über Commits, die es auf dem Hub nicht mehr gibt.
+Der Klon soll davon erfahren, ohne dass ein Fetch seine Branches umschreibt, und seine Erklärungen
+über entfernte Commits sollen so wenig zählen wie auf dem Hub.
+Der Fetch liest die Aufzeichnung ohnehin vom ersten Eintrag an; ein Eintrag, der \type{main} mit
+einer gehaltenen Purge-Erklärung als Beleg bewegt hat, ist ein Purge.
+
+\startitemize[n]
+\item Der Fetch sammelt die Purges der Aufzeichnung bis zu dem Eintrag, den die Liste für
+\type{main} nennt, mit dem Owner und der Begründung der Purge-Erklärung.
+\item Unter der Sperre liest er die Remote-Referenz \type{main} vor ihrer Bewegung.
+Neu sind die Purges nach dem Eintrag der Aufzeichnung, den sie nennt.
+Ohne diese Remote-Referenz hielt der Klon nichts von der alten Geschichte, und kein Purge ist neu.
+\item Der Eintrag \type{fetch} nennt jeden neuen Purge in einer Zeile \type{purge} mit alter
+Spitze, neuer Spitze und Owner, nach seinen Erklärungen und Merges.
+Die Remote-Referenzen bewegen sich wie sonst.
+\item Die Ausgabe meldet jeden neuen Purge mit Owner, Spitzen und Begründung.
+\stopitemize
+
+Der nächste Fetch findet den Purge vor dem Eintrag der Remote-Referenz \type{main} und meldet ihn
+nicht noch einmal.
+Das Log muss die alte Spitze also nie wieder nennen.
+Das zählt, weil der Klon sie entfernt, wenn er sich selbst purgt (ADR-014), und weil ein Klon, der
+erst später klont, sie nie hatte.
+Die Spitzen der Zeile sind darum auch keine Wurzeln eines lokalen Purge.
+\type{op restore} des Eintrags setzt die Remote-Referenzen zurück und schreibt keine Zeile
+\type{purge}; der nächste Fetch meldet den Purge dann wieder.
+Mit der Zeile \type{purge} steigt das Repository-Format auf Version 26 (ADR-009), und ein
+Programm, das nur Version 25 kennt, lehnt das Repository ab.
+
+{\bf Erklärungen über entfernte Commits.}
+Der lokale Fold lässt eine Erklärung weg, die ein Eintrag vor dem Eintrag \type{fetch} mit der
+Zeile \type{purge} platziert hat und die einen Commit nennt, der einen entfernten Commit
+erreicht.
+Das ist die Regel des Hubs, angewandt auf die Ordnung des Logs, und sie trifft die geholten
+Erklärungen wie die, die der Klon selbst gemacht hat.
+Entfernt ist, was die alte Spitze erreicht und die neue nicht.
+Hielt der Klon die alte Spitze nie, nimmt der Fold dazu den alten Stand der Remote-Referenz
+\type{main} desselben Eintrags; auch er war eine Spitze von \type{main} auf dem Hub.
+Was der neue Stand dieser Remote-Referenz erreicht, bleibt immer erhalten, denn ein Purge gibt
+jedem umgeschriebenen Commit eine neue ID.
+Das zählt, wenn ein späterer Purge die neue Spitze eines früheren entfernt hat; auf dem Hub gilt
+dasselbe mit dem letzten Stand von \type{main} in der Aufzeichnung.
+Ein Commit, den der Speicher des Klons nicht hält, zählt hier als entfernt, und ein
+fehlschlagender Prüflauf zählt immer, denn er macht das Urteil nur strenger.
+So kommen das lokale Gate und der Hub über einen Pull Request, dessen Branch von der entfernten
+Geschichte abzweigt, zum selben Urteil: Er ist unbekannt.
+
+Die Auswahl eines Fetch urteilt mit dem, was die Referenzen der Liste erreichen.
+Nach der Prüfung des Fetch hält der Klon diese Geschichte ganz.
+Ein Commit, der ihm fehlt und den keine Referenz der Liste erreicht, gilt darum als entfernt, wie
+auf dem Hub nach dem Entfernen unerreichbarer Objekte.
+Ein Klon, der sich selbst gepurgt hat oder die alte Spitze nie hatte, bekommt die ungültigen
+Erklärungen also nicht zurück.
+
+\startinfobox
+{\bf Grenzen.}
+\startitemize
+\item Solange der Hub die alten Objekte noch hält, zählt er eine Erklärung über einen Commit,
+den keine Referenz mehr erreicht und der keinen entfernten Commit erreicht, etwa den Kopf eines
+gelöschten Branch.
+Ein Klon ohne diesen Commit lässt sie weg; er urteilt strenger, bis der Hub die Objekte entfernt.
+\item Eine Erklärung, die der Klon nach dem Fetch des Purge und vor seinem eigenen Purge macht,
+liegt nach dem Purge und zählt weiter (ADR-025).
+\item Der Fetch schreibt keinen Branch um.
+Was der Klon bis zu seinem eigenen Purge ablehnt und wie er ihm folgt, ist entschieden, aber
+noch nicht gebaut (\in{Abschnitt}[sec:phase5-open]).
 \stopitemize
 \stopinfobox
 
@@ -3446,11 +3518,12 @@ die annehmende Operation lehnt ihn noch ab (ADR-025).
 \item Der Hardware-Schlüssel ist nur mit einem nachgebildeten Token erprobt, nicht mit echter
 Hardware (ADR-020).
 \item Purge auf dem Hub: Die Regel der Annahme ist gebaut (\in{Abschnitt}[sec:hub-purge]).
-Die Seite des Klons ist entschieden, aber noch nicht gebaut (ADR-014, ADR-025).
+Ein anderer Klon erkennt den Purge beim \type{fetch}, und seine Erklärungen über entfernte
+Commits zählen nicht mehr (\in{Abschnitt}[sec:fetch-purge]).
+Der Rest der Seite des Klons ist entschieden, aber noch nicht gebaut (ADR-014, ADR-025).
 Ein Befehl entfernt das Geheimnis zuerst auf dem Hub und danach im eigenen Klon.
-Ein anderer Klon erkennt den Purge beim \type{fetch}. Befehle, die entfernte Commits wieder
-einbrächten, lehnt er ab, bis ein Mensch den Purge auch dort ausführt.
-Erklärungen über entfernte Commits zählen im Klon dann nicht mehr, auch die geholten.
+Befehle, die entfernte Commits wieder einbrächten, lehnt der Klon ab, bis ein Mensch den Purge
+auch dort ausführt.
 Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
 auf einem Hub lag, muss in jedem Fall ersetzt werden.
 Ein offener Pull Request, dessen Branch von einem entfernten Commit ausging, zählt nicht mehr und
