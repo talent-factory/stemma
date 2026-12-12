@@ -258,6 +258,14 @@ pub fn text(entry: &Entry, outcome: Outcome, pending: bool) -> String {
     if let Some(receipt) = change.receipt() {
         let _ = writeln!(out, "    receipt {}  {}", receipt.number, receipt.hash);
     }
+    // A purge of `main` on the hub that the entry `fetch` recognized (STEMMA-386).
+    for purge in change.purges() {
+        let _ = writeln!(
+            out,
+            "    purge of main  {} -> {}  by {}",
+            purge.old, purge.new, purge.actor
+        );
+    }
     match outcome {
         Outcome::Took => {}
         Outcome::NotTaken => out.push_str("    ! the move did not take effect\n"),
@@ -307,6 +315,8 @@ fn moved_json<T: Display>(moved: &Moved<T>) -> String {
 /// lists the remote references of a `fetch` and of the restore of one, each with `name`, and
 /// `old` and `new` as an object with `commit` and `entry`, or `null`. `receipt` is the receipt
 /// of the hub of an entry `push`, an object with `number` and `hash`, and `null` otherwise.
+/// `purges` lists the purges of `main` on the hub that an entry `fetch` recognized, each with
+/// `old`, `new`, and `owner`, and is empty for every other change (STEMMA-386).
 ///
 /// Every line starts with `schema` (ADR-018), `number`, and `kind`: `change`, `stub`, `purge`,
 /// `lease`, `pull`, or `check`. A check has `time`, `actor`, `operation` (`check`), `commit`,
@@ -550,12 +560,25 @@ fn change_json(entry: &Entry, change: &Change, outcome: Outcome, pending: bool) 
             )
         },
     );
+    // The purges of `main` on the hub that an entry `fetch` recognized (STEMMA-386).
+    let purges: Vec<String> = change
+        .purges()
+        .iter()
+        .map(|purge| {
+            format!(
+                "{{\"old\":{},\"new\":{},\"owner\":{}}}",
+                quote(&purge.old.to_string()),
+                quote(&purge.new.to_string()),
+                quote(&purge.actor.to_string())
+            )
+        })
+        .collect();
     format!(
         "{{\"schema\":{JSON_SCHEMA},\"number\":{},\"kind\":\"change\",\"time\":{},\"actor\":{},\"operation\":{},\
          \"worktree\":{},\"location\":{},\"former_owner\":{},\
          \"head\":{head},\
          \"working_copy\":{working_copy},\"branches\":[{}],\"tags\":[{}],\"remotes\":[{}],\
-         \"receipt\":{receipt},\"purge_pending\":{pending},\
+         \"receipt\":{receipt},\"purges\":[{}],\"purge_pending\":{pending},\
          \"took_effect\":{took_effect}}}",
         entry.number(),
         change.time(),
@@ -568,7 +591,8 @@ fn change_json(entry: &Entry, change: &Change, outcome: Outcome, pending: bool) 
             .map_or_else(|| "null".to_owned(), |owner| quote(&owner.to_string())),
         branches.join(","),
         tags.join(","),
-        remotes.join(",")
+        remotes.join(","),
+        purges.join(",")
     )
 }
 
@@ -620,6 +644,33 @@ mod tests {
         let line = json(&release, Outcome::Unknown, false);
         assert!(
             line.ends_with("\"branch\":\"main\",\"from\":null,\"expires\":null,\"reason\":null}"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_fetch_entry_names_a_purge_of_the_hub_in_text_and_json() {
+        let old = "b3:1d719c9e1d926eb0f33467406bf50911eca1d59f976105abd3eb5ccfaabdeed9";
+        let new = "b3:4feb2d73a2c706e33c2a71f6f03cbfb48f0a20b48567936fca293159e7e3b32c";
+        let hash = "b3:5d0e8a1f3c2b4d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c47a21";
+        let text = format!(
+            "stemma-oplog 3\nnumber 7\ntime 1700000000\nactor human ana\nprevious -\n\
+             operation fetch\nremote remotes/origin/heads/main {old} {hash} {new} {hash}\n\
+             purge {old} {new} human daniel\n"
+        );
+        let entry = Entry::parse(text.as_bytes()).unwrap();
+        let shown = super::text(&entry, Outcome::Took, false);
+        assert!(
+            shown.ends_with(&format!(
+                "    purge of main  {old} -> {new}  by human daniel\n"
+            )),
+            "{shown}"
+        );
+        let line = json(&entry, Outcome::Took, false);
+        assert!(
+            line.contains(&format!(
+                "\"purges\":[{{\"old\":\"{old}\",\"new\":\"{new}\",\"owner\":\"human daniel\"}}]"
+            )),
             "{line}"
         );
     }

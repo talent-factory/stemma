@@ -809,7 +809,7 @@ fn a_first_push_moves_the_remote_reference_after_the_receipt_and_writes_one_entr
     assert_eq!(f.clone.oplog().read(entry.number()).unwrap(), entry);
     assert_eq!(
         std::fs::read_to_string(f.clone.metadata_dir().join("format")).unwrap(),
-        "stemma-repository 25\n"
+        "stemma-repository 26\n"
     );
     // The upload was one piece, and the anchor of the entry is confirmed and kept.
     assert_eq!(pushed.uploaded.passes, 1);

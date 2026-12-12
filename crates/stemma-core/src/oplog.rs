@@ -77,6 +77,19 @@
 //! Only an entry `fetch` has the lines, and it may have them without a remote reference. They
 //! came with version 23 of the repository format.
 //!
+//! After them the entry `fetch` names each purge of `main` on the hub that it recognized in the
+//! record (STEMMA-386, ADR-025): an entry that moved `main` with a held purge statement as its
+//! evidence, and that lies after the record entry of the remote reference `main` before the
+//! fetch. The line names the old and the new tip and the identity that the hub gave the purge
+//! statement:
+//!
+//! ```text
+//! purge b3:8cb4… b3:1f0a… human daniel
+//! ```
+//!
+//! The tips are no roots of a purge of the clone ([`Change::commits`] leaves them out), as a
+//! clone may never have held the old tip. The line came with version 26 of the repository format.
+//!
 //! The entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331, ADR-011) name the opening
 //! of their pull request after its number, `opening <hash>`: the openings that one fetch brought
 //! share the number of its entry, and the hash tells them apart. The line came with version 24
@@ -355,6 +368,19 @@ pub struct ReceivedMerge {
     /// The head that was merged.
     pub commit: CommitId,
     /// The identity in the `actor` line of the record entry.
+    pub actor: Identity,
+}
+
+/// A purge of `main` on a hub that an entry `fetch` recognized in the record (STEMMA-386,
+/// ADR-025): the old and the new tip of `main` and the identity of the owner who signed the
+/// purge statement, the line `purge <old> <new> <identity>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceivedPurge {
+    /// The tip of `main` before the purge.
+    pub old: CommitId,
+    /// The tip of `main` after the purge.
+    pub new: CommitId,
+    /// The identity in the `actor` line of the held purge statement.
     pub actor: Identity,
 }
 
@@ -786,8 +812,8 @@ impl fmt::Display for EntryError {
                  other entry names a receipt",
             ),
             Self::Received => f.write_str(
-                "only an entry `fetch` names received statements and merges, each statement and \
-                 the merge of each pull request once",
+                "only an entry `fetch` names received statements, merges, and purges, each \
+                 statement and the merge of each pull request once",
             ),
             Self::BadReason => write!(
                 f,
@@ -819,6 +845,8 @@ pub struct Change {
     received: Vec<Received>,
     /// The merges of the record that an entry `fetch` names (STEMMA-325).
     merges: Vec<ReceivedMerge>,
+    /// The purges of `main` on the hub that an entry `fetch` recognized (STEMMA-386).
+    purges: Vec<ReceivedPurge>,
     /// The linked worktree of the entry, boxed so that the common entry stays small.
     worktree: Option<Box<WorktreeTag>>,
 }
@@ -838,6 +866,9 @@ pub(crate) struct Pointers {
     pub(crate) received: Vec<Received>,
     /// The received merges of an entry `fetch`, in the order of the record (STEMMA-325).
     pub(crate) merges: Vec<ReceivedMerge>,
+    /// The purges of `main` on the hub that an entry `fetch` recognized, in the order of the
+    /// record (STEMMA-386).
+    pub(crate) purges: Vec<ReceivedPurge>,
 }
 
 /// The worktree that an entry names and the directory of it, if the entry makes or removes one.
@@ -957,6 +988,23 @@ impl Change {
         received: Vec<Received>,
         merges: Vec<ReceivedMerge>,
     ) -> Result<Self, EntryError> {
+        Self::try_new_fetch_with_purges(time, actor, remotes, received, merges, Vec::new())
+    }
+
+    /// Builds the entry `fetch` as [`try_new_fetch`](Self::try_new_fetch) does, with the purges
+    /// of `main` on the hub that the fetch recognized in the record, in its order (STEMMA-386).
+    ///
+    /// # Errors
+    ///
+    /// As [`try_new_fetch`](Self::try_new_fetch).
+    pub fn try_new_fetch_with_purges(
+        time: i64,
+        actor: Actor,
+        remotes: Vec<(RemoteRefName, Moved<RemoteRef>)>,
+        received: Vec<Received>,
+        merges: Vec<ReceivedMerge>,
+        purges: Vec<ReceivedPurge>,
+    ) -> Result<Self, EntryError> {
         Self::build(
             time,
             actor,
@@ -965,6 +1013,7 @@ impl Change {
                 remotes,
                 received,
                 merges,
+                purges,
                 ..Pointers::default()
             },
         )
@@ -1015,6 +1064,7 @@ impl Change {
             receipt,
             received,
             merges,
+            purges,
         } = pointers;
         // The entry `push` names what it moved on the hub and the receipt; no other names one.
         let push = operation.as_str() == PUSH;
@@ -1031,9 +1081,10 @@ impl Change {
         {
             return Err(EntryError::ReservedOperation);
         }
-        // The received statements and merges belong to the entry `fetch` alone, each once
-        // (STEMMA-325); they count as a change of it, as a closing on the hub moves no reference.
-        let fetched = !received.is_empty() || !merges.is_empty();
+        // The received statements, merges, and purges belong to the entry `fetch` alone, each
+        // statement and merge once (STEMMA-325, STEMMA-386); they count as a change of it, as a
+        // closing on the hub moves no reference.
+        let fetched = !received.is_empty() || !merges.is_empty() || !purges.is_empty();
         if fetched && operation.as_str() != FETCH {
             return Err(EntryError::Received);
         }
@@ -1098,6 +1149,7 @@ impl Change {
             receipt,
             received,
             merges,
+            purges,
             worktree: None,
         })
     }
@@ -1161,6 +1213,13 @@ impl Change {
     /// for every other change (STEMMA-325).
     pub fn merges(&self) -> &[ReceivedMerge] {
         &self.merges
+    }
+
+    /// The purges of `main` on the hub that the entry `fetch` recognized in the record, in its
+    /// order; none for every other change (STEMMA-386). Their tips are not among
+    /// [`commits`](Self::commits).
+    pub fn purges(&self) -> &[ReceivedPurge] {
+        &self.purges
     }
 
     /// The linked worktree that the entry belongs to, or `None` for the main worktree, whose name
@@ -1247,6 +1306,9 @@ impl Change {
 
     /// Every commit that the change names, old and new: the roots that the garbage collection
     /// needs from this entry (ADR-007, ADR-011). A commit that is named twice is listed twice.
+    /// The tips of a recognized purge ([`purges`](Self::purges)) are not among them: they name
+    /// the history of the hub, which a clone may never have held, and the old tip is what the
+    /// clone removes when it purges itself (STEMMA-386).
     pub fn commits(&self) -> Vec<CommitId> {
         let mut commits = Vec::new();
         if let Some(head) = &self.head {
@@ -2781,6 +2843,12 @@ impl Entry {
                         merge.pull, merge.commit, merge.actor
                     ));
                 }
+                for purge in &change.purges {
+                    out.push_str(&format!(
+                        "purge {} {} {}\n",
+                        purge.old, purge.new, purge.actor
+                    ));
+                }
                 if let Some(receipt) = &change.receipt {
                     out.push_str(&format!("receipt {} {}\n", receipt.number, receipt.hash));
                 }
@@ -3173,6 +3241,7 @@ impl Entry {
         let mut receipt: Option<Receipt> = None;
         let mut received: Vec<Received> = Vec::new();
         let mut merges: Vec<ReceivedMerge> = Vec::new();
+        let mut purges: Vec<ReceivedPurge> = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(first) {
             let number = index + 1;
             let tokens: Vec<&str> = line.split(' ').collect();
@@ -3180,8 +3249,9 @@ impl Entry {
             if receipt.is_some() {
                 return Err(malformed(number, EntryMalformed::TrailingLine));
             }
-            // The received statements and merges come after every pointer (STEMMA-325).
-            let after_remotes = !received.is_empty() || !merges.is_empty();
+            // The received statements, merges, and purges come after every pointer (STEMMA-325,
+            // STEMMA-386), in this order.
+            let after_remotes = !received.is_empty() || !merges.is_empty() || !purges.is_empty();
             let after_branches =
                 !branches.is_empty() || !tags.is_empty() || !remotes.is_empty() || after_remotes;
             let after_tags = !remotes.is_empty() || after_remotes;
@@ -3316,7 +3386,7 @@ impl Entry {
                 }
                 ["receipt", ..] => return Err(malformed(number, EntryMalformed::BadReceipt)),
                 ["statement", hash, kind, id] => {
-                    if !merges.is_empty() {
+                    if !merges.is_empty() || !purges.is_empty() {
                         return Err(malformed(number, EntryMalformed::PointerOutOfOrder));
                     }
                     received.push(Received {
@@ -3325,6 +3395,9 @@ impl Entry {
                     });
                 }
                 ["merge", pull, commit, kind, id] => {
+                    if !purges.is_empty() {
+                        return Err(malformed(number, EntryMalformed::PointerOutOfOrder));
+                    }
                     let commit = parse_commit_value(commit, number)?
                         .ok_or_else(|| malformed(number, EntryMalformed::BadReceived))?;
                     merges.push(ReceivedMerge {
@@ -3333,7 +3406,18 @@ impl Entry {
                         actor: parse_identity(kind, id, number)?,
                     });
                 }
-                ["statement" | "merge", ..] => {
+                ["purge", old, new, kind, id] => {
+                    let tip = |text: &str| {
+                        parse_commit_value(text, number)?
+                            .ok_or_else(|| malformed(number, EntryMalformed::BadReceived))
+                    };
+                    purges.push(ReceivedPurge {
+                        old: tip(old)?,
+                        new: tip(new)?,
+                        actor: parse_identity(kind, id, number)?,
+                    });
+                }
+                ["statement" | "merge" | "purge", ..] => {
                     return Err(malformed(number, EntryMalformed::BadReceived));
                 }
                 ["head" | "working-copy" | "branch" | "tag" | "remote", ..] => {
@@ -3349,6 +3433,7 @@ impl Entry {
             && remotes.is_empty()
             && received.is_empty()
             && merges.is_empty()
+            && purges.is_empty()
             && operation.as_str() != TAKE_OVER
         {
             return Err(malformed(lines.len() + 1, EntryMalformed::ExpectedPointer));
@@ -3365,6 +3450,7 @@ impl Entry {
             receipt,
             received,
             merges,
+            purges,
         };
         Change::build(time, actor, operation, pointers)
             .and_then(|change| change.in_worktree(worktree, location))
@@ -4108,8 +4194,9 @@ pub enum EntryMalformed {
     /// The line `receipt` does not hold a number above 0 and the hash of a record entry.
     BadReceipt,
     // The statements of the entry `fetch` (STEMMA-325).
-    /// A line `statement` is not `statement <hash> <identity>`, or a line `merge` is not
-    /// `merge <opening> <commit> <identity>`.
+    /// A line `statement` is not `statement <hash> <identity>`, a line `merge` is not
+    /// `merge <opening> <commit> <identity>`, or a line `purge` is not
+    /// `purge <old> <new> <identity>` (STEMMA-386).
     BadReceived,
 }
 
@@ -4189,8 +4276,8 @@ impl fmt::Display for EntryMalformed {
             }
             Self::BadReceipt => "expected the line `receipt <number> <hash of the record entry>`",
             Self::BadReceived => {
-                "expected the line `statement <hash> <identity>` or \
-                 `merge <opening> <commit> <identity>`"
+                "expected the line `statement <hash> <identity>`, \
+                 `merge <opening> <commit> <identity>`, or `purge <old> <new> <identity>`"
             }
         })
     }
@@ -11201,6 +11288,114 @@ mod tests {
             ),
             // The same statement twice, and a statement in an entry of another operation.
             good.replace(&line, &format!("{line}{line}")),
+            good.replace("operation fetch", "operation branch"),
+        ];
+        for text in cases {
+            assert!(Entry::parse(text.as_bytes()).is_err(), "{text}");
+        }
+    }
+
+    // The purges that an entry `fetch` recognized (STEMMA-386).
+
+    fn purge_line(old: &str, new: &str) -> ReceivedPurge {
+        ReceivedPurge {
+            old: commit(old),
+            new: commit(new),
+            actor: Identity::human("daniel").unwrap(),
+        }
+    }
+
+    #[test]
+    fn an_entry_fetch_names_its_purges_last_and_they_are_no_roots() {
+        let merge = ReceivedMerge {
+            pull: received_hash(0x51),
+            commit: commit(B),
+            actor: Identity::human("daniel").unwrap(),
+        };
+        let remotes = vec![(
+            origin_ref("main"),
+            Moved::from_to(None, Some(origin_value(A))),
+        )];
+        let change = Change::try_new_fetch_with_purges(
+            TIME,
+            human(),
+            remotes,
+            vec![received(0x52, "ana")],
+            vec![merge],
+            vec![purge_line(C, A)],
+        )
+        .unwrap();
+        let entry = Entry::linked(3, Chain::Start, Record::Change(change)).unwrap();
+        let text = String::from_utf8(entry.encode()).unwrap();
+        assert!(
+            text.ends_with(&format!(
+                "merge {} {B} human daniel\npurge {C} {A} human daniel\n",
+                received_hash(0x51)
+            )),
+            "{text}"
+        );
+        let read = Entry::parse(text.as_bytes()).unwrap();
+        assert_eq!(read, entry);
+        assert_eq!(read.change().unwrap().purges(), [purge_line(C, A)]);
+        // The old tip of the purge is no root: a clone may never have held it.
+        assert_eq!(read.commits(), [commit(A), commit(B)]);
+        // A purge alone is a change of the entry `fetch`, and of no other.
+        let alone = Change::try_new_fetch_with_purges(
+            TIME,
+            human(),
+            vec![],
+            vec![],
+            vec![],
+            vec![purge_line(C, A)],
+        )
+        .unwrap();
+        let entry = Entry::linked(4, Chain::Start, Record::Change(alone)).unwrap();
+        assert_eq!(Entry::parse(&entry.encode()).unwrap(), entry);
+        let other = Change::build(
+            TIME,
+            human(),
+            OperationName::try_new("restore").unwrap(),
+            Pointers {
+                purges: vec![purge_line(C, A)],
+                ..Pointers::default()
+            },
+        );
+        assert!(matches!(other, Err(EntryError::Received)));
+    }
+
+    #[test]
+    fn a_line_purge_is_read_strictly_and_comes_last() {
+        let change = Change::try_new_fetch_with_purges(
+            TIME,
+            human(),
+            vec![],
+            vec![received(0x52, "ana")],
+            vec![],
+            vec![purge_line(C, A)],
+        )
+        .unwrap();
+        let good = String::from_utf8(
+            Entry::linked(3, Chain::Start, Record::Change(change))
+                .unwrap()
+                .encode(),
+        )
+        .unwrap();
+        assert!(Entry::parse(good.as_bytes()).is_ok());
+        let statement = format!("statement {} human ana\n", received_hash(0x52));
+        let purge = format!("purge {C} {A} human daniel\n");
+        let merge = format!("merge {} {B} human ana\n", received_hash(0x51));
+        let cases = [
+            // A purge before a statement, and before a merge.
+            good.replace(
+                &format!("{statement}{purge}"),
+                &format!("{purge}{statement}"),
+            ),
+            good.replace(&purge, &format!("{purge}{merge}")),
+            // A purge without a tip, with an absent tip, and without an identity.
+            good.replace(&purge, &format!("purge {C} human daniel\n")),
+            good.replace(&purge, &format!("purge - {A} human daniel\n")),
+            good.replace(&purge, &format!("purge {C} {A}\n")),
+            // A purge in an entry of another operation.
             good.replace("operation fetch", "operation branch"),
         ];
         for text in cases {

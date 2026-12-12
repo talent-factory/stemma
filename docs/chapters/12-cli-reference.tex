@@ -2701,11 +2701,17 @@ Den Eintrag der Aufzeichnung zeigt die Zeile nicht; die JSON-Form nennt ihn.
 Den Eintrag schreiben \type{fetch} und \type{clone} (\in{Kapitel}[chap:phase5]).
 Die geholten Erklärungen und Merges des Eintrags zeigt \type{op log} in keiner der beiden Formen;
 sie nennt nur die Ausgabe von \type{fetch}.
+Einen Purge von \type{main} auf dem Hub, den der Fetch erkannt hat, zeigt der Befehl als letzte
+Zeile \type{purge of main} mit alter und neuer Spitze und dem Owner
+(\in{Abschnitt}[sec:fetch-purge]).
 
 \starttyping
 7  2023-11-14T22:35:00Z  human daniel  fetch
     remote remotes/origin/heads/main  b3:2222...2222 -> b3:4444...4444
     remote remotes/origin/heads/feat/x  b3:3333...3333 -> -
+8  2023-11-14T22:40:00Z  human ana  fetch
+    remote remotes/origin/heads/main  b3:4444...4444 -> b3:2222...2222
+    purge of main  b3:4444...4444 -> b3:2222...2222  by human daniel
 \stoptyping
 
 {\bf Übernahme.} Der Eintrag von \type{take-over} macht seinen Akteur zum Eigentümer der
@@ -2874,8 +2880,11 @@ der Arbeitskopie, die ein Mensch mit \type{worktree remove --take-over} entfernt
 \type{old} und \type{new}, deren Wert ein Objekt mit \type{commit} und \type{entry} ist, dem
 Hash des Eintrags der Aufzeichnung auf dem Hub; leer, wenn der Eintrag keine Remote-Referenz
 nennt. \type{receipt} kam ebenso dazu: beim Eintrag \type{push} die Quittung des Hubs, ein Objekt
-mit \type{number} und \type{hash}, sonst \type{null}. Ein Wert, den es nicht gibt, ist
-\type{null}.
+mit \type{number} und \type{hash}, sonst \type{null}.
+\type{purges} kam ebenso dazu: die Purges von \type{main} auf dem Hub, die ein Eintrag
+\type{fetch} erkannt hat, je ein Objekt mit \type{old}, \type{new} und \type{owner}; leer bei
+jedem anderen Eintrag.
+Ein Wert, den es nicht gibt, ist \type{null}.
 HEAD ist \type{branch:<name>} oder \type{commit:<id>}.
 
 {\bf Fehler.} Der Befehl liest alle Einträge, die er zeigt, bevor er etwas ausgibt.
@@ -4756,19 +4765,29 @@ schreibt den Eintrag \type{fetch} und bewegt die
 Remote-Referenzen; eine Referenz, die der Hub nicht mehr führt, entfernt er im selben Eintrag.
 Der Eintrag nennt auch die geholten Erklärungen und die Merges des Hubs, die einen im Klon
 offenen Pull Request beenden (\in{Kapitel}[chap:phase5]).
+Hat der Hub \type{main} gepurgt, seit die Remote-Referenz \type{main} ihren Stand bekam, nennt
+der Eintrag den Purge mit alter und neuer Spitze und dem Owner, und der Befehl meldet ihn mit der
+Begründung, einmal (\in{Abschnitt}[sec:fetch-purge]).
+Erklärungen über die entfernten Commits zählen im Klon danach nicht mehr; die Commits selbst
+behält er, bis er sich selbst purgt.
+Ein neuer Klon meldet keinen Purge.
 Haben alle Remote-Referenzen ihren Stand schon und kommt nichts Neues, schreibt er keinen
 Eintrag. Einen lokalen Branch bringt \type{rebase remotes/REMOTE/heads/main} nach.
 
 {\bf Textform.} \type{Nothing new from `REMOTE`.} oder eine Zeile mit der Zahl der
 Remote-Referenzen und der empfangenen Commits, danach je Referenz eine Zeile mit altem und
 neuem Commit, \type{new at} für eine neue, \type{deleted} für eine entfernte und
-\type{COMMIT, new record entry}, wenn nur der Eintrag der Aufzeichnung neu ist, und zuletzt,
-wenn der Eintrag welche nennt, die Zahl der geholten Erklärungen und Merges.
+\type{COMMIT, new record entry}, wenn nur der Eintrag der Aufzeichnung neu ist, dann,
+wenn der Eintrag welche nennt, die Zahl der geholten Erklärungen und Merges, und zuletzt je Purge
+eine Zeile \type{`main` was purged on `REMOTE` by OWNER: ALT -> NEU} mit der Begründung darunter
+und ein Hinweis, dass der Klon die entfernten Commits noch hält.
 {\bf JSON-Form.} \type{schema}, \type{remote}, \type{entry} (oder \type{null}), \type{commits},
 \type{objects}, \type{references}, eine Liste mit \type{name}, \type{old} und \type{new}
 (\type{null} für eine Referenz, die es nicht gab oder nicht mehr gibt), \type{statements}, die
-Hashes der geholten Erklärungen in der Ordnung des Hubs, und \type{merges}, die Hashes der
-Eröffnungen, deren Merge der Eintrag nennt.
+Hashes der geholten Erklärungen in der Ordnung des Hubs, \type{merges}, die Hashes der
+Eröffnungen, deren Merge der Eintrag nennt, und \type{purges}, je erkanntem Purge ein Objekt mit
+\type{entry} (seine Nummer in der Aufzeichnung), \type{old}, \type{new}, \type{owner} und
+\type{reason}; das Feld kam ohne neues \type{schema} dazu.
 
 {\bf Fehler.} Exit-Code 1, ohne Eintrag: ein Remote, das es nicht gibt, ein Hub, der einen
 anderen Schlüssel als den festgehaltenen nennt (die Meldung nennt beide Fingerabdrücke und den
@@ -4799,6 +4818,18 @@ $ stemma fetch --actor "human mia"
 Fetched from `origin`: 1 remote reference, 1 commit received.
   remotes/origin/heads/main  f5d52b9e7a81 -> e6d3b2bcdb12
   3 statements and 0 merges of pull requests
+\stoptyping
+
+Nach einem Purge auf dem Hub:
+
+\starttyping
+$ stemma fetch --actor "human mia"
+Fetched from `origin`: 1 remote reference, 0 commits received.
+  remotes/origin/heads/main  e6d3b2bcdb12 -> f5d52b9e7a81
+  `main` was purged on `origin` by human daniel: e6d3b2bcdb12 -> f5d52b9e7a81
+    reason: a key of the payment provider was committed
+  This clone still holds the removed commits until it is purged as well; statements about
+  them no longer count.
 \stoptyping
 
 \section{push}

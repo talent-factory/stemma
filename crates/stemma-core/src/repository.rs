@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! .stemma/
-//! ├── format          "stemma-repository 25" and a newline; 2 to 24 before token keys
+//! ├── format          "stemma-repository 26" and a newline; 2 to 25 before the purge line
 //! ├── log-id          "stemma-log-id 1" and the ID of the log, made by `init` (ADR-026)
 //! ├── HEAD            "branch <name>" and a newline (the branch may not exist yet)
 //! ├── working-copy    the ID of the working-copy commit and a newline (ADR-010)
@@ -37,7 +37,7 @@
 //!
 //! ```text
 //! <directory>/
-//! ├── format          "stemma-repository 25" and a newline
+//! ├── format          "stemma-repository 26" and a newline
 //! ├── bare            "stemma-bare" and a newline: the marker of a bare repository
 //! ├── objects/        loose objects (ADR-007)
 //! ├── refs/heads/     branches (ADR-008)
@@ -125,7 +125,8 @@ pub use commit::{CommitError, Committed};
 pub use conflicted::ConflictedFile;
 pub use difference::{Comparison, Content, Diff, DiffError, FileDiff, Side, TextDiff};
 pub use fetch::{
-    read_ref_list, CloneError, FetchError, FetchStatementsError, Fetched, FETCH, MAX_REF_LIST,
+    read_ref_list, CloneError, FetchError, FetchStatementsError, Fetched, HubPurge, FETCH,
+    MAX_REF_LIST,
 };
 pub use follow::{Behind, Followed};
 pub use gate::{Dropped, DroppedReason, GateError, GateMerge, Retry, MAX_ATTEMPTS};
@@ -189,8 +190,9 @@ use crate::{Actor, ActorRef, Allowed, Authorizer};
 use worktree::POINTER_PREFIX;
 
 /// The version of the repository format that `init` and `init_bare` write, and that a purge and
-/// every new entry of the log move a repository to: version 25, the token key in the register, in
-/// a signed statement, and in a signature (STEMMA-293, ADR-020, ADR-009). Version 24 was the line
+/// every new entry of the log move a repository to: version 26, the line `purge` of the entry
+/// `fetch` (STEMMA-386, ADR-011, ADR-009). Version 25 was the token key in the register, in a
+/// signed statement, and in a signature (STEMMA-293, ADR-020, ADR-009). Version 24 was the line
 /// `opening` of the entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331, ADR-011,
 /// ADR-009). Version 23 was the lines `statement` and `merge` of the entry `fetch` (STEMMA-325,
 /// ADR-011, ADR-009). Version 22 was the directory
@@ -212,7 +214,7 @@ use worktree::POINTER_PREFIX;
 /// ADR-014), version 11 was the entry `check` (ADR-019, ADR-011),
 /// version 10 was the entry `pr-approve` (ADR-004, ADR-011), version 9 the pull request entries
 /// `pr-open`, `pr-close`, and `pr-merge`, version 8 the lease of a branch (ADR-009).
-const FORMAT_VERSION: u32 = 25;
+const FORMAT_VERSION: u32 = 26;
 
 /// The versions of the repository format that this code reads. Version 3 adds the stub and the
 /// `purge` entry to the operation log and the journal `purge-pending` (ADR-014). A repository
@@ -284,10 +286,13 @@ const FORMAT_VERSION: u32 = 25;
 /// entry or purge. Version 25 adds no file and no line: a key of the type
 /// `sk-ssh-ed25519@openssh.com` may stand in the register, which then has version 3, and wherever
 /// else a key or a signature stands (STEMMA-293, ADR-020). A program that knows only version 24
-/// refuses such a key as damage, so the repository rises with its next entry or purge. A bare
+/// refuses such a key as damage, so the repository rises with its next entry or purge. Version 26
+/// adds the line `purge` of the entry `fetch` (STEMMA-386, ADR-011), the old and the new tip of a
+/// purge of `main` that a fetch recognized on the hub. A program that knows only version 25
+/// refuses the line as damage, so the repository rises with its next entry or purge. A bare
 /// repository writes no entry, so it keeps the version it was made with, until a purge.
-const READ_VERSIONS: [u32; 24] = [
-    2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+const READ_VERSIONS: [u32; 25] = [
+    2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
 ];
 
 /// The name that the temporary directory of `init_bare` starts with. It differs from
@@ -3594,7 +3599,7 @@ mod tests {
         );
         assert_eq!(
             fs::read(meta.join("format")).unwrap(),
-            b"stemma-repository 25\n"
+            b"stemma-repository 26\n"
         );
         assert_eq!(fs::read(meta.join("HEAD")).unwrap(), b"branch main\n");
         let first = FsOpLog::new(&meta).read(1).unwrap();
@@ -4927,7 +4932,7 @@ mod tests {
         for version in [
             "0",
             "1",
-            "26",
+            "27",
             "99",
             "4294967295",
             "4294967296",
@@ -4977,7 +4982,7 @@ mod tests {
         assert_eq!(entry.chain(), Chain::Start);
         assert_eq!(
             fs::read_to_string(meta.join("format")).unwrap(),
-            "stemma-repository 25\n"
+            "stemma-repository 26\n"
         );
         assert_eq!(repository.oplog().entries().unwrap().len(), 2);
     }
@@ -5003,7 +5008,7 @@ mod tests {
         // A program that knows only version 5 refuses what the entry may now carry.
         assert_eq!(
             fs::read_to_string(dir.path().join(METADATA_DIR).join("format")).unwrap(),
-            "stemma-repository 25\n"
+            "stemma-repository 26\n"
         );
     }
 
@@ -5034,7 +5039,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(dir.path().join(".stemma/format")).unwrap(),
-            "stemma-repository 25\n"
+            "stemma-repository 26\n"
         );
     }
 
@@ -5067,7 +5072,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(dir.path().join(".stemma/format")).unwrap(),
-            "stemma-repository 25\n"
+            "stemma-repository 26\n"
         );
         // The move of the working-copy commit kept the owner.
         let id = repository.refs().working_copy().unwrap();
@@ -5311,7 +5316,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(dir.path().join(".stemma/format")).unwrap(),
-            "stemma-repository 25\n"
+            "stemma-repository 26\n"
         );
     }
 
@@ -5388,7 +5393,7 @@ mod tests {
         let meta = dir.path().join(METADATA_DIR);
         let read = || fs::read_to_string(meta.join("format")).unwrap();
         raise_format(&meta, 3).unwrap();
-        assert_eq!(read(), "stemma-repository 25\n");
+        assert_eq!(read(), "stemma-repository 26\n");
         set_format(dir.path(), "stemma-repository 2\n");
         raise_format(&meta, 3).unwrap();
         assert_eq!(read(), "stemma-repository 3\n");
@@ -5436,6 +5441,8 @@ mod tests {
         assert_eq!(read(), "stemma-repository 24\n");
         raise_format(&meta, 25).unwrap();
         assert_eq!(read(), "stemma-repository 25\n");
+        raise_format(&meta, 26).unwrap();
+        assert_eq!(read(), "stemma-repository 26\n");
     }
 
     #[test]
@@ -5480,7 +5487,7 @@ mod tests {
         let dir = TempDir::new();
         init(dir.path()).unwrap();
         let format = fs::read_to_string(dir.path().join(".stemma/format")).unwrap();
-        assert_eq!(format, "stemma-repository 25\n");
+        assert_eq!(format, "stemma-repository 26\n");
         for version in ["2", "3", "4", "5"] {
             set_format(dir.path(), format!("stemma-repository {version}\n"));
             Repository::open(dir.path()).unwrap();
@@ -5652,14 +5659,14 @@ mod tests {
             ),
             (
                 OpenError::MalformedFormat { path: path.clone() },
-                "stemma-repository 25",
+                "stemma-repository 26",
             ),
             (
                 OpenError::UnsupportedFormat {
                     path: path.clone(),
-                    found: "26".to_string(),
+                    found: "27".to_string(),
                 },
-                "version 26, but this code supports versions 2 to 25",
+                "version 27, but this code supports versions 2 to 26",
             ),
         ];
         for (error, text) in cases {

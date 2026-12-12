@@ -970,7 +970,7 @@ fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
     let moved = moved_refs(fetched);
     // A closing on the hub moves no reference, and its statement is new all the same.
     let (statements, merges) = (fetched.statements.len(), fetched.merges.len());
-    if moved.is_empty() && statements == 0 && merges == 0 {
+    if moved.is_empty() && statements == 0 && merges == 0 && fetched.purges.is_empty() {
         return format!("Nothing new from `{remote}`.\n");
     }
     let mut text = format!(
@@ -996,6 +996,23 @@ fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
             count(merges, "merge")
         ));
     }
+    // A purge of `main` on the hub (STEMMA-386): the clone keeps the removed commits until it
+    // purges itself.
+    for purge in &fetched.purges {
+        text.push_str(&format!(
+            "  `main` was purged on `{remote}` by {}: {} -> {}\n    reason: {}\n",
+            purge.owner,
+            short_id(purge.old),
+            short_id(purge.new),
+            purge.reason.escape_debug()
+        ));
+    }
+    if !fetched.purges.is_empty() {
+        text.push_str(
+            "  This clone still holds the removed commits until it is purged as well; statements \
+             about\n  them no longer count.\n",
+        );
+    }
     text
 }
 
@@ -1019,9 +1036,24 @@ fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
             .collect::<Vec<_>>()
             .join(",")
     };
+    // The purges of `main` on the hub that the fetch recorded (STEMMA-386).
+    let purges: Vec<String> = fetched
+        .purges
+        .iter()
+        .map(|purge| {
+            format!(
+                "{{\"entry\":{},\"old\":{},\"new\":{},\"owner\":{},\"reason\":{}}}",
+                purge.entry,
+                quote(&purge.old.to_string()),
+                quote(&purge.new.to_string()),
+                quote(&purge.owner.to_string()),
+                quote(&purge.reason)
+            )
+        })
+        .collect();
     format!(
         "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"entry\":{},\"commits\":{},\"objects\":{},\
-         \"references\":[{}],\"statements\":[{}],\"merges\":[{}]}}\n",
+         \"references\":[{}],\"statements\":[{}],\"merges\":[{}],\"purges\":[{}]}}\n",
         quote(remote.as_str()),
         fetched
             .entry
@@ -1031,7 +1063,8 @@ fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
         fetched.received.objects,
         references.join(","),
         hashes(&fetched.statements),
-        hashes(&fetched.merges)
+        hashes(&fetched.merges),
+        purges.join(",")
     )
 }
 
@@ -1302,6 +1335,51 @@ mod tests {
         assert!(
             json.contains(&format!(
                 "\"statements\":[\"{first}\",\"{second}\"],\"merges\":[\"{first}\"]"
+            )),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn a_fetch_that_recognized_a_purge_reports_it_in_both_forms() {
+        use stemma_core::register::Identity;
+        use stemma_core::repository::HubPurge;
+        // Commit IDs are made by the core alone; an entry of the log that names two gives them.
+        let (old, new) = ("1d".repeat(32), "4f".repeat(32));
+        let entry = Entry::parse(
+            format!(
+                "stemma-oplog 3\nnumber 7\ntime 1700000000\nactor human ana\nprevious -\n\
+                 operation fetch\npurge b3:{old} b3:{new} human daniel\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let tips = &entry.change().unwrap().purges()[0];
+        let remote = RemoteName::try_new("origin").unwrap();
+        let mut fetched = Fetched::default();
+        fetched.purges = vec![HubPurge {
+            entry: 7,
+            old: tips.old,
+            new: tips.new,
+            owner: Identity::human("daniel").unwrap(),
+            reason: "a key \"leaked\"".to_owned(),
+        }];
+        let text = fetched_text(&remote, &fetched);
+        assert!(
+            text.contains(&format!(
+                "  `main` was purged on `origin` by human daniel: {} -> {}\n    reason: a key \\\"leaked\\\"\n",
+                short_id(tips.old),
+                short_id(tips.new)
+            )),
+            "{text}"
+        );
+        assert!(text.contains("still holds the removed commits"), "{text}");
+        let json = fetched_json(&remote, &fetched);
+        assert!(
+            json.ends_with(&format!(
+                "\"purges\":[{{\"entry\":7,\"old\":\"{}\",\"new\":\"{}\",\
+                 \"owner\":\"human daniel\",\"reason\":\"a key \\\"leaked\\\"\"}}]}}\n",
+                tips.old, tips.new
             )),
             "{json}"
         );
