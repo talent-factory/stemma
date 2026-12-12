@@ -229,6 +229,7 @@ fn push_kind(error: &PushError) -> FailureKind {
             .store_error()
             .map_or(FailureKind::Other, Classify::kind),
         PushError::Unrecorded { source, .. } => push_kind(source),
+        PushError::Unfollowed(inner) => inner.kind(),
         _ => FailureKind::Other,
     }
 }

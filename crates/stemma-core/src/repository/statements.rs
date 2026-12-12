@@ -487,21 +487,24 @@ fn placed_opening(number: u64, placed: &[Placed]) -> Option<StatementHash> {
 }
 
 /// A purge of `main` on a hub that an entry `fetch` recorded (STEMMA-386).
-struct RecordedCut {
+pub(super) struct RecordedCut {
     /// The number of the entry `fetch`: a statement that an entry before it placed lies before
     /// the purge.
-    number: u64,
+    pub(super) number: u64,
     /// The old tip of the purge, and the old commit of every remote reference `main` that the
     /// entry moved: what the clone held of the old history, where it never held the old tip.
-    old: Vec<CommitId>,
+    pub(super) old: Vec<CommitId>,
     /// The new tip of the purge, and the new commit of every remote reference `main` that the
     /// entry moved: the tip of `main` on the hub after the fetch, whose history no purge before
-    /// it removed. It stands in for the new tip of a purge that a later one removed.
-    new: Vec<CommitId>,
+    /// it removed. It stands in for the new tip of a purge that a later one removed. The new tip
+    /// of the purge comes first.
+    pub(super) new: Vec<CommitId>,
+    /// The owner who signed the purge statement, as the line `purge` names it.
+    pub(super) owner: Identity,
 }
 
 /// The purges that the entries `fetch` of the log recorded, in their order. A stub names none.
-fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
+pub(super) fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
     let main = BranchName::try_new("main").expect("`main` is a branch name");
     let mut cuts = Vec::new();
     for entry in entries {
@@ -530,6 +533,7 @@ fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
                 number: entry.number(),
                 old,
                 new,
+                owner: purge.actor.clone(),
             });
         }
     }

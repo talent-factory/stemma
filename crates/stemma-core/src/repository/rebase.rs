@@ -25,7 +25,7 @@ use super::conflicted::{self, ConflictedFile};
 use super::revision::{Missing, NameError, Revision};
 use super::rewrite::{Carried, RewriteError};
 use super::snapshot::{read_any_commit, SnapshotError};
-use super::{now, Repository, UpdateError};
+use super::{now, Repository, UnfollowedError, UpdateError};
 use crate::conflict::AnyCommit;
 use crate::history::HistoryError;
 use crate::merge_base::merge_bases;
@@ -129,7 +129,9 @@ impl Repository {
     /// pending, [`RebaseError::NotOnBranch`], [`RebaseError::NoCommits`],
     /// [`RebaseError::NoSuchBranch`], [`RebaseError::NoSuchCommit`], [`RebaseError::Store`],
     /// [`RebaseError::History`], [`RebaseError::NoCommonAncestor`],
-    /// [`RebaseError::AmbiguousBase`], [`RebaseError::MergeInRange`], and, when the call looks for
+    /// [`RebaseError::AmbiguousBase`], [`RebaseError::MergeInRange`],
+    /// [`RebaseError::Unfollowed`] if the tip or the target reaches commits that a purge of the
+    /// hub removed and this clone has not followed the purge (ADR-025), and, when the call looks for
     /// a stopped rebase, [`RebaseError::Log`], [`RebaseError::Read`], and
     /// [`RebaseError::StoppedOnOtherTarget`].
     ///
@@ -169,6 +171,12 @@ impl Repository {
             .lock_writer(&allowed)
             .map_err(RebaseError::Refs)?;
         let plan = self.plan_rebase(target)?;
+        // A clone that has not followed a purge of its hub replays no removed commit and moves
+        // nothing onto one (ADR-025), checked before the snapshot, so a refusal writes nothing.
+        if !plan.up_to_date {
+            self.refuse_unfollowed(&[plan.old_tip, plan.onto])
+                .map_err(RebaseError::Unfollowed)?;
+        }
         // A rebase that stopped after its files is repeated without a snapshot (see above). It is
         // looked for before the answer "up to date": a stop after the move of the branch leaves
         // the branch on the target already.
@@ -613,6 +621,9 @@ pub enum RebaseError {
         /// The commit where the chain breaks.
         commit: CommitId,
     },
+    /// The tip of the branch or the target reaches commits that a purge of the hub removed, and
+    /// this clone has not followed the purge (ADR-025). Nothing was written.
+    Unfollowed(UnfollowedError),
     /// A commit of the range has more than one parent. A merge commit has no single base to
     /// replay it against.
     MergeInRange {
@@ -691,6 +702,7 @@ impl RebaseError {
             Self::Replay(error) => error.io_error(),
             Self::Checkout(error) | Self::CheckoutFailed { source: error, .. } => error.io_error(),
             Self::AfterSnapshot { source, .. } => source.io_error(),
+            Self::Unfollowed(error) => error.io_error(),
             Self::NotOnBranch
             | Self::NoCommits(_)
             | Self::NoSuchBranch(_)
@@ -755,6 +767,7 @@ impl fmt::Display for RebaseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Update(error) => write!(f, "could not rebase: {error}"),
+            Self::Unfollowed(error) => write!(f, "could not rebase: {error}"),
             Self::Refs(error @ RefError::Bare { .. }) => error.fmt(f),
             Self::Refs(error) => write!(f, "could not rebase, nothing of it was written: {error}"),
             Self::Log(error) => write!(f, "could not read the operation log: {error}"),
@@ -873,6 +886,7 @@ impl Error for RebaseError {
             Self::Replay(error) => error.source(),
             Self::Checkout(error) | Self::CheckoutFailed { source: error, .. } => error.source(),
             Self::AfterSnapshot { source, .. } => source.source(),
+            Self::Unfollowed(error) => error.source(),
             Self::NotOnBranch
             | Self::NoCommits(_)
             | Self::NoSuchBranch(_)

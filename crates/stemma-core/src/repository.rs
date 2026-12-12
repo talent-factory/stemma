@@ -102,6 +102,7 @@ mod submit;
 mod switch;
 mod track;
 // The removal of unreachable objects on a bare repository (STEMMA-292).
+mod unfollowed;
 mod unreachable;
 mod verdict;
 mod worktree;
@@ -161,6 +162,7 @@ pub use status::{FileChange, FileChangeKind, Saved, Status, StatusError};
 pub use submit::{broke_off, Outcome, Submission, SubmitError, MAX_HELD_LIST, SUBMIT};
 pub use switch::{Changes, Handled, Planned, SwitchError, SwitchPlan, SwitchTarget, Switched};
 pub use track::{normalize_path, normalize_path_in, TrackError, Tracking};
+pub use unfollowed::{Unfollowed, UnfollowedError};
 pub use unreachable::{RemovedObjects, UnreachableError};
 pub use worktree::{AddedWorktree, RemovedWorktree, WorktreeBranch, WorktreeError, WorktreeInfo};
 

@@ -50,7 +50,7 @@ use std::io;
 
 use super::anchor::LogAnchorError;
 use super::fetch::{self, FetchError};
-use super::{now, Repository, UpdateError};
+use super::{now, Repository, UnfollowedError, UpdateError};
 use crate::object::CommitId;
 use crate::oplog::{
     largest_entry_len, Change, Entry, Moved, OpLogError, OperationName, Receipt, MAX_ENTRY_LEN,
@@ -167,7 +167,9 @@ impl Repository {
     /// [`PushError::Update`] with [`UpdateError::Denied`] for a refusal of the authorizer,
     /// [`PushError::Remote`], [`PushError::NoSuchRemote`], [`PushError::HubKey`] for a remote
     /// without a pinned key, [`PushError::Move`] for a target that breaks a rule of a move,
-    /// [`PushError::Duplicate`] for a reference that is named twice, and
+    /// [`PushError::Duplicate`] for a reference that is named twice,
+    /// [`PushError::Unfollowed`] for a new commit that reaches commits that a purge of the hub
+    /// removed while this clone has not followed the purge (ADR-025), and
     /// [`PushError::TooLarge`] for more moves than one entry `push` holds.
     ///
     /// Before the receipt, with nothing moved in the clone: [`PushError::Objects`] if the store
@@ -254,6 +256,12 @@ impl Repository {
         if moves.is_empty() {
             return Ok(None);
         }
+        // A clone that has not followed a purge of its hub pushes no removed commit (ADR-025).
+        // The hub refuses a branch or a tag that reaches a former tip of `main` as well, but not
+        // one that forked inside the older history, nor does it name the way on.
+        let tips: Vec<CommitId> = moves.iter().filter_map(Move::new_commit).collect();
+        self.refuse_unfollowed(&tips)
+            .map_err(PushError::Unfollowed)?;
         self.require_entry_fits(remote, &moves, actor)?;
         let mut uploaded = Uploaded::default();
         let receipt = self.send_update(
@@ -712,6 +720,9 @@ pub enum PushError {
     },
     /// A reference is named twice.
     Duplicate(QualifiedName),
+    /// A new commit reaches commits that a purge of the hub removed, and this clone has not
+    /// followed the purge (ADR-025). Nothing was sent.
+    Unfollowed(UnfollowedError),
     /// The entry `push` of these moves would be larger than an entry of the log may be (64 KiB),
     /// so the clone could not record the receipt. Nothing was sent; a push
     /// of fewer references at a time fits.
@@ -821,6 +832,7 @@ impl PushError {
             Self::Sign(error) => error.io_error(),
             Self::Answer(error) | Self::ReceiptLost(error) => error.io_error(),
             Self::Unrecorded { source, .. } => source.io_error(),
+            Self::Unfollowed(error) => error.io_error(),
             Self::NoSuchRemote(_)
             | Self::HubKey(_)
             | Self::Move { .. }
@@ -845,6 +857,7 @@ impl fmt::Display for PushError {
             Self::HubKey(error) => write!(f, "{error}; nothing was pushed"),
             Self::Move { name, problem } => write!(f, "the move of `{name}`: {problem}"),
             Self::Duplicate(name) => write!(f, "the reference `{name}` is named twice"),
+            Self::Unfollowed(error) => write!(f, "{error}; nothing was pushed"),
             Self::TooLarge { moves, size } => write!(
                 f,
                 "the entry of a push of {moves} references would be {size} bytes, but an entry \
@@ -897,6 +910,7 @@ impl Error for PushError {
             Self::Answer(error) | Self::ReceiptLost(error) => error.source(),
             Self::Unreadable(error) => error.source(),
             Self::Unrecorded { source, .. } => source.source(),
+            Self::Unfollowed(error) => error.source(),
             Self::NoSuchRemote(_)
             | Self::HubKey(_)
             | Self::Move { .. }

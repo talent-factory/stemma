@@ -1958,6 +1958,39 @@ auf dem Hub nach dem Entfernen unerreichbarer Objekte.
 Ein Klon, der sich selbst gepurgt hat oder die alte Spitze nie hatte, bekommt die ungültigen
 Erklärungen also nicht zurück.
 
+{\bf Der Klon bleibt gesperrt, bis er sich selbst gepurgt hat.}
+Der Fetch bewegt keinen lokalen Branch (ADR-008), und der Klon hält die alten Objekte weiter.
+Darum lehnen \type{merge}, \type{rebase}, \type{pr merge} und \type{push} ab, solange sie entfernte
+Commits mitbrächten.
+Ein \type{rebase} des alten \type{main} auf das neue spielte sonst die entfernten Commits neu auf
+und mit ihnen das Geheimnis.
+Jeder Befehl fragt, bevor er etwas schreibt oder sendet, ob die Geschichte eines Commits, den er
+mitbringt, einen entfernten Commit erreicht.
+Entfernt ist, was die alte Geschichte eines aufgezeichneten Purge erreicht und die neue nicht,
+nach der Regel des Fold:
+Hielt der Klon die alte Spitze nie, steht der alte Stand der Remote-Referenz \type{main} für sie.
+Zur neuen Geschichte gehört auch, was der heutige Stand dieser Remote-Referenz erreicht.
+Ein Commit, der dem Speicher fehlt, gilt hier als erhalten, denn das Fehlen beweist in einem
+Klon nichts.
+Welche Commits ein Befehl mitbringt:
+\startitemize
+\item \type{merge}: die Spitzen beider Branches.
+\item \type{rebase}: die Spitze des Branch und das Ziel, ausser wenn der Branch das Ziel schon hat.
+\item \type{pr merge}: der Kopf des Pull Request und die Spitze von \type{main}, lokal wie über
+einen Hub.
+\item \type{push}: der neue Commit jeder Referenz, die sich bewegt.
+\stopitemize
+Die Ablehnung endet mit Exit-Code 1 und nennt den Commit, den Purge mit alter und neuer Spitze
+und seinem Owner und den Weg weiter: einen Purge des Klons, den ein Mensch ausführt, mit der ID
+des Blobs vom Owner.
+Danach nennen die Branches die umgeschriebenen Commits, und die Einträge \type{fetch} mit der
+alten Geschichte sind Stubs; alle vier Befehle arbeiten wieder.
+Ein Befehl, der keinen entfernten Commit mitbringt, arbeitet schon vorher wie bisher, etwa ein
+Push eines Branch auf der neuen Geschichte.
+Die Regel des Hubs über frühere Spitzen bleibt dahinter die zweite Linie
+(\in{Abschnitt}[sec:hub-purge]); der Klon erkennt dazu Branches, die unterhalb der alten Spitze
+abzweigen.
+
 \startinfobox
 {\bf Grenzen.}
 \startitemize
@@ -1968,8 +2001,10 @@ Ein Klon ohne diesen Commit lässt sie weg; er urteilt strenger, bis der Hub die
 \item Eine Erklärung, die der Klon nach dem Fetch des Purge und vor seinem eigenen Purge macht,
 liegt nach dem Purge und zählt weiter (ADR-025).
 \item Der Fetch schreibt keinen Branch um.
-Was der Klon bis zu seinem eigenen Purge ablehnt und wie er ihm folgt, ist entschieden, aber
-noch nicht gebaut (\in{Abschnitt}[sec:phase5-open]).
+Ein Befehl, mit dem der Klon dem Purge folgt (\type{purge --follow}), ist entschieden, aber noch
+nicht gebaut (\in{Abschnitt}[sec:phase5-open]).
+\item Die Sperre kennt Commits und nicht den Blob: Ein Branch, der den Blob nur in eigenen
+Commits hält, bringt ihn mit, wie auf dem Hub.
 \stopitemize
 \stopinfobox
 
@@ -3520,10 +3555,10 @@ Hardware (ADR-020).
 \item Purge auf dem Hub: Die Regel der Annahme ist gebaut (\in{Abschnitt}[sec:hub-purge]).
 Ein anderer Klon erkennt den Purge beim \type{fetch}, und seine Erklärungen über entfernte
 Commits zählen nicht mehr (\in{Abschnitt}[sec:fetch-purge]).
+Befehle, die entfernte Commits wieder einbrächten, lehnt der Klon ab, bis ein Mensch den Purge
+auch dort ausführt (\in{Abschnitt}[sec:fetch-purge]).
 Der Rest der Seite des Klons ist entschieden, aber noch nicht gebaut (ADR-014, ADR-025).
 Ein Befehl entfernt das Geheimnis zuerst auf dem Hub und danach im eigenen Klon.
-Befehle, die entfernte Commits wieder einbrächten, lehnt der Klon ab, bis ein Mensch den Purge
-auch dort ausführt.
 Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
 auf einem Hub lag, muss in jedem Fall ersetzt werden.
 Ein offener Pull Request, dessen Branch von einem entfernten Commit ausging, zählt nicht mehr und

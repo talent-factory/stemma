@@ -726,6 +726,7 @@ impl Classify for MergeBranchError {
             | Self::NotDurable { source, .. }
             | Self::SnapshotNotDurable { source, .. } => source.kind(),
             Self::AfterSnapshot { source, .. } => source.kind(),
+            Self::Unfollowed(error) => error.kind(),
             Self::EmptyMessage
             | Self::DetachedHead(_)
             | Self::NoSuchBranch(_)
@@ -754,6 +755,7 @@ impl Classify for RebaseError {
             | Self::SnapshotNotDurable { source, .. } => source.kind(),
             Self::AfterSnapshot { source, .. } => source.kind(),
             Self::BrokenChain { .. } => FailureKind::Damaged,
+            Self::Unfollowed(error) => error.kind(),
             Self::NotOnBranch
             | Self::NoCommits(_)
             | Self::NoSuchBranch(_)

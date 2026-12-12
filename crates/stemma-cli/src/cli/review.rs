@@ -166,6 +166,7 @@ fn gate_kind(error: &GateError) -> FailureKind {
         GateError::Update(inner) => inner.kind(),
         GateError::Pull(inner) => pull_kind(inner),
         GateError::Check(inner) => check_kind(inner),
+        GateError::Unfollowed(inner) => inner.kind(),
         _ => FailureKind::Other,
     }
 }

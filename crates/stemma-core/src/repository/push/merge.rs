@@ -121,7 +121,9 @@ impl Repository {
     /// # Errors
     ///
     /// [`RemoteMergeError::Gate`] for a refusal of the authorizer, a refusal of the local
-    /// verdict, and a failure of the clone before anything was sent;
+    /// verdict, a head that reaches commits that a purge of the hub removed while this clone
+    /// has not followed it ([`GateError::Unfollowed`], ADR-025), and a failure of the clone
+    /// before anything was sent;
     /// [`RemoteMergeError::Diverged`] if the local `main` holds commits that `main` on the hub
     /// does not; [`RemoteMergeError::Fetch`] for a fetch that failed; [`RemoteMergeError::Push`]
     /// for a remote without a pinned key and for the update, including a refusal of the hub,
@@ -279,6 +281,10 @@ impl Repository {
         if head != *pull.head() {
             return Err(gate(GateError::BranchMoved { number }));
         }
+        // A clone that has not followed a purge of its hub merges no removed commit (ADR-025),
+        // checked before `M` is made and anything is sent.
+        self.refuse_unfollowed(&[head, tip])
+            .map_err(|error| gate(GateError::Unfollowed(error)))?;
         let heads: BTreeMap<BranchName, CommitId> = self
             .refs()
             .branches()

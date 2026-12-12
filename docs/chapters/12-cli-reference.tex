@@ -1445,6 +1445,9 @@ oder einem Commit, den der Objektspeicher nicht hat, und bei einem offenen Purge
 Ebenso endet er, wenn Spitze und Ziel keinen gemeinsamen Commit haben,
 wenn sie mehrere beste gemeinsame Vorfahren haben (ein Criss-Cross-Merge)
 und wenn ein Commit des aufzuspielenden Bereichs mehr als einen Elternteil hat.
+Ebenso endet er, wenn die Spitze oder das Ziel Commits erreicht, die ein Purge auf dem Hub
+entfernte, dem dieser Klon noch nicht gefolgt ist (ADR-025); die Meldung nennt den Commit, den
+Purge und den Weg weiter, einen Purge des Klons durch einen Menschen.
 Diese Fälle brechen ab, bevor der Snapshot läuft, und ändern nichts.
 Das Ziel darf nicht die Change-ID des Working-Copy-Commits tragen; sonst entstünden zwei Commits
 derselben Änderung. Dieser Fall lässt den Snapshot zurück.
@@ -1552,6 +1555,9 @@ und endet mit Exit-Code 0, ohne einen Eintrag für den Merge.
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl bei einem unbekannten Branch, bei einem HEAD ohne
 Branch (die Meldung nennt \type{switch}), bei einem Branch von HEAD ohne Commit,
 bei einer leeren Nachricht und bei einem offenen Purge.
+Ebenso endet er, bevor der Snapshot läuft, wenn die Spitze eines der beiden Branches Commits
+erreicht, die ein Purge auf dem Hub entfernte, dem dieser Klon noch nicht gefolgt ist (ADR-025);
+die Meldung nennt den Weg weiter, einen Purge des Klons durch einen Menschen.
 Eine gehaltene Sperre beendet ihn mit Exit-Code 6 und ein Schaden mit Exit-Code 5.
 Ein Fehler nach dem Snapshot lässt dessen Eintrag zurück, und die Meldung nennt ihn.
 
@@ -3800,6 +3806,9 @@ Signatur das Register nicht überzeugt, wenn der Branch sich während der Signat
 der Branch seit dem Öffnen einen neuen Kopf hat, wenn der Merge einen Konflikt enthält und wenn
 kein Ergebnis einer Prüfung zählt. Bei einem Konflikt spielt der Autor den Branch neu auf und
 eröffnet einen neuen Pull Request.
+Ebenso endet \type{merge} ohne Schreiben, wenn der Kopf des Pull Request oder die Spitze von
+\type{main} Commits erreicht, die ein Purge auf dem Hub entfernte, dem dieser Klon noch nicht
+gefolgt ist (ADR-025).
 Ebenfalls Exit-Code 1 ohne Schreiben meldet \type{Paused}, wenn eine Schranke von ADR-019 die
 Änderung hält: Die Spitze von \type{main} ist rot (Stufen 2 und 3), zu viele Commits sind
 ungeprüft (\type{max-unverified}, Standard 10), oder eine andere Änderung hält die Reservierung.
@@ -3868,6 +3877,8 @@ Exit-Code 1, ohne dass etwas gesendet oder geschrieben ist:
 kein passendes Remote, ein fehlendes \type{--key} oder ein angegebenes \type{--level}.
 Exit-Code 1 auch, ohne dass ein Ref-Update gesendet ist,
 für ein lokales \type{main} mit Commits, die der Hub nicht hat,
+für einen Kopf, der Commits erreicht, die ein Purge auf dem Hub entfernte, dem der Klon noch
+nicht gefolgt ist,
 und für jede Ablehnung des lokalen Urteils wie oben;
 ein \type{fetch} des Versuchs, der etwas bewegte, steht dann im Log.
 Exit-Code 1 auch für eine Ablehnung des Hubs (403) mit ihrem vollen Grund;
@@ -4829,7 +4840,7 @@ Fetched from `origin`: 1 remote reference, 0 commits received.
   `main` was purged on `origin` by human daniel: e6d3b2bcdb12 -> f5d52b9e7a81
     reason: a key of the payment provider was committed
   This clone still holds the removed commits until it is purged as well; statements about
-  them no longer count.
+  them no longer count, and merge, rebase, pr merge and push refuse to bring them along.
 \stoptyping
 
 \section{push}
@@ -4911,7 +4922,9 @@ Exit-Code 1, ohne dass ein Ref-Update gesendet ist:
 keine Referenz, ein ungültiger Name, eine Referenz, die der Klon nicht hat, ein Name,
 der Branch und Tag ist,
 ein unbekanntes Remote, ein Remote ohne festgehaltenen Schlüssel (die Meldung nennt
-\type{remote pin}) und zu viele Referenzen für einen Eintrag;
+\type{remote pin}), zu viele Referenzen für einen Eintrag
+und ein neuer Commit, der Commits erreicht, die ein Purge auf dem Hub entfernte, dem dieser
+Klon noch nicht gefolgt ist (ADR-025; die Meldung nennt den Weg weiter, einen Purge des Klons);
 die Anmeldung eines Remote, das eine verlangt, kann dann schon gelaufen sein.
 Exit-Code 1 auch für einen Upload, dessen Stück dreimal an der Verbindung scheiterte;
 der Hub hält die Objekte davor unbenannt, und nichts hat sich bewegt.

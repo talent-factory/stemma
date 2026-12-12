@@ -1,0 +1,181 @@
+//! The guard of a clone that has not followed a purge of `main` on its hub (ADR-025, STEMMA-387).
+//!
+//! A fetch that recognized a purge records it in its entry `fetch` with the old and the new tip
+//! (STEMMA-386). The clone keeps the old objects until a person purges it (ADR-014), and its
+//! local branches may still name the old history. `merge`, `rebase`, `pr merge` and `push`
+//! therefore ask [`Repository::refuse_unfollowed`] before they write anything: a command that
+//! would bring a removed commit along is refused, such as a `rebase` of the old `main` onto the
+//! new one, which would replay the removed commits and with them the secret. No fetch moves a
+//! local branch (ADR-008), so the way on is a local purge by a person.
+//!
+//! A commit brings a removed commit along if its history reaches one: a commit that the old
+//! history of a recorded purge reaches and the new history does not. The old history is what the
+//! old tip reaches, and where the clone never held the old tip, what the remote reference `main`
+//! reached before the fetch of the purge, a former tip of `main` on the hub. The new history is
+//! what the new tip and the present remote references `main` reach, as no purge removed a commit
+//! that they reach. The walk counts a commit that the store lacks as kept, as a clone may lack
+//! any commit, and a local purge removes the old objects. The rule is the one of the local fold
+//! (STEMMA-386) and of the hub (STEMMA-384), so the guard ends when the clone has purged itself:
+//! its branches then name the rewritten commits, and the entries `fetch` that named the old
+//! history are stubs.
+//!
+//! The level of this code is 3 by ADR-004 (the merge gate).
+
+use std::collections::HashSet;
+use std::error::Error;
+use std::fmt;
+use std::io;
+
+use super::accept::{reached_from_all, reaches_past};
+use super::statements::recorded_cuts;
+use super::Repository;
+use crate::failure::{Classify, FailureKind};
+use crate::history::HistoryError;
+use crate::object::CommitId;
+use crate::oplog::OpLogError;
+use crate::refs::{BranchName, RefError, RefKind};
+use crate::register::Identity;
+use crate::store::StoreError;
+
+/// A commit that a command would bring along, and the purge of the hub whose removed commits
+/// its history reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfollowed {
+    /// The commit that the command would bring along.
+    pub commit: CommitId,
+    /// The tip of `main` on the hub before the purge.
+    pub old: CommitId,
+    /// The tip of `main` on the hub after the purge.
+    pub new: CommitId,
+    /// The owner who signed the purge statement.
+    pub owner: Identity,
+}
+
+/// Why the guard of a purge that the clone has not followed refused a command.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum UnfollowedError {
+    /// The command would bring along commits that a purge of the hub removed.
+    Unfollowed(Box<Unfollowed>),
+    /// The log could not be read.
+    Log(OpLogError),
+    /// The references could not be read.
+    Refs(RefError),
+    /// The history could not be walked: the store failed, or a parent of a commit is missing.
+    History(HistoryError),
+}
+
+impl fmt::Display for UnfollowedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unfollowed(found) => write!(
+                f,
+                "commit {} reaches commits that the purge of `main` on the hub by {} removed \
+                 ({} to {}), and this clone has not followed the purge: a person purges it \
+                 first, with `stemma purge BLOB --apply` and the blob ID from the owner",
+                found.commit, found.owner, found.old, found.new
+            ),
+            Self::Log(error) => write!(f, "the log of the recorded purges: {error}"),
+            Self::Refs(error) => write!(f, "the remote references of `main`: {error}"),
+            Self::History(error) => write!(f, "the history of a recorded purge: {error}"),
+        }
+    }
+}
+
+impl Error for UnfollowedError {
+    /// The cause of the cause, as the other errors of the crate give it: `Display` includes the
+    /// message of the wrapped error.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Unfollowed(_) => None,
+            Self::Log(error) => error.source(),
+            Self::Refs(error) => error.source(),
+            Self::History(error) => error.source(),
+        }
+    }
+}
+
+impl UnfollowedError {
+    /// The error of the file system, if a read failed on it.
+    pub fn io_error(&self) -> Option<&io::Error> {
+        match self {
+            Self::Log(error) => error.io_error(),
+            Self::Refs(error) => error.io_error(),
+            Self::History(error) => error.store_error().and_then(StoreError::io_error),
+            Self::Unfollowed(_) => None,
+        }
+    }
+}
+
+impl Classify for UnfollowedError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            Self::Unfollowed(_) => FailureKind::Other,
+            Self::Log(error) => error.kind(),
+            Self::Refs(error) => error.kind(),
+            Self::History(error) => error.kind(),
+        }
+    }
+}
+
+impl Repository {
+    /// Refuses `commits`, the commits that a command would bring along, while the history of one
+    /// of them reaches a commit that a purge of the hub removed and the clone still holds (see
+    /// the module documentation). Writes nothing. A clone without a recorded purge, or one that
+    /// holds nothing of the old history, passes without a walk of its history.
+    ///
+    /// # Errors
+    ///
+    /// [`UnfollowedError::Unfollowed`] names the first commit and the first purge found;
+    /// [`UnfollowedError::Log`], [`UnfollowedError::Refs`] and [`UnfollowedError::History`]
+    /// are failures of the reads.
+    pub(crate) fn refuse_unfollowed(&self, commits: &[CommitId]) -> Result<(), UnfollowedError> {
+        if commits.is_empty() || self.is_bare() {
+            return Ok(());
+        }
+        let entries = self.oplog().entries().map_err(UnfollowedError::Log)?;
+        let cuts = recorded_cuts(&entries);
+        if cuts.is_empty() {
+            return Ok(());
+        }
+        let main = BranchName::try_new("main").expect("`main` is a branch name");
+        let present: Vec<CommitId> = self
+            .refs()
+            .remote_refs()
+            .map_err(UnfollowedError::Refs)?
+            .into_iter()
+            .filter(|(name, _)| name.kind == RefKind::Branch && name.name == main)
+            .map(|(_, reference)| reference.commit)
+            .collect();
+        let store = self.objects();
+        for cut in &cuts {
+            let old = reached_from_all(store, cut.old.iter().copied())
+                .map_err(UnfollowedError::History)?;
+            if old.is_empty() {
+                // The clone holds nothing of the old history: a local purge removed it, or the
+                // clone never held it.
+                continue;
+            }
+            let kept: HashSet<CommitId> =
+                reached_from_all(store, cut.new.iter().chain(&present).copied())
+                    .map_err(UnfollowedError::History)?;
+            if old.iter().all(|commit| kept.contains(commit)) {
+                continue;
+            }
+            for &commit in commits {
+                // A commit that the store lacks counts as kept: absence proves nothing in a clone.
+                let reached = reaches_past(store, commit, &kept, &old, |_, _| Ok(false))
+                    .map_err(UnfollowedError::History)?;
+                if reached {
+                    return Err(UnfollowedError::Unfollowed(Box::new(Unfollowed {
+                        commit,
+                        old: cut.old[0],
+                        new: cut.new[0],
+                        owner: cut.owner.clone(),
+                    })));
+                }
+            }
+        }
+        Ok(())
+    }
+}
