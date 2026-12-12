@@ -750,6 +750,56 @@ pub(crate) fn example_refused_purge() -> ErrorMessage {
     )])
 }
 
+/// The checked-in example `error-refused-purge-branch`: a branch still holds the history that the
+/// purge removes (STEMMA-384).
+pub(crate) fn example_refused_purge_branch() -> ErrorMessage {
+    references(vec![refused(
+        "heads/main",
+        RefusalReason::Purge(PurgeRefusal::Branch(
+            BranchName::try_new("feature").unwrap(),
+        )),
+    )])
+}
+
+/// The checked-in example `error-refused-purged`: a branch and a tag that would bring back a
+/// former tip of `main` that a purge removed (STEMMA-384).
+pub(crate) fn example_refused_purged() -> ErrorMessage {
+    references(vec![
+        refused("heads/old", RefusalReason::Purged(commit(7))),
+        refused("tags/v0.9", RefusalReason::Purged(commit(7))),
+    ])
+}
+
+#[test]
+fn a_reference_that_brings_back_a_former_tip_is_written_and_read_back() {
+    let message = example_refused_purged();
+    let text = round_trip(&message);
+    let tip = commit(7);
+    assert_eq!(
+        text,
+        format!(
+            "stemma-protocol 1\nerror refused\nref heads/old purged {tip}\nref tags/v0.9 purged {tip}\n"
+        )
+    );
+    assert!(!RefusalReason::Purged(tip).to_string().is_empty());
+    // `main` itself is never refused so, and the commit has one spelling.
+    assert_eq!(
+        RefusedReference::try_new(name("heads/main"), RefusalReason::Purged(tip)),
+        Err(RecordProblem::RefusalReason)
+    );
+    for line in [
+        "ref heads/main purged b3:0707070707070707070707070707070707070707070707070707070707070707",
+        "ref heads/old purged -",
+        "ref heads/old purged x",
+        "ref heads/old purged",
+    ] {
+        assert!(
+            parse(&format!("error refused\n{line}\n")).is_err(),
+            "{line}"
+        );
+    }
+}
+
 #[test]
 fn every_verdict_of_a_purge_is_written_after_purge_and_read_back() {
     let verdicts = [
@@ -761,6 +811,10 @@ fn every_verdict_of_a_purge_is_written_after_purge_and_read_back() {
         (
             PurgeRefusal::Tag(BranchName::try_new("v1.0").unwrap()),
             "tag v1.0",
+        ),
+        (
+            PurgeRefusal::Branch(BranchName::try_new("feature").unwrap()),
+            "branch feature",
         ),
         (
             PurgeRefusal::Unusable(reason("the new tip holds no register")),
@@ -792,6 +846,7 @@ fn every_verdict_of_a_purge_is_written_after_purge_and_read_back() {
         "ref heads/main purge tips x",
         "ref heads/main purge tag -",
         "ref heads/main purge tag a b",
+        "ref heads/main purge branch -",
         "ref heads/main purge unknown -",
         "ref heads/main purge tips",
     ] {

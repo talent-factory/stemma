@@ -790,3 +790,390 @@ fn a_reference_whose_commit_is_missing_after_a_purge_is_damage() {
     assert!(error.answer().is_none());
     assert_eq!(p.hub().branch("main"), Some(root));
 }
+
+// Branches in a purge, and the removed history that does not come back (STEMMA-384).
+
+/// The reason for which the hub refused `reference`.
+fn refusal_of(answer: Result<RecordEntry, ErrorMessage>, reference: &str) -> RefusalReason {
+    match answer {
+        Err(ErrorMessage::Refused(Refused::References(refused))) => refused
+            .reason_of(&name(reference))
+            .unwrap_or_else(|| panic!("`{reference}` is refused"))
+            .clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+impl Purging {
+    /// A commit of `author` on `parent`, stored on the hub.
+    fn child_of(&mut self, author: &str, parent: CommitId, file: &str) -> CommitId {
+        let register = register_of().encode();
+        let files = self.m.f.files_with(&register, &[(file, "work\n")]);
+        let commit = self.m.f.commit(author, &files, vec![parent]);
+        self.upload(commit);
+        commit
+    }
+
+    /// Sets the new reference `reference` to `commit` by `signer`.
+    fn create(&mut self, reference: &str, commit: CommitId, signer: &Seeded) {
+        let moved = Move::try_new(name(reference), None, None, Some(commit), None).unwrap();
+        self.send(vec![moved], signer).unwrap();
+    }
+
+    /// The move of `reference` from where the record leaves it to `new`, `None` for a deletion.
+    fn move_to(&self, reference: &str, new: Option<CommitId>) -> Move {
+        let chain = self.hub().chain();
+        let reference = name(reference);
+        Move::try_new(
+            reference.clone(),
+            chain.entry_of(&reference),
+            chain.commit_of(&reference),
+            new,
+            None,
+        )
+        .unwrap()
+    }
+}
+
+#[test]
+fn a_branch_that_holds_the_old_history_is_deleted_or_moved_in_the_same_update() {
+    let mut p = Purging::new();
+    let root = p.root();
+    let merged = p.merged;
+    let work = p.child_of("daniel", merged, "docs/work.md");
+    p.create("heads/work", work, &daniel());
+    p.create("heads/old", merged, &daniel());
+    // A branch on the history that stays is no obstacle.
+    p.create("heads/kept", root, &daniel());
+    let rewritten = p.rewritten(&register_of().encode());
+    let statement = p.statement(rewritten, &daniel());
+    p.submit(&statement).unwrap();
+    let purge = |p: &Purging| p.main_to(rewritten, Some(statement.hash()));
+
+    let answer = p.send(vec![purge(&p)], &daniel());
+    assert_eq!(
+        refusal_of_main(answer),
+        RefusalReason::Purge(PurgeRefusal::Branch(branch("old")))
+    );
+    // A move to a commit that still reaches the old history does not help either.
+    let answer = p.send(
+        vec![
+            purge(&p),
+            p.move_to("heads/old", None),
+            p.move_to("heads/work", Some(merged)),
+        ],
+        &daniel(),
+    );
+    assert_eq!(
+        refusal_of_main(answer),
+        RefusalReason::Purge(PurgeRefusal::Branch(branch("work")))
+    );
+    assert_eq!(p.hub().branch("main"), Some(merged));
+
+    // `old` is deleted and `work` moves to its rewritten version on the new history.
+    let again = p.child_of("daniel", rewritten, "docs/work.md");
+    p.send(
+        vec![
+            purge(&p),
+            p.move_to("heads/old", None),
+            p.move_to("heads/work", Some(again)),
+        ],
+        &daniel(),
+    )
+    .unwrap();
+    assert_eq!(p.hub().branch("main"), Some(rewritten));
+    assert_eq!(p.hub().branch("old"), None);
+    assert_eq!(p.hub().branch("work"), Some(again));
+    assert_eq!(p.hub().branch("kept"), Some(root));
+}
+
+#[test]
+fn a_foreign_lease_stops_neither_the_move_nor_the_deletion_of_an_affected_branch() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let hers = p.child_of("mia", merged, "docs/hers.md");
+    p.create("heads/hers", hers, &mia());
+    p.create("heads/gone", merged, &mia());
+    // A branch of Mia that holds no removed commit keeps its lease.
+    let root = p.root();
+    p.create("heads/other", root, &mia());
+    let rewritten = p.rewritten(&register_of().encode());
+    let statement = p.statement(rewritten, &daniel());
+    p.submit(&statement).unwrap();
+    let again = p.child_of("mia", rewritten, "docs/hers.md");
+
+    // The lease of Mia still stops every other branch.
+    let answer = p.send(
+        vec![
+            p.main_to(rewritten, Some(statement.hash())),
+            p.move_to("heads/gone", None),
+            p.move_to("heads/hers", Some(again)),
+            p.move_to("heads/other", Some(rewritten)),
+        ],
+        &daniel(),
+    );
+    let mia_id = Identity::human("mia").unwrap();
+    assert!(matches!(
+        refusal_of(answer, "heads/other"),
+        RefusalReason::Leased { holder, .. } if holder == mia_id
+    ));
+    assert_eq!(p.hub().branch("hers"), Some(hers));
+
+    p.send(
+        vec![
+            p.main_to(rewritten, Some(statement.hash())),
+            p.move_to("heads/gone", None),
+            p.move_to("heads/hers", Some(again)),
+        ],
+        &daniel(),
+    )
+    .unwrap();
+    assert_eq!(p.hub().branch("hers"), Some(again));
+    assert_eq!(p.hub().branch("gone"), None);
+}
+
+#[test]
+fn the_lease_is_passed_only_in_the_update_of_an_accepted_purge() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let hers = p.child_of("mia", merged, "docs/hers.md");
+    p.create("heads/hers", hers, &mia());
+    // A tag holds the old history, so the purge is refused.
+    p.create("tags/v1", merged, &daniel());
+    let rewritten = p.rewritten(&register_of().encode());
+    let statement = p.statement(rewritten, &daniel());
+    p.submit(&statement).unwrap();
+
+    let answer = p.send(
+        vec![
+            p.main_to(rewritten, Some(statement.hash())),
+            p.move_to("heads/hers", None),
+        ],
+        &daniel(),
+    );
+
+    let Err(ErrorMessage::Refused(Refused::References(refused))) = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(
+        refused.reason_of(&name("heads/main")),
+        Some(&RefusalReason::Purge(PurgeRefusal::Tag(branch("v1"))))
+    );
+    assert!(matches!(
+        refused.reason_of(&name("heads/hers")),
+        Some(RefusalReason::Leased { .. })
+    ));
+    // Without a purge, the branch of Mia moves by its ordinary rule.
+    let answer = p.send(vec![p.move_to("heads/hers", None)], &daniel());
+    assert!(matches!(
+        refusal_of(answer, "heads/hers"),
+        RefusalReason::Leased { .. }
+    ));
+    assert_eq!(p.hub().branch("hers"), Some(hers));
+}
+
+#[test]
+fn the_former_holder_stays_the_write_owner_of_a_branch_that_a_purge_moved() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let hers = p.child_of("mia", merged, "docs/hers.md");
+    p.create("heads/hers", hers, &mia());
+    let rewritten = p.rewritten(&register_of().encode());
+    let statement = p.statement(rewritten, &daniel());
+    p.submit(&statement).unwrap();
+    let again = p.child_of("mia", rewritten, "docs/hers.md");
+    p.send(
+        vec![
+            p.main_to(rewritten, Some(statement.hash())),
+            p.move_to("heads/hers", Some(again)),
+        ],
+        &daniel(),
+    )
+    .unwrap();
+
+    // While the entry of the purge is the last one of the branch, Mia opens a pull request on it.
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("hers"), again, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    p.submit(&opening).unwrap();
+    // Ana is refused by the lease of Mia, which the purge did not take over.
+    let mia_id = Identity::human("mia").unwrap();
+    let answer = p.send(vec![p.move_to("heads/hers", Some(rewritten))], &ana());
+    assert!(matches!(
+        refusal_of(answer, "heads/hers"),
+        RefusalReason::Leased { holder, .. } if holder == mia_id
+    ));
+    // Mia goes on working on her rewritten branch.
+    let next = p.child_of("mia", again, "docs/next.md");
+    p.send(vec![p.move_to("heads/hers", Some(next))], &mia())
+        .unwrap();
+    assert_eq!(p.hub().branch("hers"), Some(next));
+}
+
+#[test]
+fn a_statement_about_a_commit_that_reaches_a_removed_commit_is_void() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    // Mia forks a branch from the merge that the purge removes and opens a pull request.
+    let head = p.child_of("mia", merged, "docs/fork.md");
+    p.create("heads/fork", head, &mia());
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("fork"), head, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    p.submit(&opening).unwrap();
+    let approval = Approval::new(Some(repository_id()), opening.hash(), head);
+    let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+
+    let root = p.root();
+    let statement = p.statement(root, &daniel());
+    p.submit(&statement).unwrap();
+    p.send(
+        vec![
+            p.main_to(root, Some(statement.hash())),
+            p.move_to("heads/fork", None),
+        ],
+        &daniel(),
+    )
+    .unwrap();
+
+    // The head is no removed commit itself, and it reaches one: the pull request is unknown.
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+    // So it stays after the removal of unreachable objects took the head and the merge.
+    remove_unreachable(&p);
+    assert_eq!(
+        p.hub().repository.objects().get_commit(&head).unwrap(),
+        None
+    );
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+}
+
+#[test]
+fn the_removed_history_does_not_come_back_by_a_branch_or_a_tag() {
+    let mut p = Purging::new();
+    let root = p.root();
+    let merged = p.merged;
+    let statement = p.statement(root, &daniel());
+    p.submit(&statement).unwrap();
+    p.send(vec![p.main_to(root, Some(statement.hash()))], &daniel())
+        .unwrap();
+    let fork = p.child_of("mia", merged, "docs/fork.md");
+
+    let set = |p: &mut Purging, reference: &str, commit: CommitId| {
+        let moved = Move::try_new(name(reference), None, None, Some(commit), None).unwrap();
+        p.send(vec![moved], &mia())
+    };
+    // A branch on a former tip, a branch that reaches one, and a tag on one are refused.
+    for (reference, commit) in [
+        ("heads/back", merged),
+        ("heads/fork", fork),
+        ("tags/back", merged),
+    ] {
+        let answer = set(&mut p, reference, commit);
+        assert_eq!(
+            refusal_of(answer, reference),
+            RefusalReason::Purged(merged),
+            "{reference}"
+        );
+    }
+    // The same after the removal of unreachable objects took the old tip: a clone that has not
+    // followed uploads it again.
+    remove_unreachable(&p);
+    assert_eq!(
+        p.hub().repository.objects().get_commit(&merged).unwrap(),
+        None
+    );
+    p.upload(fork);
+    let answer = set(&mut p, "heads/fork", fork);
+    assert_eq!(
+        refusal_of(answer, "heads/fork"),
+        RefusalReason::Purged(merged)
+    );
+    // A branch on the history that stays is accepted.
+    let fresh = p.child_of("mia", root, "docs/fresh.md");
+    set(&mut p, "heads/fresh", fresh).unwrap();
+}
+
+#[test]
+fn a_statement_about_a_commit_on_the_kept_history_keeps_counting() {
+    let mut p = Purging::new();
+    let root = p.root();
+    // Mia forks from the root, which the purge keeps, and opens a pull request before it.
+    let head = p.child_of("mia", root, "docs/side.md");
+    p.create("heads/side", head, &mia());
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("side"), head, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    p.submit(&opening).unwrap();
+    let statement = p.statement(root, &daniel());
+    p.submit(&statement).unwrap();
+    p.send(vec![p.main_to(root, Some(statement.hash()))], &daniel())
+        .unwrap();
+
+    // The pull request is still known, before and after the removal of unreachable objects.
+    let approve = |p: &mut Purging| {
+        let approval = Approval::new(Some(repository_id()), opening.hash(), head);
+        let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+        p.submit(&approval)
+    };
+    approve(&mut p).unwrap();
+    remove_unreachable(&p);
+    let check =
+        Checked::try_new(Some(repository_id()), head, Some(root), CheckResult::Pass).unwrap();
+    let check = Statement::sign(Body::Check(check), &ana()).unwrap();
+    p.submit(&check).unwrap();
+    approve(&mut p).unwrap();
+}
+
+#[test]
+fn a_branch_that_the_purge_sets_belongs_to_the_owner_who_purged() {
+    let mut p = Purging::new();
+    let rewritten = p.rewritten(&register_of().encode());
+    let statement = p.statement(rewritten, &daniel());
+    p.submit(&statement).unwrap();
+    let rescue = Move::try_new(name("heads/rescue"), None, None, Some(rewritten), None).unwrap();
+    p.send(
+        vec![p.main_to(rewritten, Some(statement.hash())), rescue],
+        &daniel(),
+    )
+    .unwrap();
+
+    let answer = p.send(vec![p.move_to("heads/rescue", None)], &ana());
+    let daniel_id = Identity::human("daniel").unwrap();
+    assert!(matches!(
+        refusal_of(answer, "heads/rescue"),
+        RefusalReason::Leased { holder, .. } if holder == daniel_id
+    ));
+}
+
+#[test]
+fn the_lease_after_a_purge_runs_from_the_entry_before_it() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let hers = p.child_of("mia", merged, "docs/hers.md");
+    p.create("heads/hers", hers, &mia());
+    let rewritten = p.rewritten(&register_of().encode());
+    let statement = p.statement(rewritten, &daniel());
+    p.submit(&statement).unwrap();
+    let again = p.child_of("mia", rewritten, "docs/hers.md");
+    // The lease of Mia has ended by the time of the purge, which does not begin a new one.
+    let hub_time = &p.hub().time;
+    hub_time.set(hub_time.get() + 2 * 3600);
+    p.send(
+        vec![
+            p.main_to(rewritten, Some(statement.hash())),
+            p.move_to("heads/hers", Some(again)),
+        ],
+        &daniel(),
+    )
+    .unwrap();
+
+    // Ana takes the branch at once: neither Mia nor Daniel holds a lease on it.
+    p.send(vec![p.move_to("heads/hers", None)], &ana()).unwrap();
+    assert_eq!(p.hub().branch("hers"), None);
+}

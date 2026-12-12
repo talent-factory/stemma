@@ -15,7 +15,8 @@ use std::io;
 use std::path::PathBuf;
 
 use super::{
-    AcceptContext, AcceptError, CurrentVisibility, Lock, Record, RecordDestination, RecordStep,
+    names_purge, AcceptContext, AcceptError, CurrentVisibility, Lock, Record, RecordDestination,
+    RecordStep,
 };
 use crate::allowed::Allowed;
 use crate::evidence::{self, Evidence, Merge, Placed};
@@ -495,8 +496,10 @@ pub(super) fn reached_from(
 
 /// The held statements that no longer count because a purge removed a commit that they name
 /// (ADR-014, ADR-025): a statement that lies before the entry of a purge and names a commit that
-/// the new tip does not reach and that the old tip reaches. A statement that the hub accepted
-/// after the purge was judged by the new history and keeps counting.
+/// reaches a commit which the new tip does not reach and the old tip reaches (decision 6A of
+/// STEMMA-378, built in STEMMA-384), such as the head of a branch that forked from the removed
+/// history. A statement that the hub accepted after the purge was judged by the new history and
+/// keeps counting.
 ///
 /// The removal of unreachable objects takes the old history from the store, and the old tip
 /// with it. `live` is what the branches and the tags reach in a store that holds all of it, the
@@ -535,27 +538,10 @@ pub(super) fn voided_by_purges(
                 if kept.contains(&commit) {
                     continue;
                 }
-                let gone = if old.contains(&commit) {
-                    true
-                } else if let Some(known) = removed_by_cut.get(&commit) {
+                let gone = if let Some(known) = removed_by_cut.get(&commit) {
                     *known
                 } else {
-                    let there = match history::read_commit(store, commit, None) {
-                        Ok(_) => true,
-                        Err(HistoryError::Missing { .. }) => false,
-                        Err(error) => return Err(error),
-                    };
-                    let verdict = match (there, live) {
-                        (true, _) | (false, None) => false,
-                        // A reference that reaches an absent commit has a damaged history.
-                        (false, Some(live)) if live.contains(&commit) => {
-                            return Err(HistoryError::Missing {
-                                id: commit,
-                                child: None,
-                            });
-                        }
-                        (false, Some(_)) => true,
-                    };
+                    let verdict = reaches_removed(store, commit, &kept, &old, live)?;
                     removed_by_cut.insert(commit, verdict);
                     verdict
                 };
@@ -570,6 +556,63 @@ pub(super) fn voided_by_purges(
         }
     }
     Ok(void)
+}
+
+/// Whether `commit` reaches a commit that one purge removed: one that the old tip reaches
+/// (`old`) and the new tip does not (`kept`). A commit that the store does not hold was removed
+/// as well where `live` is known and does not hold it, and where `live` holds it the history is
+/// damaged. Without `live`, as in the store of a clone, an absent commit counts as kept.
+fn reaches_removed(
+    store: &dyn ObjectStore,
+    commit: CommitId,
+    kept: &HashSet<CommitId>,
+    old: &HashSet<CommitId>,
+    live: Option<&HashSet<CommitId>>,
+) -> Result<bool, HistoryError> {
+    reaches_past(store, commit, kept, old, |id, error| match live {
+        // The store of a clone may lack any commit, so absence proves nothing there.
+        None => Ok(false),
+        // A reference that reaches an absent commit has a damaged history.
+        Some(live) if live.contains(&id) => Err(error),
+        Some(_) => Ok(true),
+    })
+}
+
+/// Whether the history of `tip` reaches a commit in `hit`. The walk stops at a commit in
+/// `kept`: its history is kept, so a commit in both counts as kept. `absent` judges a commit
+/// that the store does not hold, with the error of the read: `Ok(true)` counts it as a hit,
+/// `Ok(false)` ends the walk on that path, and an error ends the whole walk.
+///
+/// # Errors
+///
+/// The error of `absent`, or of the history if the store fails.
+pub(super) fn reaches_past(
+    store: &dyn ObjectStore,
+    tip: CommitId,
+    kept: &HashSet<CommitId>,
+    hit: &HashSet<CommitId>,
+    mut absent: impl FnMut(CommitId, HistoryError) -> Result<bool, HistoryError>,
+) -> Result<bool, HistoryError> {
+    let mut seen = HashSet::new();
+    let mut stack = vec![(tip, None)];
+    while let Some((id, child)) = stack.pop() {
+        if kept.contains(&id) || !seen.insert(id) {
+            continue;
+        }
+        if hit.contains(&id) {
+            return Ok(true);
+        }
+        match history::read_commit(store, id, child) {
+            Ok(read) => stack.extend(read.parents().iter().map(|&parent| (parent, Some(id)))),
+            Err(error @ HistoryError::Missing { .. }) => {
+                if absent(id, error)? {
+                    return Ok(true);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
 }
 
 /// [`voided_by_purges`] for the store of a clone, without tips: an absent commit counts as kept.
@@ -1061,19 +1104,23 @@ impl Repository {
         }
     }
 
-    /// The rule of the write ownership for an opening (ADR-025): the opener is the actor of the
-    /// last record entry of the branch, and the lease that this entry began has not ended by
-    /// the time of the hub. A branch that the record left deleted has no write owner.
+    /// The rule of the write ownership for an opening (ADR-025): the opener is the write owner
+    /// of the branch ([`Record::write_owner`]: the actor of the last record entry of the branch
+    /// that is no entry of a purge which moved it), and the lease that this entry began has not
+    /// ended by the time of the hub. A branch that the record left deleted has no write owner.
     fn require_write_owner(
         &self,
         branch: &BranchName,
         state: &State<'_>,
     ) -> Result<(), StatementError> {
+        // A purge that moved the branch leaves the write ownership with the entry before it
+        // (STEMMA-384).
         let owner = state
             .record
-            .owners
-            .get(&branch_reference(branch))
-            .filter(|owner| owner.commit.is_some() && owner.actor == state.identity)
+            .write_owner(&branch_reference(branch), |hash| {
+                Ok::<_, StatementError>(names_purge(state.held, hash))
+            })?
+            .filter(|owner| owner.actor == state.identity)
             .ok_or(StatementRefusal::NotWriteOwner)?;
         let policy = match self.policy_at(&state.tip, true) {
             Ok(policy) => policy,

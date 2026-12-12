@@ -45,6 +45,7 @@
 //! incomplete <one line>              policy <one line>
 //! gate <verdict> <facts>             namespace-owner <human or agent> <id>
 //! purge <verdict> <facts>            bad-policy <one line>
+//! purged <commit>
 //! ```
 //!
 //! `gate -` refuses a move of `main` that is no move from its tip `T` to a merge `M`, such as
@@ -73,8 +74,12 @@
 //! not-owner -                        signer -
 //! tips -                             used -
 //! owner-missing -                    tag <name>
-//! unusable <one line>
+//! branch <name>                      unusable <one line>
 //! ```
+//!
+//! `purged <commit>` refuses a branch or a tag that an update sets to a commit that reaches a
+//! former tip of `main` which the present `main` does not reach (STEMMA-384): the history that a
+//! purge removed does not come back. The commit is that former tip.
 //!
 //! Nothing of it leaks: who is answered a refusal may read the repository and could compute all
 //! of it. A refusal is recorded in no shared format; the record of ref updates holds accepted
@@ -116,7 +121,8 @@ pub enum RefusalReason {
     },
     /// Another actor holds the write ownership of the branch, and its lease has not ended.
     Leased {
-        /// The write owner: the actor of the last record entry of the name.
+        /// The write owner: the actor of the last record entry of the name that is no entry of a
+        /// purge which moved the branch (STEMMA-384).
         holder: Identity,
         /// The end of the lease, in seconds since the Unix epoch, by the time of the hub.
         expires: i64,
@@ -164,6 +170,11 @@ pub enum RefusalReason {
     // The purge of `main` on a hub (STEMMA-310).
     /// The purge of `main` that the evidence names is refused, with the verdict and its facts.
     Purge(PurgeRefusal),
+    // The removed history does not come back (STEMMA-384).
+    /// The update sets a branch or a tag to a commit that reaches a former tip of `main` which
+    /// the present `main` does not reach, so it would bring back what a purge removed. Carries
+    /// that former tip, a value of `main` in the record.
+    Purged(CommitId),
 }
 
 impl fmt::Display for RefusalReason {
@@ -211,6 +222,10 @@ impl fmt::Display for RefusalReason {
                  commit of `main` does not hold {owner} as an owner with each of its keys"
             ),
             Self::Purge(verdict) => write!(f, "the purge is refused: {verdict}"),
+            Self::Purged(tip) => write!(
+                f,
+                "the commit reaches {tip}, a former tip of `main` that a purge removed"
+            ),
         }
     }
 }
@@ -233,6 +248,7 @@ impl RefusalReason {
             Self::Verdict(verdict) => format!("gate {}", verdict.encode()),
             Self::NamespaceOwner(owner) => format!("namespace-owner {owner}"),
             Self::Purge(verdict) => format!("purge {}", verdict.encode()),
+            Self::Purged(tip) => format!("purged {tip}"),
         }
     }
 
@@ -274,6 +290,7 @@ impl RefusalReason {
             "gate" if facts == NONE => Ok(Self::Gate),
             "gate" => GateRefusal::parse(line, facts).map(Self::Verdict),
             "purge" => PurgeRefusal::parse(line, facts).map(Self::Purge),
+            "purged" => parse_commit(line, facts).map(Self::Purged),
             "reserved" => none(Self::Reserved),
             "no-register" => none(Self::NoRegister),
             "bad-register" => text(Self::BadRegister),
@@ -320,7 +337,9 @@ impl RefusedReference {
     /// [`BadPolicy`](RefusalReason::BadPolicy),
     /// [`NamespaceOwner`](RefusalReason::NamespaceOwner), and [`Purge`](RefusalReason::Purge)
     /// are reasons of `heads/main` only;
-    /// [`Leased`](RefusalReason::Leased) and [`Policy`](RefusalReason::Policy) are reasons of a branch other than `main`; and
+    /// [`Leased`](RefusalReason::Leased) and [`Policy`](RefusalReason::Policy) are reasons of a
+    /// branch other than `main`; [`Purged`](RefusalReason::Purged) is a reason of a branch other
+    /// than `main` or of a tag; and
     /// [`Denied`](RefusalReason::Denied) names `push` for a branch and `tag` or `untag` for a
     /// tag. [`Reserved`](RefusalReason::Reserved), [`Conflict`](RefusalReason::Conflict), and
     /// [`Incomplete`](RefusalReason::Incomplete) fit every reference.
@@ -337,6 +356,7 @@ impl RefusedReference {
             | RefusalReason::NamespaceOwner(_)
             | RefusalReason::Purge(_) => main,
             RefusalReason::Leased { .. } | RefusalReason::Policy(_) => branch && !main,
+            RefusalReason::Purged(_) => !main,
             RefusalReason::Denied { operation } => (operation.kind() == RefKind::Branch) == branch,
             RefusalReason::Reserved | RefusalReason::Conflict(_) | RefusalReason::Incomplete(_) => {
                 true
@@ -866,6 +886,10 @@ pub enum PurgeRefusal {
     /// reaches a commit that the purge removes from `main`. Carries the name of the first such
     /// tag.
     Tag(BranchName),
+    /// A branch other than `main` that stays after the update (one that it does not delete, or
+    /// one that it sets or moves) reaches a commit that the purge removes from `main`
+    /// (STEMMA-384). Carries the name of the first such branch.
+    Branch(BranchName),
     /// The register or the policy of the new tip cannot be used, which every later update of
     /// `main` reads, or, in a namespace repository, its namespace (ADR-027). Carries what the
     /// reader reported.
@@ -893,6 +917,11 @@ impl fmt::Display for PurgeRefusal {
                 "the tag `{tag}` reaches a commit that the purge removes, and the update does not \
                  delete it"
             ),
+            Self::Branch(branch) => write!(
+                f,
+                "the branch `{branch}` reaches a commit that the purge removes, and the update \
+                 neither deletes it nor moves it to a commit that reaches none"
+            ),
             Self::Unusable(reason) => write!(
                 f,
                 "the register or the policy of the new tip cannot be used: {reason}"
@@ -911,6 +940,7 @@ impl PurgeRefusal {
             Self::Used => format!("used {NONE}"),
             Self::OwnerMissing => format!("owner-missing {NONE}"),
             Self::Tag(tag) => format!("tag {tag}"),
+            Self::Branch(branch) => format!("branch {branch}"),
             Self::Unusable(reason) => format!("unusable {reason}"),
         }
     }
@@ -933,6 +963,7 @@ impl PurgeRefusal {
             "used" => none(Self::Used),
             "owner-missing" => none(Self::OwnerMissing),
             "tag" => facts.parse().map(Self::Tag).map_err(|_| fields()),
+            "branch" => facts.parse().map(Self::Branch).map_err(|_| fields()),
             "unusable" if is_reason(facts) => Ok(Self::Unusable(Reason(facts.to_owned()))),
             "unusable" => Err(malformed(line, Malformed::Reason)),
             _ => Err(fields()),

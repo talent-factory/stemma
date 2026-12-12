@@ -277,6 +277,9 @@ fn written(example_name: &str) -> Vec<u8> {
         }
         // The purge of `main` on a hub (STEMMA-310).
         "error-refused-purge" => refusal::tests::example_refused_purge().encode(),
+        // Branches in a purge and the removed history (STEMMA-384).
+        "error-refused-purge-branch" => refusal::tests::example_refused_purge_branch().encode(),
+        "error-refused-purged" => refusal::tests::example_refused_purged().encode(),
         // The statements of a namespace (ADR-027, STEMMA-298).
         "held-namespace-reservation" => namespace::tests::example_held_reservation().encode(),
         "held-namespace-statement" => namespace::tests::example_held().encode(),
