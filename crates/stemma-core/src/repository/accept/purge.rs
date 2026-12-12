@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::statement::reached_from;
+use super::statement::{reached_from, reaches_past};
 use super::{main_reference, AcceptError, Record, Sender};
 use crate::conflict::AnyCommit;
 use crate::history::{self, HistoryError};
@@ -94,20 +94,10 @@ impl Removal {
         store: &dyn ObjectStore,
         tip: CommitId,
     ) -> Result<bool, AcceptError> {
-        let history = |error: HistoryError| AcceptError::History(Box::new(error));
-        let mut seen = HashSet::new();
-        let mut stack = vec![(tip, None)];
-        while let Some((id, child)) = stack.pop() {
-            if self.kept.contains(&id) || !seen.insert(id) {
-                continue;
-            }
-            if self.removed.contains(&id) {
-                return Ok(true);
-            }
-            let commit = history::read_commit(store, id, child).map_err(history)?;
-            stack.extend(commit.parents().iter().map(|&parent| (parent, Some(id))));
-        }
-        Ok(false)
+        // The store of a hub holds every commit that a reference reaches, so an absent one is
+        // damage.
+        reaches_past(store, tip, &self.kept, &self.removed, |_, error| Err(error))
+            .map_err(|error| AcceptError::History(Box::new(error)))
     }
 
     /// The branches other than `main` that `moves` moves or deletes and whose commit before the
@@ -169,10 +159,9 @@ impl Repository {
     ) -> Result<Result<(), RefusalReason>, AcceptError> {
         let refuse = |verdict: PurgeRefusal| Ok(Err(RefusalReason::Purge(verdict)));
         let main = main_reference();
-        let moved = moves
-            .iter()
-            .find(|moved| moved.name() == &main)
-            .expect("the update moves `main`");
+        let Some(moved) = moves.iter().find(|moved| moved.name() == &main) else {
+            return refuse(PurgeRefusal::Tips);
+        };
         let Body::Purge(purge) = held.statement().body() else {
             unreachable!("the evidence names a held purge statement")
         };

@@ -559,10 +559,9 @@ pub(super) fn voided_by_purges(
 }
 
 /// Whether `commit` reaches a commit that one purge removed: one that the old tip reaches
-/// (`old`) and the new tip does not (`kept`). The walk stops at a commit that the new tip
-/// reaches. A commit that the store does not hold was removed as well where `live` is known and
-/// does not hold it, and where `live` holds it the history is damaged. Without `live`, as in the
-/// store of a clone, an absent commit counts as kept.
+/// (`old`) and the new tip does not (`kept`). A commit that the store does not hold was removed
+/// as well where `live` is known and does not hold it, and where `live` holds it the history is
+/// damaged. Without `live`, as in the store of a clone, an absent commit counts as kept.
 fn reaches_removed(
     store: &dyn ObjectStore,
     commit: CommitId,
@@ -570,24 +569,46 @@ fn reaches_removed(
     old: &HashSet<CommitId>,
     live: Option<&HashSet<CommitId>>,
 ) -> Result<bool, HistoryError> {
+    reaches_past(store, commit, kept, old, |id, error| match live {
+        // The store of a clone may lack any commit, so absence proves nothing there.
+        None => Ok(false),
+        // A reference that reaches an absent commit has a damaged history.
+        Some(live) if live.contains(&id) => Err(error),
+        Some(_) => Ok(true),
+    })
+}
+
+/// Whether the history of `tip` reaches a commit in `hit`. The walk stops at a commit in
+/// `kept`: its history is kept, so a commit in both counts as kept. `absent` judges a commit
+/// that the store does not hold, with the error of the read: `Ok(true)` counts it as a hit,
+/// `Ok(false)` ends the walk on that path, and an error ends the whole walk.
+///
+/// # Errors
+///
+/// The error of `absent`, or of the history if the store fails.
+pub(super) fn reaches_past(
+    store: &dyn ObjectStore,
+    tip: CommitId,
+    kept: &HashSet<CommitId>,
+    hit: &HashSet<CommitId>,
+    mut absent: impl FnMut(CommitId, HistoryError) -> Result<bool, HistoryError>,
+) -> Result<bool, HistoryError> {
     let mut seen = HashSet::new();
-    let mut stack = vec![(commit, None)];
+    let mut stack = vec![(tip, None)];
     while let Some((id, child)) = stack.pop() {
         if kept.contains(&id) || !seen.insert(id) {
             continue;
         }
-        if old.contains(&id) {
+        if hit.contains(&id) {
             return Ok(true);
         }
         match history::read_commit(store, id, child) {
             Ok(read) => stack.extend(read.parents().iter().map(|&parent| (parent, Some(id)))),
-            Err(error @ HistoryError::Missing { .. }) => match live {
-                // The store of a clone may lack any commit, so absence proves nothing there.
-                None => {}
-                // A reference that reaches an absent commit has a damaged history.
-                Some(live) if live.contains(&id) => return Err(error),
-                Some(_) => return Ok(true),
-            },
+            Err(error @ HistoryError::Missing { .. }) => {
+                if absent(id, error)? {
+                    return Ok(true);
+                }
+            }
             Err(error) => return Err(error),
         }
     }

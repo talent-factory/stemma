@@ -616,11 +616,13 @@ impl Sender {
     }
 }
 
-/// One record entry of a name: its number, its actor and time, and the commit that it left the
-/// reference at. [`Record::write_owner`] finds the write owner of a branch among them.
+/// One record entry of a name: its actor and time, the commit that it left the reference at,
+/// and the evidence of its move of `main`. [`Record::write_owner`] finds the write owner of a
+/// branch among them.
 struct Owner {
-    /// The number of the entry.
-    entry: u64,
+    /// The evidence of the move of `main` in the same entry, which names the statement of a
+    /// purge where the entry is one (STEMMA-384).
+    main_evidence: Option<StatementHash>,
     actor: Identity,
     time: i64,
     /// The commit that the entry left the reference at, or `None` if it deleted it. A branch
@@ -649,16 +651,22 @@ impl Record {
         let entries = read_record(&bytes).map_err(|error| AcceptError::Record(Box::new(error)))?;
         let mut chain = Chain::new(repository);
         let mut owners = BTreeMap::new();
+        let main = main_reference();
         for entry in &entries {
             chain
                 .accept(entry)
                 .map_err(|error| AcceptError::Chain(Box::new(error)))?;
-            for moved in entry.update().payload().moves() {
+            let moves = entry.update().payload().moves();
+            let main_evidence = moves
+                .iter()
+                .find(|moved| moved.name() == &main)
+                .and_then(Move::evidence);
+            for moved in moves {
                 owners
                     .entry(moved.name().clone())
                     .or_insert_with(Vec::new)
                     .push(Owner {
-                        entry: entry.number(),
+                        main_evidence,
                         actor: entry.actor().clone(),
                         time: entry.time(),
                         commit: moved.new_commit(),
@@ -696,34 +704,13 @@ impl Record {
         let Some(mut owner) = owners.next().filter(|owner| owner.commit.is_some()) else {
             return Ok(None);
         };
-        while self
-            .purge_evidence(owner.entry)
-            .map_or(Ok(false), &mut is_purge)?
-        {
+        while owner.main_evidence.map_or(Ok(false), &mut is_purge)? {
             match owners.next() {
                 Some(before) if before.commit.is_some() => owner = before,
                 _ => break,
             }
         }
         Ok(Some(owner))
-    }
-
-    /// The evidence of the move of `main` in the entry `number`, which names the statement of a
-    /// purge where the entry is one.
-    fn purge_evidence(&self, number: u64) -> Option<StatementHash> {
-        let main = main_reference();
-        self.entries
-            .iter()
-            .find(|entry| entry.number() == number)
-            .and_then(|entry| {
-                entry
-                    .update()
-                    .payload()
-                    .moves()
-                    .iter()
-                    .find(|moved| moved.name() == &main)
-            })
-            .and_then(Move::evidence)
     }
 }
 
