@@ -13,9 +13,10 @@ signed statement were decided for phase 5 on 2026-11-23 and 2026-11-24 (STEMMA-2
 STEMMA-56; see "The log and a hub"). The entries that name a signed statement are implemented
 (STEMMA-290, see "The entries that name a signed statement"), and so is the entry `fetch` with
 its remote references (STEMMA-295) and with the statements and the merges that it receives
-(STEMMA-325, see "The statements of the entry `fetch`"). The line `opening` of the entries
-of a pull request was decided on 2026-11-29 and is implemented (STEMMA-331); the rest is not
-yet.
+(STEMMA-325, see "The statements of the entry `fetch`") and with the purges of the hub that it
+recognizes (STEMMA-386, see "The line `purge` of the entry `fetch`"). The line `opening` of the
+entries of a pull request was decided on 2026-11-29 and is implemented (STEMMA-331); the rest is
+not yet.
 
 ## Context
 
@@ -245,8 +246,9 @@ decides them. Implementation: `crates/stemma-core/src/oplog.rs` (the log) and
   changed no entry, ADR-009), version 17 with the line `remote` (below), version 18 with the
   entry `remote-pin` (below), version 20 with the entries of a remote (below), version 21
   with the entry `push` (below), version 23 with the lines `statement` and `merge` of the
-  entry `fetch` (below), and version 24 with the line `opening` of the entries `pr-close`,
-  `pr-approve`, and `pr-merge` (below).
+  entry `fetch` (below), version 24 with the line `opening` of the entries `pr-close`,
+  `pr-approve`, and `pr-merge` (below), and version 26 with the line `purge` of the entry
+  `fetch` (below).
 - **Each entry names the hash of the entry before it** *(confirmed; STEMMA-41)*. Entry encoding
   `stemma-oplog 3` adds the line `previous <hash>` after the actor, or `previous -` for the entry
   that starts the chain. The writer writes this version for a change and a `purge` entry; a new stub has version 4
@@ -845,6 +847,33 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
   - **The format rises to 23.** An older program would read the lines as an unknown pointer,
     which is damage, so it has to refuse the repository (ADR-009). The encoding stays
     `stemma-oplog 3`.
+
+- **The line `purge` of the entry `fetch`** *(decided in STEMMA-378, settled with the author on
+  2026-12-12 and built in STEMMA-386)*. A fetch recognizes a purge of `main` on the hub: an
+  entry of the record that moved `main` with a held purge statement as its evidence (ADR-025,
+  "The purge from a clone").
+  - **The line.** After the merges comes one line `purge <old> <new> <identity>` for each purge
+    that the fetch records, in the order of the record: the old and the new tip of `main` and
+    the `actor` line that the hub gave the purge statement. Only an entry `fetch` has it, and
+    the reader refuses a `statement` or a `merge` after it.
+  - **Which ones.** The purges after the record entry that the remote reference `main` of the
+    remote named before the fetch, and not after the one that the list names for `main`. A later
+    fetch therefore finds the purge before its remote reference and does not name it again, so
+    the log never has to name the old tip a second time. A fetch without that remote reference,
+    the one of a new clone, names none, as the clone held nothing of the old history. A restore
+    of the entry moves the remote reference back and names no purge, so the next fetch names
+    the purge again. Rejected: telling a recorded purge by the lines of the log, as a local
+    purge replaces the entry by a stub and the next fetch would write the old tip again.
+  - **No root.** The tips of the line are not among the commits of the entry: a clone may never
+    have held the old tip, and the old tip is what the clone removes when it purges itself
+    (ADR-014). A remote reference of the same entry still names its commits as before.
+  - **The fold.** A statement that an entry before the entry `fetch` places and that names a
+    commit which reaches a commit that the old tip, or the old commit of the remote reference
+    `main` of the entry, reaches and the new tip does not is left out of the fold, and so is its
+    stand-in (ADR-025, "The purge from a clone"). A commit that the store lacks counts as removed
+    there. A stub names no purge.
+  - **The format rises to 26.** An older program would read the line as an unknown pointer, which
+    is damage, so it has to refuse the repository (ADR-009). The encoding stays `stemma-oplog 3`.
 
 - **The line `opening` of the entries of a pull request** *(confirmed; STEMMA-331)*. The
   openings that one fetch brought share the number of its entry, so the number of an entry

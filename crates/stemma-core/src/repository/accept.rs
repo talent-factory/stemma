@@ -1556,6 +1556,8 @@ pub use statement::{
 };
 // The fetch of the statements of a hub (STEMMA-325).
 pub(super) use statement::{merges_of_record, ReceivedError};
+// The purges that a fetch recognizes, and the void statements of a clone (STEMMA-386).
+pub(super) use statement::{cuts, reached_from_all, reaches_past, statements_of_open_pulls_in};
 
 // The anchors of a log (ADR-026, STEMMA-300).
 mod anchor;

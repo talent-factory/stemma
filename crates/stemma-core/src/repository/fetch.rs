@@ -42,9 +42,21 @@
 //! that end a pull request which the clone holds open (ADR-011, "The statements of the entry
 //! `fetch`").
 //!
+//! The fetch recognizes a purge of `main` on the hub (STEMMA-386, ADR-025): an entry of the
+//! record that moved `main` with a held purge statement as its evidence. Under the lock it names,
+//! in the line `purge` of its entry (ADR-011), every such purge that lies after the record entry
+//! of the remote reference `main` before the fetch and not after the one of the list, with the
+//! old and the new tip and the owner, and reports it with the reason ([`Fetched::purges`]). So a
+//! later fetch knows from the remote reference that the purge was recorded, and never names the
+//! old tip again; a new clone, which had no remote reference, names none. The selection reads
+//! the store of the clone with what the listed references reach as the references of the hub
+//! ([`statements_of_open_pulls_in`](super::accept::statements_of_open_pulls_in)): a commit
+//! that the clone lacks and that no listed reference reaches counts as removed, so a clone that
+//! purged itself, or never held the old tip, does not get the void statements back.
+//!
 //! A fetch that stops before step 6 leaves the journal, and the next fetch resumes from it. A
-//! fetch whose remote references have their values already, and that receives no statement and
-//! no merge, writes no entry.
+//! fetch whose remote references have their values already, and that receives no statement, no
+//! merge, and no purge, writes no entry.
 //!
 //! A clone is the same fetch without `have` into a new repository: it reads the list, makes the
 //! repository with [`Repository::init`], writes the configuration of the remote with the address
@@ -58,26 +70,26 @@
 //! The level of this code is 2 by ADR-004 (network, references, and the operation log); the
 //! command asks the authorizer for `fetch` at run time, as `restore` asks for `restore`.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::accept::{merges_of_record, ReceivedError};
-use super::submit::{signed_by_hub, MAX_HELD_LIST};
-use super::{
-    now, statements_of_open_pulls, InitError, InitOptions, KeepNamespaceError, Repository,
-    UpdateError,
+use super::accept::{
+    cuts, merges_of_record, reached_from_all, statements_of_open_pulls_in, ReceivedError,
 };
+use super::submit::{signed_by_hub, MAX_HELD_LIST};
+use super::{now, InitError, InitOptions, KeepNamespaceError, Repository, UpdateError};
 use crate::object::CommitId;
 use crate::oplog::{
     Change, Entry, Moved, OpLogError, OperationName, Received as ReceivedLine, ReceivedMerge,
-    Record,
+    ReceivedPurge, Record,
 };
 use crate::protocol::held::{read_held, HeldParseError, HeldStatement, Range};
 use crate::protocol::record::{read_record, Chain, HubKeys, RecordError, RecordParseError};
-use crate::protocol::statement::StatementHash;
+use crate::protocol::statement::{Body as StatementBody, StatementHash};
+use crate::protocol::RecordHash;
 use crate::protocol::{
     ErrorMessage, FetchRequest, ParseError, QualifiedName, RefList, RepositoryId,
 };
@@ -123,6 +135,25 @@ pub struct Fetched {
     /// The pull requests, by the hash of their opening, that the entry records as merged on the
     /// hub (STEMMA-325).
     pub merges: Vec<StatementHash>,
+    /// The purges of `main` on the hub that the entry records, in the order of the record: those
+    /// after the record entry of the remote reference `main` before the fetch (STEMMA-386).
+    pub purges: Vec<HubPurge>,
+}
+
+/// A purge of `main` on the hub that a fetch recognized in the record (STEMMA-386, ADR-025):
+/// an entry that moved `main` with a held purge statement as its evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubPurge {
+    /// The number of the record entry of the purge.
+    pub entry: u64,
+    /// The tip of `main` before the purge.
+    pub old: CommitId,
+    /// The tip of `main` after the purge.
+    pub new: CommitId,
+    /// The owner who signed the purge statement, as the hub names the identity.
+    pub owner: Identity,
+    /// The reason of the purge statement.
+    pub reason: String,
 }
 
 impl Repository {
@@ -362,6 +393,17 @@ impl Repository {
             statements,
             merges,
         } = self.to_name(&hub)?;
+        // The purges that lie after the record entry of the remote reference `main` before the
+        // fetch, read under the lock (STEMMA-386).
+        let purges = self.new_purges(remote, &hub)?;
+        let purge_lines: Vec<ReceivedPurge> = purges
+            .iter()
+            .map(|purge| ReceivedPurge {
+                old: purge.old,
+                new: purge.new,
+                actor: purge.owner.clone(),
+            })
+            .collect();
         self.keep_received_statements(&lock, &put, &keys)
             .map_err(|error| FetchError::Statements(Box::new(error.into())))?;
         let lines: Vec<ReceivedLine> = statements
@@ -372,8 +414,15 @@ impl Repository {
             })
             .collect();
         let entry_of = |remotes| {
-            Change::try_new_fetch(now(), actor.clone(), remotes, lines.clone(), merges.clone())
-                .map_err(OpLogError::Entry)
+            Change::try_new_fetch_with_purges(
+                now(),
+                actor.clone(),
+                remotes,
+                lines.clone(),
+                merges.clone(),
+                purge_lines.clone(),
+            )
+            .map_err(OpLogError::Entry)
         };
         let logged = self
             .refs_store()
@@ -386,9 +435,9 @@ impl Repository {
             })
             .map_err(|error| FetchError::Update(UpdateError::Refs(error)))?;
         let mut entry = logged.into_result().map_err(FetchError::Update)?;
-        // No remote reference moved, and the fetch received statements or merges: the entry
-        // names them alone, as a closing on the hub moves no reference.
-        if entry.is_none() && !(lines.is_empty() && merges.is_empty()) {
+        // No remote reference moved, and the fetch received statements, merges, or purges: the
+        // entry names them alone, as a closing on the hub moves no reference.
+        if entry.is_none() && !(lines.is_empty() && merges.is_empty() && purge_lines.is_empty()) {
             let change = entry_of(Vec::new()).map_err(log_error)?;
             entry = Some(self.append(&lock, &change).map_err(log_error)?);
         }
@@ -399,6 +448,7 @@ impl Repository {
             resumed,
             statements: lines.iter().map(|line| line.hash).collect(),
             merges: merges.iter().map(|merge| merge.pull).collect(),
+            purges,
         };
         match fetch.finish() {
             Ok(()) => Ok(fetched),
@@ -455,8 +505,16 @@ impl Repository {
         Chain::new(config.repository)
             .verify(&record, keys, self.objects())
             .map_err(|error| failed(FetchStatementsError::Chain(error)))?;
+        let numbers: HashMap<RecordHash, u64> = record
+            .iter()
+            .map(|entry| (entry.hash(), entry.number()))
+            .collect();
+        let purges = purges_of_record(&held, &record, list, &numbers);
         if held.is_empty() {
-            return Ok(FromHub::default());
+            return Ok(FromHub {
+                numbers,
+                ..FromHub::default()
+            });
         }
         // The register at the tip of `main` of the list names the actors of the selection. A
         // hub accepts a statement only where `main` has a register (ADR-025).
@@ -473,9 +531,48 @@ impl Repository {
         let register = Register::at_commit(self.objects(), &tip)
             .map_err(|error| failed(FetchStatementsError::Register(error)))?
             .ok_or_else(|| failed(FetchStatementsError::NoRegister))?;
-        let selected = statements_of_open_pulls(&held, &record, &register, self.objects());
-        let merges = merges_of_record(&held, &record, &register, self.objects());
-        Ok(FromHub { selected, merges })
+        // What the references of the hub reach, which the store of the clone holds whole once
+        // every listed commit passed the check (STEMMA-386). A walk that fails leaves it empty,
+        // which counts every absent commit as removed: that is stricter, never laxer.
+        let live = (!purges.is_empty()).then(|| {
+            reached_from_all(self.objects(), list.references().iter().map(|r| r.commit()))
+                .unwrap_or_default()
+        });
+        let selected =
+            statements_of_open_pulls_in(&held, &record, &register, self.objects(), live.as_ref());
+        let merges = merges_of_record(&held, &record, &register, self.objects(), live.as_ref());
+        Ok(FromHub {
+            selected,
+            merges,
+            purges,
+            numbers,
+        })
+    }
+
+    /// The purges of `hub` that the entry `fetch` names, read under the lock (STEMMA-386): those
+    /// after the record entry of the remote reference `main` of `remote` as it is before the
+    /// fetch. Without that remote reference the clone held nothing of the old history, so it
+    /// names none; a record entry that the record does not hold, which a hub that answers whole
+    /// never gives, names every purge.
+    fn new_purges(&self, remote: &RemoteName, hub: &FromHub) -> Result<Vec<HubPurge>, FetchError> {
+        if hub.purges.is_empty() {
+            return Ok(Vec::new());
+        }
+        let main = RemoteRefName {
+            remote: remote.clone(),
+            kind: RefKind::Branch,
+            name: BranchName::try_new("main").expect("`main` is a branch name"),
+        };
+        let Some(before) = self.refs().remote_ref(&main).map_err(FetchError::Refs)? else {
+            return Ok(Vec::new());
+        };
+        let after = hub.numbers.get(&before.entry).copied().unwrap_or(0);
+        Ok(hub
+            .purges
+            .iter()
+            .filter(|purge| purge.entry > after)
+            .cloned()
+            .collect())
     }
 
     /// What of `hub` the entry `fetch` names, read under the lock (ADR-011): the selected
@@ -586,10 +683,56 @@ struct ToName {
 /// What a fetch read from the hub for the entry `fetch` (STEMMA-325).
 #[derive(Default)]
 struct FromHub {
-    /// What [`statements_of_open_pulls`] selected, in the order of the hub.
+    /// What [`statements_of_open_pulls_in`] selected, in the order of the hub.
     selected: Vec<HeldStatement>,
     /// The merges of the record, in its order.
     merges: Vec<crate::evidence::Merge>,
+    /// The purges of the record up to the record entry of `main` in the list, in its order
+    /// (STEMMA-386).
+    purges: Vec<HubPurge>,
+    /// The number of every record entry by its hash.
+    numbers: HashMap<RecordHash, u64>,
+}
+
+/// The purges of `main` in `record` (STEMMA-386): every entry that moved `main` with a held
+/// purge statement as its evidence, with the owner and the reason of that statement, up to the
+/// record entry that the list names for `main`. A later purge moved `main` past the list, which
+/// the next fetch brings.
+fn purges_of_record(
+    held: &[HeldStatement],
+    record: &[crate::protocol::record::RecordEntry],
+    list: &RefList,
+    numbers: &HashMap<RecordHash, u64>,
+) -> Vec<HubPurge> {
+    let main = QualifiedName::new(
+        RefKind::Branch,
+        BranchName::try_new("main").expect("`main` is a branch name"),
+    );
+    let Some(listed) = list
+        .references()
+        .iter()
+        .find(|reference| *reference.name() == main)
+        .and_then(|reference| numbers.get(&reference.entry()).copied())
+    else {
+        return Vec::new();
+    };
+    cuts(held, record)
+        .into_iter()
+        .filter(|cut| cut.entry <= listed)
+        .filter_map(|cut| {
+            let statement = held.iter().find(|one| one.hash() == cut.statement)?;
+            let StatementBody::Purge(purge) = statement.statement().body() else {
+                return None;
+            };
+            Some(HubPurge {
+                entry: cut.entry,
+                old: cut.old,
+                new: cut.new,
+                owner: statement.actor().clone(),
+                reason: purge.reason().to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// Asks the authorizer for `fetch` from the remote `remote`, with the target `remote <name>`.

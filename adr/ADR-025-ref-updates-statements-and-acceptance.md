@@ -992,9 +992,10 @@ no longer count.
   history from the store of the hub, so there a commit that the store no longer holds and that
   no branch and no tag reaches counts as removed as well; one that a reference reaches and the
   store lacks is damage, and so is a branch or a tag whose own commit is missing. The store of a
-  clone may lack any commit, so the selection of a fetch counts an absent commit as kept; where
-  that store fails, the selection leaves out every statement that lies before a purge and names
-  a commit. A statement that the hub accepted after the purge was judged
+  clone may lack any commit, so `statements_of_open_pulls` counts an absent commit as kept; the
+  selection of a fetch passes what the listed references reach instead, by the same rule as the
+  hub (since STEMMA-386, "The purge from a clone"). Where that store fails, the selection leaves
+  out every statement that lies before a purge and names a commit. A statement that the hub accepted after the purge was judged
   by the new history and keeps counting. A pull request whose opening is left out is unknown, so
   its branch can be opened again, and its merge in the record is skipped.
 - **Registers that the purge removed.** The lines of a held statement and of a record entry
@@ -1021,12 +1022,16 @@ What this slice found, and what "The purge from a clone" answers:
 - A clone that fetches after a purge receives a `main` that is no descendant of its remote
   reference. The fetch moves the remote reference, as it checks no fast-forward, and says nothing
   of the purge; the local `main` still holds the old history. The statements of the clone about
-  removed commits stay in its set and count in its local gate, which knows no purge.
+  removed commits stay in its set and count in its local gate, which knows no purge. Answered
+  and built in STEMMA-386: the fetch recognizes and records the purge, and the local fold leaves
+  those statements out.
 
 ### The purge from a clone
 
-Decided by the author on 2026-12-11 (STEMMA-378); not built. ADR-014 ("A purge reaches the hub
-first") holds what a local purge does with remote references and statements.
+Decided by the author on 2026-12-11 (STEMMA-378). The rules of the hub are built (STEMMA-384), and
+so is the fetch that recognizes a purge with the local fold (STEMMA-386); the command, the guard,
+and the local purge after a purge on the hub are not. ADR-014 ("A purge reaches the hub first")
+holds what a local purge does with remote references and statements.
 
 - **The command** is `stemma purge BLOB --remote <name>`, with a reason and the key of the owner.
   Without `--apply` it shows the plan. With `--apply` the steps are: a fetch; the plan of the local
@@ -1098,6 +1103,15 @@ first") holds what a local purge does with remote references and statements.
   reports the purge with its owner and its reason and records it in the entry `fetch` with the old
   and the new tip; this is a new line and so a new format version (ADR-009, ADR-011).
   The entry `push` of `purge --remote` records the same.
+- **The fetch records a purge once** *(settled with the author on 2026-12-12, STEMMA-386)*. It
+  names the purges that lie after the record entry of the remote reference `main` before the
+  fetch, up to the record entry that the list names for `main`. A later fetch finds them before
+  its remote reference, so the log never names the old tip a second time, and a local purge may
+  replace the entry by a stub without the next fetch writing it again. A new clone, without that
+  remote reference, held nothing of the old history and names none. A restore of the entry moves
+  the remote reference back, and the next fetch names the purge again. The tips of the line are
+  no roots of a local purge (ADR-011), as a clone may never have held the old tip. Rejected:
+  telling a recorded purge by the lines of the log, which a local purge replaces by a stub.
 - **The clone is guarded until it has purged itself.** `merge`, `rebase`, `pr merge` and `push`
   refuse while they would bring removed commits along. A `rebase` of the old `main` onto the new one
   would replay the removed commits, and with them the secret. The way on is a local purge
@@ -1106,9 +1120,25 @@ first") holds what a local purge does with remote references and statements.
   nobody asked to remove.
 - **The local fold leaves out** a statement about a removed commit, by the rule of the hub ("The
   purge on a hub as built"), with the recorded tips of the purge, also for the statements that
-  were made in the clone. A clone that has purged itself no longer holds the old tip, and an absent
-  commit counts as kept in a clone today, so the selection of a fetch would bring the void
-  statements back (see the open items).
+  were made in the clone. Built in STEMMA-386: a statement that an entry before the entry `fetch`
+  of the purge places lies before it. The removed commits are those that the old tip reaches and
+  the new tip does not; where the clone never held the old tip, the old commit of the remote
+  reference `main` of the same entry, a former tip of `main`, reaches them. A commit that the
+  store of the clone lacks counts as removed in the fold, as only a purge or damage takes a
+  commit away that a placed statement names. So the local gate and the hub reach the same
+  verdict about a pull request whose branch forked from the removed history: it is unknown.
+- **The selection of a fetch judges an absent commit by the list** *(settled with the author on
+  2026-12-12, STEMMA-386)*. Once every listed commit passed the check of the fetch, the store of
+  the clone holds the whole history of the references of the hub, so the selection passes what
+  they reach as `live`: a commit that the clone lacks and that no listed reference reaches counts
+  as removed, as on the hub after the removal of unreachable objects. A clone that purged itself,
+  or never held the old tip, does not get the void statements back. As long as the hub still
+  holds the old objects it judges a statement about a commit that no reference reaches and that
+  reaches no removed commit, such as the head of a deleted branch, by the commit itself, and the
+  clone without that commit leaves it out: the clone is stricter until the removal (the verdict
+  during that grace period is open, STEMMA-399). Rejected: voiding every statement before a purge that names an
+  absent commit without the list, which is coarser, and a list of void statements from the hub,
+  which changes the protocol.
 
 ### A frozen repository
 
@@ -1199,15 +1229,18 @@ revocation on `main` takes the effect from the statements of a key.
       the statement of a stub stays as a file that no entry names and counts for nothing
       (STEMMA-290). It names the IDs of removed commits, as the name of a purged blob does on
       the command line (ADR-011).
-- [ ] How the selection of a fetch leaves out the void statements in a clone that no longer holds,
-      or never held, the old tip of a purge: an absent commit counts as kept there. The slice of the
-      fold decides it (STEMMA-378).
-- [ ] How a later fetch knows that the clone has followed. The entry that records the purge names
+- [x] How the selection of a fetch leaves out the void statements in a clone that no longer holds,
+      or never held, the old tip of a purge: an absent commit counts as kept there. Settled with
+      the author on 2026-12-12 and built in STEMMA-386: what the listed references reach is
+      `live` (see "The purge from a clone").
+- [x] How a later fetch knows that the clone has followed. The entry that records the purge names
       the old tip, so the local purge makes a stub of it, and every fetch reads the record from
       number 1 on. Writing the old tip again would keep what the purge removes (ADR-014), and the
-      recorded tip must be no root of the plan where the clone does not hold it. The guard has the
-      same question for removed commits in a clone that never held the old tip; the former tips in
-      the record can serve it. The slice of the fetch decides it (STEMMA-378).
+      recorded tip must be no root of the plan where the clone does not hold it. Settled with the
+      author on 2026-12-12 and built in STEMMA-386: a fetch records only the purges after the
+      record entry of the remote reference `main`, and the tips of the line are no roots. The
+      guard has the same question for removed commits in a clone that never held the old tip;
+      the former tips in the record can serve it (STEMMA-378).
 - [x] A branch that holds the blob only in commits of its own (found in the review of STEMMA-378).
       Decided by the author on 2026-12-11: the command takes it along if the ordinary rule allows
       the move, and otherwise leaves it out and names it (see "The purge from a clone").

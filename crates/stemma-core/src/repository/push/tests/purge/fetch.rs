@@ -1,0 +1,272 @@
+//! Tests of a fetch after a purge of `main` on the hub (STEMMA-386, ADR-025): the fetch reports
+//! the purge once and records its tips in the entry `fetch`, the selection leaves the void
+//! statements out where the clone lacks the old history, and the local fold leaves out the
+//! statements about removed commits, those that the clone made and those that it received.
+
+use super::*;
+use crate::oplog::ReceivedPurge;
+use crate::repository::{Fetched, HubPurge, Restored};
+
+impl Purging {
+    /// Purges `main` of the hub back to the root, with `more` moves in the same update, and
+    /// returns the record entry of the purge.
+    fn purge_to_root(&mut self, more: Vec<Move>) -> RecordEntry {
+        let root = self.root();
+        let statement = self.statement(root, &daniel());
+        self.submit(&statement).unwrap();
+        let mut moves = vec![self.main_to(root, Some(statement.hash()))];
+        moves.extend(more);
+        self.send(moves, &daniel()).unwrap()
+    }
+
+    /// Fetches into `clone` from the hub.
+    fn fetch_into(&mut self, clone: &Repository) -> Fetched {
+        clone
+            .fetch(&origin(), &mut self.m.f.wire, &human("ana"), &AllowAll)
+            .unwrap()
+    }
+
+    /// Mia forks the branch `fork` from the merge that the purge removes, and opens a pull
+    /// request of it on the hub. Returns the head and the opening.
+    fn fork_and_open(&mut self) -> (CommitId, Statement) {
+        let head = self.child_of("mia", self.merged, "docs/fork.md");
+        self.create("heads/fork", head, &mia());
+        let opening =
+            Opening::try_new(Some(repository_id()), branch("fork"), head, vec![], None).unwrap();
+        let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+        self.submit(&opening).unwrap();
+        (head, opening)
+    }
+}
+
+/// Another clone of the hub, made now in `dir`.
+fn clone_in(dir: &TempDir, wire: &mut Wire) -> Repository {
+    let address = RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    Repository::clone_remote(
+        dir.path().join("other"),
+        &InitOptions::default(),
+        &origin(),
+        &RemoteSetup::new(address),
+        wire,
+        &human("ana"),
+        &AllowAll,
+    )
+    .unwrap()
+    .0
+}
+
+/// Whether `clone` holds the pull request of `opening` open, by the register of these tests.
+fn holds_open(clone: &Repository, opening: &Statement) -> bool {
+    clone
+        .pull_requests(Some(&register_of()))
+        .unwrap()
+        .iter()
+        .any(|pull| pull.id() == opening.hash() && pull.is_open())
+}
+
+fn format_of(clone: &Repository) -> String {
+    std::fs::read_to_string(clone.metadata_dir().join("format")).unwrap()
+}
+
+#[test]
+fn a_purge_between_two_fetches_is_reported_once_with_its_tips() {
+    let mut p = Purging::new();
+    let (root, merged) = (p.root(), p.merged);
+    let receipt = p.purge_to_root(vec![]);
+    let clone = p.m.f.clone.clone();
+
+    let fetched = p.fetch_into(&clone);
+
+    // The purge is reported with its owner and its reason.
+    assert_eq!(
+        fetched.purges,
+        [HubPurge {
+            entry: receipt.number(),
+            old: merged,
+            new: root,
+            owner: Identity::human("daniel").unwrap(),
+            reason: REASON.to_owned(),
+        }]
+    );
+    // The entry `fetch` records the old and the new tip in its line `purge`, the new format.
+    let entry = fetched.entry.unwrap();
+    let change = entry.change().unwrap();
+    assert_eq!(
+        change.purges(),
+        [ReceivedPurge {
+            old: merged,
+            new: root,
+            actor: Identity::human("daniel").unwrap(),
+        }]
+    );
+    let text = String::from_utf8(entry.encode()).unwrap();
+    assert!(
+        text.contains(&format!("purge {merged} {root} human daniel\n")),
+        "{text}"
+    );
+    assert_eq!(format_of(&clone), "stemma-repository 26\n");
+    let read = clone.oplog().verify().unwrap();
+    assert_eq!(read.last(), Some(&entry));
+
+    // The next fetch finds the purge before the record entry of its remote reference `main`,
+    // and neither reports nor records it again.
+    let again = p.fetch_into(&clone);
+    assert!(again.purges.is_empty());
+    assert!(again.entry.is_none());
+    let fresh = p.child_of("mia", root, "docs/fresh.md");
+    p.create("heads/fresh", fresh, &mia());
+    let later = p.fetch_into(&clone);
+    assert!(later.purges.is_empty());
+    assert!(later.entry.unwrap().change().unwrap().purges().is_empty());
+}
+
+#[test]
+fn a_clone_that_never_held_the_old_tip_records_the_purge_and_a_new_clone_does_not() {
+    // Ana clones while the pull request is open, before the merge: her clone never holds the
+    // merge that the purge removes.
+    let mut m = Merging::new();
+    m.approve(true);
+    let dir = TempDir::new();
+    let other = clone_in(&dir, &mut m.f.wire);
+    let merged = m.merge().unwrap().commit;
+    let mut p = Purging { m, merged };
+    let root = p.root();
+    p.purge_to_root(vec![]);
+
+    let fetched = p.fetch_into(&other);
+
+    let [purge] = fetched.purges.as_slice() else {
+        panic!("one purge: {:?}", fetched.purges);
+    };
+    assert_eq!((purge.old, purge.new), (merged, root));
+    assert_eq!(other.objects().get_commit(&merged).unwrap(), None);
+    // The line names a commit that the clone does not hold, and the log still verifies.
+    other.oplog().verify().unwrap();
+    let entries = other.oplog().entries().unwrap();
+    other
+        .verify_statements(&entries, Some(&register_of()))
+        .unwrap();
+    // A clone made after the purge held nothing of the old history: it records no purge.
+    let later = TempDir::new();
+    let address = RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    let (_, cloned) = Repository::clone_remote(
+        later.path().join("later"),
+        &InitOptions::default(),
+        &origin(),
+        &RemoteSetup::new(address),
+        &mut p.m.f.wire,
+        &human("ana"),
+        &AllowAll,
+    )
+    .unwrap();
+    assert!(cloned.purges.is_empty());
+    assert!(cloned.entry.unwrap().change().unwrap().purges().is_empty());
+}
+
+#[test]
+fn the_local_fold_and_the_hub_judge_a_void_pull_request_alike() {
+    let mut p = Purging::new();
+    let (head, opening) = p.fork_and_open();
+    // Daniel's clone made the opening itself; Ana's clone received it with a fetch.
+    let entry = PullEntry::open(now(), human("mia"), branch("fork"), head, vec![], None).unwrap();
+    by_hand::pull_naming(&p.m.f.clone, &human("mia"), entry, &opening);
+    let dir = TempDir::new();
+    let other = clone_in(&dir, &mut p.m.f.wire);
+    let own = p.m.f.clone.clone();
+    assert!(holds_open(&own, &opening));
+    assert!(holds_open(&other, &opening));
+
+    p.purge_to_root(vec![p.move_to("heads/fork", None)]);
+
+    // The hub no longer knows the pull request: its head reaches the removed merge.
+    let approval = Approval::new(Some(repository_id()), opening.hash(), head);
+    let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+    // Neither clone counts it after the fetch that recorded the purge.
+    p.fetch_into(&own);
+    p.fetch_into(&other);
+    assert!(!holds_open(&own, &opening));
+    assert!(!holds_open(&other, &opening));
+    for clone in [&own, &other] {
+        assert!(
+            clone
+                .pull_requests(Some(&register_of()))
+                .unwrap()
+                .iter()
+                .all(|pull| pull.id() != opening.hash()),
+            "the pull request is unknown, as on the hub"
+        );
+    }
+    // The merged pull request of the feature does not reach the removed merge and stays.
+    let merged_pull = p.m.opening;
+    assert!(own
+        .pull_requests(Some(&register_of()))
+        .unwrap()
+        .iter()
+        .any(|pull| pull.id() == merged_pull));
+}
+
+#[test]
+fn a_clone_without_the_old_history_does_not_get_the_void_statements() {
+    let mut p = Purging::new();
+    let (_, opening) = p.fork_and_open();
+    p.purge_to_root(vec![p.move_to("heads/fork", None)]);
+    // The hub still holds the old objects; a clone made now does not get them, as a clone that
+    // purged itself no longer holds them.
+    let dir = TempDir::new();
+    let address = RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    let (fresh, fetched) = Repository::clone_remote(
+        dir.path().join("fresh"),
+        &InitOptions::default(),
+        &origin(),
+        &RemoteSetup::new(address),
+        &mut p.m.f.wire,
+        &human("ana"),
+        &AllowAll,
+    )
+    .unwrap();
+    assert_eq!(fresh.objects().get_commit(&p.merged).unwrap(), None);
+
+    // Where an absent commit counted as kept, the opening came back; the fetch judges it by what
+    // the listed references reach, and leaves it out.
+    let range = crate::protocol::held::Range::try_new(1, None).unwrap();
+    let held = held_in(
+        &mut *p.hub().statements.borrow_mut(),
+        &range,
+        ReadAccess::Granted,
+    )
+    .unwrap();
+    let without_live =
+        statements_of_open_pulls(&held, &p.hub().entries(), &register_of(), fresh.objects());
+    assert!(without_live.iter().any(|one| one.hash() == opening.hash()));
+    assert!(!fetched.statements.contains(&opening.hash()));
+    assert!(!holds_open(&fresh, &opening));
+}
+
+#[test]
+fn a_restore_of_the_entry_brings_the_purge_back_for_the_next_fetch() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    p.purge_to_root(vec![]);
+    let clone = p.m.f.clone.clone();
+    let entry = p.fetch_into(&clone).entry.unwrap();
+    assert_eq!(entry.change().unwrap().purges().len(), 1);
+
+    let restored = clone
+        .restore(entry.number(), false, &human("daniel"), &AllowAll)
+        .unwrap();
+
+    // The restore moves the remote references back and names no purge.
+    let Restored::Done { entry: undone, .. } = restored else {
+        panic!("the restore moved the remote references");
+    };
+    assert!(undone.change().unwrap().purges().is_empty());
+    assert_eq!(p.m.f.remote("heads/main").unwrap().commit, merged);
+    // The remote reference `main` lies before the purge again, so the next fetch records it.
+    let again = p.fetch_into(&clone);
+    assert_eq!(again.purges.len(), 1);
+    assert_eq!(again.entry.unwrap().change().unwrap().purges().len(), 1);
+}
