@@ -493,6 +493,7 @@ pub(super) struct RecordedCut {
     pub(super) number: u64,
     /// The old tip of the purge, and the old commit of every remote reference `main` that the
     /// entry moved: what the clone held of the old history, where it never held the old tip.
+    /// The old tip of the purge comes first.
     pub(super) old: Vec<CommitId>,
     /// The new tip of the purge, and the new commit of every remote reference `main` that the
     /// entry moved: the tip of `main` on the hub after the fetch, whose history no purge before

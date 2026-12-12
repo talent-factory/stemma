@@ -131,8 +131,8 @@ impl Repository {
     /// [`RebaseError::History`], [`RebaseError::NoCommonAncestor`],
     /// [`RebaseError::AmbiguousBase`], [`RebaseError::MergeInRange`],
     /// [`RebaseError::Unfollowed`] if the tip or the target reaches commits that a purge of the
-    /// hub removed and this clone has not followed the purge (ADR-025), and, when the call looks for
-    /// a stopped rebase, [`RebaseError::Log`], [`RebaseError::Read`], and
+    /// hub removed and this clone has not followed the purge (ADR-025), and, when the call looks
+    /// for a stopped rebase, [`RebaseError::Log`], [`RebaseError::Read`], and
     /// [`RebaseError::StoppedOnOtherTarget`].
     ///
     /// [`RebaseError::Snapshot`] is a refusal of the snapshot or, for a repeat, of the owner

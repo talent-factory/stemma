@@ -3,15 +3,17 @@
 //! A fetch that recognized a purge records it in its entry `fetch` with the old and the new tip
 //! (STEMMA-386). The clone keeps the old objects until a person purges it (ADR-014), and its
 //! local branches may still name the old history. `merge`, `rebase`, `pr merge` and `push`
-//! therefore ask [`Repository::refuse_unfollowed`] before they write anything: a command that
-//! would bring a removed commit along is refused, such as a `rebase` of the old `main` onto the
-//! new one, which would replay the removed commits and with them the secret. No fetch moves a
+//! therefore ask [`Repository::refuse_unfollowed`] before they write a snapshot, a commit, or a
+//! reference, or send anything (`pr merge` with a hub after the fetch of its attempt): a command
+//! that would bring a removed commit along is refused, such as a `rebase` of the old `main` onto
+//! the new one, which would replay the removed commits and with them the secret. No fetch moves a
 //! local branch (ADR-008), so the way on is a local purge by a person.
 //!
 //! A commit brings a removed commit along if its history reaches one: a commit that the old
 //! history of a recorded purge reaches and the new history does not. The old history is what the
-//! old tip reaches, and where the clone never held the old tip, what the remote reference `main`
-//! reached before the fetch of the purge, a former tip of `main` on the hub. The new history is
+//! old tip and the old commit of the remote reference `main` of the entry `fetch` reach; that
+//! commit, a former tip of `main` on the hub, serves a clone that never held the old tip. The new
+//! history is
 //! what the new tip and the new commit of the remote reference `main` of that entry reach. The
 //! remote references of today are left out: another remote, or one not fetched since, may still
 //! name the old history. A later `main` of the hub needs no place of its own, as its walk
@@ -20,13 +22,16 @@
 //! lack any commit, and a local purge removes the old objects; a missing parent of a held commit
 //! is damage.
 //!
+//! The rule of removed and kept is the one of the local fold (STEMMA-386) and of the hub
+//! (STEMMA-384), except for an absent commit (above). The guard ends when the clone has purged
+//! itself: its branches then name the rewritten commits, and the entries `fetch` that named the
+//! old history are stubs.
+//!
 //! The guard knows the purges that a fetch recorded: a clone that has not fetched since the
 //! purge is not guarded yet. It ends with the entries `fetch` that recorded the purges, which a
-//! local purge replaces by stubs when it rewrites the old tip, also when that purge removed
-//! another blob than the purge of the hub (ADR-025, open items). The rule is the one of the local fold
-//! (STEMMA-386) and of the hub (STEMMA-384), so the guard ends when the clone has purged itself:
-//! its branches then name the rewritten commits, and the entries `fetch` that named the old
-//! history are stubs.
+//! local purge replaces by stubs when it rewrites the old tip or the old commit of the remote
+//! reference, also when that purge removed another blob than the purge of the hub (ADR-025,
+//! open items).
 //!
 //! The level of this code is 3 by ADR-004 (the merge gate).
 

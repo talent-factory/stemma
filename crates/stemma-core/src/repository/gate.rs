@@ -127,8 +127,9 @@ pub enum GateError {
         /// The number of the pull request.
         number: u64,
     },
-    /// The head of the pull request or the tip of `main` reaches commits that a purge of the
-    /// hub removed, and this clone has not followed the purge (ADR-025). Nothing was written.
+    /// The head of the pull request or the tip of `main` (with a hub, the local `main`) reaches
+    /// commits that a purge of the hub removed, and this clone has not followed the purge
+    /// (ADR-025). Nothing was written but, with a hub, the entry `fetch` of the attempt.
     Unfollowed(UnfollowedError),
     /// The merge of the change onto the tip has a conflict. The conflict never enters `main`:
     /// the change goes back to its author, who runs `rebase` onto the new tip (ADR-019).

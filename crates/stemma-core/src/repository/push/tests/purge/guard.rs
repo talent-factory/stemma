@@ -1,6 +1,7 @@
 //! Tests of the guard of a clone that has not followed a purge of `main` on its hub
 //! (STEMMA-387, ADR-025): `merge`, `rebase`, `pr merge` and `push` refuse while they would bring
-//! removed commits along, before anything is written, also in a clone that never held the old
+//! removed commits along, before they write a snapshot, a commit or a reference or send anything
+//! (`pr merge` with a hub after the fetch of its attempt), also in a clone that never held the old
 //! tip; a command that brings none along works as before, and after the local purge all of them
 //! work again.
 
@@ -178,8 +179,8 @@ fn a_push_that_brings_a_removed_commit_along_is_refused_and_a_clean_one_goes_thr
     p.follow(&clone);
     let record = p.hub().entries().len();
 
-    // A branch that forked from the removed merge: the hub would only see it if it reached
-    // the former tip itself, and the clone refuses it before it sends anything.
+    // A branch that forked from the removed merge, the former tip: the hub would refuse it as
+    // well, but the clone refuses it before it sends anything and names the way on.
     let side = p.child_of("daniel", merged, "docs/side.md");
     let error = p.m.f.push("heads/side", side).unwrap_err();
     let PushError::Unfollowed(error) = &error else {

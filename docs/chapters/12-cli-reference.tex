@@ -1446,8 +1446,9 @@ Ebenso endet er, wenn Spitze und Ziel keinen gemeinsamen Commit haben,
 wenn sie mehrere beste gemeinsame Vorfahren haben (ein Criss-Cross-Merge)
 und wenn ein Commit des aufzuspielenden Bereichs mehr als einen Elternteil hat.
 Ebenso endet er, wenn die Spitze oder das Ziel Commits erreicht, die ein Purge auf dem Hub
-entfernte, dem dieser Klon noch nicht gefolgt ist (ADR-025); die Meldung nennt den Commit, den
-Purge und den Weg weiter, einen Purge des Klons durch einen Menschen.
+entfernte, dem dieser Klon noch nicht gefolgt ist (ADR-025), ausser wenn der Branch das Ziel
+schon hat; die Meldung nennt den Commit, den Purge und den Weg weiter, einen Purge des Klons
+durch einen Menschen.
 Diese Fälle brechen ab, bevor der Snapshot läuft, und ändern nichts.
 Das Ziel darf nicht die Change-ID des Working-Copy-Commits tragen; sonst entstünden zwei Commits
 derselben Änderung. Dieser Fall lässt den Snapshot zurück.
