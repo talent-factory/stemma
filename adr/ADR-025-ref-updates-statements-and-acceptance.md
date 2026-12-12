@@ -995,7 +995,12 @@ no longer count.
   clone may lack any commit, so `statements_of_open_pulls` counts an absent commit as kept; the
   selection of a fetch passes what the listed references reach instead, by the same rule as the
   hub (since STEMMA-386, "The purge from a clone"). Where that store fails, the selection leaves
-  out every statement that lies before a purge and names a commit. A statement that the hub accepted after the purge was judged
+  out every statement that lies before a purge and names a commit. Since STEMMA-386 the history
+  of the present tip of `main`, its last value in the record, counts as kept for every purge, on
+  the hub and in a clone: no purge removed a commit that it reaches, as a rewritten commit has a
+  new ID. Without it, a second purge that removed the new tip of the first left the kept history
+  of the first empty once that tip was gone, and a statement about any commit of the kept
+  history counted as removed. A statement that the hub accepted after the purge was judged
   by the new history and keeps counting. A pull request whose opening is left out is unknown, so
   its branch can be opened again, and its merge in the record is skipped.
 - **Registers that the purge removed.** The lines of a held statement and of a record entry
@@ -1108,7 +1113,9 @@ holds what a local purge does with remote references and statements.
   fetch, up to the record entry that the list names for `main`. A later fetch finds them before
   its remote reference, so the log never names the old tip a second time, and a local purge may
   replace the entry by a stub without the next fetch writing it again. A new clone, without that
-  remote reference, held nothing of the old history and names none. A restore of the entry moves
+  remote reference and without a statement in its log, held nothing of the old history and names
+  none; a clone without the remote reference whose log places statements, such as one whose
+  remote was removed and added again, names every purge. A restore of the entry moves
   the remote reference back, and the next fetch names the purge again. The tips of the line are
   no roots of a local purge (ADR-011), as a clone may never have held the old tip. Rejected:
   telling a recorded purge by the lines of the log, which a local purge replaces by a stub.

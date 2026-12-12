@@ -871,7 +871,11 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     commit which reaches a commit that the old tip, or the old commit of the remote reference
     `main` of the entry, reaches and the new tip does not is left out of the fold, and so is its
     stand-in (ADR-025, "The purge from a clone"). A commit that the store lacks counts as removed
-    there. A stub names no purge.
+    there, and the history of the new commit of that remote reference counts as kept, as no
+    purge before it removed a commit that it reaches. A stub names no purge. A failing run is
+    never left out: the line names no statement that a reader could check against the hub, so
+    a line that no fetch wrote may make the fold stricter only. The reader checks the form of
+    the line, and `op verify` does not ask the hub.
   - **The format rises to 26.** An older program would read the line as an unknown pointer, which
     is damage, so it has to refuse the repository (ADR-009). The encoding stays `stemma-oplog 3`.
 

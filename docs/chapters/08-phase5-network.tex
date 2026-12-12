@@ -1942,7 +1942,12 @@ Erklärungen wie die, die der Klon selbst gemacht hat.
 Entfernt ist, was die alte Spitze erreicht und die neue nicht.
 Hielt der Klon die alte Spitze nie, nimmt der Fold dazu den alten Stand der Remote-Referenz
 \type{main} desselben Eintrags; auch er war eine Spitze von \type{main} auf dem Hub.
-Ein Commit, den der Speicher des Klons nicht hält, zählt hier als entfernt.
+Was der neue Stand dieser Remote-Referenz erreicht, bleibt immer erhalten, denn ein Purge gibt
+jedem umgeschriebenen Commit eine neue ID.
+Das zählt, wenn ein späterer Purge die neue Spitze eines früheren entfernt hat; auf dem Hub gilt
+dasselbe mit dem letzten Stand von \type{main} in der Aufzeichnung.
+Ein Commit, den der Speicher des Klons nicht hält, zählt hier als entfernt, und ein
+fehlschlagender Prüflauf zählt immer, denn er macht das Urteil nur strenger.
 So kommen das lokale Gate und der Hub über einen Pull Request, dessen Branch von der entfernten
 Geschichte abzweigt, zum selben Urteil: Er ist unbekannt.
 

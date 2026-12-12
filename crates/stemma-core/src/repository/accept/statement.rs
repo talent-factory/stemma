@@ -521,6 +521,11 @@ pub(crate) fn reached_from_all(
 /// commits, such as that of a clone, counts an absent commit as kept, because absence proves
 /// nothing there.
 ///
+/// The history of the present tip of `main`, the last value of `main` in the record, is kept for
+/// every cut: no purge removed a commit that it reaches, as a rewritten commit has a new ID. It
+/// stands in for the new tip of an earlier purge that a later one removed, which the store may no
+/// longer hold (STEMMA-386).
+///
 /// # Errors
 ///
 /// The error of the history if the store fails, a parent of a commit is missing, or a commit
@@ -532,7 +537,29 @@ pub(super) fn voided_by_purges(
     live: Option<&HashSet<CommitId>>,
 ) -> Result<HashSet<StatementHash>, HistoryError> {
     let mut void = HashSet::new();
-    for cut in cuts(held, entries) {
+    let cuts = cuts(held, entries);
+    if cuts.is_empty() {
+        return Ok(void);
+    }
+    let main = branch_reference(&BranchName::try_new(TARGET).expect("`main` is a branch name"));
+    let present = entries
+        .iter()
+        .rev()
+        .find_map(|entry| {
+            let moved = entry
+                .update()
+                .payload()
+                .moves()
+                .iter()
+                .find(|moved| moved.name() == &main)?;
+            Some(moved.new_commit())
+        })
+        .flatten();
+    let present = match present {
+        Some(tip) => reached_from(store, tip)?,
+        None => HashSet::new(),
+    };
+    for cut in cuts {
         let before: Vec<&HeldStatement> = held
             .iter()
             .filter(|one| one.lies_before(cut.entry) && !void.contains(&one.hash()))
@@ -541,7 +568,8 @@ pub(super) fn voided_by_purges(
         if before.is_empty() {
             continue;
         }
-        let kept = reached_from(store, cut.new)?;
+        let mut kept = reached_from(store, cut.new)?;
+        kept.extend(present.iter().copied());
         let old = reached_from(store, cut.old)?;
         // The verdict for every commit that was asked, so a commit is judged once per cut.
         let mut removed_by_cut: HashMap<CommitId, bool> = HashMap::new();

@@ -34,10 +34,11 @@ use super::Repository;
 use crate::evidence::{self, Evidence, Merge, Placed};
 use crate::history::HistoryError;
 use crate::object::CommitId;
-use crate::oplog::{CheckResult, Entry, OpLogError, PullEntry, PullKind, Received, Record};
+use crate::oplog::{CheckResult, Entry, Moved, OpLogError, PullEntry, PullKind, Received, Record};
 use crate::protocol::statement::{Body, Checked, Closing, Statement, StatementHash, StatementKind};
 use crate::refs::{BranchName, RefError, RefKind};
 use crate::register::{Identity, IdentityKind, ProofError, Register};
+use crate::remote::RemoteRef;
 use crate::statements::{SetError, StatementSet, STATEMENT_DIR};
 use crate::Actor;
 
@@ -493,8 +494,10 @@ struct RecordedCut {
     /// The old tip of the purge, and the old commit of every remote reference `main` that the
     /// entry moved: what the clone held of the old history, where it never held the old tip.
     old: Vec<CommitId>,
-    /// The new tip of the purge.
-    new: CommitId,
+    /// The new tip of the purge, and the new commit of every remote reference `main` that the
+    /// entry moved: the tip of `main` on the hub after the fetch, whose history no purge before
+    /// it removed. It stands in for the new tip of a purge that a later one removed.
+    new: Vec<CommitId>,
 }
 
 /// The purges that the entries `fetch` of the log recorded, in their order. A stub names none.
@@ -505,19 +508,28 @@ fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
         let Some(change) = entry.change() else {
             continue;
         };
-        let followed: Vec<CommitId> = change
+        let mains: Vec<&Moved<RemoteRef>> = change
             .remotes()
             .iter()
             .filter(|(name, _)| name.kind == RefKind::Branch && name.name == main)
-            .filter_map(|(_, moved)| moved.before().map(|reference| reference.commit))
+            .map(|(_, moved)| moved)
             .collect();
+        let side = |pick: fn(&Moved<RemoteRef>) -> Option<&RemoteRef>| -> Vec<CommitId> {
+            mains
+                .iter()
+                .filter_map(|moved| pick(moved).map(|reference| reference.commit))
+                .collect()
+        };
+        let (followed, present) = (side(Moved::before), side(Moved::after));
         for purge in change.purges() {
             let mut old = vec![purge.old];
             old.extend(followed.iter().copied());
+            let mut new = vec![purge.new];
+            new.extend(present.iter().copied());
             cuts.push(RecordedCut {
                 number: entry.number(),
                 old,
-                new: purge.new,
+                new,
             });
         }
     }
@@ -535,6 +547,10 @@ fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
 /// store with the fetch or the command that placed it, and only a purge or a damage takes it
 /// away. Where the store fails, every statement before a recorded purge that names a commit is
 /// void, as a failure must not let a statement count.
+///
+/// A failing run is never void: it only makes its commit red, and the line `purge` names no
+/// statement that a reader could check, so a line that no fetch wrote must not take a red tip
+/// away (ADR-011).
 fn void_by_purges(
     store: &dyn crate::store::ObjectStore,
     entries: &[Entry],
@@ -550,12 +566,12 @@ fn void_by_purges(
             let before: Vec<&Placed> = placed
                 .iter()
                 .filter(|one| one.number() < cut.number && !void.contains(&one.hash()))
-                .filter(|one| !one.statement().body().commits().is_empty())
+                .filter(|one| voidable(one))
                 .collect();
             if before.is_empty() {
                 continue;
             }
-            let kept = reached_from_all(store, [cut.new])?;
+            let kept = reached_from_all(store, cut.new.iter().copied())?;
             let old = reached_from_all(store, cut.old.iter().copied())?;
             let mut removed: HashMap<CommitId, bool> = HashMap::new();
             for one in before {
@@ -584,11 +600,19 @@ fn void_by_purges(
     judged().unwrap_or_else(|_| {
         placed
             .iter()
-            .filter(|one| !one.statement().body().commits().is_empty())
+            .filter(|one| voidable(one))
             .filter(|one| cuts.iter().any(|cut| one.number() < cut.number))
             .map(Placed::hash)
             .collect()
     })
+}
+
+/// Whether a recorded purge can void `placed`: a statement that names a commit, other than a
+/// failing run.
+fn voidable(placed: &Placed) -> bool {
+    let body = placed.statement().body();
+    let failing = matches!(body, Body::Check(checked) if checked.result() == CheckResult::Fail);
+    !failing && !body.commits().is_empty()
 }
 
 /// The actor of an identity that a hub named (ADR-025): the one that `register` names for it,

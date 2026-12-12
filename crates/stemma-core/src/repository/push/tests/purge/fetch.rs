@@ -200,13 +200,82 @@ fn the_local_fold_and_the_hub_judge_a_void_pull_request_alike() {
             "the pull request is unknown, as on the hub"
         );
     }
-    // The merged pull request of the feature does not reach the removed merge and stays.
+    // The merged pull request of the feature does not reach the removed merge and stays. Ana's
+    // clone came after its merge, so the selection never brought it there.
     let merged_pull = p.m.opening;
     assert!(own
         .pull_requests(Some(&register_of()))
         .unwrap()
         .iter()
         .any(|pull| pull.id() == merged_pull));
+}
+
+#[test]
+fn two_purges_are_recorded_in_order_and_a_clone_without_the_old_tip_judges_by_its_former_tip() {
+    let mut p = Purging::new();
+    let (root, merged) = (p.root(), p.merged);
+    let (_, opening) = p.fork_and_open();
+    // Ana fetches the opening while `main` is at the merge.
+    let dir = TempDir::new();
+    let other = clone_in(&dir, &mut p.m.f.wire);
+    assert!(holds_open(&other, &opening));
+    // A first purge moves `main` from the merge to a child of it, which removes nothing; a
+    // second one moves it from that child back to the root and deletes the fork.
+    let child = p.child_of("daniel", merged, "docs/child.md");
+    let first = Purge::try_new(Some(repository_id()), merged, child, REASON).unwrap();
+    let first = Statement::sign(Body::Purge(first), &daniel()).unwrap();
+    p.submit(&first).unwrap();
+    let one = p
+        .send(vec![p.main_to(child, Some(first.hash()))], &daniel())
+        .unwrap();
+    // Daniel's clone fetches between the two purges.
+    let own = p.m.f.clone.clone();
+    let between = p.fetch_into(&own);
+    assert_eq!(between.purges.len(), 1);
+    assert_eq!(between.purges[0].entry, one.number());
+
+    let second = Purge::try_new(Some(repository_id()), child, root, "the second key").unwrap();
+    let second = Statement::sign(Body::Purge(second), &daniel()).unwrap();
+    p.submit(&second).unwrap();
+    let two = p
+        .send(
+            vec![
+                p.main_to(root, Some(second.hash())),
+                p.move_to("heads/fork", None),
+            ],
+            &daniel(),
+        )
+        .unwrap();
+
+    // Daniel's clone records the second purge alone.
+    let after = p.fetch_into(&own);
+    assert_eq!(
+        after
+            .purges
+            .iter()
+            .map(|purge| purge.entry)
+            .collect::<Vec<_>>(),
+        [two.number()]
+    );
+    assert_eq!(after.purges[0].reason, "the second key");
+    assert_eq!(after.entry.unwrap().change().unwrap().purges().len(), 1);
+    // Ana's clone records both, in the order of the record.
+    let fetched = p.fetch_into(&other);
+    assert_eq!(
+        fetched
+            .purges
+            .iter()
+            .map(|purge| (purge.entry, purge.old, purge.new))
+            .collect::<Vec<_>>(),
+        [(one.number(), merged, child), (two.number(), child, root)]
+    );
+    let change = fetched.entry.as_ref().unwrap().change().unwrap();
+    assert_eq!(change.purges().len(), 2);
+    // Ana never held the child, the old tip of the second purge. The fork reaches the merge,
+    // which the remote reference `main` named before the fetch, so the second purge voids it.
+    assert_eq!(other.objects().get_commit(&child).unwrap(), None);
+    assert!(!holds_open(&other, &opening));
+    assert!(!holds_open(&own, &opening));
 }
 
 #[test]
@@ -269,4 +338,41 @@ fn a_restore_of_the_entry_brings_the_purge_back_for_the_next_fetch() {
     let again = p.fetch_into(&clone);
     assert_eq!(again.purges.len(), 1);
     assert_eq!(again.entry.unwrap().change().unwrap().purges().len(), 1);
+}
+
+#[test]
+fn a_second_purge_that_removes_the_new_tip_of_the_first_keeps_the_history_of_main() {
+    let mut p = Purging::new();
+    let (root, merged) = (p.root(), p.merged);
+    // Mia forks from the root, which both purges keep, and opens a pull request.
+    let head = p.child_of("mia", root, "docs/side.md");
+    p.create("heads/side", head, &mia());
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("side"), head, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    p.submit(&opening).unwrap();
+    let dir = TempDir::new();
+    let other = clone_in(&dir, &mut p.m.f.wire);
+    assert!(holds_open(&other, &opening));
+    // The first purge moves `main` to a rewritten commit, the second one from there to the
+    // root: the new tip of the first is removed by the second, and Ana never holds it.
+    let rewritten = p.rewritten(&register_of().encode());
+    for (old, new) in [(merged, rewritten), (rewritten, root)] {
+        let purge = Purge::try_new(Some(repository_id()), old, new, REASON).unwrap();
+        let purge = Statement::sign(Body::Purge(purge), &daniel()).unwrap();
+        p.submit(&purge).unwrap();
+        p.send(vec![p.main_to(new, Some(purge.hash()))], &daniel())
+            .unwrap();
+    }
+
+    let fetched = p.fetch_into(&other);
+
+    assert_eq!(fetched.purges.len(), 2);
+    assert_eq!(other.objects().get_commit(&rewritten).unwrap(), None);
+    // The pull request reaches only the root, which `main` still reaches: it counts on the hub
+    // and in the clone alike.
+    let approval = Approval::new(Some(repository_id()), opening.hash(), head);
+    let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+    p.submit(&approval).unwrap();
+    assert!(holds_open(&other, &opening));
 }

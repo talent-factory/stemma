@@ -532,12 +532,17 @@ impl Repository {
             .map_err(|error| failed(FetchStatementsError::Register(error)))?
             .ok_or_else(|| failed(FetchStatementsError::NoRegister))?;
         // What the references of the hub reach, which the store of the clone holds whole once
-        // every listed commit passed the check (STEMMA-386). A walk that fails leaves it empty,
-        // which counts every absent commit as removed: that is stricter, never laxer.
-        let live = (!purges.is_empty()).then(|| {
-            reached_from_all(self.objects(), list.references().iter().map(|r| r.commit()))
-                .unwrap_or_default()
-        });
+        // every listed commit passed the check (STEMMA-386). A walk that fails now is a failure
+        // of the store, and nothing moves.
+        let live = if purges.is_empty() {
+            None
+        } else {
+            let tips = list.references().iter().map(|reference| reference.commit());
+            Some(
+                reached_from_all(self.objects(), tips)
+                    .map_err(|error| failed(FetchStatementsError::History(error)))?,
+            )
+        };
         let selected =
             statements_of_open_pulls_in(&held, &record, &register, self.objects(), live.as_ref());
         let merges = merges_of_record(&held, &record, &register, self.objects(), live.as_ref());
@@ -551,9 +556,11 @@ impl Repository {
 
     /// The purges of `hub` that the entry `fetch` names, read under the lock (STEMMA-386): those
     /// after the record entry of the remote reference `main` of `remote` as it is before the
-    /// fetch. Without that remote reference the clone held nothing of the old history, so it
-    /// names none; a record entry that the record does not hold, which a hub that answers whole
-    /// never gives, names every purge.
+    /// fetch. A record entry that the record does not hold, which a hub that answers whole never
+    /// gives, names every purge. Without that remote reference, a clone whose log places no
+    /// statement held nothing that a purge could void, as a new clone, and names none; one that
+    /// places statements, such as a clone whose remote was removed and added again, names every
+    /// purge, as its statements may name the removed history.
     fn new_purges(&self, remote: &RemoteName, hub: &FromHub) -> Result<Vec<HubPurge>, FetchError> {
         if hub.purges.is_empty() {
             return Ok(Vec::new());
@@ -563,10 +570,22 @@ impl Repository {
             kind: RefKind::Branch,
             name: BranchName::try_new("main").expect("`main` is a branch name"),
         };
-        let Some(before) = self.refs().remote_ref(&main).map_err(FetchError::Refs)? else {
-            return Ok(Vec::new());
+        let after = match self.refs().remote_ref(&main).map_err(FetchError::Refs)? {
+            Some(before) => hub.numbers.get(&before.entry).copied().unwrap_or(0),
+            None => {
+                let entries = self.oplog().entries().map_err(log_error)?;
+                let placed = entries.iter().any(|entry| {
+                    entry.statement().is_some()
+                        || entry
+                            .change()
+                            .is_some_and(|change| !change.received().is_empty())
+                });
+                if !placed {
+                    return Ok(Vec::new());
+                }
+                0
+            }
         };
-        let after = hub.numbers.get(&before.entry).copied().unwrap_or(0);
         Ok(hub
             .purges
             .iter()
@@ -697,7 +716,8 @@ struct FromHub {
 /// The purges of `main` in `record` (STEMMA-386): every entry that moved `main` with a held
 /// purge statement as its evidence, with the owner and the reason of that statement, up to the
 /// record entry that the list names for `main`. A later purge moved `main` past the list, which
-/// the next fetch brings.
+/// the next fetch brings. A list whose entry of `main` the record does not hold, which a hub that
+/// answers whole never gives, bounds nothing, so that no purge is left out.
 fn purges_of_record(
     held: &[HeldStatement],
     record: &[crate::protocol::record::RecordEntry],
@@ -712,7 +732,7 @@ fn purges_of_record(
         .references()
         .iter()
         .find(|reference| *reference.name() == main)
-        .and_then(|reference| numbers.get(&reference.entry()).copied())
+        .map(|reference| numbers.get(&reference.entry()).copied().unwrap_or(u64::MAX))
     else {
         return Vec::new();
     };
@@ -903,6 +923,9 @@ pub enum FetchStatementsError {
     Register(ModeError),
     /// The set of statements cannot be read or written.
     Set(SetError),
+    /// The history that the listed references reach cannot be read from the store of this clone,
+    /// after every listed commit passed the check (STEMMA-386).
+    History(crate::history::HistoryError),
 }
 
 impl From<ReceivedError> for FetchStatementsError {
@@ -937,6 +960,10 @@ impl fmt::Display for FetchStatementsError {
                 "the register at `main` of the hub cannot be read for its statements: {error}"
             ),
             Self::Set(error) => write!(f, "the received statements cannot be kept: {error}"),
+            Self::History(error) => write!(
+                f,
+                "the history of the references of the hub cannot be read for its purges: {error}"
+            ),
         }
     }
 }
@@ -969,6 +996,9 @@ impl FetchError {
             Self::Statements(error) => match &**error {
                 FetchStatementsError::Set(error) => error.io_error(),
                 FetchStatementsError::Register(ModeError::Io(error)) => Some(error),
+                FetchStatementsError::History(crate::history::HistoryError::Read(
+                    crate::store::ReadError::Store(error),
+                )) => error.io_error(),
                 _ => None,
             },
             Self::NoSuchRemote(_)
