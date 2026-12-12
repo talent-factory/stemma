@@ -376,3 +376,5 @@ fn a_second_purge_that_removes_the_new_tip_of_the_first_keeps_the_history_of_mai
     p.submit(&approval).unwrap();
     assert!(holds_open(&other, &opening));
 }
+
+mod follow;

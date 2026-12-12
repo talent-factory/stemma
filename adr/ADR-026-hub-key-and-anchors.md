@@ -297,9 +297,14 @@ How it is built (STEMMA-300):
   holds a register that shows the key retired or revoked in that log, whatever the number, so a
   retirement that a later fetch turned into a revocation counts from the first fetch. If no
   such entry exists, no entry of the log stands before the bound; a fetched commit that the
-  store no longer holds is damage, as a purge does not rewrite what a remote reference names.
-  After a purge of the hub (STEMMA-378, not built) a clone purges the old history as well, and
-  the entries `fetch` that named it become stubs; ADR-014 says what follows for the bound.
+  store no longer holds is damage, as a purge does not rewrite what a remote reference names and
+  replaces every entry that names a commit it rewrites. After a purge of the hub a clone purges
+  the old history as well, and the entries `fetch` that named it become stubs, so the first one
+  that brought the bound may be a stub. A stub that replaced no approval and lies after the last
+  `fetch` entry without the bound and before the first one with it stands in the place of the
+  bound, the earliest such stub (STEMMA-388, decided by the author on 2026-12-12; ADR-014, "A
+  purge reaches the hub first"): the bound never moves later, and a purge before a `fetch` entry
+  without the bound moves none.
   The checks of the proofs in `op verify` use this register; the other readers of the register
   (the recount of a pull, the gate of a merge) still compare a bound by its number.
 - **The order across clones** is the function `stands_before` of the protocol module: an entry

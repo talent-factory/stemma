@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use super::{raise_format, Repository, FORMAT_VERSION};
 use crate::fault;
 use crate::object::CommitId;
-use crate::oplog::{Entry, EntryHash, OpLogError, Record};
+use crate::oplog::{Entry, EntryHash, OpLogError, Record, StubKind};
 use crate::protocol::anchor::{Anchor, AnchorPayload, HeldAnchor, LogId, Point};
 use crate::protocol::record::{HubAddress, HubKeys, SealError};
 use crate::protocol::ParseError;
@@ -761,7 +761,15 @@ impl Repository {
     /// the entries before it count and the ones from it on do not; a retirement that a later
     /// fetch turned into a revocation counts from the first fetch. If no `fetch` entry brought
     /// it, no entry of this log stands before the bound. A bound of this log and a bound without
-    /// a log keep their number. `entries` are the entries of the
+    /// a log keep their number.
+    ///
+    /// A purge replaces the entries `fetch` that named the history it rewrites by stubs, and a
+    /// stub does not say what it replaced, so the `fetch` entry that brought the bound first may
+    /// be one of them (ADR-014). A stub that does not replace an approval, and that lies after
+    /// the last `fetch` entry that did not bring the bound and before the first one that did,
+    /// therefore counts as the place of the bound: the earliest such stub, so that the bound never
+    /// moves later. A stub before a `fetch` entry that did not bring the bound cannot have
+    /// brought it, so an older purge moves no bound. `entries` are the entries of the
     /// log, which the caller verified. The ID of the log is read, not made: a log of a version
     /// before 19 without one has every bound with a log as one of another log.
     ///
@@ -817,13 +825,24 @@ impl Repository {
                 continue;
             }
             // A fetched commit stays in the store: a purge refuses to rewrite what a remote
-            // reference names (ADR-014), so a missing one is damage and no reason to look on.
+            // reference names, and it replaces every entry that names a commit that it rewrites
+            // (ADR-014), so a missing one is damage and no reason to look on.
             let read = Register::at_commit(self.objects(), commit)
                 .map_err(|error| LogAnchorError::Register(Box::new(error)))?;
             registers.insert(*commit, read);
         }
+        // The stubs that can stand in the place of an entry `fetch`: those of any entry but an
+        // approval, and those of a purge before STEMMA-256, which do not say what they replaced.
+        let stubs: Vec<u64> = entries
+            .iter()
+            .filter(|entry| match entry.record() {
+                Record::Stub(stub) => stub.replaced() != Some(StubKind::Approval),
+                _ => false,
+            })
+            .map(Entry::number)
+            .collect();
         let brought = |identity: &Identity, held: &KeyEntry| -> u64 {
-            fetched
+            let first = fetched
                 .iter()
                 .find(|(_, commit)| {
                     registers
@@ -838,7 +857,19 @@ impl Repository {
                             })
                         })
                 })
-                .map_or(1, |(number, _)| *number)
+                .map(|(number, _)| *number);
+            let Some(first) = first else { return 1 };
+            // Every `fetch` entry before the first one that brought the bound did not bring it.
+            let quiet = fetched
+                .iter()
+                .map(|(number, _)| *number)
+                .filter(|number| *number < first)
+                .max();
+            stubs
+                .iter()
+                .copied()
+                .find(|stub| *stub < first && quiet.is_none_or(|quiet| *stub > quiet))
+                .unwrap_or(first)
         };
         Ok(register.for_log(own, brought))
     }

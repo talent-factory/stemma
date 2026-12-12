@@ -7,7 +7,10 @@ the author on 2026-10-22). The hash that a stub keeps came with the hash chain o
 (STEMMA-41, ADR-011, agreed on 2026-10-22). The purge of `main` on a hub came with STEMMA-310
 (see "A synchronized repository stays open"). How a clone purges the hub, how other clones follow,
 and what a local purge does with remote references and statements was decided on 2026-12-11
-(STEMMA-378, see "A purge reaches the hub first") and is not built. The decisions marked
+(STEMMA-378, see "A purge reaches the hub first"). The rules of the hub (STEMMA-384), the fetch
+that recognizes the purge (STEMMA-386), and what the local purge does with remote references,
+statements, pull requests, and the bound of a retired key (STEMMA-388) are built; the commands
+`purge --remote` and `purge --follow` are not. The decisions marked
 *(confirmed)* were agreed with the author on 2026-10-21 (STEMMA-26), and the author confirmed the
 whole ADR on the same day, including the steps, the journal, the lock, resume, and abort. The
 slices are listed at the end. The open items at the end are questions for the slices and for
@@ -208,7 +211,8 @@ Facts that bound the design:
   alone (ADR-007). The purge of a clone stays a local operation without a network unless the
   person names a remote (next item), and an anchor that a hub confirmed stays valid (ADR-026).
 - **A purge reaches the hub first, and every clone purges itself** *(decided 2026-12-11,
-  STEMMA-378; not built)*. The rules of the hub and the order of the requests are in ADR-025
+  STEMMA-378; the local purge built in STEMMA-388, the two commands not built)*. The rules of
+  the hub and the order of the requests are in ADR-025
   ("The purge from a clone"). What holds for the purge of a clone:
   - **The command** is `stemma purge BLOB --remote <name>` with a reason and a key. Without
     `--apply` it shows the plan. With `--apply` it purges the hub first, and only after the receipt
@@ -234,7 +238,9 @@ Facts that bound the design:
     deleted there (ADR-025 says when the command takes it along). For a remote that is
     not purged, `remote remove` takes its remote references away (ADR-008). Rejected: a purge that
     removes them, as the next fetch brings the secret back while the hub holds it, and a purge
-    that moves them, as they would name a state that the hub never had.
+    that moves them, as they would name a state that the hub never had. Built in STEMMA-388: the
+    message names `purge --remote`, `fetch` after the purge on the hub, a branch or a tag of the
+    hub that has to be moved or deleted there, and `remote remove`.
   - **The statements about removed commits** no longer count in the clone, by the rule of the hub
     (ADR-025). A pull request whose opening is void is not open, so it does not stop a purge. That
     holds for a pull request whose branch forked from a removed commit, as ADR-025 voids a
@@ -249,13 +255,27 @@ Facts that bound the design:
     statements of that entry that still count come back with the next fetch. The files of the set
     stay and count for nothing, as no entry names them. Rejected: deleting the files, as the set
     only grows and the journal would have to name them, and counting them on, as the local gate
-    would judge wrongly and an open pull request could stop the purge.
+    would judge wrongly and an open pull request could stop the purge. Built in STEMMA-388: the
+    plan asks the fold which openings a purge that an entry `fetch` recorded voids (STEMMA-386),
+    so a void opening is neither open nor one that cannot be read; it refuses for an entry `fetch`
+    only where the head of an open pull request is rewritten; and it reads the statements that an
+    entry `fetch` received from the set. A received statement that the set does not hold names no
+    commit there, as it places nothing (ADR-011).
   - **What follows for a key that was retired.** The entries `fetch` that named the old history
     become stubs. The bound of a key that was retired or revoked in another log is the first entry
     `fetch` that shows it (ADR-026). If no entry that is left shows it, no entry of the log stands
     before the bound, so what the key signed in good time does not count. A later `fetch` that
     shows it puts the bound after the place where it was, and an entry that the key signed in
-    between counts again. The slice that lets a clone follow has to deal with it.
+    between counts again. Decided by the author on 2026-12-12 and built in STEMMA-388: a stub
+    that replaced no approval and lies after the last entry `fetch` without the bound and before
+    the first one with it stands in the place of the bound, the earliest such stub (ADR-026).
+    The bound never moves later, and a purge before an entry `fetch` that did not bring the
+    bound moves none, as none of its stubs can have brought it. The price is on the strict side:
+    what the key signed between that stub and the entry `fetch` that really brought the bound no
+    longer counts, as a stub does not say which entry it replaced. Rejected: every stub before
+    the first entry `fetch` with the bound, as an older purge would then make the entries of a
+    key that was retired later fail in `op verify`, and leaving the bound where the next `fetch`
+    puts it, as an entry signed after the bound would count again.
   - Every clone keeps the old objects until it purges itself, and a pushed secret has to be
     replaced in any case.
 - **An open pull request stops a purge** *(confirmed; STEMMA-238)*. The entries `pr-open` and
@@ -519,7 +539,8 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       is repeated under the lock, as for a tag. The repeat also covers a commit that the plan only
       deletes, a leftover that nothing reached when the plan was made: a remote reference that is
       younger than the plan may name it. Decided in STEMMA-378: the refusal stays, and the purge of
-      the hub or a fetch after it clears the way (see "A purge reaches the hub first").
+      the hub or a fetch after it clears the way (see "A purge reaches the hub first"); the
+      message names the ways out since STEMMA-388.
 - [x] A purge that deals with a tag on a commit that it would rewrite, instead of refusing:
       the human who runs the purge may let it move the tag to the new commit (`--move-tags`),
       and the `purge` entry counts the tags that moved (STEMMA-185).
@@ -533,7 +554,7 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       review of STEMMA-378). Decided by the author on 2026-12-11: one whose branch forked from a
       removed commit is void, and an opening that came with the same entry `fetch` as the old
       history stops nothing if the purge does not rewrite its head (see "A purge reaches the hub
-      first").
+      first"). Built in STEMMA-388.
 - [ ] What `purge --follow` compares in a clone that does not hold the old tip of the purge, because
       `main` moved between its last fetch and the purge. It cannot fetch that tip, as the hub
       serves only what a reference reaches (ADR-023). The slice of the command decides it.
@@ -550,3 +571,7 @@ waited for the other two, as a pointer moves only with an entry and a purge with
 removal would leave the secret in place. The lock of a writer from its first object, with the
 removal of the lock on Ctrl-C, closed the window of an early writer (STEMMA-49). The purge of
 `main` on a hub, with the purge statement and its acceptance rule, came in phase 5 (STEMMA-310).
+The local purge after a purge of the hub came with STEMMA-388: a void opening stops nothing, an
+entry `fetch` that received a statement about a rewritten commit or the opening of a pull request
+whose head stays becomes a stub, the refusal of a remote reference names the ways out, and a stub
+can stand in the place of the bound of a key of another log (`Repository::register_for_log`).

@@ -42,6 +42,10 @@ use crate::remote::RemoteRef;
 use crate::statements::{SetError, StatementSet, STATEMENT_DIR};
 use crate::Actor;
 
+/// The statements that the entries place, the merges that they record, and the hashes of the
+/// statements that a recorded purge of the hub voids ([`void_by_purges`]).
+type PlacedAndVoid = (Vec<Placed>, Vec<Merge>, HashSet<StatementHash>);
+
 impl Repository {
     /// The set of the statements of this clone: the directory `statements/` of the metadata
     /// directory, with `tmp/` as its scratch. A caller that writes it holds the lock of the
@@ -77,6 +81,18 @@ impl Repository {
     ) -> Result<Evidence, SetError> {
         let (placed, merges) = self.placed(entries, register)?;
         Ok(evidence::fold(&placed, &merges))
+    }
+
+    /// [`evidence_of`](Self::evidence_of), with the statements that a purge of the hub voids in
+    /// this clone ([`void_by_purges`]). The plan of a purge asks for them: an opening that is void
+    /// is not open, so it stops no purge, and it is no opening that cannot be read (ADR-014).
+    pub(super) fn evidence_and_void(
+        &self,
+        entries: &[Entry],
+        register: Option<&Register>,
+    ) -> Result<(Evidence, HashSet<StatementHash>), SetError> {
+        let (placed, merges, void) = self.placed_and_void(entries, register)?;
+        Ok((evidence::fold(&placed, &merges), void))
     }
 
     /// The statements that the entries place, and the merges that they record, both in the
@@ -116,6 +132,17 @@ impl Repository {
         entries: &[Entry],
         register: Option<&Register>,
     ) -> Result<(Vec<Placed>, Vec<Merge>), SetError> {
+        self.placed_and_void(entries, register)
+            .map(|(placed, merges, _)| (placed, merges))
+    }
+
+    /// [`placed`](Self::placed), with the hashes of the statements that it left out because a
+    /// recorded purge of the hub voids them.
+    fn placed_and_void(
+        &self,
+        entries: &[Entry],
+        register: Option<&Register>,
+    ) -> Result<PlacedAndVoid, SetError> {
         let set = self.statement_set();
         // Which of the received statements are openings: only those name a pull request.
         let mut received_openings = HashSet::new();
@@ -199,7 +226,7 @@ impl Repository {
         if !void.is_empty() {
             placed.retain(|one| !void.contains(&one.hash()));
         }
-        Ok((placed, merges))
+        Ok((placed, merges, void))
     }
 
     /// Places one statement that an entry `fetch` received (see [`placed`](Self::placed)).

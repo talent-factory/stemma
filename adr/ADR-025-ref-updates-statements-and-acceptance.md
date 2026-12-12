@@ -1286,7 +1286,7 @@ revocation on `main` takes the effect from the statements of a key.
       since format 24, so the fold tells the openings of one fetch apart (STEMMA-331, ADR-011).
 - [x] A local purge does not look at the commits that received statements name: the entry
       `fetch` names them by hash only (STEMMA-325). Decided in STEMMA-378: the plan reads them, and
-      such an entry becomes a stub (ADR-014); not built.
+      such an entry becomes a stub (ADR-014); built in STEMMA-388.
 - [ ] How commands name a pull request for people (a prefix of the hash, a running number in the
       lines of the hub). It belongs to the command surface.
 - [ ] A policy that names the writers of checks. Possible later without a break, because it only

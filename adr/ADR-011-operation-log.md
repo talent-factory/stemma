@@ -773,7 +773,9 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     entry `pr-open` whose opening the fold does not know, because its statement is missing,
     damaged, or says something else (`PurgeError::UnreadableOpening`, exit code 5): whether
     that pull request is open cannot be told, and a stub would hide the damage from
-    `op verify` for good. The statement is restored first.
+    `op verify` for good. The statement is restored first. An opening that a purge of the hub
+    voids (ADR-025) is neither open nor one that cannot be read, so it stops nothing
+    (STEMMA-388).
   - **Not built.** An entry `lease-override` that names the statement of an owner override,
     whose format exists (ADR-025). It comes with its slice. The entry `fetch` that names the
     statements received is built (STEMMA-325, below).
@@ -837,13 +839,13 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     a commit, so it is a root of the garbage collection, and a purge that rewrites it replaces
     the entry by a stub. As for `pr-merge` (STEMMA-238), the entry `fetch` that received the
     opening of that merge is replaced with it, so that the pull request does not open again. A
-    purge refuses to replace an entry `fetch` that received the opening of a pull request that
-    is still open, as it refuses for an entry `pr-open`. A `statement` line names no commit, so a
-    purge does not see the commits of received statements. Both change by the decision of
-    STEMMA-378 (ADR-014, "A purge reaches the hub first"), which is not built: the plan reads the
-    commits of received statements and replaces an entry `fetch` that received one about a
-    rewritten commit, and an opening whose head the purge does not rewrite stops nothing, as the
-    next fetch names it again.
+    `statement` line names no commit, so the plan reads the commits of the received statements
+    from the set and replaces an entry `fetch` that received one about a rewritten commit; a
+    received statement that the set does not hold names none. A purge refuses to replace an
+    entry `fetch` that received the opening of a pull request that is still open only if it
+    rewrites the head of that pull request: the hub still holds an opening whose head stays, and
+    the next fetch names it again with the number of its own entry (STEMMA-388, decided in
+    STEMMA-378, ADR-014, "A purge reaches the hub first").
   - **The format rises to 23.** An older program would read the lines as an unknown pointer,
     which is damage, so it has to refuse the repository (ADR-009). The encoding stays
     `stemma-oplog 3`.

@@ -547,6 +547,88 @@ fn a_retirement_that_a_later_fetch_turns_into_a_revocation_counts_from_the_first
     );
 }
 
+/// Commits a secret and purges it again, and returns the entries that became stubs.
+fn purged_entries(dir: &TempDir, repository: &Repository) -> Vec<u64> {
+    commit(dir, repository, "secret.txt", "a secret\n");
+    let secret = Blob::new("a secret\n").id().object_id();
+    let purged = repository.apply_purge(secret, &actor(), &AllowAll).unwrap();
+    let stubs = purged.plan().entries().to_vec();
+    assert!(!stubs.is_empty());
+    stubs
+}
+
+/// A register with Mia, and the same register in which another log retired her key at its
+/// entry 30.
+fn retired_in_another_log() -> (Register, Register, Identity) {
+    let mia = Identity::human("mia").unwrap();
+    let key = Seeded::new(3).public();
+    let mut register = Register::with_owner(Identity::of(&actor()), signer().public()).unwrap();
+    register
+        .add_human(mia.clone(), register::Role::Member, key.clone())
+        .unwrap();
+    let mut retired = register.clone();
+    retired
+        .retire(&mia, &key, Bound::in_log(30, LogId::from_bytes([0xab; 16])))
+        .unwrap();
+    (register, retired, mia)
+}
+
+#[test]
+fn a_stub_after_the_last_fetch_without_the_bound_stands_in_the_place_of_the_bound() {
+    let dir = TempDir::new();
+    let repository = repository(&dir);
+    let (register, retired, mia) = retired_in_another_log();
+    // A fetch brings the register without the retirement, a purge replaces later entries by
+    // stubs, and a fetch after it shows the retirement. One of the stubs may have been the
+    // `fetch` entry that brought it first (ADR-014), so the bound does not move past them.
+    let quiet = fetch_entry(&repository, register_commit(&repository, &register));
+    let stubs = purged_entries(&dir, &repository);
+    let brought = fetch_entry(&repository, register_commit(&repository, &retired));
+    assert!(quiet < stubs[0] && stubs[stubs.len() - 1] < brought);
+    let entries = repository.oplog().entries().unwrap();
+
+    let local = repository.register_for_log(&retired, &entries).unwrap();
+
+    assert_eq!(
+        local.entry(&mia).unwrap().keys()[0].state,
+        KeyState::Retired { from: stubs[0] }
+    );
+}
+
+#[test]
+fn a_stub_before_a_fetch_without_the_bound_does_not_move_it() {
+    let dir = TempDir::new();
+    let repository = repository(&dir);
+    let (register, retired, mia) = retired_in_another_log();
+    // The purge lies before a fetch that did not bring the retirement: none of its stubs can
+    // have brought it.
+    let stubs = purged_entries(&dir, &repository);
+    let quiet = fetch_entry(&repository, register_commit(&repository, &register));
+    let brought = fetch_entry(&repository, register_commit(&repository, &retired));
+    assert!(stubs[stubs.len() - 1] < quiet && quiet < brought);
+    let entries = repository.oplog().entries().unwrap();
+
+    let local = repository.register_for_log(&retired, &entries).unwrap();
+
+    assert_eq!(
+        local.entry(&mia).unwrap().keys()[0].state,
+        KeyState::Retired { from: brought }
+    );
+    // Without any fetch before the bound, a stub before the one that brought it stands in
+    // its place as well.
+    let dir = TempDir::new();
+    let repository = self::repository(&dir);
+    let stubs = purged_entries(&dir, &repository);
+    let brought = fetch_entry(&repository, register_commit(&repository, &retired));
+    let entries = repository.oplog().entries().unwrap();
+    let local = repository.register_for_log(&retired, &entries).unwrap();
+    assert!(stubs[0] < brought);
+    assert_eq!(
+        local.entry(&mia).unwrap().keys()[0].state,
+        KeyState::Retired { from: stubs[0] }
+    );
+}
+
 #[test]
 fn a_kept_confirmation_that_was_changed_is_damage() {
     let dir = TempDir::new();
