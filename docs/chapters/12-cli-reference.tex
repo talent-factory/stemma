@@ -1557,7 +1557,8 @@ und endet mit Exit-Code 0, ohne einen Eintrag für den Merge.
 Branch (die Meldung nennt \type{switch}), bei einem Branch von HEAD ohne Commit,
 bei einer leeren Nachricht und bei einem offenen Purge.
 Ebenso endet er, bevor der Snapshot läuft, wenn die Spitze eines der beiden Branches Commits
-erreicht, die ein Purge auf dem Hub entfernte, dem dieser Klon noch nicht gefolgt ist (ADR-025);
+erreicht, die ein Purge auf dem Hub entfernte, dem dieser Klon noch nicht gefolgt ist (ADR-025),
+ausser wenn der Branch den anderen schon hat;
 die Meldung nennt den Weg weiter, einen Purge des Klons durch einen Menschen.
 Eine gehaltene Sperre beendet ihn mit Exit-Code 6 und ein Schaden mit Exit-Code 5.
 Ein Fehler nach dem Snapshot lässt dessen Eintrag zurück, und die Meldung nennt ihn.

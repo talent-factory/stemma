@@ -1979,7 +1979,7 @@ Fehlen beweist in einem Klon nichts; fehlt der Elternteil eines gehaltenen Commi
 Schaden (Exit-Code 5).
 Welche Commits ein Befehl mitbringt:
 \startitemize
-\item \type{merge}: die Spitzen beider Branches.
+\item \type{merge}: die Spitzen beider Branches, ausser wenn der Branch den anderen schon hat.
 \item \type{rebase}: die Spitze des Branch und das Ziel, ausser wenn der Branch das Ziel schon hat.
 \item \type{pr merge}: der Kopf des Pull Request und die Spitze von \type{main}.
 Über einen Hub prüft der Befehl das lokale \type{main} vor der Frage, ob es unter der Spitze des

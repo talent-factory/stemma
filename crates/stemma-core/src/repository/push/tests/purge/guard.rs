@@ -524,3 +524,29 @@ fn a_pr_merge_with_a_hub_names_the_purge_while_the_local_main_is_on_the_old_hist
     };
     assert_eq!(refusal(error).commit, merged);
 }
+
+#[test]
+fn a_merge_that_is_up_to_date_on_the_old_main_is_not_refused() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    p.purge_to_rewritten(&[]);
+    p.follow(&clone);
+    // A branch that the old `main` holds already: the merge moves nothing, as a rebase onto it.
+    p.m.f.set("held", p.root());
+    assert_eq!(clone.refs().branch(&branch("main")).unwrap(), Some(merged));
+
+    assert!(matches!(
+        clone.merge(&branch("held"), None, &human("daniel"), &AllowAll),
+        Ok(Merged::UpToDate { .. })
+    ));
+    assert!(matches!(
+        clone.rebase(
+            &Revision::Branch(branch("held")),
+            &human("daniel"),
+            &AllowAll
+        ),
+        Ok(Rebased::UpToDate)
+    ));
+    assert_eq!(clone.refs().branch(&branch("main")).unwrap(), Some(merged));
+}

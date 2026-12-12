@@ -20,8 +20,9 @@ statements on a hub as built"). The side of a clone in a purge of `main` was dec
 "The purge from a clone"), and so are the fetch that recognizes the purge (STEMMA-386) and the
 guard of a clone that has not followed it (STEMMA-387); the command is not. The reason `frozen`
 of a ref update and of a statement came with the requests of a namespace (ADR-030, STEMMA-360,
-see "A frozen repository"), and the statement that sets the visibility of a repository with its rule and its
-command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as built"). A
+see "A frozen repository"), and the statement that sets the visibility of a repository with its
+rule and its command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as
+built"). A
 statement to a repository of a namespace whose rules cannot be told is answered as a ref update
 is, with `update namespace-rules` and 409 (STEMMA-370, see "The statements on a hub as built").
 The owner override on a hub is not built. The names of functions that are not built yet are a
@@ -1036,8 +1037,9 @@ What this slice found, and what "The purge from a clone" answers:
 
 Decided by the author on 2026-12-11 (STEMMA-378). The rules of the hub are built (STEMMA-384), and
 so is the fetch that recognizes a purge with the local fold (STEMMA-386), and the guard of the
-clone (STEMMA-387); the command and the local purge after a purge on the hub are not. ADR-014 ("A purge reaches the hub first")
-holds what a local purge does with remote references and statements.
+clone (STEMMA-387); the command and the local purge after a purge on the hub are not. ADR-014
+("A purge reaches the hub first") holds what a local purge does with remote references and
+statements.
 
 - **The command** is `stemma purge BLOB --remote <name>`, with a reason and the key of the owner.
   Without `--apply` it shows the plan. With `--apply` the steps are: a fetch; the plan of the local
@@ -1128,8 +1130,9 @@ holds what a local purge does with remote references and statements.
   nobody asked to remove.
 - **The guard as built (STEMMA-387).** Each of the four commands asks
   `Repository::refuse_unfollowed` for the commits that it would bring along, before it writes
-  or sends anything: `merge` the tips of both branches, before the snapshot; `rebase` the tip and
-  the target unless the branch has the target already, before the snapshot; `pr merge` the head
+  or sends anything: `merge` the tips of both branches unless the branch has the other one
+  already, before the snapshot; `rebase` the tip and the target unless the branch has the target
+  already, before the snapshot; `pr merge` the head
   of the pull request and the tip of `main` in the local gate, and with a hub, in each attempt
   after its fetch, the local `main` before the check that it lies below the tip of the hub (so
   the refusal names the purge, not `Diverged`) and the head before `M`; `push` the new commit of

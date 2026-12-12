@@ -140,7 +140,8 @@ impl Repository {
     /// `merge`, [`MergeBranchError::Refs`] for a lock that another command holds or a purge that
     /// is pending, [`MergeBranchError::Log`], [`MergeBranchError::Stopped`], and
     /// [`MergeBranchError::Unfollowed`] if the tip of either branch reaches commits that a purge
-    /// of the hub removed and this clone has not followed the purge (ADR-025).
+    /// of the hub removed and this clone has not followed the purge (ADR-025), unless the merge
+    /// is up to date.
     ///
     /// [`MergeBranchError::Snapshot`] is a refusal of the snapshot or, for a repeat, of the owner
     /// check. After the snapshot, the errors of the preparation (a commit or a tree that cannot be
@@ -196,14 +197,25 @@ impl Repository {
             .lock_writer(&allowed)
             .map_err(MergeBranchError::Refs)?;
         // A clone that has not followed a purge of its hub merges no removed commit (ADR-025),
-        // checked before the snapshot, so a refusal writes nothing.
+        // checked before the snapshot, so a refusal writes nothing. A merge that is up to date
+        // moves nothing and brings nothing along, so it is not asked, as in `rebase`.
         let tips: Vec<CommitId> = [&name, other]
             .into_iter()
             .filter_map(|branch| self.refs().branch(branch).transpose())
             .collect::<Result<_, _>>()
             .map_err(MergeBranchError::Refs)?;
-        self.refuse_unfollowed(&tips)
-            .map_err(MergeBranchError::Unfollowed)?;
+        let up_to_date = match tips.as_slice() {
+            [ours, theirs] => {
+                merge_bases(self.objects(), *ours, *theirs)
+                    .map_err(|error| MergeBranchError::Merge(MergeError::from(error)))?
+                    == [*theirs]
+            }
+            _ => false,
+        };
+        if !up_to_date {
+            self.refuse_unfollowed(&tips)
+                .map_err(MergeBranchError::Unfollowed)?;
+        }
         // A merge that stopped after its files is repeated without a snapshot (see above).
         let stopped = self.stopped_merge(&name, other)?;
         let (snapshot, repeated) = match stopped {
