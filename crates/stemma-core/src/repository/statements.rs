@@ -43,8 +43,14 @@ use crate::statements::{SetError, StatementSet, STATEMENT_DIR};
 use crate::Actor;
 
 /// The statements that the entries place, the merges that they record, and the hashes of the
-/// statements that a recorded purge of the hub voids ([`void_by_purges`]).
-type PlacedAndVoid = (Vec<Placed>, Vec<Merge>, HashSet<StatementHash>);
+/// statements that a recorded purge of the hub voids ([`judge_void`]), or the failure of the walk
+/// that judges them, in which case the placed statements are those of the fallback of
+/// [`void_by_purges`].
+type PlacedAndVoid = (
+    Vec<Placed>,
+    Vec<Merge>,
+    Result<HashSet<StatementHash>, HistoryError>,
+);
 
 impl Repository {
     /// The set of the statements of this clone: the directory `statements/` of the metadata
@@ -84,13 +90,18 @@ impl Repository {
     }
 
     /// [`evidence_of`](Self::evidence_of), with the statements that a purge of the hub voids in
-    /// this clone ([`void_by_purges`]). The plan of a purge asks for them: an opening that is void
+    /// this clone ([`judge_void`]). The plan of a purge asks for them: an opening that is void
     /// is not open, so it stops no purge, and it is no opening that cannot be read (ADR-014).
+    ///
+    /// A failure of the walk that judges them is returned in the place of the set, and not
+    /// replaced by the fallback of the fold, which voids every statement before a recorded purge:
+    /// for the plan, a void opening stops nothing, so the fallback would let a purge replace the
+    /// opening of a pull request that is open.
     pub(super) fn evidence_and_void(
         &self,
         entries: &[Entry],
         register: Option<&Register>,
-    ) -> Result<(Evidence, HashSet<StatementHash>), SetError> {
+    ) -> Result<(Evidence, Result<HashSet<StatementHash>, HistoryError>), SetError> {
         let (placed, merges, void) = self.placed_and_void(entries, register)?;
         Ok((evidence::fold(&placed, &merges), void))
     }
@@ -222,11 +233,15 @@ impl Repository {
             }
         }
         merges.sort_by_key(|merge| merge.number);
-        let void = void_by_purges(self.objects(), entries, &placed);
+        let judged = judge_void(self.objects(), entries, &placed);
+        let void = match &judged {
+            Ok(void) => void.clone(),
+            Err(_) => void_by_purges(self.objects(), entries, &placed),
+        };
         if !void.is_empty() {
             placed.retain(|one| !void.contains(&one.hash()));
         }
-        Ok((placed, merges, void))
+        Ok((placed, merges, judged))
     }
 
     /// Places one statement that an entry `fetch` received (see [`placed`](Self::placed)).
@@ -583,9 +598,26 @@ fn void_by_purges(
     entries: &[Entry],
     placed: &[Placed],
 ) -> HashSet<StatementHash> {
+    judge_void(store, entries, placed).unwrap_or_else(|_| {
+        let cuts = recorded_cuts(entries);
+        placed
+            .iter()
+            .filter(|one| voidable(one))
+            .filter(|one| cuts.iter().any(|cut| one.number() < cut.number))
+            .map(Placed::hash)
+            .collect()
+    })
+}
+
+/// The statements of [`void_by_purges`], or the failure of the store that stopped the walk.
+fn judge_void(
+    store: &dyn crate::store::ObjectStore,
+    entries: &[Entry],
+    placed: &[Placed],
+) -> Result<HashSet<StatementHash>, HistoryError> {
     let cuts = recorded_cuts(entries);
     if cuts.is_empty() {
-        return HashSet::new();
+        return Ok(HashSet::new());
     }
     let judged = || -> Result<HashSet<StatementHash>, HistoryError> {
         let mut void = HashSet::new();
@@ -624,14 +656,7 @@ fn void_by_purges(
         }
         Ok(void)
     };
-    judged().unwrap_or_else(|_| {
-        placed
-            .iter()
-            .filter(|one| voidable(one))
-            .filter(|one| cuts.iter().any(|cut| one.number() < cut.number))
-            .map(Placed::hash)
-            .collect()
-    })
+    judged()
 }
 
 /// Whether a recorded purge can void `placed`: a statement that names a commit, other than a

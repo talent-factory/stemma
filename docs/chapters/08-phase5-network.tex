@@ -1998,7 +1998,7 @@ Der Pull Request wird auf dem bewegten Branch neu eröffnet.
 \item Ein Eintrag \type{fetch}, der die Eröffnung eines offenen Pull Requests brachte, wird ein
 Stub, wenn der Purge dessen Kopf nicht umschreibt.
 Schreibt er den Kopf um, lehnt der Plan ab: Der Branch hält das Geheimnis in eigenen Commits und
-muss zuerst geschlossen oder bewegt werden.
+muss zuerst geschlossen oder gemergt werden.
 \stopitemize
 
 Nach dem Purge nennt kein Eintrag des Logs mehr einen Commit der alten Geschichte.
@@ -2015,12 +2015,20 @@ Log ausgemustert oder widerrufen hat (\in{Abschnitt}[sec:register]).
 Wird er ein Stub, rückte die Grenze ohne Ausgleich zum nächsten Eintrag \type{fetch}, der sie
 zeigt, und was der Schlüssel dazwischen signiert hat, zählte wieder.
 Ein Stub sagt nicht, welchen Eintrag er ersetzt hat.
-Darum gilt der früheste Stub, der keine Freigabe ersetzt hat und nach dem letzten Eintrag
-\type{fetch} ohne die Grenze liegt, als ihr Ort, wenn er vor dem ersten Eintrag mit ihr liegt.
-Die Grenze rückt so nie nach hinten, und ein älterer Purge verschiebt keine.
+Darum gilt der früheste Stub, der keine Freigabe ersetzt hat und vor dem ersten Eintrag mit der
+Grenze liegt, als ihr Ort, wenn er nach dem letzten Eintrag \type{fetch} liegt, der dieselbe
+Remote-Referenz auf ein Register ohne die Grenze bewegt hat.
+Ein Stub davor kann die Grenze über diese Referenz nicht gebracht haben, also verschiebt ein
+älterer Purge keine.
+Ein anderes Remote oder ein anderer Branch mit älterem Register sagt darüber nichts.
 Was der Schlüssel zwischen diesem Stub und dem wirklichen Eintrag signiert hat, zählt nicht mehr.
-\item Eine lokale Freigabe, die einen Pull Request mit der Nummer eines ersetzten Eintrags
-\type{fetch} nennt, zählt nicht mehr: Der nächste Fetch gibt der Eröffnung eine neue Nummer.
+Hat der ersetzte Eintrag die Grenze über eine andere Referenz desselben Remotes gebracht, findet
+die Regel ihn nicht, und die Grenze rückt doch nach hinten.
+\item Eine lokale Freigabe, ein Schliessen oder ein Merge, die einen Pull Request mit der Nummer
+eines ersetzten Eintrags \type{fetch} nennen, werden mit ihm ersetzt: Der nächste Fetch gibt der
+Eröffnung eine neue Nummer.
+Ein Schliessen, das der Klon nicht eingereicht hat, geht dabei verloren, und der Pull Request ist
+nach dem nächsten Fetch wieder offen.
 \stopitemize
 \stopinfobox
 

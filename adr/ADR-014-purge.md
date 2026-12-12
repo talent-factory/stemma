@@ -257,25 +257,33 @@ Facts that bound the design:
     only grows and the journal would have to name them, and counting them on, as the local gate
     would judge wrongly and an open pull request could stop the purge. Built in STEMMA-388: the
     plan asks the fold which openings a purge that an entry `fetch` recorded voids (STEMMA-386),
-    so a void opening is neither open nor one that cannot be read; it refuses for an entry `fetch`
-    only where the head of an open pull request is rewritten; and it reads the statements that an
-    entry `fetch` received from the set. A received statement that the set does not hold names no
-    commit there, as it places nothing (ADR-011).
+    so a void opening is neither open nor one that cannot be read, and a failure of that walk
+    stops the plan; it refuses for an entry `fetch` only where the head of an open pull request
+    is rewritten; it reads the statements that an entry `fetch` received from the set; and it
+    replaces the entries `pr-approve`, `pr-close`, and `pr-merge` that name the pull request by
+    the number of a replaced entry `fetch`, as the next fetch gives it another number. A closing
+    that the clone did not submit is lost with it (ADR-025, open items). A received statement
+    that the set does not hold names no commit there, as it places nothing (ADR-011).
   - **What follows for a key that was retired.** The entries `fetch` that named the old history
     become stubs. The bound of a key that was retired or revoked in another log is the first entry
     `fetch` that shows it (ADR-026). If no entry that is left shows it, no entry of the log stands
     before the bound, so what the key signed in good time does not count. A later `fetch` that
     shows it puts the bound after the place where it was, and an entry that the key signed in
     between counts again. Decided by the author on 2026-12-12 and built in STEMMA-388: a stub
-    that replaced no approval and lies after the last entry `fetch` without the bound and before
-    the first one with it stands in the place of the bound, the earliest such stub (ADR-026).
-    The bound never moves later, and a purge before an entry `fetch` that did not bring the
-    bound moves none, as none of its stubs can have brought it. The price is on the strict side:
+    that replaced no approval and lies before the first entry `fetch` with the bound, and after
+    the last one that moved the same remote reference (remote and name) to a commit whose
+    register lacks it, stands in the place of the bound, the earliest such stub (ADR-026). Such
+    a move tells that the bound was not there yet, so a stub before it cannot have brought the
+    bound through that reference, and an older purge moves no bound; a fetch of another remote,
+    or of another branch with an older register, tells nothing. The price is on the strict side:
     what the key signed between that stub and the entry `fetch` that really brought the bound no
-    longer counts, as a stub does not say which entry it replaced. Rejected: every stub before
-    the first entry `fetch` with the bound, as an older purge would then make the entries of a
-    key that was retired later fail in `op verify`, and leaving the bound where the next `fetch`
-    puts it, as an entry signed after the bound would count again.
+    longer counts, as a stub does not say which entry it replaced. One gap stays: a stub that
+    brought the bound through another reference of the same remote is not found, and the bound
+    then moves later. Rejected: every stub before the first entry `fetch` with the bound, as an
+    older purge would then make the entries of a key that was retired later fail in
+    `op verify`; any entry `fetch` without the bound as the limit, as a fetch of another remote
+    would hide the stub (found in the review); and leaving the bound where the next `fetch` puts
+    it, as an entry signed after the bound would count again.
   - Every clone keeps the old objects until it purges itself, and a pushed secret has to be
     replaced in any case.
 - **An open pull request stops a purge** *(confirmed; STEMMA-238)*. The entries `pr-open` and

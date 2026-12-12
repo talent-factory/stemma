@@ -940,6 +940,7 @@ impl Classify for PurgeError {
             Self::Read(error) => error.kind(),
             Self::View { source, .. } => source.kind(),
             Self::Store(error) | Self::BlobUnreadable { source: error, .. } => error.kind(),
+            Self::History(error) => error.kind(),
             Self::Leftover { source, .. } => source.kind(),
             Self::Agent
             | Self::NoSuchBlob { .. }

@@ -27,6 +27,7 @@ use super::conflicted;
 use super::snapshot::{read_any_commit, read_object, SnapshotError};
 use super::{Repository, UpdateError};
 use crate::conflict::{AnyCommit, FromSumError, Merge};
+use crate::history::HistoryError;
 use crate::object::{BlobId, CommitId, FileMode, Kind, ObjectId, Tree, TreeEntry, TreeId};
 use crate::oplog::{Entry, Moved, OpLogError, OperationName};
 use crate::oplog::{PullEntry, PullKind};
@@ -401,6 +402,27 @@ impl Repository {
         });
         kept = rest;
         replaced.extend(openings);
+        // A pull request that an entry `fetch` brought has the number of that entry, and the
+        // entries `pr-approve`, `pr-close`, and `pr-merge` of this clone name it so. If the entry
+        // `fetch` becomes a stub, they would name a stub, and the next fetch gives the opening a
+        // new number, so they are replaced with it, as the opening of a merge is (ADR-014).
+        let fetched: HashSet<u64> = replaced
+            .iter()
+            .filter(|entry| {
+                entry
+                    .change()
+                    .is_some_and(|change| !change.received().is_empty())
+            })
+            .map(|entry| entry.number())
+            .collect();
+        let (of_fetched, rest): (Vec<&Entry>, Vec<&Entry>) = kept.into_iter().partition(|entry| {
+            entry
+                .pull()
+                .and_then(PullEntry::pull)
+                .is_some_and(|number| fetched.contains(&number))
+        });
+        kept = rest;
+        replaced.extend(of_fetched);
         replaced.sort_by_key(|entry| entry.number());
 
         // The roots that stay: the pointers after the purge, and the entries that are not
@@ -450,6 +472,7 @@ impl Repository {
         let (evidence, void) = self
             .evidence_and_void(&log, None)
             .map_err(statements_unreadable)?;
+        let void = void.map_err(PurgeError::History)?;
         let pulls = evidence.pulls;
         for entry in &replaced {
             // An entry `fetch` gives its number to every opening that it received, and a stub
@@ -457,7 +480,7 @@ impl Repository {
             // its approvals, checks, and closings (STEMMA-325). The hub still holds an opening,
             // and the next fetch names it again with the number of its own entry, so only an open
             // pull request whose head the purge rewrites stops the purge: its branch holds the
-            // blob in commits of its own, and it has to be closed or moved first (ADR-014).
+            // blob in commits of its own, and it has to be closed or merged first (ADR-014).
             let received = entry.change().map_or(&[][..], |change| change.received());
             if let Some(pull) = received.iter().find_map(|received| {
                 pulls.iter().find(|pull| {
@@ -1085,6 +1108,9 @@ pub enum PurgeError {
     /// The store cannot be listed, or an object in it is damaged, so it is not known whether it
     /// names the blob.
     Store(Box<StoreError>),
+    /// The walk of the history that judges which statements a recorded purge of the hub voids
+    /// failed. Without it, the plan does not know which pull requests are open (ADR-014).
+    History(HistoryError),
     /// The working-copy view of a commit that the purge rewrites cannot be computed, for example
     /// because a side of its conflict names a blob that is missing. Without the view, the plan
     /// does not know which copies of the content the view stored (STEMMA-195).
@@ -1141,8 +1167,8 @@ pub enum PurgeError {
     /// Remote references point to commits that the purge would rewrite or, in the repeat of the
     /// check under the lock, only delete. A remote reference is the state of a hub as the clone
     /// last saw it, and only a fetch or a push moves it (ADR-008), so the purge neither moves nor
-    /// removes it and is refused (ADR-014). The purge of the hub or a fetch after it brings the
-    /// remote references to the new history, and `remote remove` takes those of a remote away.
+    /// removes it and is refused (ADR-014). A fetch after the purge of the hub brings the remote
+    /// references to the new history, and `remote remove` takes those of a remote away.
     RemoteReference {
         /// Every such remote reference with the commit it points to. Never empty.
         references: Vec<(RemoteRefName, CommitId)>,
@@ -1190,6 +1216,11 @@ impl PurgeError {
                 f,
                 "not every object can be looked at, so it is not known whether one names the \
                  blob: {error}"
+            ),
+            Self::History(error) => write!(
+                f,
+                "the history cannot be walked to tell which statements a purge of the hub voids, \
+                 so it is not known which pull requests are open: {error}"
             ),
             Self::Leftover { id, source } => {
                 write!(
@@ -1253,8 +1284,8 @@ impl PurgeError {
                     f,
                     ", which the purge would rewrite or delete; a remote reference says what a \
                      hub holds, and a purge neither moves nor removes it: purge the hub first \
-                     with `stemma purge BLOB --remote <name>`, or run `stemma fetch <name>` \
-                     after the hub was purged, which brings the remote references to the new \
+                     (with `stemma purge BLOB --remote <name>`, which is not built yet), or run \
+                     `stemma fetch <name>` after the hub was purged, which brings the remote references to the new \
                      history; a branch or a tag of the hub that holds the blob in commits of its \
                      own has to be moved or deleted there; for a remote that is not purged, \
                      `stemma remote remove <name>` takes its remote references away"
@@ -1293,6 +1324,7 @@ impl Error for PurgeError {
             Self::Read(error) => error.source(),
             Self::View { source, .. } => source.source(),
             Self::Store(error) | Self::BlobUnreadable { source: error, .. } => error.source(),
+            Self::History(error) => error.source(),
             Self::Leftover { source, .. } => source.source(),
             Self::Rewrite { source, .. } => source.source(),
             Self::Agent
@@ -1925,11 +1957,17 @@ mod tests {
             .iter()
             .any(|pull| pull.id() == open && pull.is_open()));
 
+        // A local approval names the pull request by the number of the entry `fetch`.
+        let approval = crate::oplog::PullEntry::approve(3, actor(), opened, first).unwrap();
+        let approved = repository.oplog().append_pull(&approval).unwrap().number();
+
         // The head of the open pull request is before the secret: the hub still holds its
         // opening, and the next fetch names it again, so the entry becomes a stub (ADR-014).
         let plan = plan(&repository);
 
         assert!(plan.entries().contains(&opened), "{:?}", plan.entries());
+        // The approval would name a stub, and the opening gets a new number: it goes as well.
+        assert!(plan.entries().contains(&approved), "{:?}", plan.entries());
     }
 
     #[test]

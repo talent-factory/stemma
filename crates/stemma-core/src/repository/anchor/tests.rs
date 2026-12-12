@@ -452,13 +452,18 @@ fn register_commit(repository: &Repository, register: &Register) -> CommitId {
 
 /// Writes a `fetch` entry that brings `commit` as `origin/main`.
 fn fetch_entry(repository: &Repository, commit: CommitId) -> u64 {
+    fetch_branch(repository, "main", commit)
+}
+
+/// Writes a `fetch` entry that brings `commit` as the branch `branch` of `origin`.
+fn fetch_branch(repository: &Repository, branch: &str, commit: CommitId) -> u64 {
     let operation = OperationName::try_new(FETCH).unwrap();
     let allowed = Allowed::ask(&AllowAll, &actor(), &operation, "origin").unwrap();
     let lock = repository.refs_store().lock_writer(&allowed).unwrap();
     let name = RemoteRefName {
         remote: origin(),
         kind: RefKind::Branch,
-        name: BranchName::try_new("main").unwrap(),
+        name: BranchName::try_new(branch).unwrap(),
     };
     let value = RemoteRef {
         commit,
@@ -626,6 +631,101 @@ fn a_stub_before_a_fetch_without_the_bound_does_not_move_it() {
     assert_eq!(
         local.entry(&mia).unwrap().keys()[0].state,
         KeyState::Retired { from: stubs[0] }
+    );
+}
+
+#[test]
+fn only_a_stub_after_the_last_fetch_without_the_bound_stands_in_its_place() {
+    let dir = TempDir::new();
+    let repository = repository(&dir);
+    let (register, retired, mia) = retired_in_another_log();
+    // Two fetches without the retirement, each followed by a purge: only the stubs after the
+    // second one lie where the fetch that brought the bound first may have been.
+    fetch_entry(&repository, register_commit(&repository, &register));
+    let early = purged_entries(&dir, &repository);
+    let quiet = fetch_entry(&repository, register_commit(&repository, &register));
+    let late = purged_entries(&dir, &repository);
+    let brought = fetch_entry(&repository, register_commit(&repository, &retired));
+    assert!(early[early.len() - 1] < quiet && quiet < late[0]);
+    let entries = repository.oplog().entries().unwrap();
+
+    let local = repository.register_for_log(&retired, &entries).unwrap();
+
+    assert_eq!(
+        local.entry(&mia).unwrap().keys()[0].state,
+        KeyState::Retired { from: late[0] }
+    );
+    assert!(brought > late[0]);
+}
+
+#[test]
+fn a_fetch_of_another_branch_without_the_bound_does_not_hide_a_stub() {
+    let dir = TempDir::new();
+    let repository = repository(&dir);
+    let (register, retired, mia) = retired_in_another_log();
+    // The stubs may hold the fetch that brought the retirement through `main`. A later fetch of
+    // another branch, whose register is older, says nothing about when `main` brought it.
+    let stubs = purged_entries(&dir, &repository);
+    let other = fetch_branch(
+        &repository,
+        "feature",
+        register_commit(&repository, &register),
+    );
+    let brought = fetch_entry(&repository, register_commit(&repository, &retired));
+    assert!(stubs[stubs.len() - 1] < other && other < brought);
+    let entries = repository.oplog().entries().unwrap();
+
+    let local = repository.register_for_log(&retired, &entries).unwrap();
+
+    assert_eq!(
+        local.entry(&mia).unwrap().keys()[0].state,
+        KeyState::Retired { from: stubs[0] }
+    );
+}
+
+#[test]
+fn the_stub_of_an_approval_does_not_stand_in_the_place_of_the_bound() {
+    use crate::oplog::PullEntry;
+    use crate::protocol::statement::{Body, Opening, Statement};
+    let dir = TempDir::new();
+    let repository = repository(&dir);
+    let (register, retired, mia) = retired_in_another_log();
+    // A pull request of a clean commit, and the secret in the commit after it.
+    let clean = commit(&dir, &repository, "clean.txt", "clean\n");
+    let secret = commit(&dir, &repository, "secret.txt", "a secret\n");
+    let branch = BranchName::try_new("feature").unwrap();
+    let opening = Opening::try_new(None, branch.clone(), clean, Vec::new(), None).unwrap();
+    let hash = repository
+        .statement_set()
+        .put(&Statement::unsigned(Body::Opening(opening)))
+        .unwrap();
+    let open = PullEntry::open(1, actor(), branch, clean, vec![], None)
+        .unwrap()
+        .with_statement(hash)
+        .unwrap();
+    let number = repository.oplog().append_pull(&open).unwrap().number();
+    // Between the fetch without the retirement and the one with it, only an approval of the
+    // commit with the secret, which the purge replaces by a stub of an approval.
+    let quiet = fetch_entry(&repository, register_commit(&repository, &register));
+    let approval = PullEntry::approve(2, actor(), number, secret).unwrap();
+    let approved = repository.oplog().append_pull(&approval).unwrap().number();
+    let brought = fetch_entry(&repository, register_commit(&repository, &retired));
+    let purged = repository
+        .apply_purge(
+            Blob::new("a secret\n").id().object_id(),
+            &actor(),
+            &AllowAll,
+        )
+        .unwrap();
+    assert!(purged.plan().entries().contains(&approved));
+    assert!(quiet < approved && approved < brought);
+    let entries = repository.oplog().entries().unwrap();
+
+    let local = repository.register_for_log(&retired, &entries).unwrap();
+
+    assert_eq!(
+        local.entry(&mia).unwrap().keys()[0].state,
+        KeyState::Retired { from: brought }
     );
 }
 

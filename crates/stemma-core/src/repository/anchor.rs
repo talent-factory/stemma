@@ -31,7 +31,7 @@ use crate::protocol::ParseError;
 use crate::protocol::{FormerKeys, RefList};
 use crate::refs::RefError;
 use crate::register::{Identity, KeyEntry, KeyState, Register};
-use crate::remote::{HubKeyError, RemoteError, RemoteName};
+use crate::remote::{HubKeyError, RemoteError, RemoteName, RemoteRefName};
 use crate::repository::FETCH;
 use crate::signature::Signer;
 use crate::store::{flush_directory, unique_temp_name, StoreError};
@@ -766,11 +766,14 @@ impl Repository {
     /// A purge replaces the entries `fetch` that named the history it rewrites by stubs, and a
     /// stub does not say what it replaced, so the `fetch` entry that brought the bound first may
     /// be one of them (ADR-014). A stub that does not replace an approval, and that lies after
-    /// the last `fetch` entry that did not bring the bound and before the first one that did,
-    /// therefore counts as the place of the bound: the earliest such stub, so that the bound never
-    /// moves later. A stub before a `fetch` entry that did not bring the bound cannot have
-    /// brought it, so an older purge moves no bound. `entries` are the entries of the
-    /// log, which the caller verified. The ID of the log is read, not made: a log of a version
+    /// the last `fetch` entry that moved a remote reference through which the first one brought
+    /// the bound, and before that first one, therefore counts as the place of the bound: the
+    /// earliest such stub, so that the bound does not move later. Such an earlier move lacks the
+    /// bound, so a stub before it cannot have brought it through that reference, and an older
+    /// purge moves no bound. Another remote, or another branch with an older register, says
+    /// nothing about the bound. A stub that brought it through another reference of the same
+    /// remote is not found this way, and the bound then moves later. `entries` are the entries of
+    /// the log, which the caller verified. The ID of the log is read, not made: a log of a version
     /// before 19 without one has every bound with a log as one of another log.
     ///
     /// # Errors
@@ -804,8 +807,9 @@ impl Repository {
         if !foreign {
             return Ok(register.clone());
         }
-        // The fetched commits in the order of the log, each with the number of its entry.
-        let mut fetched: Vec<(u64, CommitId)> = Vec::new();
+        // The fetched commits in the order of the log, each with the number of its entry and the
+        // remote reference that the entry moved to it.
+        let mut fetched: Vec<(u64, &RemoteRefName, CommitId)> = Vec::new();
         for entry in entries {
             let Record::Change(change) = entry.record() else {
                 continue;
@@ -813,14 +817,14 @@ impl Repository {
             if change.operation().as_str() != FETCH {
                 continue;
             }
-            for (_, moved) in change.remotes() {
+            for (name, moved) in change.remotes() {
                 if let Some(reference) = moved.after() {
-                    fetched.push((entry.number(), reference.commit));
+                    fetched.push((entry.number(), name, reference.commit));
                 }
             }
         }
         let mut registers: HashMap<CommitId, Option<Register>> = HashMap::new();
-        for (_, commit) in &fetched {
+        for (_, _, commit) in &fetched {
             if registers.contains_key(commit) {
                 continue;
             }
@@ -842,28 +846,39 @@ impl Repository {
             .map(Entry::number)
             .collect();
         let brought = |identity: &Identity, held: &KeyEntry| -> u64 {
-            let first = fetched
-                .iter()
-                .find(|(_, commit)| {
-                    registers
-                        .get(commit)
-                        .and_then(Option::as_ref)
-                        .and_then(|fetched| fetched.entry(identity))
-                        .is_some_and(|entry| {
-                            entry.keys().iter().any(|other| {
-                                other.key == held.key
-                                    && other.log == held.log
-                                    && other.state != KeyState::Active
-                            })
+            let shows = |commit: &CommitId| {
+                registers
+                    .get(commit)
+                    .and_then(Option::as_ref)
+                    .and_then(|fetched| fetched.entry(identity))
+                    .is_some_and(|entry| {
+                        entry.keys().iter().any(|other| {
+                            other.key == held.key
+                                && other.log == held.log
+                                && other.state != KeyState::Active
                         })
-                })
-                .map(|(number, _)| *number);
-            let Some(first) = first else { return 1 };
-            // Every `fetch` entry before the first one that brought the bound did not bring it.
+                    })
+            };
+            let Some(first) = fetched
+                .iter()
+                .find(|(_, _, commit)| shows(commit))
+                .map(|(number, _, _)| *number)
+            else {
+                return 1;
+            };
+            // The remote references through which the first entry brought the bound. Every move
+            // before `first` lacks it, but only an earlier move of one of these references tells
+            // that the bound was not there yet: another remote, or another branch with an older
+            // register, says nothing about it.
+            let through: Vec<&RemoteRefName> = fetched
+                .iter()
+                .filter(|(number, _, commit)| *number == first && shows(commit))
+                .map(|(_, name, _)| *name)
+                .collect();
             let quiet = fetched
                 .iter()
-                .map(|(number, _)| *number)
-                .filter(|number| *number < first)
+                .filter(|(number, name, _)| *number < first && through.contains(name))
+                .map(|(number, _, _)| *number)
                 .max();
             stubs
                 .iter()
