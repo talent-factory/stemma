@@ -1285,8 +1285,8 @@ impl PurgeError {
                     ", which the purge would rewrite or delete; a remote reference says what a \
                      hub holds, and a purge neither moves nor removes it: purge the hub first \
                      (with `stemma purge BLOB --remote <name>`, which is not built yet), or run \
-                     `stemma fetch <name>` after the hub was purged, which brings the remote references to the new \
-                     history; a branch or a tag of the hub that holds the blob in commits of its \
+                     `stemma fetch <name>` after the hub was purged, which brings the remote \
+                     references to the new history; a branch or a tag of the hub that holds the blob in commits of its \
                      own has to be moved or deleted there; for a remote that is not purged, \
                      `stemma remote remove <name>` takes its remote references away"
                 )

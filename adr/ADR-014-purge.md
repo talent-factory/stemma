@@ -261,8 +261,9 @@ Facts that bound the design:
     stops the plan; it refuses for an entry `fetch` only where the head of an open pull request
     is rewritten; it reads the statements that an entry `fetch` received from the set; and it
     replaces the entries `pr-approve`, `pr-close`, and `pr-merge` that name the pull request by
-    the number of a replaced entry `fetch`, as the next fetch gives it another number. A closing
-    that the clone did not submit is lost with it (ADR-025, open items). A received statement
+    the number of a replaced entry `fetch`, as the next fetch gives it another number. An
+    approval, a closing, or a merge that the clone did not submit is lost with it; for a closing,
+    the pull request is open again after the next fetch (ADR-025, open items). A received statement
     that the set does not hold names no commit there, as it places nothing (ADR-011).
   - **What follows for a key that was retired.** The entries `fetch` that named the old history
     become stubs. The bound of a key that was retired or revoked in another log is the first entry
