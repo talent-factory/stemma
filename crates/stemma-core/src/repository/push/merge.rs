@@ -237,6 +237,12 @@ impl Repository {
             .refs()
             .branch(&main)
             .map_err(|error| gate(GateError::Refs(error)))?;
+        // A local `main` that still names the history that a purge of the hub removed is
+        // refused with the way on, before it would be refused as beside `T` (ADR-025).
+        if let Some(local) = local {
+            self.refuse_unfollowed(&[local])
+                .map_err(|error| gate(GateError::Unfollowed(error)))?;
+        }
         if let Some(local) = local.filter(|local| *local != tip) {
             let bases = merge_bases(self.objects(), local, tip)
                 .map_err(|error| gate(GateError::History(error)))?;
@@ -282,8 +288,9 @@ impl Repository {
             return Err(gate(GateError::BranchMoved { number }));
         }
         // A clone that has not followed a purge of its hub merges no removed commit (ADR-025),
-        // checked before `M` is made and anything is sent.
-        self.refuse_unfollowed(&[head, tip])
+        // checked before `M` is made and anything is sent. `T` is the tip of the hub after the
+        // fetch of this attempt, so only the head can reach a removed commit.
+        self.refuse_unfollowed(&[head])
             .map_err(|error| gate(GateError::Unfollowed(error)))?;
         let heads: BTreeMap<BranchName, CommitId> = self
             .refs()

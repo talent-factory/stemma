@@ -3877,8 +3877,9 @@ Exit-Code 1, ohne dass etwas gesendet oder geschrieben ist:
 kein passendes Remote, ein fehlendes \type{--key} oder ein angegebenes \type{--level}.
 Exit-Code 1 auch, ohne dass ein Ref-Update gesendet ist,
 für ein lokales \type{main} mit Commits, die der Hub nicht hat,
-für einen Kopf, der Commits erreicht, die ein Purge auf dem Hub entfernte, dem der Klon noch
-nicht gefolgt ist,
+für einen Kopf oder ein lokales \type{main}, das Commits erreicht, die ein Purge auf dem Hub
+entfernte, dem der Klon noch nicht gefolgt ist (statt der Meldung über ein lokales \type{main}
+neben dem Hub),
 und für jede Ablehnung des lokalen Urteils wie oben;
 ein \type{fetch} des Versuchs, der etwas bewegte, steht dann im Log.
 Exit-Code 1 auch für eine Ablehnung des Hubs (403) mit ihrem vollen Grund;

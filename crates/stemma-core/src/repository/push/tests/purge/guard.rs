@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::object::Blob;
+use crate::policy::RiskLevel;
 use crate::refs::RefKind;
 use crate::remote::RemoteRefName;
 use crate::repository::{
@@ -320,4 +321,205 @@ fn after_the_local_purge_every_command_works_again() {
     let main = clone.refs().branch(&branch("main")).unwrap().unwrap();
     p.m.f.push("heads/followed", main).unwrap().unwrap();
     assert_eq!(p.hub().branch("followed"), Some(main));
+}
+
+/// A clone whose local `main` was moved to the new history after the fetch of the purge, with
+/// the branch `stale` that forked from the removed merge; the old objects are still held.
+fn moved_main_and_stale() -> (Purging, Repository, CommitId, CommitId) {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    let new = p.purge_to_rewritten(&[]);
+    p.follow(&clone);
+    p.m.f.set("main", new);
+    let stale = p.child_of("mia", merged, "docs/stale.md");
+    p.m.f.set("stale", stale);
+    (p, clone, new, stale)
+}
+
+#[test]
+fn a_merge_of_a_stale_branch_into_a_clean_one_is_refused_and_a_clean_merge_goes_through() {
+    let (mut p, clone, new, stale) = moved_main_and_stale();
+    let before = state_of(&clone);
+
+    let error = clone
+        .merge(&branch("stale"), None, &human("daniel"), &AllowAll)
+        .unwrap_err();
+
+    let MergeBranchError::Unfollowed(error) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(refusal(error).commit, stale);
+    assert_eq!(state_of(&clone), before);
+    // A branch on the new history merges as before, while the old objects are still held.
+    let fresh = p.child_of("daniel", new, "docs/fresh.md");
+    p.m.f.set("fresh", fresh);
+    assert!(matches!(
+        clone.merge(&branch("fresh"), None, &human("daniel"), &AllowAll),
+        Ok(Merged::Done { .. })
+    ));
+}
+
+#[test]
+fn a_rebase_onto_a_stale_branch_is_refused_and_a_clean_rebase_goes_through() {
+    let (mut p, clone, new, stale) = moved_main_and_stale();
+    let before = state_of(&clone);
+
+    let error = clone
+        .rebase(
+            &Revision::Branch(branch("stale")),
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap_err();
+
+    let RebaseError::Unfollowed(error) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(refusal(error).commit, stale);
+    assert_eq!(state_of(&clone), before);
+    // A rebase onto a branch on the new history works as before.
+    let fresh = p.child_of("daniel", new, "docs/fresh.md");
+    p.m.f.set("fresh", fresh);
+    assert!(matches!(
+        clone.rebase(
+            &Revision::Branch(branch("fresh")),
+            &human("daniel"),
+            &AllowAll
+        ),
+        Ok(Rebased::Done { .. })
+    ));
+}
+
+#[test]
+fn the_local_gate_refuses_a_pull_request_of_a_stale_branch() {
+    let (_p, clone, new, stale) = moved_main_and_stale();
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("stale"), stale, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let entry = PullEntry::open(now(), human("mia"), branch("stale"), stale, vec![], None).unwrap();
+    let number = by_hand::pull_naming(&clone, &human("mia"), entry, &opening).number();
+    let before = state_of(&clone);
+
+    let error = clone
+        .merge_gate(number, RiskLevel::Zero, None, &human("daniel"), &AllowAll)
+        .unwrap_err();
+
+    let GateError::Unfollowed(error) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(refusal(error).commit, stale);
+    assert_eq!(state_of(&clone), before);
+    assert_eq!(clone.refs().branch(&branch("main")).unwrap(), Some(new));
+}
+
+#[test]
+fn the_local_gate_refuses_a_clean_pull_request_onto_the_old_main() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    let new = p.purge_to_rewritten(&[]);
+    p.follow(&clone);
+    // The local `main` still names the old history; the branch of the pull request is clean.
+    let head = p.child_of("mia", new, "docs/clean.md");
+    p.m.f.set("clean", head);
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("clean"), head, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let entry = PullEntry::open(now(), human("mia"), branch("clean"), head, vec![], None).unwrap();
+    let number = by_hand::pull_naming(&clone, &human("mia"), entry, &opening).number();
+
+    let error = clone
+        .merge_gate(number, RiskLevel::Zero, None, &human("daniel"), &AllowAll)
+        .unwrap_err();
+
+    let GateError::Unfollowed(error) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(refusal(error).commit, merged);
+}
+
+#[test]
+fn a_second_remote_that_still_names_the_old_history_does_not_turn_the_guard_off() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    // The same hub under a second name, fetched before the purge and not after it.
+    let backup = RemoteName::try_new("backup").unwrap();
+    let address = RemoteAddress::try_new("https://hub.example/talent-factory/stemma").unwrap();
+    clone
+        .add_remote(
+            &backup,
+            &RemoteSetup::new(address),
+            &mut p.m.f.wire,
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap();
+    clone
+        .fetch(&backup, &mut p.m.f.wire, &human("daniel"), &AllowAll)
+        .unwrap();
+    p.purge_to_rewritten(&[]);
+    p.follow(&clone);
+    let backup_main = RemoteRefName {
+        remote: backup,
+        kind: RefKind::Branch,
+        name: branch("main"),
+    };
+    assert_eq!(
+        clone
+            .refs()
+            .remote_ref(&backup_main)
+            .unwrap()
+            .map(|r| r.commit),
+        Some(merged)
+    );
+
+    let error = clone
+        .rebase(&remote_main(), &human("daniel"), &AllowAll)
+        .unwrap_err();
+
+    let RebaseError::Unfollowed(error) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(refusal(error).commit, merged);
+}
+
+#[test]
+fn a_pr_merge_with_a_hub_names_the_purge_while_the_local_main_is_on_the_old_history() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    let new = p.purge_to_rewritten(&[]);
+    p.follow(&clone);
+    // A clean pull request; the local `main` is still the removed merge.
+    let head = p.child_of("mia", new, "docs/clean.md");
+    p.m.f.set("clean", head);
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("clean"), head, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let entry = PullEntry::open(now(), human("mia"), branch("clean"), head, vec![], None).unwrap();
+    let number = by_hand::pull_naming(&clone, &human("mia"), entry, &opening).number();
+
+    let error = clone
+        .merge_gate_remote(
+            number,
+            &Mode::Enforcing(register_of()),
+            &origin(),
+            &address(),
+            &mut p.m.f.wire,
+            &daniel(),
+            &human("daniel"),
+            &AllowAll,
+        )
+        .unwrap_err();
+
+    // Not `Diverged`: the refusal names the purge and the way on.
+    let RemoteMergeError::Gate(gate) = &error else {
+        panic!("{error:?}");
+    };
+    let GateError::Unfollowed(error) = gate.as_ref() else {
+        panic!("{gate:?}");
+    };
+    assert_eq!(refusal(error).commit, merged);
 }

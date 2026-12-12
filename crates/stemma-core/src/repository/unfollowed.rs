@@ -12,9 +12,18 @@
 //! history of a recorded purge reaches and the new history does not. The old history is what the
 //! old tip reaches, and where the clone never held the old tip, what the remote reference `main`
 //! reached before the fetch of the purge, a former tip of `main` on the hub. The new history is
-//! what the new tip and the present remote references `main` reach, as no purge removed a commit
-//! that they reach. The walk counts a commit that the store lacks as kept, as a clone may lack
-//! any commit, and a local purge removes the old objects. The rule is the one of the local fold
+//! what the new tip and the new commit of the remote reference `main` of that entry reach. The
+//! remote references of today are left out: another remote, or one not fetched since, may still
+//! name the old history. A later `main` of the hub needs no place of its own, as its walk
+//! reaches the new tip of the purge, or the new tip of a later purge whose cut is judged in turn.
+//! The walk counts a commit that the command names and the store lacks as kept, as a clone may
+//! lack any commit, and a local purge removes the old objects; a missing parent of a held commit
+//! is damage.
+//!
+//! The guard knows the purges that a fetch recorded: a clone that has not fetched since the
+//! purge is not guarded yet. It ends with the entries `fetch` that recorded the purges, which a
+//! local purge replaces by stubs when it rewrites the old tip, also when that purge removed
+//! another blob than the purge of the hub (ADR-025, open items). The rule is the one of the local fold
 //! (STEMMA-386) and of the hub (STEMMA-384), so the guard ends when the clone has purged itself:
 //! its branches then name the rewritten commits, and the entries `fetch` that named the old
 //! history are stubs.
@@ -33,7 +42,6 @@ use crate::failure::{Classify, FailureKind};
 use crate::history::HistoryError;
 use crate::object::CommitId;
 use crate::oplog::OpLogError;
-use crate::refs::{BranchName, RefError, RefKind};
 use crate::register::Identity;
 use crate::store::StoreError;
 
@@ -59,8 +67,6 @@ pub enum UnfollowedError {
     Unfollowed(Box<Unfollowed>),
     /// The log could not be read.
     Log(OpLogError),
-    /// The references could not be read.
-    Refs(RefError),
     /// The history could not be walked: the store failed, or a parent of a commit is missing.
     History(HistoryError),
 }
@@ -76,7 +82,6 @@ impl fmt::Display for UnfollowedError {
                 found.commit, found.owner, found.old, found.new
             ),
             Self::Log(error) => write!(f, "the log of the recorded purges: {error}"),
-            Self::Refs(error) => write!(f, "the remote references of `main`: {error}"),
             Self::History(error) => write!(f, "the history of a recorded purge: {error}"),
         }
     }
@@ -89,7 +94,6 @@ impl Error for UnfollowedError {
         match self {
             Self::Unfollowed(_) => None,
             Self::Log(error) => error.source(),
-            Self::Refs(error) => error.source(),
             Self::History(error) => error.source(),
         }
     }
@@ -100,7 +104,6 @@ impl UnfollowedError {
     pub fn io_error(&self) -> Option<&io::Error> {
         match self {
             Self::Log(error) => error.io_error(),
-            Self::Refs(error) => error.io_error(),
             Self::History(error) => error.store_error().and_then(StoreError::io_error),
             Self::Unfollowed(_) => None,
         }
@@ -112,7 +115,6 @@ impl Classify for UnfollowedError {
         match self {
             Self::Unfollowed(_) => FailureKind::Other,
             Self::Log(error) => error.kind(),
-            Self::Refs(error) => error.kind(),
             Self::History(error) => error.kind(),
         }
     }
@@ -127,8 +129,7 @@ impl Repository {
     /// # Errors
     ///
     /// [`UnfollowedError::Unfollowed`] names the first commit and the first purge found;
-    /// [`UnfollowedError::Log`], [`UnfollowedError::Refs`] and [`UnfollowedError::History`]
-    /// are failures of the reads.
+    /// [`UnfollowedError::Log`] and [`UnfollowedError::History`] are failures of the reads.
     pub(crate) fn refuse_unfollowed(&self, commits: &[CommitId]) -> Result<(), UnfollowedError> {
         if commits.is_empty() || self.is_bare() {
             return Ok(());
@@ -138,15 +139,6 @@ impl Repository {
         if cuts.is_empty() {
             return Ok(());
         }
-        let main = BranchName::try_new("main").expect("`main` is a branch name");
-        let present: Vec<CommitId> = self
-            .refs()
-            .remote_refs()
-            .map_err(UnfollowedError::Refs)?
-            .into_iter()
-            .filter(|(name, _)| name.kind == RefKind::Branch && name.name == main)
-            .map(|(_, reference)| reference.commit)
-            .collect();
         let store = self.objects();
         for cut in &cuts {
             let old = reached_from_all(store, cut.old.iter().copied())
@@ -156,16 +148,20 @@ impl Repository {
                 // clone never held it.
                 continue;
             }
-            let kept: HashSet<CommitId> =
-                reached_from_all(store, cut.new.iter().chain(&present).copied())
-                    .map_err(UnfollowedError::History)?;
+            let kept: HashSet<CommitId> = reached_from_all(store, cut.new.iter().copied())
+                .map_err(UnfollowedError::History)?;
             if old.iter().all(|commit| kept.contains(commit)) {
                 continue;
             }
             for &commit in commits {
-                // A commit that the store lacks counts as kept: absence proves nothing in a clone.
-                let reached = reaches_past(store, commit, &kept, &old, |_, _| Ok(false))
-                    .map_err(UnfollowedError::History)?;
+                // A commit that the command names and the store lacks counts as kept: absence
+                // proves nothing in a clone. A missing parent of a held commit is damage, as in
+                // `reached_from_all`.
+                let reached = reaches_past(store, commit, &kept, &old, |_, error| match error {
+                    HistoryError::Missing { child: None, .. } => Ok(false),
+                    error => Err(error),
+                })
+                .map_err(UnfollowedError::History)?;
                 if reached {
                     return Err(UnfollowedError::Unfollowed(Box::new(Unfollowed {
                         commit,
