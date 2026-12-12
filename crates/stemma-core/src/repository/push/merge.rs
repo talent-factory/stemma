@@ -123,7 +123,8 @@ impl Repository {
     /// [`RemoteMergeError::Gate`] for a refusal of the authorizer, a refusal of the local
     /// verdict, a head or a local `main` that reaches commits that a purge of the hub removed
     /// while this clone
-    /// has not followed it ([`GateError::Unfollowed`], ADR-025), and a failure of the clone
+    /// has not followed it ([`GateError::Unfollowed`], ADR-025, also for a failed read of that
+    /// guard), and a failure of the clone
     /// before anything was sent;
     /// [`RemoteMergeError::Diverged`] if the local `main` holds commits that `main` on the hub
     /// does not; [`RemoteMergeError::Fetch`] for a fetch that failed; [`RemoteMergeError::Push`]

@@ -101,8 +101,9 @@ mod status;
 mod submit;
 mod switch;
 mod track;
-// The removal of unreachable objects on a bare repository (STEMMA-292).
+// The guard of a clone that has not followed a purge of its hub (STEMMA-387).
 mod unfollowed;
+// The removal of unreachable objects on a bare repository (STEMMA-292).
 mod unreachable;
 mod verdict;
 mod worktree;

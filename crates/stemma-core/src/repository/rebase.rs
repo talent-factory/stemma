@@ -131,8 +131,9 @@ impl Repository {
     /// [`RebaseError::History`], [`RebaseError::NoCommonAncestor`],
     /// [`RebaseError::AmbiguousBase`], [`RebaseError::MergeInRange`],
     /// [`RebaseError::Unfollowed`] if the tip or the target reaches commits that a purge of the
-    /// hub removed and this clone has not followed the purge (ADR-025), and, when the call looks
-    /// for a stopped rebase, [`RebaseError::Log`], [`RebaseError::Read`], and
+    /// hub removed and this clone has not followed the purge (ADR-025) or a read of that guard
+    /// failed, and, when the call looks for a stopped rebase, [`RebaseError::Log`],
+    /// [`RebaseError::Read`], and
     /// [`RebaseError::StoppedOnOtherTarget`].
     ///
     /// [`RebaseError::Snapshot`] is a refusal of the snapshot or, for a repeat, of the owner
@@ -622,7 +623,9 @@ pub enum RebaseError {
         commit: CommitId,
     },
     /// The tip of the branch or the target reaches commits that a purge of the hub removed, and
-    /// this clone has not followed the purge (ADR-025). Nothing was written.
+    /// this clone has not followed the purge (ADR-025), or the guard could not read the log or
+    /// walk the history of a recorded purge ([`UnfollowedError::Log`],
+    /// [`UnfollowedError::History`]). Nothing was written.
     Unfollowed(UnfollowedError),
     /// A commit of the range has more than one parent. A merge commit has no single base to
     /// replay it against.

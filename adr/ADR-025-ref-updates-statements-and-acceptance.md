@@ -1146,7 +1146,7 @@ statements.
   walk counts a commit that the command names and the store lacks as kept, since absence proves
   nothing in a clone, while a missing parent of a held commit is damage; a purge whose old
   history the store no longer holds is skipped without a walk. The refusal is
-  `UnfollowedError::Unfollowed` inside the error of each command (`MergeBranchError`,
+  `UnfollowedError::Refused` inside the error of each command (`MergeBranchError`,
   `RebaseError`, `GateError`, `PushError`), exit code 1; it names the commit, the old and the
   new tip, the owner, and the way on, `stemma purge BLOB --apply` with the blob ID from the
   owner. After the local purge the branches name the rewritten commits and the entries `fetch`

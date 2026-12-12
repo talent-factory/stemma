@@ -169,7 +169,8 @@ impl Repository {
     /// without a pinned key, [`PushError::Move`] for a target that breaks a rule of a move,
     /// [`PushError::Duplicate`] for a reference that is named twice,
     /// [`PushError::Unfollowed`] for a new commit that reaches commits that a purge of the hub
-    /// removed while this clone has not followed the purge (ADR-025), and
+    /// removed while this clone has not followed the purge (ADR-025), or for a failed read of
+    /// that guard, and
     /// [`PushError::TooLarge`] for more moves than one entry `push` holds.
     ///
     /// Before the receipt, with nothing moved in the clone: [`PushError::Objects`] if the store
@@ -721,7 +722,9 @@ pub enum PushError {
     /// A reference is named twice.
     Duplicate(QualifiedName),
     /// A new commit reaches commits that a purge of the hub removed, and this clone has not
-    /// followed the purge (ADR-025). Nothing was sent.
+    /// followed the purge (ADR-025), or the guard could not read the log or walk the history of
+    /// a recorded purge ([`UnfollowedError::Log`], [`UnfollowedError::History`]). Nothing was
+    /// sent.
     Unfollowed(UnfollowedError),
     /// The entry `push` of these moves would be larger than an entry of the log may be (64 KiB),
     /// so the clone could not record the receipt. Nothing was sent; a push

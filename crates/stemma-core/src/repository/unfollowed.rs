@@ -43,7 +43,6 @@ use std::io;
 use super::accept::{reached_from_all, reaches_past};
 use super::statements::recorded_cuts;
 use super::Repository;
-use crate::failure::{Classify, FailureKind};
 use crate::history::HistoryError;
 use crate::object::CommitId;
 use crate::oplog::OpLogError;
@@ -69,7 +68,7 @@ pub struct Unfollowed {
 #[non_exhaustive]
 pub enum UnfollowedError {
     /// The command would bring along commits that a purge of the hub removed.
-    Unfollowed(Box<Unfollowed>),
+    Refused(Box<Unfollowed>),
     /// The log could not be read.
     Log(OpLogError),
     /// The history could not be walked: the store failed, or a parent of a commit is missing.
@@ -79,7 +78,7 @@ pub enum UnfollowedError {
 impl fmt::Display for UnfollowedError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unfollowed(found) => write!(
+            Self::Refused(found) => write!(
                 f,
                 "commit {} reaches commits that the purge of `main` on the hub by {} removed \
                  ({} to {}), and this clone has not followed the purge: a person purges it \
@@ -97,7 +96,7 @@ impl Error for UnfollowedError {
     /// message of the wrapped error.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Unfollowed(_) => None,
+            Self::Refused(_) => None,
             Self::Log(error) => error.source(),
             Self::History(error) => error.source(),
         }
@@ -110,17 +109,7 @@ impl UnfollowedError {
         match self {
             Self::Log(error) => error.io_error(),
             Self::History(error) => error.store_error().and_then(StoreError::io_error),
-            Self::Unfollowed(_) => None,
-        }
-    }
-}
-
-impl Classify for UnfollowedError {
-    fn kind(&self) -> FailureKind {
-        match self {
-            Self::Unfollowed(_) => FailureKind::Other,
-            Self::Log(error) => error.kind(),
-            Self::History(error) => error.kind(),
+            Self::Refused(_) => None,
         }
     }
 }
@@ -133,7 +122,7 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// [`UnfollowedError::Unfollowed`] names the first commit and the first purge found;
+    /// [`UnfollowedError::Refused`] names the first commit and the first purge found;
     /// [`UnfollowedError::Log`] and [`UnfollowedError::History`] are failures of the reads.
     pub(crate) fn refuse_unfollowed(&self, commits: &[CommitId]) -> Result<(), UnfollowedError> {
         if commits.is_empty() || self.is_bare() {
@@ -146,15 +135,14 @@ impl Repository {
         }
         let store = self.objects();
         for cut in &cuts {
-            let old = reached_from_all(store, cut.old.iter().copied())
-                .map_err(UnfollowedError::History)?;
+            let old = reached_from_all(store, cut.old_tips()).map_err(UnfollowedError::History)?;
             if old.is_empty() {
                 // The clone holds nothing of the old history: a local purge removed it, or the
                 // clone never held it.
                 continue;
             }
-            let kept: HashSet<CommitId> = reached_from_all(store, cut.new.iter().copied())
-                .map_err(UnfollowedError::History)?;
+            let kept: HashSet<CommitId> =
+                reached_from_all(store, cut.new_tips()).map_err(UnfollowedError::History)?;
             if old.iter().all(|commit| kept.contains(commit)) {
                 continue;
             }
@@ -168,11 +156,11 @@ impl Repository {
                 })
                 .map_err(UnfollowedError::History)?;
                 if reached {
-                    return Err(UnfollowedError::Unfollowed(Box::new(Unfollowed {
+                    return Err(UnfollowedError::Refused(Box::new(Unfollowed {
                         commit,
-                        old: cut.old[0],
-                        new: cut.new[0],
-                        owner: cut.owner.clone(),
+                        old: cut.purge.old,
+                        new: cut.purge.new,
+                        owner: cut.purge.actor.clone(),
                     })));
                 }
             }

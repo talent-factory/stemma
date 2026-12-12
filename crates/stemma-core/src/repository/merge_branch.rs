@@ -141,7 +141,7 @@ impl Repository {
     /// is pending, [`MergeBranchError::Log`], [`MergeBranchError::Stopped`], and
     /// [`MergeBranchError::Unfollowed`] if the tip of either branch reaches commits that a purge
     /// of the hub removed and this clone has not followed the purge (ADR-025), unless the merge
-    /// is up to date.
+    /// is up to date, or if a read of that guard failed.
     ///
     /// [`MergeBranchError::Snapshot`] is a refusal of the snapshot or, for a repeat, of the owner
     /// check. After the snapshot, the errors of the preparation (a commit or a tree that cannot be
@@ -198,7 +198,9 @@ impl Repository {
             .map_err(MergeBranchError::Refs)?;
         // A clone that has not followed a purge of its hub merges no removed commit (ADR-025),
         // checked before the snapshot, so a refusal writes nothing. A merge that is up to date
-        // moves nothing and brings nothing along, so it is not asked, as in `rebase`.
+        // moves nothing and brings nothing along, so it is not asked, as in `rebase`. That holds
+        // for the repeat of a stopped merge whose branch moved already: only the working-copy
+        // commit follows the tip that the branch names.
         let tips: Vec<CommitId> = [&name, other]
             .into_iter()
             .filter_map(|branch| self.refs().branch(branch).transpose())
@@ -551,7 +553,9 @@ pub enum MergeBranchError {
     /// brought to the new tree. For [`RewriteError::CheckoutFailed`] the entry was written.
     Rewrite(RewriteError),
     /// One of the two tips reaches commits that a purge of the hub removed, and this clone has
-    /// not followed the purge (ADR-025). Nothing was written.
+    /// not followed the purge (ADR-025), or the guard could not read the log or walk the history
+    /// of a recorded purge ([`UnfollowedError::Log`], [`UnfollowedError::History`]). Nothing
+    /// was written.
     Unfollowed(UnfollowedError),
     /// The newest entry is a merge that did not finish and is not this one, or what it merged
     /// has moved since. Taking a snapshot would save its files as changes of the working-copy

@@ -129,7 +129,9 @@ pub enum GateError {
     },
     /// The head of the pull request or the tip of `main` (with a hub, the local `main`) reaches
     /// commits that a purge of the hub removed, and this clone has not followed the purge
-    /// (ADR-025). Nothing was written but, with a hub, the entry `fetch` of the attempt.
+    /// (ADR-025), or the guard could not read the log or walk the history of a recorded purge
+    /// ([`UnfollowedError::Log`], [`UnfollowedError::History`]). Nothing was written but, with
+    /// a hub, the entry `fetch` of the attempt.
     Unfollowed(UnfollowedError),
     /// The merge of the change onto the tip has a conflict. The conflict never enters `main`:
     /// the change goes back to its author, who runs `rebase` onto the new tip (ADR-019).
@@ -541,7 +543,8 @@ impl Repository {
     /// [`GateError::Pull`] for a pull request that is unknown or not open,
     /// [`GateError::BranchMoved`], [`GateError::NoMain`], [`GateError::Conflict`],
     /// [`GateError::NotChecked`], [`GateError::Paused`], [`GateError::Unfollowed`] (the head or
-    /// the tip reaches commits that a purge of the hub removed, ADR-025), and
+    /// the tip reaches commits that a purge of the hub removed, ADR-025, or a read of that guard
+    /// failed), and
     /// [`GateError::Contended`]. For all of
     /// these nothing is
     /// written but objects. [`GateError::MoveFailed`] and [`GateError::PullNotRecorded`] leave

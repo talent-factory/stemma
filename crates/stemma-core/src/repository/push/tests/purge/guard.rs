@@ -100,7 +100,7 @@ fn remote_main() -> Revision {
 /// The refusal of the guard inside an error of a command.
 fn refusal(error: &UnfollowedError) -> &Unfollowed {
     match error {
-        UnfollowedError::Unfollowed(found) => found,
+        UnfollowedError::Refused(found) => found,
         other => panic!("{other:?}"),
     }
 }
