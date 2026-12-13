@@ -236,7 +236,7 @@ fn push_kind(error: &PushError) -> FailureKind {
 
 /// The exit code and the words of a failed push, with `message` as its first words: the
 /// message of the push itself, or of the merge that pushed.
-fn push_failure(
+pub(super) fn push_failure(
     message: String,
     error: &PushError,
     remote: &RemoteName,

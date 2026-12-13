@@ -515,9 +515,15 @@ impl Repository {
                     pull.id() == received.hash && pull.is_open() && rewritten.contains(pull.head())
                 })
             }) {
-                return Err(PurgeError::OpenPullRequest {
-                    number: pull.number(),
-                });
+                // `purge --remote` purges the hub all the same and names the pull request: the
+                // local purge that follows the receipt refuses it until a person closed it
+                // (ADR-025, STEMMA-389).
+                if purging.is_none() {
+                    return Err(PurgeError::OpenPullRequest {
+                        number: pull.number(),
+                    });
+                }
+                planner.held_open.push(pull.number());
             }
             let opening = entry
                 .pull()
@@ -525,6 +531,9 @@ impl Repository {
                 .and_then(PullEntry::statement);
             let Some(opening) = opening else { continue };
             match pulls.iter().find(|pull| pull.id() == opening) {
+                Some(pull) if pull.is_open() && purging.is_some() => {
+                    planner.held_open.push(pull.number());
+                }
                 Some(pull) if pull.is_open() => {
                     return Err(PurgeError::OpenPullRequest {
                         number: pull.number(),
@@ -664,6 +673,9 @@ struct Planner<'a> {
     new_commits: HashMap<CommitId, AnyCommit>,
     /// The commits that change, parents first.
     rewrites: Vec<(CommitId, CommitId)>,
+    /// The open pull requests whose opening the plan of `purge --remote` would replace: they do
+    /// not stop the purge of the hub, and they hold the local purge back (STEMMA-389).
+    held_open: Vec<u64>,
 }
 
 impl<'a> Planner<'a> {
@@ -680,6 +692,7 @@ impl<'a> Planner<'a> {
             commit_links: HashMap::new(),
             new_commits: HashMap::new(),
             rewrites: Vec::new(),
+            held_open: Vec::new(),
         }
     }
 

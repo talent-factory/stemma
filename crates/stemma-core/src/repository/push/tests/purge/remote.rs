@@ -222,10 +222,8 @@ fn a_local_tag_without_move_tags_refuses_before_the_hub_moves() {
     let error = p.purge_remote().unwrap_err();
 
     assert!(
-        matches!(
-            error,
-            RemotePurgeError::Plan(PurgeError::TaggedCommit { .. })
-        ),
+        matches!(&error, RemotePurgeError::Planned { source, .. }
+            if matches!(**source, PurgeError::TaggedCommit { .. })),
         "{error:?}"
     );
     assert_eq!(p.hub().updates.get(), updates);
@@ -353,4 +351,173 @@ fn the_plan_shows_the_moves_of_the_hub_and_sends_nothing() {
     assert_eq!((feature.old, feature.reaches_removed), (head, false));
     assert_eq!(p.hub().updates.get(), updates);
     assert_eq!(p.log_len(), entries);
+}
+
+#[test]
+fn a_purge_that_the_clone_cannot_record_is_followed_by_a_fetch_and_purge_apply() {
+    let mut p = Purging::new();
+    p.delete_feature();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    let config = clone.metadata_dir().join("remotes").join("origin");
+    // The remote is changed while the hub accepts, so the entry `push` cannot be written.
+    let mut after = After::new(&mut p.m.f.wire, |_: &mut Wire| {
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, text.replace("sign-in no", "sign-in yes")).unwrap();
+    });
+
+    let error = clone
+        .purge_remote(
+            secret(),
+            &origin(),
+            &address(),
+            REASON,
+            &mut after,
+            &daniel(),
+            &human("daniel"),
+            &AllowAll,
+            TagPolicy::Refuse,
+        )
+        .unwrap_err();
+    drop(after);
+
+    let receipt = error
+        .receipt()
+        .unwrap_or_else(|| panic!("the hub holds the purge: {error:?}"))
+        .number();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("record entry {receipt}")),
+        "{error}"
+    );
+    let new = p.hub().branch("main").unwrap();
+    assert_ne!(new, merged);
+    assert_eq!(p.m.f.local("main"), Some(merged));
+    assert_eq!(p.m.f.remote("heads/main").unwrap().commit, merged);
+    // The way on: the fetch records the purge, and `purge BLOB --apply` makes the commits of the
+    // hub.
+    let config_text = std::fs::read_to_string(clone.metadata_dir().join("remotes/origin"))
+        .unwrap()
+        .replace("sign-in yes", "sign-in no");
+    std::fs::write(clone.metadata_dir().join("remotes/origin"), config_text).unwrap();
+    let fetched = clone
+        .fetch(&origin(), &mut p.m.f.wire, &human("daniel"), &AllowAll)
+        .unwrap();
+    assert_eq!(fetched.purges.len(), 1);
+    clone
+        .apply_purge(secret(), &human("daniel"), &AllowAll)
+        .unwrap();
+    assert_eq!(p.m.f.local("main"), Some(new));
+}
+
+#[test]
+fn a_reference_of_another_remote_refuses_before_anything_of_the_purge_is_sent() {
+    let mut p = Purging::new();
+    p.delete_feature();
+    let merged = p.merged;
+    let root = p.m.f.clone.metadata_dir();
+    crate::testutil::write_remote_ref(&root, "upstream/heads/main", merged);
+    let (updates, uploads) = (p.hub().updates.get(), p.hub().uploads.borrow().len());
+
+    let error = p.purge_remote().unwrap_err();
+
+    let RemotePurgeError::Planned { source, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert!(
+        matches!(**source, PurgeError::RemoteReference { .. }),
+        "{source:?}"
+    );
+    assert!(
+        error.to_string().contains("nothing of the purge was sent"),
+        "{error}"
+    );
+    assert_eq!(p.hub().updates.get(), updates);
+    assert_eq!(p.hub().uploads.borrow().len(), uploads);
+    assert_eq!(p.hub().branch("main"), Some(merged));
+}
+
+#[test]
+fn a_reason_of_more_than_one_line_and_a_refused_submission_send_nothing() {
+    struct NoSubmit;
+    impl crate::Authorizer for NoSubmit {
+        fn authorize(&self, _: &Actor, operation: &OperationName, _: &str) -> crate::Decision {
+            if operation.as_str() == "submit" {
+                crate::Decision::Deny
+            } else {
+                crate::Decision::Allow
+            }
+        }
+    }
+    let mut p = Purging::new();
+    let before = (
+        p.hub().updates.get(),
+        p.hub().uploads.borrow().len(),
+        p.log_len(),
+    );
+    let clone = p.m.f.clone.clone();
+
+    let error = clone
+        .purge_remote(
+            secret(),
+            &origin(),
+            &address(),
+            "two\nlines",
+            &mut p.m.f.wire,
+            &daniel(),
+            &human("daniel"),
+            &AllowAll,
+            TagPolicy::Refuse,
+        )
+        .unwrap_err();
+    assert!(matches!(error, RemotePurgeError::Reason(_)), "{error:?}");
+    let error = clone
+        .purge_remote(
+            secret(),
+            &origin(),
+            &address(),
+            REASON,
+            &mut p.m.f.wire,
+            &daniel(),
+            &human("daniel"),
+            &NoSubmit,
+            TagPolicy::Refuse,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            RemotePurgeError::Statement(crate::repository::SubmitError::Denied { .. })
+        ),
+        "{error:?}"
+    );
+
+    let after = (
+        p.hub().updates.get(),
+        p.hub().uploads.borrow().len(),
+        p.log_len(),
+    );
+    assert_eq!(before, after, "no fetch, no upload, no update");
+}
+
+#[test]
+fn an_open_pull_request_on_a_branch_with_the_blob_does_not_stop_the_purge_of_the_hub() {
+    let mut p = Purging::new();
+    let head = p.m.head;
+    // Mia goes on from the branch that brought the blob and opens a pull request of it.
+    let more = p.child_of("mia", head, "docs/more.md");
+    p.create("heads/more", more, &mia());
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("more"), more, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let entry = PullEntry::open(now(), human("mia"), branch("more"), more, vec![], None).unwrap();
+    let number = by_hand::pull_naming(&p.m.f.clone, &human("mia"), entry, &opening).number();
+
+    let purged = p.purge_remote().unwrap();
+
+    // `main` of the hub is purged; the pull request is named, and the local purge waits.
+    assert_eq!(p.hub().branch("main"), Some(purged.purge.new_main()));
+    assert_eq!(purged.purge.open_pulls(), [number]);
+    assert!(purged.local.is_err(), "{:?}", purged.local);
 }

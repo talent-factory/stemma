@@ -238,7 +238,7 @@ impl Repository {
         let tips: Vec<CommitId> = moves.iter().filter_map(Move::new_commit).collect();
         self.refuse_unfollowed(&tips)
             .map_err(PushError::Unfollowed)?;
-        self.require_entry_fits(remote, &moves, actor)?;
+        self.require_entry_fits(remote, &moves, None, actor)?;
         let mut uploaded = Uploaded::default();
         let receipt = self.send_update(
             remote,
@@ -456,12 +456,13 @@ impl Repository {
         Ok(())
     }
 
-    /// Refuses moves whose entry `push` could not be written ([`MAX_ENTRY_LEN`]), before
-    /// anything is sent: the hub would accept the update, and the clone could not record it.
+    /// Refuses moves whose entry `push` could not be written ([`MAX_ENTRY_LEN`]), with the line
+    /// `purge` of `purge --remote` if there is one, before anything is sent: the hub would accept the update, and the clone could not record it.
     pub(super) fn require_entry_fits(
         &self,
         remote: &RemoteName,
         moves: &[Move],
+        purge: Option<&ReceivedPurge>,
         actor: &Actor,
     ) -> Result<(), PushError> {
         // The largest values: a receipt with the most digits, and a record hash in its one form.
@@ -487,9 +488,17 @@ impl Repository {
             number: u64::MAX,
             hash,
         };
-        let change = Change::try_new_push(now(), actor.clone(), Vec::new(), remotes, receipt)
-            .and_then(|change| change.in_worktree(self.worktree.clone(), None))
-            .map_err(|error| PushError::Update(UpdateError::Log(OpLogError::Entry(error))))?;
+        let purges = purge.cloned().into_iter().collect();
+        let change = Change::try_new_push_with_purges(
+            now(),
+            actor.clone(),
+            Vec::new(),
+            remotes,
+            receipt,
+            purges,
+        )
+        .and_then(|change| change.in_worktree(self.worktree.clone(), None))
+        .map_err(|error| PushError::Update(UpdateError::Log(OpLogError::Entry(error))))?;
         let size = largest_entry_len(change);
         if size as u64 > MAX_ENTRY_LEN {
             return Err(PushError::TooLarge {

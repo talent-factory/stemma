@@ -1914,13 +1914,16 @@ Und eine Option von \type{push} überliesse das Umschreiben der gemeinsamen Gesc
 \startitemize[n]
 \item Bevor etwas gesendet wird, lehnt der Befehl einen Agenten ab, fragt die Berechtigung und
 prüft Blob, Begründung und den festgehaltenen Schlüssel des Hubs.
-\item Ein Fetch bringt die Remote-Referenzen auf den Stand des Hubs.
+\item Ein Fetch bringt die Remote-Referenzen auf den Stand des Hubs und schreibt seinen Eintrag.
 \item Der Plan des lokalen Purge darf die Remote-Referenzen dieses Remote umschreiben; ihre neuen
 Commits sind die Bewegungen des Hubs.
-Seine Ablehnungen (ein lokaler Tag ohne \type{--move-tags}, eine Referenz eines anderen Remote, ein
-offener Pull Request, dessen Kopf er umschreibt) beenden den Befehl hier.
-\item Die neuen Commits kommen in den Speicher und werden hochgeladen; noch nennt sie nichts.
-\item Der Befehl signiert die Purge-Erklärung und reicht sie ein, danach das Ref-Update:
+Seine Ablehnungen (ein lokaler Tag ohne \type{--move-tags}, eine Referenz eines anderen Remote)
+beenden den Befehl hier.
+Einen offenen Pull Request, dessen Kopf er umschreibt, nennt er nur.
+\item Die neuen Commits kommen in den Speicher; noch nennt sie nichts.
+Die Sperre eines Purge, dem der Klon nicht gefolgt ist, prüft ihre Geschichte.
+\item Der Befehl signiert die Purge-Erklärung, lädt hoch und reicht die Erklärung ein, danach das
+Ref-Update:
 \type{main} mit der Erklärung als Beleg, jeder andere umgeschriebene Branch auf seine neue
 Fassung, jeder umgeschriebene Tag gelöscht.
 \item Nach der Quittung nennt der Eintrag \type{push} die Remote-Referenzen und den Purge in der
@@ -1940,9 +1943,12 @@ Lehnt der Hub ihn mit \type{leased} ab, sendet der Befehl dasselbe Update einmal
 derselben Erklärung, die noch kein Update verbraucht hat, und nennt ihn mit Inhaber und Ende der
 Lease.
 \type{main} ist dann sofort sauber, das Geheimnis bleibt aber in diesem Branch auf dem Hub.
-Ein offener Pull Request auf einem solchen Branch hält den Purge des Hubs nicht auf.
-Der lokale Purge wartet in beiden Fällen, bis der Branch bewegt oder gelöscht und der Pull Request
-geschlossen ist; dann holt \type{stemma purge BLOB --apply} ihn nach.
+Ein offener Pull Request auf einem solchen Branch hält den Purge des Hubs nicht auf; der Befehl
+nennt ihn.
+Der lokale Purge wartet, bis der Branch bewegt oder gelöscht und der Pull Request geschlossen ist;
+dann holt \type{stemma purge BLOB --apply} ihn nach.
+Ein Pull Request, dessen Branch von der entfernten Geschichte abzweigt, ist nach dem Purge
+ungültig und hält nichts auf.
 Bis dahin sperrt der Klon wie ein anderer Klon nach dem Fetch des Purge.
 Jede andere Ablehnung und ein veraltetes Update beenden den Befehl ohne Wiederholung: Die Person
 hat einem Plan für eine andere Spitze zugestimmt, und die Erklärung ist an sie gebunden.

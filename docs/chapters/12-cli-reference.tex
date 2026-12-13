@@ -4371,18 +4371,22 @@ oder Push hinterliess, und sendet und schreibt nichts.
 Mit \type{--apply} geht er so vor:
 
 \startitemize[n]
-\item Bevor er etwas sendet, lehnt er einen Agenten ab, fragt die Berechtigung für \type{purge}
-und \type{push}, sucht den Blob und prüft die Begründung und den festgehaltenen Schlüssel des
-Hubs.
-\item Er holt mit einem Fetch den Stand des Hubs.
+\item Bevor er etwas sendet, lehnt er einen Agenten ab, fragt die Berechtigung für \type{purge},
+sucht den Blob, prüft die Begründung, fragt die Berechtigung für \type{push} und \type{submit}
+und prüft den festgehaltenen Schlüssel des Hubs.
+\item Er holt mit einem Fetch den Stand des Hubs; der Fetch schreibt seinen Eintrag wie sonst.
 \item Er plant den lokalen Purge. Die Remote-Referenzen dieses Remote dürfen dabei auf Commits
 zeigen, die er umschreibt; ihre neuen Commits sind die Bewegungen des Hubs.
-Jede Ablehnung des Plans beendet den Befehl, bevor er etwas sendet: ein Tag ohne
-\type{--move-tags}, eine Remote-Referenz eines anderen Remote, ein offener Pull Request, dessen
-Kopf er umschreibt.
+Jede Ablehnung des Plans beendet den Befehl, bevor er etwas vom Purge sendet: ein Tag ohne
+\type{--move-tags}, eine Remote-Referenz eines anderen Remote.
+Die Meldung nennt dann den Eintrag des Fetch.
+Einen offenen Pull Request, dessen Kopf er umschreibt, nennt er nur; den Purge des Hubs hält er
+nicht auf.
 \type{main} des Hubs muss den Blob enthalten, denn eine Purge-Erklärung bewegt nur \type{main}.
-\item Er schreibt die neuen Commits in den Speicher, lädt hoch, was dem Hub fehlt, signiert die
-Purge-Erklärung mit alter Spitze, neuer Spitze und Begründung und reicht sie ein.
+\item Er schreibt die neuen Commits in den Speicher und prüft ihre Geschichte gegen die Sperre
+eines Purge, dem der Klon nicht gefolgt ist.
+Dann signiert er die Purge-Erklärung mit alter Spitze, neuer Spitze und Begründung, lädt hoch,
+was dem Hub fehlt, und reicht die Erklärung ein.
 \item Das Ref-Update bewegt \type{main} mit der Erklärung als Beleg, setzt jeden anderen
 Branch des Hubs, den der Purge umschreibt, auf seine neue Fassung und löscht jeden solchen Tag,
 denn ein Tag bewegt sich auf einem Hub nie.
@@ -4426,21 +4430,28 @@ Die ersten Zeilen sind der Plan, die übrigen das Ergebnis von \type{--apply}; d
 sind hier umbrochen. Unter \type{On the hub} steht je eine Zeile für \type{main}, für jeden
 anderen Branch mit dem Zusatz \type{(holds the blob in commits of its own: moves only if the
 lease allows it)}, wenn er den Blob nur in eigenen Commits hält, und \type{tags/NAME  deleted}
-für jeden Tag. Ein ausgelassener Branch steht im Ergebnis auf einer Zeile \type{Left out}.
+für jeden Tag. Ein ausgelassener Branch steht im Ergebnis auf einer Zeile \type{Left out}, ein
+offener Pull Request im Plan und im Ergebnis auf einer Zeile \type{Pull request N is open}.
+Hat der Fetch einen Purge eines anderen Owners gefunden, nennt die erste Zeile des Ergebnisses
+ihn, wie \type{fetch} es tut.
 Die letzte Zeile erinnert daran, dass ein Geheimnis, das auf einem Hub lag, in jedem Fall
 ersetzt werden muss: Jeder andere Klon hält es, bis er sich selbst purgt.
 
 Die Exit-Codes von \type{--remote}: Code 1 für jede Ablehnung vor der Quittung, auch der
 Erklärung (etwa \type{not-owner}) oder des Ref-Updates und ein veraltetes Update; dann hat sich
-weder auf dem Hub noch im Klon ein Zeiger bewegt. Code 3, sobald der Hub den Purge hält und der
+weder eine Referenz des Hubs noch ein lokaler Branch bewegt, und die Remote-Referenzen stehen,
+wo der Fetch sie hinterliess. Code 3, sobald der Hub den Purge hält oder vielleicht hält und der
 Klon ihm nicht gefolgt ist: Der Klon konnte die Quittung nicht aufzeichnen, es ist nicht bekannt,
 ob der Hub das Update hält, oder der lokale Purge scheiterte oder wartet, etwa auf einen
 ausgelassenen Branch oder einen offenen Pull Request auf ihm.
 Die Meldung nennt den Eintrag der Aufzeichnung und den Weg: \type{stemma fetch NAME}, wo der
-Ausgang offen ist, und \type{stemma purge BLOB --apply}, sobald der Grund behoben ist.
+Ausgang offen ist, und \type{stemma purge BLOB --apply}, sobald der Grund behoben ist; hat der
+lokale Purge ein Journal hinterlassen, nennt sie \type{--resume}.
+Code 3 hat dann Vorrang vor 5 und 6, denn der Hub hält den Purge schon.
 Bis dahin sperrt der Klon wie nach einem Fetch, der den Purge erkannt hat
-(\in{Abschnitt}[sec:fetch-purge]). Ein Schaden ist Exit-Code 5, eine Sperre Exit-Code 6, wie
-beim lokalen Purge.
+(\in{Abschnitt}[sec:fetch-purge]).
+Vor der Quittung ist ein Schaden Exit-Code 5 und eine Sperre oder ein beschäftigter Hub
+Exit-Code 6; der Fetch des zweiten Schritts behält die Codes von \type{fetch}.
 
 {\bf Grenzen.} Der Plan ohne \type{--apply} geht vom heutigen Stand aus; der Purge sichert
 das Verzeichnis zuerst und plant unter der Sperre neu.

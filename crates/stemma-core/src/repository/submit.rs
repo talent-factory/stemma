@@ -366,7 +366,7 @@ impl Repository {
         actor: &Actor,
         authorizer: &dyn Authorizer,
     ) -> Result<Outcome, SubmitError> {
-        authorize(SUBMIT, remote, actor, authorizer)?;
+        authorize_submit(remote, actor, authorizer)?;
         let config = self.config_of(remote)?;
         config.pinned_key().map_err(SubmitError::HubKey)?;
         let list = read_ref_list(transport).map_err(|error| SubmitError::List(Box::new(error)))?;
@@ -415,6 +415,16 @@ fn read_all_held(
 }
 
 /// Asks the authorizer for `operation` with the target `remote <name>`.
+/// Asks the authorizer for `submit` to the remote `remote`, as every submission does; `purge
+/// --remote` asks before it sends anything (STEMMA-389).
+pub(super) fn authorize_submit(
+    remote: &RemoteName,
+    actor: &Actor,
+    authorizer: &dyn Authorizer,
+) -> Result<(), SubmitError> {
+    authorize(SUBMIT, remote, actor, authorizer)
+}
+
 fn authorize(
     operation: &str,
     remote: &RemoteName,

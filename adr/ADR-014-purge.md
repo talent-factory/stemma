@@ -225,7 +225,9 @@ Facts that bound the design:
     `repository/purge/remote.rs`, the options `--remote`, `--reason`, and `--key`). The plan of
     the local purge runs with the remote references of the named remote as roots that it may
     rewrite (`plan_blob_for`): the refusal of a remote reference holds for the other remotes
-    only, and the rewritten commits of the named remote are the moves of the hub. They are
+    only, and the rewritten commits of the named remote are the moves of the hub. An open pull
+    request whose head it rewrites is named and does not refuse the plan of the remote, as
+    decided above; the local purge after the receipt refuses it unless the purge voided it. They are
     written into the store before the upload and named by nothing until the receipt. ADR-025
     lists an open conflict among the refusals; the local plan has none, as it rewrites a commit
     with a conflict like any other (STEMMA-195), so no conflict ends the command. The local

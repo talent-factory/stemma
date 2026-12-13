@@ -6,16 +6,17 @@
 //! purges `main` of the hub with a signed purge statement, records the entry `push`, and then
 //! purges the clone. The reason and the key are asked for only with `--apply`.
 //!
-//! Exit codes (chapter 12): 1 for a refusal before the receipt, with nothing moved on the hub
-//! or in the clone (an agent, a tag, a reference of another remote, a reason that is not one
-//! line, a refused statement, a refusal of the hub, a stale update); 3 once the hub holds the
-//! purge and the clone has not followed: the clone did not record the receipt, the outcome on
-//! the hub is not known, or the local purge failed or was held back, which
-//! `stemma purge BLOB --apply` finishes; 5 for damage and 6 for a lock, as for the local purge.
+//! Exit codes (chapter 12): 1 for a refusal before the receipt, with no reference of the hub and
+//! no local branch moved (an agent, a tag, a reference of another remote, a reason that is not
+//! one line, a refused statement, a refusal of the hub, a stale update); 3 once the hub holds the
+//! purge, or may hold it, and the clone has not followed: the clone did not record the receipt,
+//! the outcome on the hub is not known, or the local purge failed or was held back; 5 for damage
+//! and 6 for a lock or a busy hub before the receipt. The fetch of the first step keeps the codes
+//! of `fetch`, and the push those of `push`.
 
 use std::io::{self, Write};
 
-use stemma_core::failure::{Classify, FailureKind};
+use stemma_core::failure::Classify;
 use stemma_core::object::ObjectId;
 use stemma_core::remote::RemoteName;
 use stemma_core::repository::{
@@ -24,8 +25,11 @@ use stemma_core::repository::{
 use stemma_core::signature::SshKeygen;
 use stemma_core::{Actor, AllowAll};
 
+use stemma_core::remote::RemoteAddress;
+use stemma_remote::HttpTransport;
+
 use super::network::{connect, fetch_error, hub_address, NetworkError};
-use super::push::warn_anchor;
+use super::push::{push_failure, warn_anchor};
 use super::{plan_lines, purged_text, short_id, warn_scratch_left, CliError};
 use crate::op_log::utc;
 
@@ -54,7 +58,7 @@ pub(super) fn purge_remote(
     if !args.apply {
         let purge = repository
             .plan_remote_purge(args.blob, &args.remote, actor, &AllowAll, tags)
-            .map_err(|error| failure(error, &args.remote, args.blob))?;
+            .map_err(|error| failure(error, &args.remote, args.blob, None))?;
         let text = plan_text(&purge, args.move_tags);
         return match out.write_all(text.as_bytes()) {
             Ok(()) => Ok(()),
@@ -87,7 +91,12 @@ pub(super) fn purge_remote(
                     .in_context("the fetch before the purge failed, nothing of the purge was sent")
                     .into()
             }
-            other => failure(other, &args.remote, args.blob),
+            other => failure(
+                other,
+                &args.remote,
+                args.blob,
+                Some((&config.address, &transport)),
+            ),
         })?;
     warn_anchor(&purged.anchor, "the purge of the hub");
     if let Ok(local) = &purged.local {
@@ -99,7 +108,7 @@ pub(super) fn purge_remote(
         _ => None,
     };
     match (&purged.local, written) {
-        (Err(error), _) => Err(local_failure(error, &purged, args.blob)),
+        (Err(error), written) => Err(local_failure(error, &purged, args.blob, written)),
         (Ok(_), Some(error)) => Err(NetworkError::incomplete(format!(
             "the hub holds the purge as record entry {} and this clone is purged, but the result \
              could not be written: {error}; `stemma op log` shows the entries",
@@ -110,30 +119,51 @@ pub(super) fn purge_remote(
     }
 }
 
-/// The error of a purge that the hub holds while the clone has not followed: exit code 3, with
-/// the way on.
-fn local_failure(error: &ApplyPurgeError, purged: &RemotePurged, blob: ObjectId) -> CliError {
+/// The error of a purge that the hub holds while the clone has not followed: exit code 3, which
+/// has precedence over 5 and 6 once the hub holds the purge. A refusal of the plan, or a failure
+/// before the journal, is finished by `purge BLOB --apply`; a journal names its own way on
+/// (`--resume`), which the error says. `written` is a failure to write the result.
+fn local_failure(
+    error: &ApplyPurgeError,
+    purged: &RemotePurged,
+    blob: ObjectId,
+    written: Option<io::Error>,
+) -> CliError {
+    let way = match error {
+        ApplyPurgeError::Plan(_) | ApplyPurgeError::Snapshot(_) | ApplyPurgeError::Start(_) => {
+            format!("; run `stemma purge {blob} --apply` once that is resolved")
+        }
+        _ => String::new(),
+    };
+    let unwritten = written.map_or_else(String::new, |error| {
+        format!("; the result could not be written either: {error}")
+    });
     NetworkError::incomplete(format!(
-        "the hub holds the purge as record entry {}, but this clone is not purged yet: {error}; \
-         run `stemma purge {blob} --apply` once that is resolved",
+        "the hub holds the purge as record entry {}, but this clone is not purged yet: \
+         {error}{way}{unwritten}",
         purged.receipt.number()
     ))
     .into()
 }
 
-/// The exit code and the words of a failed `purge --remote`. A refusal of the plan keeps the
-/// words and the exit code of the local purge.
-fn failure(error: RemotePurgeError, remote: &RemoteName, blob: ObjectId) -> CliError {
+/// The exit code and the words of a failed `purge --remote`. A refusal of the plan before the
+/// fetch keeps the words and the exit code of the local purge; a failure of the push keeps those
+/// of `push` ([`push_failure`]), with words of its own for a purge that the hub holds and for a
+/// stale update. `hub` is the address and the transport of the purge, `None` for the plan.
+fn failure(
+    error: RemotePurgeError,
+    remote: &RemoteName,
+    blob: ObjectId,
+    hub: Option<(&RemoteAddress, &HttpTransport)>,
+) -> CliError {
     let message = error.to_string();
     match error {
         RemotePurgeError::Plan(inner) => CliError::Purge(inner),
+        RemotePurgeError::Planned { source, .. } => {
+            NetworkError::of_kind(message, source.kind()).into()
+        }
         RemotePurgeError::Push(PushError::Unrecorded { .. }) => NetworkError::incomplete(format!(
             "{message}; run `stemma fetch {remote}` and then `stemma purge {blob} --apply`"
-        ))
-        .into(),
-        error if error.outcome_unknown() => NetworkError::incomplete(format!(
-            "{message}; `stemma fetch {remote}` says whether the hub holds the purge, and \
-             `stemma purge {blob} --apply` follows it"
         ))
         .into(),
         RemotePurgeError::Push(PushError::Stale(_)) => NetworkError::refused(format!(
@@ -141,19 +171,25 @@ fn failure(error: RemotePurgeError, remote: &RemoteName, blob: ObjectId) -> CliE
              old tip; run the command again to plan with the new state"
         ))
         .into(),
-        RemotePurgeError::Push(inner) => NetworkError::of_kind(message, push_kind(&inner)).into(),
+        RemotePurgeError::Push(inner) => match hub {
+            Some((address, transport)) => {
+                let failed = push_failure(message, &inner, remote, address, transport);
+                if inner.outcome_unknown() {
+                    failed.reworded(|text| {
+                        format!(
+                            "{text}; if the hub holds the purge, the fetch records it, and \
+                             `stemma purge {blob} --apply` follows it"
+                        )
+                    })
+                } else {
+                    failed
+                }
+            }
+            None => NetworkError::refused(message),
+        }
+        .into(),
         RemotePurgeError::Objects(inner) => NetworkError::of_kind(message, inner.kind()).into(),
         _ => NetworkError::refused(message).into(),
-    }
-}
-
-fn push_kind(error: &PushError) -> FailureKind {
-    match error {
-        PushError::Refs(inner) => inner.kind(),
-        PushError::Update(inner) => inner.kind(),
-        PushError::Remote(inner) => inner.kind(),
-        PushError::Unfollowed(inner) => inner.kind(),
-        _ => FailureKind::Other,
     }
 }
 
@@ -181,6 +217,21 @@ fn hub_lines(purge: &RemotePurge) -> String {
     text
 }
 
+/// The lines of the open pull requests whose head the purge rewrites: they do not stop the purge
+/// of the hub, and the local purge waits for each one that the purge does not void (ADR-025).
+fn open_pull_lines(purge: &RemotePurge) -> String {
+    purge
+        .open_pulls()
+        .iter()
+        .map(|number| {
+            format!(
+                "Pull request {number} is open with a head that the purge rewrites; unless the \
+                 purge of the hub voids it, the purge of this clone waits until it is closed\n"
+            )
+        })
+        .collect()
+}
+
 /// What `purge --remote` would do.
 fn plan_text(purge: &RemotePurge, move_tags: bool) -> String {
     let options = if move_tags {
@@ -191,24 +242,36 @@ fn plan_text(purge: &RemotePurge, move_tags: bool) -> String {
     format!(
         "Would purge blob {} on `{}` first and then in this clone; nothing is sent or written\n\
          By the remote references of the last fetch; the purge fetches and plans again\n\
-         On the hub:\n{}In this clone:\n{}Run it with {options}; a purge cannot be undone, and \
+         On the hub:\n{}In this clone:\n{}{}Run it with {options}; a purge cannot be undone, and \
          the secret has to be replaced in any case\n",
         purge.plan().blob(),
         purge.remote(),
         hub_lines(purge),
         plan_lines(purge.plan()),
+        open_pull_lines(purge),
     )
 }
 
 /// What `purge --remote` did.
 fn purged_remote_text(purged: &RemotePurged, remote: &RemoteName) -> String {
     let purge = &purged.purge;
-    let mut text = format!(
+    let mut text = String::new();
+    // What the fetch of the first step found: a purge of another owner, as `fetch` reports it.
+    for found in &purged.fetched.purges {
+        text.push_str(&format!(
+            "The fetch found that `main` was purged on `{remote}` by {}: {} -> {}\n    reason: {}\n",
+            found.owner,
+            short_id(found.old),
+            short_id(found.new),
+            found.reason.escape_debug()
+        ));
+    }
+    text.push_str(&format!(
         "Purged blob {} on `{remote}` as record entry {}, with the purge statement {}\n",
         purge.plan().blob(),
         purged.receipt.number(),
         purged.statement
-    );
+    ));
     for moved in purged.receipt.update().payload().moves() {
         match (moved.old_commit(), moved.new_commit()) {
             (Some(old), Some(new)) => text.push_str(&format!(
@@ -225,11 +288,14 @@ fn purged_remote_text(purged: &RemotePurged, remote: &RemoteName) -> String {
             _ => {}
         }
     }
-    if let Some(entry) = &purged.entry {
-        text.push_str(&format!(
+    match &purged.entry {
+        Some(entry) => text.push_str(&format!(
             "Recorded as entry {} of the operation log\n",
             entry.number()
-        ));
+        )),
+        None => text.push_str(
+            "A fetch moved the remote references in between; they keep the state it brought\n",
+        ),
     }
     for left in &purged.left_out {
         text.push_str(&format!(
@@ -240,6 +306,7 @@ fn purged_remote_text(purged: &RemotePurged, remote: &RemoteName) -> String {
             utc(left.expires)
         ));
     }
+    text.push_str(&open_pull_lines(purge));
     match &purged.local {
         Ok(local) => {
             let (_, lines) = purged_text("Purged this clone of", local);

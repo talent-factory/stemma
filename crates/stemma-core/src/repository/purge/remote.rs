@@ -5,21 +5,25 @@
 //! run. The steps of [`Repository::purge_remote`]:
 //!
 //! 1. Before anything is sent: an agent is refused, the authorizer is asked for `purge` with the
-//!    blob and for `push` to the remote, the blob must be in the store, the reason must be one
-//!    line, and the remote must hold a pinned key of the hub.
-//! 2. A fetch, so that the plan starts from the state of the hub.
+//!    blob, the blob must be in the store, the reason must be one line, the authorizer is asked
+//!    for `push` and `submit` to the remote, and the remote must hold a pinned key of the hub.
+//! 2. A fetch, so that the plan starts from the state of the hub. It writes its entry `fetch`
+//!    and moves the remote references as any fetch does.
 //! 3. The plan of the local purge, in which the remote references of this remote may name
 //!    commits that the purge rewrites. Its refusals (a local tag without `--move-tags`, a
-//!    reference of another remote, an open pull request whose head it rewrites) end the command
-//!    before anything is sent. `main` of the hub must hold the blob, as a purge statement moves
-//!    `main` only.
-//! 4. The rewritten commits of the hub are written into the store; nothing names them yet.
-//!    The commits that the local purge makes later are the same ones, as the rewrite of a history
-//!    without one blob has one result (ADR-014).
-//! 5. The upload, then the purge statement (old tip, new tip, reason), signed by the key of the
-//!    owner and submitted, then the ref update: `main` to its rewritten tip with the hash of the
-//!    statement as its evidence, every other branch of the hub that the purge rewrites to its
-//!    rewritten version, and every such tag deleted, as a tag never moves on a hub.
+//!    reference of another remote) end the command before anything of the purge is sent. An open
+//!    pull request whose head it rewrites does not: it is named
+//!    ([`RemotePurge::open_pulls`]), and it holds the local purge back (ADR-025). `main` of the
+//!    hub must hold the blob, as a purge statement moves `main` only.
+//! 4. The rewritten commits are written into the store; nothing names them yet. Then the guard
+//!    of a purge that this clone has not followed walks their history. The commits that the
+//!    local purge makes later are the same ones, as the rewrite of a history without one blob
+//!    has one result (ADR-014).
+//! 5. The purge statement (old tip, new tip, reason) is signed by the key of the owner, then come
+//!    the upload, the submission of the statement, and the ref update: `main` to its rewritten
+//!    tip with the hash of the statement as its evidence, every other branch of the hub that the
+//!    purge rewrites to its rewritten version, and every such tag deleted, as a tag never moves
+//!    on a hub.
 //! 6. A branch that holds the blob only in commits of its own reaches no removed commit, so the
 //!    lease of another actor still guards it (ADR-025). The clone cannot tell the write owner of
 //!    a branch of the hub, as only the record does; the hub answers such a branch with `leased`
@@ -30,7 +34,9 @@
 //!    the entry `fetch` of a purge that it recognized (STEMMA-386), and the anchor of the log.
 //! 8. The local purge of ADR-014 ([`Repository::apply_purge_with`]). A branch that was left out,
 //!    or an open pull request whose head the purge rewrites, holds it back; its failure is part
-//!    of the result, as the hub is purged, and `stemma purge BLOB --apply` does it later.
+//!    of the result, as the hub is purged, and `stemma purge BLOB --apply` does it later. A pull
+//!    request whose branch forked from the removed history is void after the purge and holds
+//!    nothing back.
 //!
 //! The level of this code is 3 by ADR-004 (proposed): it signs and rewrites the shared history.
 
@@ -41,7 +47,7 @@ use std::fmt;
 use super::super::fetch::{FetchError, Fetched};
 use super::super::push::PIECE_BYTES;
 use super::super::push::{authorize_push, AnchorFailure, PushError, PushTarget, Uploaded};
-use super::super::submit::{Outcome, SubmitError};
+use super::super::submit::{authorize_submit, Outcome, SubmitError};
 use super::super::Repository;
 use super::{ApplyPurgeError, Planner, PurgeError, PurgePlan, Purged, TagPolicy};
 use crate::object::{CommitId, ObjectId};
@@ -99,6 +105,7 @@ pub struct RemotePurge {
     main: (CommitId, CommitId),
     branches: Vec<HubBranch>,
     tags: Vec<(BranchName, CommitId)>,
+    open_pulls: Vec<u64>,
 }
 
 impl RemotePurge {
@@ -131,6 +138,13 @@ impl RemotePurge {
     /// never moves on a hub; a later push can set it again.
     pub fn tags(&self) -> &[(BranchName, CommitId)] {
         &self.tags
+    }
+
+    /// The numbers of the open pull requests whose head the purge rewrites, sorted. They do not
+    /// stop the purge of the hub; the local purge waits until a person has closed them
+    /// (ADR-025). One whose branch forked from the removed history is void after the purge.
+    pub fn open_pulls(&self) -> &[u64] {
+        &self.open_pulls
     }
 
     /// The moves of the hub, each target once: `main` with the evidence, the branches unless
@@ -225,21 +239,27 @@ impl Repository {
     /// # Errors
     ///
     /// Before anything is sent: [`RemotePurgeError::Plan`] for the errors of
-    /// [`plan_purge_with`](Self::plan_purge_with), among them [`PurgeError::Agent`] for an agent;
-    /// [`RemotePurgeError::Reason`] for a reason that is not one line;
-    /// [`RemotePurgeError::Push`] for a refusal of the authorizer, a remote without a pinned key,
-    /// a guard of a purge that this clone has not followed, or an entry that would be too large;
-    /// [`RemotePurgeError::Fetch`] if the fetch fails; [`RemotePurgeError::NotOnMain`] if `main`
-    /// of the hub does not hold the blob; [`RemotePurgeError::Objects`] if the rewritten commits
-    /// cannot be written.
+    /// [`plan_purge_with`](Self::plan_purge_with) before the fetch, among them
+    /// [`PurgeError::Agent`] for an agent; [`RemotePurgeError::Reason`] for a reason that is not
+    /// one line; [`RemotePurgeError::Push`] for a refusal of the authorizer for `push` or a
+    /// remote without a pinned key, and [`RemotePurgeError::Statement`] for a refusal of the
+    /// authorizer for `submit`; [`RemotePurgeError::Fetch`] if the fetch fails.
     ///
-    /// On the hub, with nothing moved there or in the clone: [`RemotePurgeError::Push`] for the
-    /// upload, the signature, a refusal of the hub, and a stale update;
-    /// [`RemotePurgeError::Sign`] if the statement cannot be signed;
-    /// [`RemotePurgeError::Statement`] if its submission fails, and
-    /// [`RemotePurgeError::StatementRefused`] if the hub refuses it. With the outcome on the hub
-    /// not known, [`RemotePurgeError::Push`] with [`PushError::outcome_unknown`]: a fetch says
-    /// whether the hub moved, and the guard of the clone (ADR-025) holds until the local purge.
+    /// After the fetch, which wrote its entry, and before anything of the purge is sent:
+    /// [`RemotePurgeError::Planned`] for the refusals and failures of the plan;
+    /// [`RemotePurgeError::NotOnMain`] if `main` of the hub does not hold the blob;
+    /// [`RemotePurgeError::Objects`] if the rewritten commits cannot be written;
+    /// [`RemotePurgeError::Push`] for the guard of a purge that this clone has not followed and
+    /// an entry that would be too large; [`RemotePurgeError::Sign`] if the statement cannot be
+    /// signed.
+    ///
+    /// On the hub, with no reference of the hub and no local branch moved:
+    /// [`RemotePurgeError::Push`] for the upload, a refusal of the hub, and a stale update;
+    /// [`RemotePurgeError::Statement`] if the submission fails, and
+    /// [`RemotePurgeError::StatementRefused`] if the hub refuses the statement. With the outcome
+    /// on the hub not known, [`RemotePurgeError::Push`] with [`PushError::outcome_unknown`]: a
+    /// fetch says whether the hub moved, and if it did, it records the purge and the clone is
+    /// guarded from then on until its local purge.
     ///
     /// After the receipt: [`RemotePurgeError::Push`] with [`PushError::Unrecorded`]. A failure of
     /// the local purge is no error: [`RemotePurged::local`] holds it.
@@ -267,31 +287,41 @@ impl Repository {
             return Err(RemotePurgeError::Reason(StatementProblem::Reason));
         }
         let allowed = authorize_push(remote, actor, authorizer).map_err(RemotePurgeError::Push)?;
+        authorize_submit(remote, actor, authorizer).map_err(RemotePurgeError::Statement)?;
         self.pinned_remote(remote).map_err(RemotePurgeError::Push)?;
 
         // Step 2: the fetch.
         let fetched = self
             .fetch(remote, transport, actor, authorizer)
             .map_err(RemotePurgeError::Fetch)?;
+        let fetch_entry = fetched.entry.as_ref().map(Entry::number);
+        let planned = |error: RemotePurgeError| match error {
+            RemotePurgeError::Plan(source) => RemotePurgeError::Planned {
+                fetch_entry,
+                source: Box::new(source),
+            },
+            other => other,
+        };
 
         // Step 3: the plan, whose refusals end the command here.
-        let (purge, planner) = self.plan_remote(blob_id, remote, tags)?;
+        let (purge, planner) = self.plan_remote(blob_id, remote, tags).map_err(planned)?;
         let config = self.pinned_remote(remote).map_err(RemotePurgeError::Push)?;
-        let tips: Vec<CommitId> = std::iter::once(purge.main.1)
-            .chain(purge.branches.iter().map(|branch| branch.new))
-            .collect();
-        self.refuse_unfollowed(&tips)
-            .map_err(|error| RemotePurgeError::Push(PushError::Unfollowed(error)))?;
 
-        // Step 4: the rewritten commits, which nothing names yet.
+        // Step 4: the rewritten commits, which nothing names yet, and the guard of a purge that
+        // this clone has not followed, which walks their history in the store.
         let batch = self.objects().batch();
         for object in planner.new_objects(&purge.plan.rewrites) {
             object.put(&batch).map_err(RemotePurgeError::Objects)?;
         }
         batch.finish().map_err(RemotePurgeError::Objects)?;
         drop(planner);
+        let tips: Vec<CommitId> = std::iter::once(purge.main.1)
+            .chain(purge.branches.iter().map(|branch| branch.new))
+            .collect();
+        self.refuse_unfollowed(&tips)
+            .map_err(|error| RemotePurgeError::Push(PushError::Unfollowed(error)))?;
 
-        // Step 5: the upload, the statement, and the ref update.
+        // Step 5: the statement, the upload, the submission, and the ref update.
         let body = Purge::try_new(Some(config.repository), purge.main.0, purge.main.1, reason)
             .map_err(RemotePurgeError::Reason)?;
         let statement =
@@ -300,7 +330,18 @@ impl Repository {
         let moves = self
             .moves_of(remote, &purge.targets(statement.hash(), &left_out))
             .map_err(RemotePurgeError::Push)?;
-        self.require_entry_fits(remote, &moves, actor)
+        // The line `purge` of the entry names the identity that the hub gives the signer, the
+        // actor of this human owner (an agent was refused in step 1).
+        let identity = match actor.view() {
+            crate::ActorRef::Human { id } => Identity::human(id).ok(),
+            _ => None,
+        };
+        let line = identity.map(|actor| ReceivedPurge {
+            old: purge.main.0,
+            new: purge.main.1,
+            actor,
+        });
+        self.require_entry_fits(remote, &moves, line.as_ref(), actor)
             .map_err(RemotePurgeError::Push)?;
         let mut uploaded = Uploaded::default();
         self.upload_moves(remote, &moves, transport, PIECE_BYTES, &mut uploaded)
@@ -438,12 +479,16 @@ impl Repository {
         }
         branches.sort_by(|a, b| a.name.cmp(&b.name));
         deleted.sort();
+        let mut open_pulls = planner.held_open.clone();
+        open_pulls.sort_unstable();
+        open_pulls.dedup();
         let purge = RemotePurge {
             plan,
             remote: remote.clone(),
             main: (old, new),
             branches,
             tags: deleted,
+            open_pulls,
         };
         Ok((purge, planner))
     }
@@ -524,6 +569,14 @@ pub enum RemotePurgeError {
     /// authorizer, the blob, a tag, a reference of another remote, an open pull request, or a
     /// failure to read (see [`PurgeError`]).
     Plan(PurgeError),
+    /// The plan of the local purge failed or refused after the fetch, which wrote its entry
+    /// (`fetch_entry`, if anything moved). Nothing of the purge was sent.
+    Planned {
+        /// The number of the entry `fetch` of step 2, if it wrote one.
+        fetch_entry: Option<u64>,
+        /// What the plan found.
+        source: Box<PurgeError>,
+    },
     /// The reason is not one line of 1 to 1024 bytes without a control character and without a
     /// space at its ends. Nothing was sent.
     Reason(StatementProblem),
@@ -541,11 +594,12 @@ pub enum RemotePurgeError {
     /// The rewritten commits could not be written into the store. Nothing was sent after the
     /// fetch.
     Objects(StoreError),
-    /// The purge statement could not be signed. Only the upload was sent; the hub holds its
-    /// objects unnamed.
+    /// The purge statement could not be signed. Nothing of the purge was sent; the rewritten
+    /// commits are in the store of the clone only.
     Sign(SealError),
-    /// The submission of the purge statement failed. With [`SubmitError::Sent`] the hub may hold
-    /// it; it is bound to the old tip and moves nothing without the ref update.
+    /// The authorizer refused `submit` before anything was sent, or the submission of the purge
+    /// statement failed. With [`SubmitError::Sent`] the hub may hold it; it is bound to the old
+    /// tip and moves nothing without the ref update.
     Statement(SubmitError),
     /// The hub refused the purge statement, for this reason. Nothing moved.
     StatementRefused(StatementRefusal),
@@ -556,8 +610,9 @@ pub enum RemotePurgeError {
 }
 
 impl RemotePurgeError {
-    /// Whether the hub may hold the purge: the update got no answer or its receipt could not be
-    /// checked, or the hub holds it and the clone did not record it. A fetch says it.
+    /// Whether it is not known whether the hub holds the purge: the update got no answer or its
+    /// receipt could not be checked. A fetch says it. A purge that the hub holds and the clone
+    /// did not record carries its [`receipt`](Self::receipt).
     pub fn outcome_unknown(&self) -> bool {
         matches!(self, Self::Push(error) if error.outcome_unknown())
     }
@@ -575,6 +630,21 @@ impl fmt::Display for RemotePurgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Plan(error) => error.fmt(f),
+            Self::Planned {
+                fetch_entry,
+                source,
+            } => {
+                f.write_str("could not plan the purge: ")?;
+                source.reason(f)?;
+                match fetch_entry {
+                    Some(entry) => write!(
+                        f,
+                        "; nothing of the purge was sent, and the fetch before it wrote entry \
+                         {entry}"
+                    ),
+                    None => f.write_str("; nothing of the purge was sent"),
+                }
+            }
             Self::Reason(problem) => write!(
                 f,
                 "the reason of the purge cannot be used: {problem}; nothing was sent"
@@ -612,8 +682,8 @@ impl fmt::Display for RemotePurgeError {
             ),
             Self::StatementRefused(refusal) => write!(
                 f,
-                "the hub refused the purge statement: {refusal}; nothing moved on the hub or in \
-                 this clone"
+                "the hub refused the purge statement: {refusal}; no reference of the hub and no \
+                 branch of this clone moved"
             ),
             Self::Push(error @ PushError::Unrecorded { receipt, .. }) => write!(
                 f,
@@ -630,6 +700,7 @@ impl Error for RemotePurgeError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Plan(error) => error.source(),
+            Self::Planned { source, .. } => source.source(),
             Self::Fetch(error) => Some(error),
             Self::Objects(error) => Some(error),
             Self::Sign(error) => Some(error),
