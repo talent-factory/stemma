@@ -27,6 +27,7 @@ use super::conflicted;
 use super::snapshot::{read_any_commit, read_object, SnapshotError};
 use super::{Repository, UpdateError};
 use crate::conflict::{AnyCommit, FromSumError, Merge};
+use crate::history::HistoryError;
 use crate::object::{BlobId, CommitId, FileMode, Kind, ObjectId, Tree, TreeEntry, TreeId};
 use crate::oplog::{Entry, Moved, OpLogError, OperationName};
 use crate::oplog::{PullEntry, PullKind};
@@ -186,7 +187,10 @@ impl Repository {
     /// [`PurgeError::Unsound`] if the check fails, and [`PurgeError::TaggedCommit`] if a tag
     /// points to a commit that the purge would rewrite, because a tag never moves (ADR-008), and
     /// [`PurgeError::RemoteReference`] if a remote reference does, because only a fetch or a push
-    /// moves one.
+    /// moves one. An opening that a recorded purge of the hub voids stops nothing, and an entry
+    /// `fetch` that received the opening of an open pull request is replaced unless the purge
+    /// rewrites the head of that pull request; an entry `fetch` that received a statement about a
+    /// rewritten commit is replaced as well (ADR-014).
     ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see
@@ -306,9 +310,9 @@ impl Repository {
         if policy == TagPolicy::Refuse {
             check_tags(&tags, &rewritten, &[])?;
         }
-        // A remote reference says what a hub holds, and only a fetch or a push moves it. How a
-        // purge treats one is not decided (ADR-014), so the purge neither moves nor removes it
-        // and is refused while one names a commit that it would rewrite.
+        // A remote reference says what a hub holds, and only a fetch or a push moves it. The
+        // purge neither moves nor removes it and is refused while one names a commit that it
+        // would rewrite: the purge of the hub, or a fetch after it, clears the way (ADR-014).
         check_remotes(&remotes, &rewritten)?;
         let new = |commit: CommitId| planner.commits[&commit];
         let tag_moves: Vec<(BranchName, Moved<CommitId>)> = tags
@@ -358,6 +362,19 @@ impl Repository {
                 .iter()
                 .any(|commit| rewritten.contains(commit))
         });
+        // An entry `fetch` names the statements that it received by their hashes, and their
+        // commits are in the statements. One that received a statement about a rewritten commit
+        // is replaced as well; what still counts of it comes back with the next fetch (ADR-014).
+        let set = self.statement_set();
+        let mut rest = Vec::with_capacity(kept.len());
+        for entry in kept {
+            if received_about(&set, entry, &rewritten)? {
+                replaced.push(entry);
+            } else {
+                rest.push(entry);
+            }
+        }
+        kept = rest;
         // The merge of a pull request can name another commit than its opening. If the purge
         // replaces the merge and kept the opening, the pull request would be open again, and the
         // person could not close it a second time. The opening is replaced with it (STEMMA-238).
@@ -385,6 +402,27 @@ impl Repository {
         });
         kept = rest;
         replaced.extend(openings);
+        // A pull request that an entry `fetch` brought has the number of that entry, and the
+        // entries `pr-approve`, `pr-close`, and `pr-merge` of this clone name it so. If the entry
+        // `fetch` becomes a stub, they would name a stub, and the next fetch gives the opening a
+        // new number, so they are replaced with it, as the opening of a merge is (ADR-014).
+        let fetched: HashSet<u64> = replaced
+            .iter()
+            .filter(|entry| {
+                entry
+                    .change()
+                    .is_some_and(|change| !change.received().is_empty())
+            })
+            .map(|entry| entry.number())
+            .collect();
+        let (of_fetched, rest): (Vec<&Entry>, Vec<&Entry>) = kept.into_iter().partition(|entry| {
+            entry
+                .pull()
+                .and_then(PullEntry::pull)
+                .is_some_and(|number| fetched.contains(&number))
+        });
+        kept = rest;
+        replaced.extend(of_fetched);
         replaced.sort_by_key(|entry| entry.number());
 
         // The roots that stay: the pointers after the purge, and the entries that are not
@@ -429,19 +467,25 @@ impl Repository {
         // request.
         // No register is asked: an opening that an enforcing repository does not count is kept
         // as well while its pull request has not ended.
-        let pulls = self
-            .evidence_of(&log, None)
-            .map_err(statements_unreadable)?
-            .pulls;
+        // An opening that a recorded purge of the hub voids is not open, so it stops nothing
+        // (ADR-014, ADR-025): the person opens the pull request again on the moved branch.
+        let (evidence, void) = self
+            .evidence_and_void(&log, None)
+            .map_err(statements_unreadable)?;
+        let void = void.map_err(PurgeError::History)?;
+        let pulls = evidence.pulls;
         for entry in &replaced {
             // An entry `fetch` gives its number to every opening that it received, and a stub
-            // would end each of them; the received hashes that name no pull request are its
-            // approvals, checks, and closings (STEMMA-325).
+            // ends each of them in this clone; the received hashes that name no pull request are
+            // its approvals, checks, and closings (STEMMA-325). The hub still holds an opening,
+            // and the next fetch names it again with the number of its own entry, so only an open
+            // pull request whose head the purge rewrites stops the purge: its branch holds the
+            // blob in commits of its own, and it has to be closed or merged first (ADR-014).
             let received = entry.change().map_or(&[][..], |change| change.received());
             if let Some(pull) = received.iter().find_map(|received| {
-                pulls
-                    .iter()
-                    .find(|pull| pull.id() == received.hash && pull.is_open())
+                pulls.iter().find(|pull| {
+                    pull.id() == received.hash && pull.is_open() && rewritten.contains(pull.head())
+                })
             }) {
                 return Err(PurgeError::OpenPullRequest {
                     number: pull.number(),
@@ -459,6 +503,7 @@ impl Repository {
                     });
                 }
                 Some(_) => {}
+                None if void.contains(&opening) => {}
                 None => {
                     return Err(PurgeError::UnreadableOpening {
                         number: entry.number(),
@@ -484,6 +529,32 @@ impl Repository {
         };
         Ok((plan, planner))
     }
+}
+
+/// Whether `entry` received a statement that names a commit in `rewritten`. A received statement
+/// that the set does not hold, or holds damaged, places nothing (ADR-011) and names no commit
+/// here; a failure of the file system stops the plan.
+fn received_about(
+    set: &crate::statements::StatementSet,
+    entry: &Entry,
+    rewritten: &HashSet<CommitId>,
+) -> Result<bool, PurgeError> {
+    for received in entry.change().map_or(&[][..], |change| change.received()) {
+        let statement = match set.get(&received.hash) {
+            Ok(Some(statement)) => statement,
+            Err(error @ SetError::Io { .. }) => return Err(statements_unreadable(error)),
+            Ok(None) | Err(_) => continue,
+        };
+        if statement
+            .body()
+            .commits()
+            .iter()
+            .any(|commit| rewritten.contains(commit))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Refuses a plan that replaces more entries of the log than the reader of the journal accepts,
@@ -1037,6 +1108,9 @@ pub enum PurgeError {
     /// The store cannot be listed, or an object in it is damaged, so it is not known whether it
     /// names the blob.
     Store(Box<StoreError>),
+    /// The walk of the history that judges which statements a recorded purge of the hub voids
+    /// failed. Without it, the plan does not know which pull requests are open (ADR-014).
+    History(HistoryError),
     /// The working-copy view of a commit that the purge rewrites cannot be computed, for example
     /// because a side of its conflict names a blob that is missing. Without the view, the plan
     /// does not know which copies of the content the view stored (STEMMA-195).
@@ -1091,9 +1165,10 @@ pub enum PurgeError {
         tags: Vec<(BranchName, CommitId)>,
     },
     /// Remote references point to commits that the purge would rewrite or, in the repeat of the
-    /// check under the lock, only delete. A remote reference is
-    /// the state of a hub as the clone last saw it, and only a fetch or a push moves it
-    /// (ADR-008); how a purge treats one is not decided (ADR-014), so the purge is refused.
+    /// check under the lock, only delete. A remote reference is the state of a hub as the clone
+    /// last saw it, and only a fetch or a push moves it (ADR-008), so the purge neither moves nor
+    /// removes it and is refused (ADR-014). A fetch after the purge of the hub brings the remote
+    /// references to the new history, and `remote remove` takes those of a remote away.
     RemoteReference {
         /// Every such remote reference with the commit it points to. Never empty.
         references: Vec<(RemoteRefName, CommitId)>,
@@ -1141,6 +1216,11 @@ impl PurgeError {
                 f,
                 "not every object can be looked at, so it is not known whether one names the \
                  blob: {error}"
+            ),
+            Self::History(error) => write!(
+                f,
+                "the history cannot be walked to tell which statements a purge of the hub voids, \
+                 so it is not known which pull requests are open: {error}"
             ),
             Self::Leftover { id, source } => {
                 write!(
@@ -1203,8 +1283,12 @@ impl PurgeError {
                 write!(
                     f,
                     ", which the purge would rewrite or delete; a remote reference says what a \
-                     hub holds, and a purge neither moves nor removes it, and no command removes \
-                     one yet"
+                     hub holds, and a purge neither moves nor removes it: purge the hub first \
+                     (with `stemma purge BLOB --remote <name>`, which is not built yet), or run \
+                     `stemma fetch <name>` after the hub was purged, which brings the remote \
+                     references to the new history; a branch or a tag of the hub that holds the blob in commits of its \
+                     own has to be moved or deleted there; for a remote that is not purged, \
+                     `stemma remote remove <name>` takes its remote references away"
                 )
             }
             Self::Unsound { id } => write!(
@@ -1240,6 +1324,7 @@ impl Error for PurgeError {
             Self::Read(error) => error.source(),
             Self::View { source, .. } => source.source(),
             Self::Store(error) | Self::BlobUnreadable { source: error, .. } => error.source(),
+            Self::History(error) => error.source(),
             Self::Leftover { source, .. } => source.source(),
             Self::Rewrite { source, .. } => source.source(),
             Self::Agent
@@ -1818,53 +1903,132 @@ mod tests {
         assert!(plan.entries().contains(&merged), "{:?}", plan.entries());
     }
 
-    #[test]
-    fn a_purge_refuses_to_replace_a_fetch_that_brought_the_opening_of_an_open_pull_request() {
-        use crate::oplog::{Change, Received, ReceivedMerge};
+    /// Puts the unsigned opening of a pull request of the branch `name` at `head` into the set.
+    fn put_opening(repository: &Repository, name: &str, head: CommitId) -> StatementHash {
         use crate::protocol::statement::{Body, Opening, Statement};
+        let branch = BranchName::try_new(name).unwrap();
+        let opening = Opening::try_new(None, branch, head, Vec::new(), None).unwrap();
+        repository
+            .statement_set()
+            .put(&Statement::unsigned(Body::Opening(opening)))
+            .unwrap()
+    }
+
+    /// Appends an entry `fetch` that received `statements` from Mia, and returns its number.
+    fn fetch_received(repository: &Repository, statements: &[StatementHash]) -> u64 {
+        use crate::oplog::{Change, Received};
+        use crate::register::Identity;
+        let mia = Identity::human("mia").unwrap();
+        let received = statements
+            .iter()
+            .map(|hash| Received {
+                hash: *hash,
+                actor: mia.clone(),
+            })
+            .collect();
+        let change = Change::try_new_fetch(1, actor(), vec![], received, vec![]).unwrap();
+        repository.oplog().append(&change).unwrap().number()
+    }
+
+    #[test]
+    fn a_fetch_that_brought_the_opening_of_an_open_pull_request_whose_head_stays_is_replaced() {
+        use crate::oplog::{Change, ReceivedMerge};
         use crate::register::Identity;
         let dir = TempDir::new();
         let repository = repository(&dir);
         let [first, second, _] = history(&dir, &repository);
         // One fetch brought two openings; a later one names the merge of the first with a
         // commit after the secret, and the second is still open (STEMMA-325).
-        let put = |name: &str| {
-            let branch = BranchName::try_new(name).unwrap();
-            let opening = Opening::try_new(None, branch, first, Vec::new(), None).unwrap();
-            repository
-                .statement_set()
-                .put(&Statement::unsigned(Body::Opening(opening)))
-                .unwrap()
-        };
-        let (merged, open) = (put("feature"), put("other"));
-        let mia = Identity::human("mia").unwrap();
-        let received = |hash| Received {
-            hash,
-            actor: mia.clone(),
-        };
-        let opened = Change::try_new_fetch(
-            1,
-            actor(),
-            vec![],
-            vec![received(merged), received(open)],
-            vec![],
-        )
-        .unwrap();
-        let opened = repository.oplog().append(&opened).unwrap().number();
+        let (merged, open) = (
+            put_opening(&repository, "feature", first),
+            put_opening(&repository, "other", first),
+        );
+        let opened = fetch_received(&repository, &[merged, open]);
         let merge = ReceivedMerge {
             pull: merged,
             commit: second,
-            actor: mia.clone(),
+            actor: Identity::human("mia").unwrap(),
         };
         let merge = Change::try_new_fetch(2, actor(), vec![], vec![], vec![merge]).unwrap();
         repository.oplog().append(&merge).unwrap();
+        assert!(repository
+            .pull_requests(None)
+            .unwrap()
+            .iter()
+            .any(|pull| pull.id() == open && pull.is_open()));
+
+        // A local approval names the pull request by the number of the entry `fetch`.
+        let approval = crate::oplog::PullEntry::approve(3, actor(), opened, first).unwrap();
+        let approved = repository.oplog().append_pull(&approval).unwrap().number();
+
+        // The head of the open pull request is before the secret: the hub still holds its
+        // opening, and the next fetch names it again, so the entry becomes a stub (ADR-014).
+        let plan = plan(&repository);
+
+        assert!(plan.entries().contains(&opened), "{:?}", plan.entries());
+        // The approval would name a stub, and the opening gets a new number: it goes as well.
+        assert!(plan.entries().contains(&approved), "{:?}", plan.entries());
+    }
+
+    #[test]
+    fn a_purge_refuses_to_replace_a_fetch_that_brought_an_open_pull_request_whose_head_it_rewrites()
+    {
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        let [_, second, _] = history(&dir, &repository);
+        // The branch of the pull request holds the blob in a commit of its own.
+        let open = put_opening(&repository, "other", second);
+        let opened = fetch_received(&repository, &[open]);
+
         let error = repository
             .plan_purge(secret(), &actor(), &AllowAll)
             .unwrap_err();
+
         assert!(
             matches!(error, PurgeError::OpenPullRequest { number } if number == opened),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn a_fetch_that_received_a_statement_about_a_rewritten_commit_is_replaced() {
+        use crate::oplog::CheckResult;
+        use crate::protocol::statement::{Body, Checked, Statement};
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        let [first, second, _] = history(&dir, &repository);
+        let check = |commit: CommitId| {
+            let checked = Checked::try_new(None, commit, None, CheckResult::Pass).unwrap();
+            repository
+                .statement_set()
+                .put(&Statement::unsigned(Body::Check(checked)))
+                .unwrap()
+        };
+        // Two fetches that move no remote reference and only received a check: one of a commit
+        // with the secret, one of a commit before it.
+        let about_second = fetch_received(&repository, &[check(second)]);
+        let about_first = fetch_received(&repository, &[check(first)]);
+        // A received statement that the set does not hold names no commit.
+        let missing = fetch_received(
+            &repository,
+            &[StatementHash::from_digest(blake3::hash(
+                b"a statement that the set lacks",
+            ))],
+        );
+
+        let plan = plan(&repository);
+
+        assert!(
+            plan.entries().contains(&about_second),
+            "{:?}",
+            plan.entries()
+        );
+        assert!(
+            !plan.entries().contains(&about_first),
+            "{:?}",
+            plan.entries()
+        );
+        assert!(!plan.entries().contains(&missing), "{:?}", plan.entries());
     }
 
     #[test]
@@ -1914,7 +2078,9 @@ mod tests {
         assert!(
             message.contains("the remote reference `remotes/origin/tags/v1` points to the commit")
                 && message.contains("neither moves nor removes it")
-                && message.contains("no command removes one yet"),
+                && message.contains("stemma purge BLOB --remote <name>")
+                && message.contains("stemma fetch <name>")
+                && message.contains("stemma remote remove <name>"),
             "{message}"
         );
         assert_eq!(

@@ -42,6 +42,16 @@ use crate::remote::RemoteRef;
 use crate::statements::{SetError, StatementSet, STATEMENT_DIR};
 use crate::Actor;
 
+/// The statements that the entries place, the merges that they record, and the hashes of the
+/// statements that a recorded purge of the hub voids ([`judge_void`]), or the failure of the walk
+/// that judges them, in which case the placed statements are those of the fallback of
+/// [`void_when_unjudged`].
+type PlacedAndVoid = (
+    Vec<Placed>,
+    Vec<Merge>,
+    Result<HashSet<StatementHash>, HistoryError>,
+);
+
 impl Repository {
     /// The set of the statements of this clone: the directory `statements/` of the metadata
     /// directory, with `tmp/` as its scratch. A caller that writes it holds the lock of the
@@ -79,6 +89,23 @@ impl Repository {
         Ok(evidence::fold(&placed, &merges))
     }
 
+    /// [`evidence_of`](Self::evidence_of), with the statements that a purge of the hub voids in
+    /// this clone ([`judge_void`]). The plan of a purge asks for them: an opening that is void
+    /// is not open, so it stops no purge, and it is no opening that cannot be read (ADR-014).
+    ///
+    /// A failure of the walk that judges them is returned in the place of the set, and not
+    /// replaced by the fallback of the fold, which voids every statement before a recorded purge:
+    /// for the plan, a void opening stops nothing, so the fallback would let a purge replace the
+    /// opening of a pull request that is open.
+    pub(super) fn evidence_and_void(
+        &self,
+        entries: &[Entry],
+        register: Option<&Register>,
+    ) -> Result<(Evidence, Result<HashSet<StatementHash>, HistoryError>), SetError> {
+        let (placed, merges, void) = self.placed_and_void(entries, register)?;
+        Ok((evidence::fold(&placed, &merges), void))
+    }
+
     /// The statements that the entries place, and the merges that they record, both in the
     /// order of the entries. An entry places its statement if the set holds it, the strict
     /// reader accepts it, and it says what the lines of the entry say ([`disagreement`]).
@@ -110,12 +137,23 @@ impl Repository {
     ///
     /// A statement that an entry places before an entry `fetch` that recognized a purge of the
     /// hub, and that names a commit which reaches a removed commit, is left out
-    /// ([`void_by_purges`]), and so is a stand-in of one.
+    /// ([`judge_void`]), and so is a stand-in of one.
     pub(super) fn placed(
         &self,
         entries: &[Entry],
         register: Option<&Register>,
     ) -> Result<(Vec<Placed>, Vec<Merge>), SetError> {
+        self.placed_and_void(entries, register)
+            .map(|(placed, merges, _)| (placed, merges))
+    }
+
+    /// [`placed`](Self::placed), with the hashes of the statements that it left out because a
+    /// recorded purge of the hub voids them.
+    fn placed_and_void(
+        &self,
+        entries: &[Entry],
+        register: Option<&Register>,
+    ) -> Result<PlacedAndVoid, SetError> {
         let set = self.statement_set();
         // Which of the received statements are openings: only those name a pull request.
         let mut received_openings = HashSet::new();
@@ -195,11 +233,15 @@ impl Repository {
             }
         }
         merges.sort_by_key(|merge| merge.number);
-        let void = void_by_purges(self.objects(), entries, &placed);
+        let judged = judge_void(self.objects(), entries, &placed);
+        let void = match &judged {
+            Ok(void) => void.clone(),
+            Err(_) => void_when_unjudged(entries, &placed),
+        };
         if !void.is_empty() {
             placed.retain(|one| !void.contains(&one.hash()));
         }
-        Ok((placed, merges))
+        Ok((placed, merges, judged))
     }
 
     /// Places one statement that an entry `fetch` received (see [`placed`](Self::placed)).
@@ -545,66 +587,68 @@ fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
 /// A commit that the store of the clone lacks counts as removed, as in the selection of a fetch,
 /// where no listed reference reaches it: every commit that a placed statement names came into the
 /// store with the fetch or the command that placed it, and only a purge or a damage takes it
-/// away. Where the store fails, every statement before a recorded purge that names a commit is
-/// void, as a failure must not let a statement count.
+/// away. Where the store fails, the walk returns the failure, and the fold voids every statement
+/// before a recorded purge that names a commit ([`void_when_unjudged`]), as a failure must not
+/// let a statement count.
 ///
 /// A failing run is never void: it only makes its commit red, and the line `purge` names no
 /// statement that a reader could check, so a line that no fetch wrote must not take a red tip
 /// away (ADR-011).
-fn void_by_purges(
+fn judge_void(
     store: &dyn crate::store::ObjectStore,
     entries: &[Entry],
     placed: &[Placed],
-) -> HashSet<StatementHash> {
+) -> Result<HashSet<StatementHash>, HistoryError> {
     let cuts = recorded_cuts(entries);
     if cuts.is_empty() {
-        return HashSet::new();
+        return Ok(HashSet::new());
     }
-    let judged = || -> Result<HashSet<StatementHash>, HistoryError> {
-        let mut void = HashSet::new();
-        for cut in &cuts {
-            let before: Vec<&Placed> = placed
-                .iter()
-                .filter(|one| one.number() < cut.number && !void.contains(&one.hash()))
-                .filter(|one| voidable(one))
-                .collect();
-            if before.is_empty() {
-                continue;
-            }
-            let kept = reached_from_all(store, cut.new.iter().copied())?;
-            let old = reached_from_all(store, cut.old.iter().copied())?;
-            let mut removed: HashMap<CommitId, bool> = HashMap::new();
-            for one in before {
-                for commit in one.statement().body().commits() {
-                    if kept.contains(&commit) {
-                        continue;
+    let mut void = HashSet::new();
+    for cut in &cuts {
+        let before: Vec<&Placed> = placed
+            .iter()
+            .filter(|one| one.number() < cut.number && !void.contains(&one.hash()))
+            .filter(|one| voidable(one))
+            .collect();
+        if before.is_empty() {
+            continue;
+        }
+        let kept = reached_from_all(store, cut.new.iter().copied())?;
+        let old = reached_from_all(store, cut.old.iter().copied())?;
+        let mut removed: HashMap<CommitId, bool> = HashMap::new();
+        for one in before {
+            for commit in one.statement().body().commits() {
+                if kept.contains(&commit) {
+                    continue;
+                }
+                let gone = match removed.get(&commit) {
+                    Some(known) => *known,
+                    None => {
+                        let verdict = reaches_past(store, commit, &kept, &old, |_, _| Ok(true))?;
+                        removed.insert(commit, verdict);
+                        verdict
                     }
-                    let gone = match removed.get(&commit) {
-                        Some(known) => *known,
-                        None => {
-                            let verdict =
-                                reaches_past(store, commit, &kept, &old, |_, _| Ok(true))?;
-                            removed.insert(commit, verdict);
-                            verdict
-                        }
-                    };
-                    if gone {
-                        void.insert(one.hash());
-                        break;
-                    }
+                };
+                if gone {
+                    void.insert(one.hash());
+                    break;
                 }
             }
         }
-        Ok(void)
-    };
-    judged().unwrap_or_else(|_| {
-        placed
-            .iter()
-            .filter(|one| voidable(one))
-            .filter(|one| cuts.iter().any(|cut| one.number() < cut.number))
-            .map(Placed::hash)
-            .collect()
-    })
+    }
+    Ok(void)
+}
+
+/// What [`judge_void`] voids when the store failed: every statement before a recorded purge that
+/// names a commit, as a failure must not let a statement count.
+fn void_when_unjudged(entries: &[Entry], placed: &[Placed]) -> HashSet<StatementHash> {
+    let cuts = recorded_cuts(entries);
+    placed
+        .iter()
+        .filter(|one| voidable(one))
+        .filter(|one| cuts.iter().any(|cut| one.number() < cut.number))
+        .map(Placed::hash)
+        .collect()
 }
 
 /// Whether a recorded purge can void `placed`: a statement that names a commit, other than a

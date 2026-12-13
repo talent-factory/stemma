@@ -4266,6 +4266,22 @@ Der Purge bewegt einen Tag also nur, wenn der Mensch es verlangt hat; ein Tag, d
 Geheimnis liegt, bleibt in jedem Fall, wo er ist.
 Solange ein Journal besteht, lehnt \type{stemma tag --delete} ab; dann gilt:
 erst \type{--abort}, dann den Tag löschen, dann den Purge neu planen.
+Ebenso endet er, wenn eine Remote-Referenz auf einen Commit zeigt, den der Purge umschreiben
+würde: Sie sagt, was ein Hub hält, und der Purge bewegt und entfernt sie nicht.
+Die Meldung nennt jede solche Referenz und die Wege: zuerst den Hub purgen
+(\type{stemma purge BLOB --remote <name>}, noch nicht gebaut), nach dem Purge auf dem Hub
+\type{stemma fetch <name>}, das die Remote-Referenzen auf die neue Geschichte bringt, einen
+Branch oder Tag des Hubs, der den Blob in eigenen Commits hält, dort bewegen oder löschen, und
+für ein Remote, das nicht gepurgt wird, \type{stemma remote remove <name>}.
+Mit Exit-Code 1 endet er auch, wenn er die Eröffnung eines offenen Pull Requests durch einen Stub
+ersetzen würde; die Meldung nennt dessen Nummer, und der Pull Request wird zuerst geschlossen
+oder gemergt.
+Eine Eröffnung, die ein aufgezeichneter Purge des Hubs ungültig macht, ist nicht offen.
+Einen Eintrag \type{fetch}, der die Eröffnung eines offenen Pull Requests brachte, ersetzt der
+Purge, wenn er dessen Kopf nicht umschreibt, denn der nächste Fetch nennt sie wieder; nur ein
+umgeschriebener Kopf hält ihn auf.
+Lässt sich die Erklärung einer Eröffnung nicht lesen, ist das ein Schaden (Exit-Code 5), und
+\type{stemma op verify} sagt, was ihr fehlt.
 Dieselbe Prüfung läuft unter der Sperre vor dem ersten Schreiben noch einmal,
 auch bei \type{--resume}; ein Tag, der seit dem Plan entstand und den das Journal nicht
 bewegt, hält den Purge dann an, und das Journal bleibt für \type{--abort} oder ein
