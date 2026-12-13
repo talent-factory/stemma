@@ -14,7 +14,8 @@ STEMMA-56; see "The log and a hub"). The entries that name a signed statement ar
 (STEMMA-290, see "The entries that name a signed statement"), and so is the entry `fetch` with
 its remote references (STEMMA-295) and with the statements and the merges that it receives
 (STEMMA-325, see "The statements of the entry `fetch`") and with the purges of the hub that it
-recognizes (STEMMA-386, see "The line `purge` of the entry `fetch`"). The line `opening` of the
+recognizes (STEMMA-386, see "The line `purge` of the entry `fetch`"), and the entry `push` with
+the purge of the hub that `purge --remote` made (STEMMA-389). The line `opening` of the
 entries of a pull request was decided on 2026-11-29 and is implemented (STEMMA-331); the rest is
 not yet.
 
@@ -856,8 +857,15 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
   "The purge from a clone").
   - **The line.** After the merges comes one line `purge <old> <new> <identity>` for each purge
     that the fetch records, in the order of the record: the old and the new tip of `main` and
-    the `actor` line that the hub gave the purge statement. Only an entry `fetch` has it, and
-    the reader refuses a `statement` or a `merge` after it.
+    the `actor` line that the hub gave the purge statement. The reader refuses a `statement` or
+    a `merge` after it.
+  - **The entry `push` of `purge --remote`** *(built in STEMMA-389)*. The entry `push` of the
+    command that purged the hub names its purge with the same line, before its line `receipt`,
+    as ADR-025 asks ("The entry `push` of `purge --remote` records the same"). So the clone that
+    purged the hub is guarded and folds as one that fetched the purge, until its local purge
+    makes a stub of the entry, which names the old tip in its remote reference `main`. No other
+    entry has the line, and the reader refuses it after the line `receipt`. Format 26 had not
+    been released, so the line on the entry `push` comes without a version of its own.
   - **Which ones.** The purges after the record entry that the remote reference `main` of the
     remote named before the fetch, and not after the one that the list names for `main`. A later
     fetch therefore finds the purge before its remote reference and does not name it again, so

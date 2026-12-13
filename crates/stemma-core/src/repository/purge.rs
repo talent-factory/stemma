@@ -13,11 +13,13 @@
 
 mod apply;
 mod journal;
+mod remote;
 #[cfg(any(fuzzing, test))]
 pub(crate) use journal::fuzz as fuzz_journal;
 
 pub use apply::{Aborted, ApplyPurgeError, PurgeFailure, PurgeStep, Purged};
 pub use journal::JournalError;
+pub use remote::{HubBranch, LeftOut, RemotePurge, RemotePurgeError, RemotePurged};
 
 use std::collections::{hash_map, BTreeSet, HashMap, HashSet};
 use std::error::Error;
@@ -33,7 +35,7 @@ use crate::oplog::{Entry, Moved, OpLogError, OperationName};
 use crate::oplog::{PullEntry, PullKind};
 use crate::protocol::statement::StatementHash;
 use crate::refs::{BranchName, Head, RefError};
-use crate::remote::{RemoteRef, RemoteRefName};
+use crate::remote::{RemoteName, RemoteRef, RemoteRefName};
 use crate::statements::SetError;
 use crate::store::{Batch, FsObjectStore, ObjectStore, StoreError};
 use crate::{Actor, ActorRef, Allowed, Authorizer};
@@ -276,6 +278,20 @@ impl Repository {
         blob: BlobId,
         policy: TagPolicy,
     ) -> Result<(PurgePlan, Planner<'_>), PurgeError> {
+        self.plan_blob_for(blob, policy, None)
+    }
+
+    /// [`plan_blob`](Self::plan_blob), where the remote references of `purging`, the remote whose
+    /// hub `purge --remote` purges first, may name commits that the purge rewrites: the update of
+    /// the hub moves them before the local purge runs (STEMMA-389). The plan still neither moves
+    /// nor removes them, and it keeps their rewritten commits.
+    fn plan_blob_for(
+        &self,
+        blob: BlobId,
+        policy: TagPolicy,
+        purging: Option<&RemoteName>,
+    ) -> Result<(PurgePlan, Planner<'_>), PurgeError> {
+        let of_purging = |name: &RemoteRefName| Some(&name.remote) == purging;
         let refs = self.refs();
         // HEAD and the working-copy commit of every worktree are roots: a purge in one worktree
         // must not delete what another worktree needs, and it moves what it rewrites there too
@@ -313,7 +329,12 @@ impl Repository {
         // A remote reference says what a hub holds, and only a fetch or a push moves it. The
         // purge neither moves nor removes it and is refused while one names a commit that it
         // would rewrite: the purge of the hub, or a fetch after it, clears the way (ADR-014).
-        check_remotes(&remotes, &rewritten)?;
+        let others: Vec<(RemoteRefName, RemoteRef)> = remotes
+            .iter()
+            .filter(|(name, _)| !of_purging(name))
+            .cloned()
+            .collect();
+        check_remotes(&others, &rewritten)?;
         let new = |commit: CommitId| planner.commits[&commit];
         let tag_moves: Vec<(BranchName, Moved<CommitId>)> = tags
             .iter()
@@ -433,8 +454,15 @@ impl Repository {
             .collect();
         kept_roots.extend(branches.iter().map(|(_, commit)| new(*commit)));
         kept_roots.extend(tags.iter().map(|(_, commit)| new(*commit)));
-        // None of them is rewritten, or the plan was refused above.
-        kept_roots.extend(remotes.iter().map(|(_, reference)| reference.commit));
+        // None of them is rewritten, or the plan was refused above, but for those of the remote
+        // that `purge --remote` purges: the hub holds the rewritten commits before they move.
+        kept_roots.extend(remotes.iter().map(|(name, reference)| {
+            if of_purging(name) {
+                new(reference.commit)
+            } else {
+                reference.commit
+            }
+        }));
         for (_, head, _) in &worktrees {
             if let Head::Detached(commit) = head {
                 kept_roots.push(new(*commit));

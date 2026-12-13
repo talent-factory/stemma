@@ -1885,8 +1885,8 @@ Ein Branch, der unterhalb des ersten Push oder unterhalb der neuen Spitze eines 
 von der alten Geschichte abzweigt, wird nicht erkannt.
 Die Regel kennt Commits und nicht den Blob: Ein Branch, der den Blob in eigenen Commits hält,
 kann ihn zurückbringen.
-\item Ein Befehl, der den Purge signiert und sendet, fehlt noch
-(\in{Abschnitt}[sec:phase5-open]).
+\item Den Purge signiert und sendet \type{purge --remote} aus einem Klon
+(\in{Abschnitt}[sec:purge-remote]).
 Wie ein anderer Klon den Purge erkennt, steht in \in{Abschnitt}[sec:fetch-purge].
 \item Hat der Hub die alten Commits schon entfernt, gilt ein Commit, den sein Speicher nicht mehr
 hält und den kein Branch und kein Tag erreicht, ebenfalls als entfernt.
@@ -1899,6 +1899,63 @@ Führt das Register an der Spitze die Identität einer alten Zeile nicht mehr, n
 aus der Identität allein.
 Ein Eintrag, der \type{main} auf eine entfernte Spitze bewegt hat, beendet einen Schlüssel, der
 an der Spitze nicht mehr aktiv ist.
+\stopitemize
+\stopinfobox
+
+\subsection[sec:purge-remote]{Der Purge des Hubs aus einem Klon}
+
+Ein Owner, der ein Geheimnis gepusht hat, entfernt es mit einem Befehl zuerst vom Hub und danach
+aus dem eigenen Klon: \type{stemma purge BLOB --remote NAME --apply} mit einer Begründung und
+seinem Schlüssel (\in{Abschnitt}[sec:purge]).
+Umgekehrt ginge es nicht: Ein lokaler Purge zuerst entfernte den Stand, gegen den das Update
+signiert wird.
+Und eine Option von \type{push} überliesse das Umschreiben der gemeinsamen Geschichte der Person.
+
+\startitemize[n]
+\item Bevor etwas gesendet wird, lehnt der Befehl einen Agenten ab, fragt die Berechtigung und
+prüft Blob, Begründung und den festgehaltenen Schlüssel des Hubs.
+\item Ein Fetch bringt die Remote-Referenzen auf den Stand des Hubs.
+\item Der Plan des lokalen Purge darf die Remote-Referenzen dieses Remote umschreiben; ihre neuen
+Commits sind die Bewegungen des Hubs.
+Seine Ablehnungen (ein lokaler Tag ohne \type{--move-tags}, eine Referenz eines anderen Remote, ein
+offener Pull Request, dessen Kopf er umschreibt) beenden den Befehl hier.
+\item Die neuen Commits kommen in den Speicher und werden hochgeladen; noch nennt sie nichts.
+\item Der Befehl signiert die Purge-Erklärung und reicht sie ein, danach das Ref-Update:
+\type{main} mit der Erklärung als Beleg, jeder andere umgeschriebene Branch auf seine neue
+Fassung, jeder umgeschriebene Tag gelöscht.
+\item Nach der Quittung nennt der Eintrag \type{push} die Remote-Referenzen und den Purge in der
+Zeile \type{purge}, wie ein Eintrag \type{fetch}, der ihn erkannt hat.
+\item Zuletzt purgt der Klon sich selbst. Das Umschreiben einer Geschichte ohne einen Blob hat
+ein einziges Ergebnis, also macht der lokale Purge dieselben Commits, die der Hub hält, und
+braucht kein Journal neben dem des lokalen Purge.
+\stopitemize
+
+Den Schreibinhaber eines Branch des Hubs kennt nur die Aufzeichnung, also urteilt der Klon nicht
+selbst über die Lease.
+Ein Branch, der einen entfernten Commit erreicht, bewegt sich im Purge ohnehin
+(\in{Abschnitt}[sec:hub-purge]).
+Ein Branch, der den Blob nur in eigenen Commits hält, bewegt sich nur nach seiner gewöhnlichen
+Regel.
+Lehnt der Hub ihn mit \type{leased} ab, sendet der Befehl dasselbe Update einmal ohne ihn, mit
+derselben Erklärung, die noch kein Update verbraucht hat, und nennt ihn mit Inhaber und Ende der
+Lease.
+\type{main} ist dann sofort sauber, das Geheimnis bleibt aber in diesem Branch auf dem Hub.
+Ein offener Pull Request auf einem solchen Branch hält den Purge des Hubs nicht auf.
+Der lokale Purge wartet in beiden Fällen, bis der Branch bewegt oder gelöscht und der Pull Request
+geschlossen ist; dann holt \type{stemma purge BLOB --apply} ihn nach.
+Bis dahin sperrt der Klon wie ein anderer Klon nach dem Fetch des Purge.
+Jede andere Ablehnung und ein veraltetes Update beenden den Befehl ohne Wiederholung: Die Person
+hat einem Plan für eine andere Spitze zugestimmt, und die Erklärung ist an sie gebunden.
+
+\startinfobox
+{\bf Grenzen.}
+\startitemize
+\item Ein offener Konflikt hält den Befehl nicht auf, anders als ADR-025 es nennt: Der lokale
+Purge schreibt einen Commit mit Konflikt um wie jeden anderen.
+\item \type{main} des Hubs muss den Blob enthalten. Liegt er nur in einem Branch oder einem Tag
+des Hubs, bewegt oder löscht ihn ein gewöhnlicher \type{push}.
+\item Jeder andere Klon behält die alten Objekte, bis er sich selbst purgt, und ein Geheimnis, das
+auf einem Hub lag, muss in jedem Fall ersetzt werden.
 \stopitemize
 \stopinfobox
 
@@ -3629,12 +3686,12 @@ Befehle, die entfernte Commits wieder einbrächten, lehnt der Klon ab, bis ein M
 auch dort ausführt (\in{Abschnitt}[sec:fetch-purge]).
 Was ein lokaler Purge danach mit Remote-Referenzen, Erklärungen und Pull Requests tut, ist gebaut
 (\in{Abschnitt}[sec:follow-purge]).
-Der Rest der Seite des Klons ist entschieden, aber noch nicht gebaut (ADR-014, ADR-025).
-Ein Befehl entfernt das Geheimnis zuerst auf dem Hub und danach im eigenen Klon.
+Der Befehl, der das Geheimnis zuerst auf dem Hub und danach im eigenen Klon entfernt, ist gebaut
+(\in{Abschnitt}[sec:purge-remote]).
 Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
 auf einem Hub lag, muss in jedem Fall ersetzt werden.
-Einen Branch, der das Geheimnis nur in eigenen Commits hält, nimmt der Befehl mit, wenn die Lease
-es erlaubt; sonst nennt er ihn, und das Geheimnis bleibt dort, bis der Branch bereinigt ist.
+Entschieden, aber noch nicht gebaut ist \type{purge --follow}, mit dem ein anderer Klon die
+Blobs aus der alten und der neuen Geschichte ableitet (ADR-014).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
 Vorschläge in ADR-015 und ADR-023 eingetragen

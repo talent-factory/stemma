@@ -600,7 +600,7 @@ impl VisibilityChange {
 
 /// Whether `text` is the reason of an override: the rule of the entry `lease-override`
 /// (ADR-011), and no separator of lines or paragraphs either, as the text travels.
-fn is_reason(text: &str) -> bool {
+pub(crate) fn is_reason(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= MAX_REASON_LEN
         && !text.starts_with(' ')

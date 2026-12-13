@@ -394,6 +394,7 @@ impl Repository {
                 &config,
                 &receipt,
                 Some((main, local, merged)),
+                None,
                 actor,
             )
             .map_err(unrecorded)?;
