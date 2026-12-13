@@ -236,14 +236,18 @@ Facts that bound the design:
     several purges settled with the author on 2026-12-13)*. `Repository::plan_follow` takes the
     purges that the entries `fetch` of the named remote recorded and that are not stubs yet. The
     old history is what their old tips and the old commits of the remote reference `main` reach,
-    the new history what their new tips and the new commits of that reference reach. The derived
+    the new history what the new tip and the new commit of that reference of the last fetch that
+    recorded a purge reach (an earlier new tip may be the old tip of a later purge). The derived
     blobs are those that a tree of a commit of the old history which the new history lacks names
     and that no tree of the new history names; as a purge takes only its blob out of a tree,
     these are exactly the purged blobs that the clone holds. Every tip of the old history that
     the clone holds is rewritten without them in memory (the planner of the purge, with a set of
-    blobs): where the clone holds the old tip and the new tip of a purge, the rewrite must be the
-    new tip exactly; where it does not hold the old tip, as `main` moved between its last fetch
-    and the purge, the rewrite of the tip that it held must be a commit of the new history. The
+    blobs), and the rewrite must be a commit of the new history. Where the clone holds the old
+    tip and the new tip of a purge, the rewrite of the old tip must also be the rewrite of the new
+    tip: for the last purge that is the new tip exactly, and for an earlier purge whose new tip a
+    fetch brought before a later purge rewrote it, both lose the later blobs alike (found in the
+    review of STEMMA-390). Where it does not hold the old tip, as `main` moved between its last
+    fetch and the purge, the rule on the new history is all. The
     commits between that tip and the old tip were never in the clone, so its purge touches
     nothing that it cannot check. A mismatch is `FollowPurgeError::Mismatch`, which names a new
     clone. The purges of the hub that one fetch recorded, such as two between two fetches, are
@@ -252,7 +256,10 @@ Facts that bound the design:
     the rewrite of the blobs one after another is the same as that of all at once. Its first
     purge that rewrites a tip of the old history makes the entries `fetch` stubs, so a second call
     finds nothing; an error halfway (`FollowPurgeError::Apply`) names the purges that are made and
-    the blobs that are left for `stemma purge BLOB --apply`. Rejected: refusing a clone without
+    the blobs that are left for `stemma purge BLOB --apply`. Like any local purge, it makes a stub
+    of every entry that names a commit it rewrites, also an entry `fetch` of another remote that
+    recorded a purge of its own hub; that purge is then no longer recorded, and the guard of it
+    ends (ADR-025, open items). Rejected: refusing a clone without
     the old tip, as every clone that fetched seldom would have to clone again; and following one
     purge per call, as the old tip of a later one is rarely held.
   - **Remote references keep the refusal.** A purge neither moves nor removes a remote reference

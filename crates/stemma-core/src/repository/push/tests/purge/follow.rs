@@ -296,3 +296,67 @@ fn a_clone_without_the_old_tip_checks_its_own_tip_against_the_new_history() {
     assert!(!holds(&other, secret_a()));
     assert!(other.refuse_unfollowed(&[check.rewritten, new]).is_ok());
 }
+
+#[test]
+fn a_clone_that_fetched_between_two_purges_follows_both() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    let first = p.purge_blobs(merged, &[secret_a()], &[]);
+    p.fetch_from_hub(&clone);
+    let second = p.purge_blobs(first, &[secret_lib()], &[]);
+    p.fetch_from_hub(&clone);
+    // The clone holds the new tip of the first purge, which still names the second blob.
+    assert!(clone.objects().get_commit(&first).unwrap().is_some());
+
+    let planned = plan(&clone, "daniel").unwrap();
+
+    let mut blobs = vec![secret_a(), secret_lib()];
+    blobs.sort();
+    assert_eq!(planned.blobs(), blobs.as_slice());
+    assert_eq!(
+        planned.checks(),
+        [
+            FollowPurgeCheck {
+                old: merged,
+                rewritten: second,
+                expected: Some(first),
+            },
+            FollowPurgeCheck {
+                old: first,
+                rewritten: second,
+                expected: Some(second),
+            },
+        ]
+    );
+    follow(&clone, "daniel").unwrap();
+    assert_eq!(main_of(&clone), Some(second));
+    assert!(!holds(&clone, secret_a()));
+    assert!(!holds(&clone, secret_lib()));
+}
+
+#[test]
+fn a_clone_without_the_old_tip_refuses_a_history_that_was_rewritten_in_another_way() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let dir = TempDir::new();
+    let other = p.clone_at_merge(&dir);
+    let old = p.land_another();
+    let rewritten = p.rewritten(&register_of().encode());
+    p.purge_main(old, rewritten, &["heads/second"]);
+    p.fetch_from_hub(&other);
+
+    let error = follow(&other, "ana").unwrap_err();
+
+    let FollowPurgeError::Mismatch(check) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(check.old, merged);
+    assert_eq!(check.expected, None);
+    assert!(
+        error.to_string().contains("not in the new history"),
+        "{error}"
+    );
+    assert_eq!(main_of(&other), Some(merged));
+    assert!(holds(&other, secret_a()));
+}

@@ -4,21 +4,22 @@
 //! The person names the remote, not the blob: the purge statement does not name it (ADR-014).
 //! The blobs are derived from the history. The old history is what the old tips of the purges
 //! that the entries `fetch` of the remote recorded reach, and what the remote reference `main`
-//! reached before each such fetch; the new history is what the new tips and the remote reference
-//! `main` after the fetch reach. A blob that a tree of the old history names and no tree of the
-//! new history names left the history. Every other blob stays, as a purge takes only the purged
-//! blob out of a tree, so for a purge of the hub these are exactly the purged blobs that the
-//! clone holds.
+//! reached before each such fetch; the new history is what the new tip of the last recorded purge
+//! and the remote reference `main` after its fetch reach. A blob that a tree of the old history
+//! names and no tree of the new history names left the history. Every other blob stays, as a
+//! purge takes only the purged blob out of a tree, so for the purges of the hub these are exactly
+//! the purged blobs that the clone holds.
 //!
 //! The derived blobs are checked before anything is written. The rewrite of every commit of the
-//! old history that the clone holds as a tip, without these blobs, is made in memory:
-//!
-//! - where the clone holds the old tip of a purge and its new tip, the rewrite of the old tip
-//!   must be exactly the new tip that the record entry of the purge names;
-//! - where it does not hold the old tip, because `main` moved on the hub between the last fetch
-//!   and the purge, the rewrite of the tip that it held must be a commit of the new history
-//!   (decided by the author on 2026-12-13, STEMMA-390). The commits between that tip and the old
-//!   tip were never in the clone, so its purge touches nothing that it cannot check.
+//! old history that the clone holds as a tip, without these blobs, is made in memory, and it must
+//! be a commit of the new history. Where the clone holds the old tip and the new tip of a purge,
+//! the rewrite of the old tip must also be the rewrite of the new tip: for the last purge that is
+//! exactly the new tip that its record entry names, and for an earlier one, which a fetch
+//! recorded before a later purge rewrote its new tip, both lose the later blobs alike. Where the
+//! clone does not hold the old tip, because `main` moved on the hub between the last fetch and the
+//! purge, the rule on the new history is all (decided by the author on 2026-12-13, STEMMA-390):
+//! the commits between the tip that it held and the old tip were never in the clone, so its purge
+//! touches nothing that it cannot check.
 //!
 //! If a rewrite does not match, the owner rewrote the history in another way than a purge does,
 //! and the command refuses: a new clone is the way out. The rewrite is the same as that of the
@@ -44,7 +45,7 @@ use super::{
 use crate::object::{BlobId, CommitId, FileMode, ObjectId, TreeId};
 use crate::oplog::{Entry, ReceivedPurge};
 use crate::remote::RemoteName;
-use crate::store::FsObjectStore;
+use crate::store::{FsObjectStore, ObjectStore};
 use crate::{Actor, Authorizer};
 
 /// What `purge --follow` checked for one tip of the old history that the clone holds.
@@ -55,9 +56,10 @@ pub struct FollowPurgeCheck {
     pub old: CommitId,
     /// The rewrite of the tip without the derived blobs.
     pub rewritten: CommitId,
-    /// The new tip of the purge that the rewrite must be exactly, where the clone holds the old
-    /// tip and the new tip of the purge. `None` where the rewrite must be a commit of the new
-    /// history.
+    /// The new tip of the purge, where the clone holds the old tip and the new tip: the rewrite
+    /// must be the rewrite of the new tip, which is the new tip itself unless a later purge
+    /// rewrote it. `None` where the clone does not hold the old tip. Either way the rewrite must
+    /// be a commit of the new history.
     pub expected: Option<CommitId>,
 }
 
@@ -176,7 +178,11 @@ impl fmt::Display for FollowPurgeError {
                     check.old, check.rewritten
                 )?;
                 match check.expected {
-                    Some(new) => write!(f, "not the new tip {new} that the purge names")?,
+                    Some(new) => write!(
+                        f,
+                        "which is not the new tip {new} that the purge names, or not its rewrite \
+                         in the new history"
+                    )?,
                     None => write!(f, "which is not in the new history of the hub")?,
                 }
                 write!(
@@ -273,8 +279,17 @@ impl Repository {
         let history = |error| FollowPurgeError::Plan(PurgeError::History(error));
         let old = reached_from_all(objects, cuts.iter().flat_map(|cut| cut.old_tips()))
             .map_err(history)?;
-        let kept = reached_from_all(objects, cuts.iter().flat_map(|cut| cut.new_tips()))
-            .map_err(history)?;
+        // The new history is that of the last fetch that recorded a purge: its tips are the tip
+        // of `main` on the hub today, as far as the clone knows it. The new tip of an earlier
+        // purge may be the old tip of a later one, and its history still names the later blob.
+        let last = cuts.last().expect("the cuts are not empty").number;
+        let kept = reached_from_all(
+            objects,
+            cuts.iter()
+                .filter(|cut| cut.number == last)
+                .flat_map(|cut| cut.new_tips()),
+        )
+        .map_err(history)?;
         let mut plan = FollowPurgePlan {
             remote: remote.clone(),
             purges: cuts.iter().map(|cut| cut.purge.clone()).collect(),
@@ -394,8 +409,11 @@ fn files_of(
 }
 
 /// Rewrites every tip of the old history that the store holds without `blobs`, in memory, and
-/// checks the result: the new tip of the purge where the old tip and the new tip are held, else
-/// a commit of `kept`, the new history.
+/// checks the result: it must be a commit of `kept`, the new history of the last fetch. Where the
+/// store holds the old tip and the new tip of a purge, the rewrite of the old tip must also be
+/// the rewrite of the new tip. For the last purge that is the new tip itself; for an earlier one
+/// that a fetch recorded before a later purge, the new tip still names the later blobs, and both
+/// tips lose them alike.
 fn check_rewrite(
     objects: &FsObjectStore,
     cuts: &[super::super::statements::RecordedCut],
@@ -403,25 +421,40 @@ fn check_rewrite(
     kept: &HashSet<CommitId>,
     blobs: &[BlobId],
 ) -> Result<Vec<FollowPurgeCheck>, FollowPurgeError> {
+    let held = |commit: CommitId| {
+        objects
+            .contains(&commit.object_id())
+            .map_err(|error| FollowPurgeError::Plan(super::store(error)))
+    };
     let mut planner = Planner::with_blobs(objects, blobs);
     let mut checks: Vec<FollowPurgeCheck> = Vec::new();
     for cut in cuts {
         for tip in cut.old_tips() {
-            if !old.contains(&tip) || checks.iter().any(|check| check.old == tip) {
+            let expected = if tip == cut.purge.old && held(cut.purge.new)? {
+                Some(cut.purge.new)
+            } else {
+                None
+            };
+            let known = checks
+                .iter()
+                // A check against a new tip covers the check against the new history alone.
+                .any(|check| {
+                    check.old == tip && (expected.is_none() || check.expected == expected)
+                });
+            if !old.contains(&tip) || known {
                 continue;
             }
             planner.commit(tip).map_err(FollowPurgeError::Plan)?;
             let rewritten = planner.commits[&tip];
-            let expected =
-                (tip == cut.purge.old && kept.contains(&cut.purge.new)).then_some(cut.purge.new);
+            let mut matches = kept.contains(&rewritten);
+            if let Some(new) = expected {
+                planner.commit(new).map_err(FollowPurgeError::Plan)?;
+                matches &= planner.commits[&new] == rewritten;
+            }
             let check = FollowPurgeCheck {
                 old: tip,
                 rewritten,
                 expected,
-            };
-            let matches = match expected {
-                Some(new) => rewritten == new,
-                None => kept.contains(&rewritten),
             };
             if !matches {
                 return Err(FollowPurgeError::Mismatch(Box::new(check)));

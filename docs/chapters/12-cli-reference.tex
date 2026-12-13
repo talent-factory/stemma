@@ -4273,10 +4273,10 @@ dann \type{"tags":0}.
 \type{--follow NAME} leitet die Blobs aus den Purges ab, die die Einträge \type{fetch} von
 \type{NAME} aufgezeichnet haben: jeden Blob, den ein Baum der alten Geschichte nennt und kein
 Baum der neuen. Dann schreibt der Befehl jede Spitze der alten Geschichte, die der Klon hält, im
-Speicher ohne diese Blobs um. Hält er die alte und die neue Spitze eines Purge, muss die
-Umschreibung genau die neue Spitze ergeben, die der Purge nennt, auch wenn \type{main} auf dem
-Hub seither weiterging. Hält er die alte Spitze nicht, muss die Umschreibung der Spitze, die er
-zuletzt geholt hatte, ein Commit der neuen Geschichte sein. Stimmt alles, purgt
+Speicher ohne diese Blobs um; das Ergebnis muss ein Commit der neuen Geschichte sein. Hält er
+die alte und die neue Spitze eines Purge, muss die Umschreibung der alten Spitze auch die der
+neuen sein, beim letzten Purge also genau die neue Spitze, die er nennt, auch wenn \type{main}
+auf dem Hub seither weiterging. Stimmt alles, purgt
 \type{--apply} jeden Blob für sich, in der Reihenfolge der IDs, wie
 \type{purge BLOB --apply}; für jeden gilt der Ablauf oben. Ohne \type{--apply} zeigt der
 Befehl den Plan:
