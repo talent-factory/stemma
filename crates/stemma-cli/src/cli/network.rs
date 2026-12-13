@@ -1010,7 +1010,8 @@ fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
     if !fetched.purges.is_empty() {
         text.push_str(
             "  This clone still holds the removed commits until it is purged as well; statements \
-             about\n  them no longer count.\n",
+             about\n  them no longer count, and merge, rebase, pr merge and push refuse to bring \
+             them along.\n",
         );
     }
     text

@@ -34,7 +34,9 @@ use super::Repository;
 use crate::evidence::{self, Evidence, Merge, Placed};
 use crate::history::HistoryError;
 use crate::object::CommitId;
-use crate::oplog::{CheckResult, Entry, Moved, OpLogError, PullEntry, PullKind, Received, Record};
+use crate::oplog::{
+    CheckResult, Entry, Moved, OpLogError, PullEntry, PullKind, Received, ReceivedPurge, Record,
+};
 use crate::protocol::statement::{Body, Checked, Closing, Statement, StatementHash, StatementKind};
 use crate::refs::{BranchName, RefError, RefKind};
 use crate::register::{Identity, IdentityKind, ProofError, Register};
@@ -529,21 +531,38 @@ fn placed_opening(number: u64, placed: &[Placed]) -> Option<StatementHash> {
 }
 
 /// A purge of `main` on a hub that an entry `fetch` recorded (STEMMA-386).
-struct RecordedCut {
+pub(super) struct RecordedCut {
     /// The number of the entry `fetch`: a statement that an entry before it placed lies before
     /// the purge.
-    number: u64,
-    /// The old tip of the purge, and the old commit of every remote reference `main` that the
-    /// entry moved: what the clone held of the old history, where it never held the old tip.
-    old: Vec<CommitId>,
-    /// The new tip of the purge, and the new commit of every remote reference `main` that the
-    /// entry moved: the tip of `main` on the hub after the fetch, whose history no purge before
-    /// it removed. It stands in for the new tip of a purge that a later one removed.
-    new: Vec<CommitId>,
+    pub(super) number: u64,
+    /// The line `purge` of the entry: the old and the new tip, and the owner who signed the
+    /// purge statement.
+    pub(super) purge: ReceivedPurge,
+    /// The old commit of every remote reference `main` that the entry moved: what the clone held
+    /// of the old history, where it never held the old tip.
+    followed: Vec<CommitId>,
+    /// The new commit of every remote reference `main` that the entry moved: the tip of `main`
+    /// on the hub after the fetch, whose history no purge before it removed. It stands in for the
+    /// new tip of a purge that a later one removed.
+    present: Vec<CommitId>,
+}
+
+impl RecordedCut {
+    /// The tips of the old history: the old tip of the purge and the old commits of the remote
+    /// references `main`.
+    pub(super) fn old_tips(&self) -> impl Iterator<Item = CommitId> + '_ {
+        std::iter::once(self.purge.old).chain(self.followed.iter().copied())
+    }
+
+    /// The tips of the new history: the new tip of the purge and the new commits of the remote
+    /// references `main`.
+    pub(super) fn new_tips(&self) -> impl Iterator<Item = CommitId> + '_ {
+        std::iter::once(self.purge.new).chain(self.present.iter().copied())
+    }
 }
 
 /// The purges that the entries `fetch` of the log recorded, in their order. A stub names none.
-fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
+pub(super) fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
     let main = BranchName::try_new("main").expect("`main` is a branch name");
     let mut cuts = Vec::new();
     for entry in entries {
@@ -564,14 +583,11 @@ fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
         };
         let (followed, present) = (side(Moved::before), side(Moved::after));
         for purge in change.purges() {
-            let mut old = vec![purge.old];
-            old.extend(followed.iter().copied());
-            let mut new = vec![purge.new];
-            new.extend(present.iter().copied());
             cuts.push(RecordedCut {
                 number: entry.number(),
-                old,
-                new,
+                purge: purge.clone(),
+                followed: followed.clone(),
+                present: present.clone(),
             });
         }
     }
@@ -613,8 +629,8 @@ fn judge_void(
         if before.is_empty() {
             continue;
         }
-        let kept = reached_from_all(store, cut.new.iter().copied())?;
-        let old = reached_from_all(store, cut.old.iter().copied())?;
+        let kept = reached_from_all(store, cut.new_tips())?;
+        let old = reached_from_all(store, cut.old_tips())?;
         let mut removed: HashMap<CommitId, bool> = HashMap::new();
         for one in before {
             for commit in one.statement().body().commits() {

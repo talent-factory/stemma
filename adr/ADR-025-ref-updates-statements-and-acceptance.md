@@ -17,10 +17,12 @@ a hub with its statement and its acceptance rule (STEMMA-310, see "The purge on 
 built"), and the fetch that brings the statements of a hub into a clone (STEMMA-325, see "The
 statements on a hub as built"). The side of a clone in a purge of `main` was decided on 2026-12-11
 (STEMMA-378, see "The purge from a clone"); its rules on the hub are built (STEMMA-384, see
-"The purge from a clone"), and the command and the clone are not. The reason `frozen` of a ref
-update and of a statement came with the requests of a namespace (ADR-030, STEMMA-360, see "A frozen
-repository"), and the statement that sets the visibility of a repository with its rule and its
-command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as built"). A
+"The purge from a clone"), and so are the fetch that recognizes the purge (STEMMA-386) and the
+guard of a clone that has not followed it (STEMMA-387); the command is not. The reason `frozen`
+of a ref update and of a statement came with the requests of a namespace (ADR-030, STEMMA-360,
+see "A frozen repository"), and the statement that sets the visibility of a repository with its
+rule and its command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as
+built"). A
 statement to a repository of a namespace whose rules cannot be told is answered as a ref update
 is, with `update namespace-rules` and 409 (STEMMA-370, see "The statements on a hub as built").
 The owner override on a hub is not built. The names of functions that are not built yet are a
@@ -1034,9 +1036,10 @@ What this slice found, and what "The purge from a clone" answers:
 ### The purge from a clone
 
 Decided by the author on 2026-12-11 (STEMMA-378). The rules of the hub are built (STEMMA-384), and
-so is the fetch that recognizes a purge with the local fold (STEMMA-386); the command, the guard,
-and the local purge after a purge on the hub are not. ADR-014 ("A purge reaches the hub first")
-holds what a local purge does with remote references and statements.
+so is the fetch that recognizes a purge with the local fold (STEMMA-386), the guard of the clone
+(STEMMA-387), and the local purge after a purge on the hub (STEMMA-388); the command is not.
+ADR-014 ("A purge reaches the hub first") holds what a local purge does with remote references
+and statements.
 
 - **The command** is `stemma purge BLOB --remote <name>`, with a reason and the key of the owner.
   Without `--apply` it shows the plan. With `--apply` the steps are: a fetch; the plan of the local
@@ -1125,6 +1128,33 @@ holds what a local purge does with remote references and statements.
   by a person, with the blob ID or with `stemma purge --follow <name>` (ADR-014). No fetch moves a
   local branch (ADR-008). Rejected: a fetch that rewrites the clone, which removes history that
   nobody asked to remove.
+- **The guard as built (STEMMA-387).** Each of the four commands asks
+  `Repository::refuse_unfollowed` for the commits that it would bring along, before it writes
+  or sends anything: `merge` the tips of both branches unless the branch has the other one
+  already, before the snapshot; `rebase` the tip and the target unless the branch has the target
+  already, before the snapshot; `pr merge` the head
+  of the pull request and the tip of `main` in the local gate, and with a hub, in each attempt
+  after its fetch, the local `main` before the check that it lies below the tip of the hub (so
+  the refusal names the purge, not `Diverged`) and the head before `M`; `push` the new commit of
+  every reference that moves. A commit is refused if its history reaches a removed commit of a
+  purge that an entry `fetch` recorded: one that the old history reaches and the new history
+  does not, by the rule of the local fold. The old history is what the old tip and the old
+  commit of the remote reference `main` of the same entry reach, so a clone that never held the
+  old tip is guarded by the former tip that it held. The new history is what the new tip and the
+  new commit of that remote reference reach; the remote references of today are left out, as
+  another remote, or one not fetched since, may still name the old history. Unlike the fold, the
+  walk counts a commit that the command names and the store lacks as kept, since absence proves
+  nothing in a clone, while a missing parent of a held commit is damage; a purge whose old
+  history the store no longer holds is skipped without a walk. The refusal is
+  `UnfollowedError::Refused` inside the error of each command (`MergeBranchError`,
+  `RebaseError`, `GateError`, `PushError`), exit code 1; it names the commit, the old and the
+  new tip, the owner, and the way on, `stemma purge BLOB --apply` with the blob ID from the
+  owner. After the local purge the branches name the rewritten commits and the entries `fetch`
+  that named the old history are stubs, so all four commands work again. The guard also catches
+  a branch that forked inside the old history below the old tip, which the rule of the former
+  tips on the hub does not; like that rule, it knows commits and not the blob. It knows only the
+  purges that a fetch recorded, so a `push` from a clone that has not fetched since the purge is
+  judged by the hub alone.
 - **The local fold leaves out** a statement about a removed commit, by the rule of the hub ("The
   purge on a hub as built"), with the recorded tips of the purge, also for the statements that
   were made in the clone. Built in STEMMA-386: a statement that an entry before the entry `fetch`
@@ -1247,7 +1277,8 @@ revocation on `main` takes the effect from the statements of a key.
       author on 2026-12-12 and built in STEMMA-386: a fetch records only the purges after the
       record entry of the remote reference `main`, and the tips of the line are no roots. The
       guard has the same question for removed commits in a clone that never held the old tip;
-      the former tips in the record can serve it (STEMMA-378).
+      the former tips in the record can serve it (STEMMA-378). Built in STEMMA-387: the guard
+      takes the old commit of the remote reference `main` of the entry `fetch`, as the fold does.
 - [x] A branch that holds the blob only in commits of its own (found in the review of STEMMA-378).
       Decided by the author on 2026-12-11: the command takes it along if the ordinary rule allows
       the move, and otherwise leaves it out and names it (see "The purge from a clone").
@@ -1258,6 +1289,12 @@ revocation on `main` takes the effect from the statements of a key.
       an opening on a branch that forked from the old `main`. They lie after the purge, so the rule
       does not void them, and the guard does not cover `pr open`, `pr approve` and `check record`.
       Such an opening would stop the local purge (STEMMA-378).
+- [ ] The guard ends with the entry `fetch` that recorded a purge, and a local purge makes a stub
+      of that entry as soon as it rewrites the old tip or the old commit of the remote reference.
+      A local purge of another blob than the one of the hub, or of one of two purges that the
+      same fetch recorded, lifts the guard while the clone still holds removed commits
+      (found in the review of STEMMA-387). The local purge after a purge on the hub (STEMMA-388)
+      left it open; `purge --follow` decides whether the line `purge` outlives the stub.
 - [ ] A pull request that only the clone closed, without submitting the closing. When the purge
       replaced the entry `fetch` of its opening, the next fetch names the opening after the closing,
       and the fold would read the pull request as open again (STEMMA-378).

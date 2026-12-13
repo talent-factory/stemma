@@ -17,7 +17,8 @@ use crate::refs::RefError;
 use crate::repository::{
     ApplyPurgeError, CheckoutError, CommitError, DiffError, InitError, JournalError,
     MergeBranchError, OpenError, PurgeError, PurgeFailure, RebaseError, RestoreError, RewriteError,
-    SnapshotError, StatusError, SwitchError, TrackError, UpdateError, WorktreeError,
+    SnapshotError, StatusError, SwitchError, TrackError, UnfollowedError, UpdateError,
+    WorktreeError,
 };
 use crate::store::{ReadError, StoreError};
 use crate::verify::VerifyError;
@@ -726,6 +727,7 @@ impl Classify for MergeBranchError {
             | Self::NotDurable { source, .. }
             | Self::SnapshotNotDurable { source, .. } => source.kind(),
             Self::AfterSnapshot { source, .. } => source.kind(),
+            Self::Unfollowed(error) => error.kind(),
             Self::EmptyMessage
             | Self::DetachedHead(_)
             | Self::NoSuchBranch(_)
@@ -733,6 +735,16 @@ impl Classify for MergeBranchError {
             | Self::Invalid(_)
             | Self::ChangeId(_)
             | Self::Stopped { .. } => FailureKind::Other,
+        }
+    }
+}
+
+impl Classify for UnfollowedError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            Self::Refused(_) => FailureKind::Other,
+            Self::Log(error) => error.kind(),
+            Self::History(error) => error.kind(),
         }
     }
 }
@@ -754,6 +766,7 @@ impl Classify for RebaseError {
             | Self::SnapshotNotDurable { source, .. } => source.kind(),
             Self::AfterSnapshot { source, .. } => source.kind(),
             Self::BrokenChain { .. } => FailureKind::Damaged,
+            Self::Unfollowed(error) => error.kind(),
             Self::NotOnBranch
             | Self::NoCommits(_)
             | Self::NoSuchBranch(_)

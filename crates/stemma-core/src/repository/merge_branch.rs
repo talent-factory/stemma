@@ -20,7 +20,7 @@ use std::io;
 
 use super::rewrite::{Carried, RewriteError};
 use super::snapshot::{read_any_commit, SnapshotError};
-use super::{now, Repository, UpdateError, WriteLock};
+use super::{now, Repository, UnfollowedError, UpdateError, WriteLock};
 use crate::change::{ChangeId, GenerateError};
 use crate::conflict::{AnyCommit, FromSumError};
 use crate::merge::{merge_commits, MergeError};
@@ -138,7 +138,10 @@ impl Repository {
     /// [`MergeBranchError::DetachedHead`], [`MergeBranchError::NoSuchBranch`],
     /// [`MergeBranchError::NoCommit`], [`MergeBranchError::Update`] for a refusal of the question
     /// `merge`, [`MergeBranchError::Refs`] for a lock that another command holds or a purge that
-    /// is pending, [`MergeBranchError::Log`], and [`MergeBranchError::Stopped`].
+    /// is pending, [`MergeBranchError::Log`], [`MergeBranchError::Stopped`], and
+    /// [`MergeBranchError::Unfollowed`] if the tip of either branch reaches commits that a purge
+    /// of the hub removed and this clone has not followed the purge (ADR-025), unless the merge
+    /// is up to date, or if a read of that guard failed.
     ///
     /// [`MergeBranchError::Snapshot`] is a refusal of the snapshot or, for a repeat, of the owner
     /// check. After the snapshot, the errors of the preparation (a commit or a tree that cannot be
@@ -193,6 +196,28 @@ impl Repository {
             .refs_store()
             .lock_writer(&allowed)
             .map_err(MergeBranchError::Refs)?;
+        // A clone that has not followed a purge of its hub merges no removed commit (ADR-025),
+        // checked before the snapshot, so a refusal writes nothing. A merge that is up to date
+        // moves nothing and brings nothing along, so it is not asked, as in `rebase`. That holds
+        // for the repeat of a stopped merge whose branch moved already: only the working-copy
+        // commit follows the tip that the branch names.
+        let tips: Vec<CommitId> = [&name, other]
+            .into_iter()
+            .filter_map(|branch| self.refs().branch(branch).transpose())
+            .collect::<Result<_, _>>()
+            .map_err(MergeBranchError::Refs)?;
+        let up_to_date = match tips.as_slice() {
+            [ours, theirs] => {
+                merge_bases(self.objects(), *ours, *theirs)
+                    .map_err(|error| MergeBranchError::Merge(MergeError::from(error)))?
+                    == [*theirs]
+            }
+            _ => false,
+        };
+        if !up_to_date {
+            self.refuse_unfollowed(&tips)
+                .map_err(MergeBranchError::Unfollowed)?;
+        }
         // A merge that stopped after its files is repeated without a snapshot (see above).
         let stopped = self.stopped_merge(&name, other)?;
         let (snapshot, repeated) = match stopped {
@@ -527,6 +552,11 @@ pub enum MergeBranchError {
     /// The working-copy commit could not be carried onto the new tip, or its files could not be
     /// brought to the new tree. For [`RewriteError::CheckoutFailed`] the entry was written.
     Rewrite(RewriteError),
+    /// One of the two tips reaches commits that a purge of the hub removed, and this clone has
+    /// not followed the purge (ADR-025), or the guard could not read the log or walk the history
+    /// of a recorded purge ([`UnfollowedError::Log`], [`UnfollowedError::History`]). Nothing
+    /// was written.
+    Unfollowed(UnfollowedError),
     /// The newest entry is a merge that did not finish and is not this one, or what it merged
     /// has moved since. Taking a snapshot would save its files as changes of the working-copy
     /// commit, so nothing was done: the same merge run again finishes it if nothing moved, and
@@ -596,6 +626,7 @@ impl MergeBranchError {
             Self::Merge(error) => error.store_error().and_then(StoreError::io_error),
             Self::Rewrite(error) => error.io_error(),
             Self::AfterSnapshot { source, .. } => source.io_error(),
+            Self::Unfollowed(error) => error.io_error(),
             Self::EmptyMessage
             | Self::DetachedHead(_)
             | Self::NoSuchBranch(_)
@@ -679,6 +710,7 @@ impl fmt::Display for MergeBranchError {
                 "the branch `{name}` has no commit yet, so there is nothing to merge into"
             ),
             Self::Update(error) => write!(f, "could not merge: {error}"),
+            Self::Unfollowed(error) => write!(f, "could not merge: {error}"),
             Self::Refs(error @ RefError::Bare { .. }) => error.fmt(f),
             Self::Refs(error) => write!(f, "could not merge, nothing of it was written: {error}"),
             Self::Log(error) => write!(f, "could not read the operation log: {error}"),
@@ -767,6 +799,7 @@ impl Error for MergeBranchError {
             Self::ChangeId(error) => error.source(),
             Self::Rewrite(error) => error.source(),
             Self::AfterSnapshot { source, .. } => source.source(),
+            Self::Unfollowed(error) => error.source(),
             Self::EmptyMessage
             | Self::DetachedHead(_)
             | Self::NoSuchBranch(_)

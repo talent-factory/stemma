@@ -31,7 +31,7 @@ use std::fmt;
 
 use super::pull::Resolved;
 use super::verdict::{Case, LogProofs, Refusal, Rules, Verdict};
-use super::{now, KeptNamespaceReadError, Pause, Repository};
+use super::{now, KeptNamespaceReadError, Pause, Repository, UnfollowedError};
 use crate::change::{ChangeId, GenerateError};
 use crate::conflict::FromSumError;
 use crate::history::HistoryError;
@@ -127,6 +127,12 @@ pub enum GateError {
         /// The number of the pull request.
         number: u64,
     },
+    /// The head of the pull request or the tip of `main` (with a hub, the local `main`) reaches
+    /// commits that a purge of the hub removed, and this clone has not followed the purge
+    /// (ADR-025), or the guard could not read the log or walk the history of a recorded purge
+    /// ([`UnfollowedError::Log`], [`UnfollowedError::History`]). Nothing was written but, with
+    /// a hub, the entry `fetch` of the attempt.
+    Unfollowed(UnfollowedError),
     /// The merge of the change onto the tip has a conflict. The conflict never enters `main`:
     /// the change goes back to its author, who runs `rebase` onto the new tip (ADR-019).
     Conflict {
@@ -258,6 +264,7 @@ impl fmt::Display for GateError {
                 write!(f, "`{operation}` on `{target}` is not allowed")
             }
             Self::NoMain => write!(f, "the repository has no branch `{TARGET}`"),
+            Self::Unfollowed(error) => error.fmt(f),
             Self::BranchMoved { number } => write!(
                 f,
                 "the branch of pull request {number} has another head than its opening names"
@@ -356,6 +363,7 @@ impl Error for GateError {
             Self::Policy(error) => Some(error),
             Self::Level(error) => Some(error),
             Self::Namespace(error) => Some(error),
+            Self::Unfollowed(error) => Some(error),
             _ => None,
         }
     }
@@ -534,7 +542,10 @@ impl Repository {
     /// is asked once, before anything is written),
     /// [`GateError::Pull`] for a pull request that is unknown or not open,
     /// [`GateError::BranchMoved`], [`GateError::NoMain`], [`GateError::Conflict`],
-    /// [`GateError::NotChecked`], [`GateError::Paused`], and [`GateError::Contended`]. For all of
+    /// [`GateError::NotChecked`], [`GateError::Paused`], [`GateError::Unfollowed`] (the head or
+    /// the tip reaches commits that a purge of the hub removed, ADR-025, or a read of that guard
+    /// failed), and
+    /// [`GateError::Contended`]. For all of
     /// these nothing is
     /// written but objects. [`GateError::MoveFailed`] and [`GateError::PullNotRecorded`] leave
     /// the entry of the move, as above. The other variants wrap a failure of the store, the
@@ -680,6 +691,9 @@ impl Repository {
         }
         let main = BranchName::try_new(TARGET).expect("`main` is a branch name");
         let tip = self.refs().branch(&main)?.ok_or(GateError::NoMain)?;
+        // A clone that has not followed a purge of its hub merges no removed commit (ADR-025).
+        self.refuse_unfollowed(&[head, tip])
+            .map_err(GateError::Unfollowed)?;
         let heads: BTreeMap<BranchName, CommitId> = self.refs().branches()?.into_iter().collect();
         // The writers are read for the ban on self-approval, which only a register and a policy
         // ask for.

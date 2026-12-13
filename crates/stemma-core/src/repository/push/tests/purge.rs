@@ -1181,3 +1181,5 @@ fn the_lease_after_a_purge_runs_from_the_entry_before_it() {
 
 // A fetch after a purge on the hub (STEMMA-386).
 mod fetch;
+// The guard of a clone that has not followed a purge on the hub (STEMMA-387).
+mod guard;
