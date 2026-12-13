@@ -450,3 +450,61 @@ fn a_purge_that_stopped_before_its_entry_is_undone_by_abort() {
         "the repository is as it was, but for its format"
     );
 }
+
+#[test]
+fn follow_without_a_recorded_purge_is_refused_and_writes_nothing() {
+    let dir = with_secret();
+    let before = files(dir.path());
+
+    for apply in [false, true] {
+        let mut args = vec!["purge", "--follow", "origin", "--actor", ACTOR];
+        if apply {
+            args.push("--apply");
+        }
+        let result = run(dir.path(), &args);
+        assert_eq!(result.code, 1, "{}", result.stderr);
+        assert!(
+            result
+                .stderr
+                .contains("no fetch from `origin` recorded a purge of `main`"),
+            "{}",
+            result.stderr
+        );
+        assert_eq!(result.stdout, "");
+    }
+    assert_eq!(files(dir.path()), before);
+}
+
+#[test]
+fn an_agent_may_not_follow_a_purge() {
+    let dir = with_secret();
+    let before = files(dir.path());
+
+    let result = run(
+        dir.path(),
+        &["purge", "--follow", "origin", "--apply", "--actor", AGENT],
+    );
+
+    assert_eq!(result.code, 1);
+    assert!(
+        result.stderr.contains("an agent may not purge"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(files(dir.path()), before);
+}
+
+#[test]
+fn follow_takes_no_blob_and_no_resume() {
+    let dir = with_secret();
+    for args in [
+        vec!["purge", &secret(), "--follow", "origin"],
+        vec!["purge", "--follow", "origin", "--resume"],
+        vec!["purge", "--follow", "origin", "--abort"],
+    ] {
+        let mut args = args.clone();
+        args.extend(["--actor", ACTOR]);
+        let result = run(dir.path(), &args);
+        assert_eq!(result.code, 2, "{args:?}: {}", result.stderr);
+    }
+}

@@ -1,0 +1,448 @@
+//! `stemma purge --follow <name>`: a clone follows the purges of `main` on its hub by a purge of
+//! its own (ADR-014, "A purge reaches the hub first"; ADR-025, STEMMA-390).
+//!
+//! The person names the remote, not the blob: the purge statement does not name it (ADR-014).
+//! The blobs are derived from the history. The old history is what the old tips of the purges
+//! that the entries `fetch` of the remote recorded reach, and what the remote reference `main`
+//! reached before each such fetch; the new history is what the new tips and the remote reference
+//! `main` after the fetch reach. A blob that a tree of the old history names and no tree of the
+//! new history names left the history. Every other blob stays, as a purge takes only the purged
+//! blob out of a tree, so for a purge of the hub these are exactly the purged blobs that the
+//! clone holds.
+//!
+//! The derived blobs are checked before anything is written. The rewrite of every commit of the
+//! old history that the clone holds as a tip, without these blobs, is made in memory:
+//!
+//! - where the clone holds the old tip of a purge and its new tip, the rewrite of the old tip
+//!   must be exactly the new tip that the record entry of the purge names;
+//! - where it does not hold the old tip, because `main` moved on the hub between the last fetch
+//!   and the purge, the rewrite of the tip that it held must be a commit of the new history
+//!   (decided by the author on 2026-12-13, STEMMA-390). The commits between that tip and the old
+//!   tip were never in the clone, so its purge touches nothing that it cannot check.
+//!
+//! If a rewrite does not match, the owner rewrote the history in another way than a purge does,
+//! and the command refuses: a new clone is the way out. The rewrite is the same as that of the
+//! purges of the blobs one after another, as each takes only its blob out of the trees, so the
+//! purge itself is one local purge per blob, in the order of the blob IDs (ADR-014). After the
+//! first one that rewrites a tip of the old history, the entries `fetch` that recorded the purges
+//! are stubs, so a purge that stops halfway is finished with `stemma purge BLOB --apply` for the
+//! blobs that are left, which the error names.
+//!
+//! The level of this code is 2 by ADR-004 (proposed in STEMMA-390).
+
+use std::collections::{BTreeSet, HashSet};
+use std::error::Error;
+use std::fmt;
+
+use super::super::accept::reached_from_all;
+use super::super::snapshot::read_any_commit;
+use super::super::statements::recorded_cuts;
+use super::super::Repository;
+use super::{
+    read_tree, refuse_agent, ApplyPurgeError, Planner, PurgeError, PurgePlan, Purged, TagPolicy,
+};
+use crate::object::{BlobId, CommitId, FileMode, ObjectId, TreeId};
+use crate::oplog::{Entry, ReceivedPurge};
+use crate::remote::RemoteName;
+use crate::store::FsObjectStore;
+use crate::{Actor, Authorizer};
+
+/// What `purge --follow` checked for one tip of the old history that the clone holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowPurgeCheck {
+    /// The tip: the old tip of a purge, or the commit that the remote reference `main` named
+    /// before the fetch that recorded it.
+    pub old: CommitId,
+    /// The rewrite of the tip without the derived blobs.
+    pub rewritten: CommitId,
+    /// The new tip of the purge that the rewrite must be exactly, where the clone holds the old
+    /// tip and the new tip of the purge. `None` where the rewrite must be a commit of the new
+    /// history.
+    pub expected: Option<CommitId>,
+}
+
+/// What `purge --follow` would do: the purges of the hub that it follows, the checks of the
+/// rewrite, the blobs that it derived, and the plan of the purge of each blob as the repository
+/// is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowPurgePlan {
+    remote: RemoteName,
+    purges: Vec<ReceivedPurge>,
+    checks: Vec<FollowPurgeCheck>,
+    blobs: Vec<BlobId>,
+    plans: Vec<PurgePlan>,
+}
+
+impl FollowPurgePlan {
+    /// The remote whose purges are followed.
+    pub fn remote(&self) -> &RemoteName {
+        &self.remote
+    }
+
+    /// The purges of `main` that the entries `fetch` of the remote recorded, in the order of the
+    /// log.
+    pub fn purges(&self) -> &[ReceivedPurge] {
+        &self.purges
+    }
+
+    /// The checks of the rewrite, one for each tip of the old history that the clone holds.
+    /// Empty if the clone holds nothing of the old history that the new history lacks.
+    pub fn checks(&self) -> &[FollowPurgeCheck] {
+        &self.checks
+    }
+
+    /// The blobs that left the history, sorted by ID: the blobs that the purge removes. Empty if
+    /// the clone holds none of them.
+    pub fn blobs(&self) -> &[BlobId] {
+        &self.blobs
+    }
+
+    /// The plan of the purge of each blob of [`blobs`](Self::blobs), each made from the
+    /// repository as it is now. The purges run one after another, so the commits of a later one
+    /// differ from its plan here; its refusals do not.
+    pub fn plans(&self) -> &[PurgePlan] {
+        &self.plans
+    }
+}
+
+/// What `purge --follow --apply` did: the plan that it followed and the purge of each blob.
+#[derive(Debug)]
+pub struct FollowedPurge {
+    plan: FollowPurgePlan,
+    purged: Vec<Purged>,
+}
+
+impl FollowedPurge {
+    /// The plan that was followed.
+    pub fn plan(&self) -> &FollowPurgePlan {
+        &self.plan
+    }
+
+    /// The purge of each blob, in the order of [`FollowPurgePlan::blobs`].
+    pub fn purged(&self) -> &[Purged] {
+        &self.purged
+    }
+}
+
+/// Why `purge --follow` refused or stopped.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum FollowPurgeError {
+    /// No entry `fetch` of the remote recorded a purge of `main` that the clone has not followed.
+    NoPurge {
+        /// The remote.
+        remote: RemoteName,
+    },
+    /// The rewrite of a tip of the old history without the derived blobs does not give the new
+    /// history: the owner rewrote it in another way. Nothing was written.
+    Mismatch(Box<FollowPurgeCheck>),
+    /// The blobs could not be derived, or the purge of one of them could not be planned. Nothing
+    /// was written.
+    Plan(PurgeError),
+    /// The purge of a blob was refused or stopped. The purges before it are made.
+    Apply {
+        /// The purges that are made, in the order of the blobs.
+        purged: Vec<Purged>,
+        /// The blob whose purge failed, and the blobs after it, which are still to purge.
+        left: Vec<BlobId>,
+        /// Why the purge of the first of them failed.
+        error: Box<ApplyPurgeError>,
+    },
+}
+
+impl FollowPurgeError {
+    /// Whether something was written: a purge is made, or the failed one wrote its journal.
+    pub fn made(&self) -> bool {
+        match self {
+            Self::Apply { purged, error, .. } => !purged.is_empty() || error.made(),
+            Self::NoPurge { .. } | Self::Mismatch(_) | Self::Plan(_) => false,
+        }
+    }
+}
+
+impl fmt::Display for FollowPurgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoPurge { remote } => write!(
+                f,
+                "no fetch from `{remote}` recorded a purge of `main` that this clone has not \
+                 followed; `stemma fetch {remote}` recognizes a purge of the hub"
+            ),
+            Self::Mismatch(check) => {
+                write!(
+                    f,
+                    "could not follow the purge, nothing was written: the rewrite of the commit \
+                     {} without the blobs that left the history gives {}, ",
+                    check.old, check.rewritten
+                )?;
+                match check.expected {
+                    Some(new) => write!(f, "not the new tip {new} that the purge names")?,
+                    None => write!(f, "which is not in the new history of the hub")?,
+                }
+                write!(
+                    f,
+                    "; the owner rewrote the history in another way than a purge, so make a new \
+                     clone of the hub"
+                )
+            }
+            Self::Plan(error) => error.fmt(f),
+            Self::Apply {
+                purged,
+                left,
+                error,
+            } => {
+                if !purged.is_empty() {
+                    let done: Vec<String> = purged
+                        .iter()
+                        .map(|purged| purged.plan().blob().to_string())
+                        .collect();
+                    write!(f, "purged the blobs {}, then: ", done.join(", "))?;
+                }
+                let left: Vec<String> = left.iter().map(ToString::to_string).collect();
+                write!(
+                    f,
+                    "{error}; still to purge, each with `stemma purge BLOB --apply`: {}",
+                    left.join(", ")
+                )
+            }
+        }
+    }
+}
+
+impl Error for FollowPurgeError {
+    /// The cause of the cause, as the other errors of the crate give it: `Display` includes the
+    /// message of the wrapped error.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Plan(error) => error.source(),
+            Self::Apply { error, .. } => error.source(),
+            Self::NoPurge { .. } | Self::Mismatch(_) => None,
+        }
+    }
+}
+
+impl Repository {
+    /// Plans to follow the purges of `main` on the hub of `remote` and writes nothing (ADR-014,
+    /// see the module documentation): derives the blobs, checks the rewrite, and plans the purge
+    /// of each blob with [`plan_purge_with`](Self::plan_purge_with). Only a human may run it.
+    ///
+    /// # Errors
+    ///
+    /// [`FollowPurgeError::NoPurge`] if no entry `fetch` of the remote recorded a purge that the
+    /// clone has not followed, [`FollowPurgeError::Mismatch`] if the rewrite does not give the new
+    /// history, and [`FollowPurgeError::Plan`] with the errors of
+    /// [`plan_purge_with`](Self::plan_purge_with), among them [`PurgeError::Agent`] for an agent
+    /// before anything is read.
+    ///
+    /// On a bare repository the call is refused before anything else, with the error
+    /// [`Bare`](crate::refs::RefError::Bare) of the references; see
+    /// [`is_bare`](crate::repository::Repository::is_bare).
+    pub fn plan_follow(
+        &self,
+        remote: &RemoteName,
+        actor: &Actor,
+        authorizer: &dyn Authorizer,
+        tags: TagPolicy,
+    ) -> Result<FollowPurgePlan, FollowPurgeError> {
+        self.require_oplog("purge")
+            .map_err(|error| FollowPurgeError::Plan(PurgeError::Refs(error)))?;
+        refuse_agent(actor).map_err(FollowPurgeError::Plan)?;
+        let entries = self
+            .oplog()
+            .entries()
+            .map_err(|error| FollowPurgeError::Plan(PurgeError::Log(error)))?;
+        // An entry `fetch` moves the remote references of one remote.
+        let of_remote: Vec<Entry> = entries
+            .into_iter()
+            .filter(|entry| {
+                entry.change().is_some_and(|change| {
+                    change
+                        .remotes()
+                        .iter()
+                        .any(|(name, _)| &name.remote == remote)
+                })
+            })
+            .collect();
+        let cuts = recorded_cuts(&of_remote);
+        if cuts.is_empty() {
+            return Err(FollowPurgeError::NoPurge {
+                remote: remote.clone(),
+            });
+        }
+        let objects = self.objects();
+        let history = |error| FollowPurgeError::Plan(PurgeError::History(error));
+        let old = reached_from_all(objects, cuts.iter().flat_map(|cut| cut.old_tips()))
+            .map_err(history)?;
+        let kept = reached_from_all(objects, cuts.iter().flat_map(|cut| cut.new_tips()))
+            .map_err(history)?;
+        let mut plan = FollowPurgePlan {
+            remote: remote.clone(),
+            purges: cuts.iter().map(|cut| cut.purge.clone()).collect(),
+            checks: Vec::new(),
+            blobs: Vec::new(),
+            plans: Vec::new(),
+        };
+        let removed: Vec<CommitId> = old
+            .iter()
+            .filter(|commit| !kept.contains(commit))
+            .copied()
+            .collect();
+        if removed.is_empty() {
+            // The clone holds nothing of the old history that the new one lacks: it followed
+            // already, or the purges removed only commits that it never held.
+            return Ok(plan);
+        }
+        plan.blobs = derive_blobs(objects, &kept, &removed).map_err(FollowPurgeError::Plan)?;
+        plan.checks = check_rewrite(objects, &cuts, &old, &kept, &plan.blobs)?;
+        for blob in &plan.blobs {
+            let (blob, _) = self
+                .check_purge(blob.object_id(), actor, authorizer)
+                .map_err(FollowPurgeError::Plan)?;
+            let (one, _) = self.plan_blob(blob, tags).map_err(FollowPurgeError::Plan)?;
+            plan.plans.push(one);
+        }
+        Ok(plan)
+    }
+
+    /// Follows the purges of `main` on the hub of `remote`: plans with
+    /// [`plan_follow`](Self::plan_follow), then purges each derived blob with
+    /// [`apply_purge_with`](Self::apply_purge_with), in the order of the blob IDs.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`plan_follow`](Self::plan_follow), before anything is written, and
+    /// [`FollowPurgeError::Apply`] if the purge of a blob is refused or stops: it names the purges that
+    /// are made and the blobs that are left.
+    ///
+    /// On a bare repository the call is refused before anything else, with the error
+    /// [`Bare`](crate::refs::RefError::Bare) of the references; see
+    /// [`is_bare`](crate::repository::Repository::is_bare).
+    pub fn apply_follow(
+        &self,
+        remote: &RemoteName,
+        actor: &Actor,
+        authorizer: &dyn Authorizer,
+        tags: TagPolicy,
+    ) -> Result<FollowedPurge, FollowPurgeError> {
+        self.require_oplog("purge")
+            .map_err(|error| FollowPurgeError::Plan(PurgeError::Refs(error)))?;
+        let plan = self.plan_follow(remote, actor, authorizer, tags)?;
+        let mut purged = Vec::with_capacity(plan.blobs.len());
+        for (index, blob) in plan.blobs.iter().enumerate() {
+            match self.apply_purge_with(blob.object_id(), actor, authorizer, tags) {
+                Ok(one) => purged.push(one),
+                Err(error) => {
+                    return Err(FollowPurgeError::Apply {
+                        purged,
+                        left: plan.blobs[index..].to_vec(),
+                        error: Box::new(error),
+                    })
+                }
+            }
+        }
+        Ok(FollowedPurge { plan, purged })
+    }
+}
+
+/// The blobs that the trees of the commits `removed` name and no tree of the commits `kept`
+/// names, sorted by ID. A tree of a removed commit that the kept history names too adds nothing,
+/// so it is walked once.
+fn derive_blobs(
+    objects: &FsObjectStore,
+    kept: &HashSet<CommitId>,
+    removed: &[CommitId],
+) -> Result<Vec<BlobId>, PurgeError> {
+    let mut seen = HashSet::new();
+    let mut kept_blobs = HashSet::new();
+    for commit in kept {
+        files_of(objects, *commit, &mut seen, &mut kept_blobs)?;
+    }
+    let mut removed_blobs = HashSet::new();
+    for commit in removed {
+        files_of(objects, *commit, &mut seen, &mut removed_blobs)?;
+    }
+    let blobs: BTreeSet<ObjectId> = removed_blobs
+        .into_iter()
+        .filter(|blob| !kept_blobs.contains(blob))
+        .collect();
+    Ok(blobs.into_iter().map(BlobId::new).collect())
+}
+
+/// Adds the IDs of the files of every tree of `commit` (one for a `commit`, the list for a
+/// `commit2`) to `files`, at any depth, skipping the trees in `seen`.
+fn files_of(
+    objects: &FsObjectStore,
+    commit: CommitId,
+    seen: &mut HashSet<TreeId>,
+    files: &mut HashSet<ObjectId>,
+) -> Result<(), PurgeError> {
+    let commit = read_any_commit(objects, commit).map_err(PurgeError::Read)?;
+    let mut pending: Vec<TreeId> = commit.tree_sum().terms().to_vec();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        for entry in read_tree(objects, id)?.entries() {
+            if FileMode::from_entry_mode(entry.mode()).is_some() {
+                files.insert(entry.id());
+            } else {
+                pending.push(TreeId::new(entry.id()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Rewrites every tip of the old history that the store holds without `blobs`, in memory, and
+/// checks the result: the new tip of the purge where the old tip and the new tip are held, else
+/// a commit of `kept`, the new history.
+fn check_rewrite(
+    objects: &FsObjectStore,
+    cuts: &[super::super::statements::RecordedCut],
+    old: &HashSet<CommitId>,
+    kept: &HashSet<CommitId>,
+    blobs: &[BlobId],
+) -> Result<Vec<FollowPurgeCheck>, FollowPurgeError> {
+    let mut planner = Planner::with_blobs(objects, blobs);
+    let mut checks: Vec<FollowPurgeCheck> = Vec::new();
+    for cut in cuts {
+        for tip in cut.old_tips() {
+            if !old.contains(&tip) || checks.iter().any(|check| check.old == tip) {
+                continue;
+            }
+            planner.commit(tip).map_err(FollowPurgeError::Plan)?;
+            let rewritten = planner.commits[&tip];
+            let expected =
+                (tip == cut.purge.old && kept.contains(&cut.purge.new)).then_some(cut.purge.new);
+            let check = FollowPurgeCheck {
+                old: tip,
+                rewritten,
+                expected,
+            };
+            let matches = match expected {
+                Some(new) => rewritten == new,
+                None => kept.contains(&rewritten),
+            };
+            if !matches {
+                return Err(FollowPurgeError::Mismatch(Box::new(check)));
+            }
+            checks.push(check);
+        }
+    }
+    Ok(checks)
+}
+
+/// Writes the rewrite of `tip` without `blobs` into `objects` and returns its ID: the new history
+/// that a purge of the hub makes, for the tests of a clone that follows it.
+#[cfg(test)]
+pub(crate) fn rewrite_into(objects: &FsObjectStore, tip: CommitId, blobs: &[BlobId]) -> CommitId {
+    let mut planner = Planner::with_blobs(objects, blobs);
+    planner.commit(tip).unwrap();
+    let rewrites = planner.rewrites.clone();
+    let batch = objects.batch();
+    for object in planner.new_objects(&rewrites) {
+        object.put(&batch).unwrap();
+    }
+    batch.finish().unwrap();
+    planner.commits[&tip]
+}

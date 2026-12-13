@@ -111,11 +111,12 @@ use stemma_core::refs::{BranchName, Head, RefError};
 use stemma_core::register::{self, Bound, Identity, IdentityKind, Mode, Register, Role};
 use stemma_core::repository::{
     normalize_path_in, ApplyPurgeError, Changes, CommitError, Committed, Comparison, Content, Diff,
-    DiffError, Discovered, Handled, InitError, InitOptions, MergeBranchError, MergeKind, Merged,
-    OpenError, Planned, PurgeError, PurgePlan, Purged, RebaseError, Rebased, Repository,
-    ReservedPrefix, RestoreError, RestorePlan, Revision, SnapshotError, StatementsVerified, Status,
-    StatusError, SwitchError, SwitchPlan, SwitchTarget, Switched, TagPolicy, TrackError, Tracking,
-    UpdateError, WorktreeBranch, WorktreeError, BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
+    DiffError, Discovered, FollowPurgeError, FollowPurgePlan, Handled, InitError, InitOptions,
+    MergeBranchError, MergeKind, Merged, OpenError, Planned, PurgeError, PurgePlan, Purged,
+    RebaseError, Rebased, Repository, ReservedPrefix, RestoreError, RestorePlan, Revision,
+    SnapshotError, StatementsVerified, Status, StatusError, SwitchError, SwitchPlan, SwitchTarget,
+    Switched, TagPolicy, TrackError, Tracking, UpdateError, WorktreeBranch, WorktreeError,
+    BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
 };
 use stemma_core::signature::{self, PayloadKind, PublicKey, Signature, SshKeygen};
 use stemma_core::{Actor, ActorParseError, AllowAll};
@@ -556,10 +557,16 @@ struct PurgeArgs {
     /// The ID of the blob that holds the secret, `b3:` and 64 hexadecimal digits
     #[arg(
         value_name = "BLOB",
-        required_unless_present_any = ["resume", "abort"],
-        conflicts_with_all = ["resume", "abort"]
+        required_unless_present_any = ["resume", "abort", "follow"],
+        conflicts_with_all = ["resume", "abort", "follow"]
     )]
     blob: Option<ObjectId>,
+
+    /// Follow the purges of `main` on the hub of this remote that a fetch recorded: derive the
+    /// blobs from the old and the new history, and purge them only if the rewrite gives the new
+    /// history
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["resume", "abort"])]
+    follow: Option<stemma_core::remote::RemoteName>,
 
     /// Purge: rewrite the history, replace the entries by stubs, and delete the objects; a purge
     /// cannot be undone
@@ -1226,6 +1233,9 @@ enum CliError {
     /// The purge, its resume, or its abort was refused or stopped.
     /// [`ApplyPurgeError::pending`] says whether its journal stays.
     ApplyPurge(ApplyPurgeError),
+    /// `purge --follow` was refused, or it stopped; [`FollowPurgeError::made`] says whether a
+    /// purge was made.
+    FollowPurge(FollowPurgeError),
     /// The purge, its resume, or its abort was made, but the result could not be written.
     PurgedOutput {
         /// What was made, as the first line of the output says it.
@@ -1481,6 +1491,7 @@ impl CliError {
             Self::Status(error) if error.not_durable() => ExitCode::from(3),
             Self::Diff(error) if error.not_durable() => ExitCode::from(3),
             Self::ApplyPurge(error) if error.made() => ExitCode::from(3),
+            Self::FollowPurge(error) if error.made() => ExitCode::from(3),
             Self::ApplyPurge(ApplyPurgeError::Snapshot(SnapshotError::Update(error)))
                 if error.pointer_moved() =>
             {
@@ -1513,6 +1524,7 @@ impl CliError {
             Self::OpLogRefs(error) => by_kind(error.kind()),
             Self::Purge(error) => by_kind(error.kind()),
             Self::ApplyPurge(error) => by_kind(error.kind()),
+            Self::FollowPurge(error) => by_kind(error.kind()),
             Self::LogId(error) => by_kind(error.kind()),
             Self::AnchorMissing { .. }
             | Self::AnchorUnchained { .. }
@@ -1804,6 +1816,7 @@ impl fmt::Display for CliError {
                 "could not write the plan of the purge, and nothing was written: {source}"
             ),
             Self::ApplyPurge(error) => error.fmt(f),
+            Self::FollowPurge(error) => error.fmt(f),
             Self::PurgedOutput { made, source } => {
                 write!(f, "{made}, but the result could not be written: {source}")
             }
@@ -2684,14 +2697,17 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
         );
         (made.clone(), format!("{made}\n"))
     } else {
-        let blob = args
-            .blob
-            .expect("the parser requires the blob without --resume or --abort");
         let tags = if args.move_tags {
             TagPolicy::Move
         } else {
             TagPolicy::Refuse
         };
+        if let Some(remote) = args.follow {
+            return follow_purge(&repository, &remote, &actor, tags, args.apply, out);
+        }
+        let blob = args
+            .blob
+            .expect("the parser requires the blob without --resume, --abort, or --follow");
         if !args.apply {
             let plan = repository
                 .plan_purge_with(blob, &actor, &AllowAll, tags)
@@ -2713,6 +2729,100 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         Err(source) => Err(CliError::PurgedOutput { made, source }),
     }
+}
+
+/// Follows the purges of `main` on the hub of `remote` (ADR-014), or shows what that would do.
+/// Without `apply` it writes nothing, and a closed pipe is not a failure; with it, each derived
+/// blob is purged in turn.
+fn follow_purge(
+    repository: &Repository,
+    remote: &stemma_core::remote::RemoteName,
+    actor: &Actor,
+    tags: TagPolicy,
+    apply: bool,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
+    if !apply {
+        let plan = repository
+            .plan_follow(remote, actor, &AllowAll, tags)
+            .map_err(CliError::FollowPurge)?;
+        let text = follow_text(&plan, tags == TagPolicy::Move);
+        return match out.write_all(text.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            Err(error) => Err(CliError::PurgeOutput(error)),
+        };
+    }
+    let followed = repository
+        .apply_follow(remote, actor, &AllowAll, tags)
+        .map_err(CliError::FollowPurge)?;
+    let plan = followed.plan();
+    let made = if plan.blobs().is_empty() {
+        nothing_to_follow(plan)
+    } else {
+        let count = plan.blobs().len();
+        let noun = if count == 1 { "blob" } else { "blobs" };
+        format!(
+            "Followed the purges of `main` on {}: purged {count} {noun}",
+            plan.remote()
+        )
+    };
+    let mut text = format!("{made}\n");
+    for purged in followed.purged() {
+        warn_scratch_left(purged);
+        text.push_str(&purged_text("Purged", purged).1);
+    }
+    match out.write_all(text.as_bytes()) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(source) => Err(CliError::PurgedOutput { made, source }),
+    }
+}
+
+/// The line of a clone that holds none of the blobs that the purges removed.
+fn nothing_to_follow(plan: &FollowPurgePlan) -> String {
+    format!(
+        "Nothing to purge: this clone holds no commit that the purges of `main` on {} removed",
+        plan.remote()
+    )
+}
+
+/// What `purge --follow` would do: a first line, one line for each purge of the hub, for each
+/// check of the rewrite, and for each blob, and a last line that says how to make it.
+fn follow_text(plan: &FollowPurgePlan, move_tags: bool) -> String {
+    if plan.blobs().is_empty() {
+        return format!("{}\n", nothing_to_follow(plan));
+    }
+    let mut text = format!(
+        "Would follow the purges of `main` on {}; nothing is written\n",
+        plan.remote()
+    );
+    for purge in plan.purges() {
+        text.push_str(&format!(
+            "    purge {} -> {} by {}\n",
+            purge.old, purge.new, purge.actor
+        ));
+    }
+    for check in plan.checks() {
+        let against = match check.expected {
+            Some(_) => "the new tip of the purge",
+            None => "in the new history",
+        };
+        text.push_str(&format!(
+            "    rewrite {} -> {} ({against})\n",
+            check.old, check.rewritten
+        ));
+    }
+    for blob in plan.blobs() {
+        text.push_str(&format!("    blob {blob}\n"));
+    }
+    let tags = if move_tags { " --move-tags" } else { "" };
+    text.push_str(&format!(
+        "Run it with --follow {} --apply{tags}; each blob is purged in turn, and a purge \
+         cannot be undone\n",
+        plan.remote()
+    ));
+    text
 }
 
 /// Warns about each scratch file in `tmp/` that the purge could not remove: it may hold the secret

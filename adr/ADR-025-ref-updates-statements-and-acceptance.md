@@ -18,7 +18,8 @@ built"), and the fetch that brings the statements of a hub into a clone (STEMMA-
 statements on a hub as built"). The side of a clone in a purge of `main` was decided on 2026-12-11
 (STEMMA-378, see "The purge from a clone"); its rules on the hub are built (STEMMA-384, see
 "The purge from a clone"), and so are the fetch that recognizes the purge (STEMMA-386) and the
-guard of a clone that has not followed it (STEMMA-387); the command is not. The reason `frozen`
+guard of a clone that has not followed it (STEMMA-387), and `purge --follow` (STEMMA-390);
+`purge --remote` is not. The reason `frozen`
 of a ref update and of a statement came with the requests of a namespace (ADR-030, STEMMA-360,
 see "A frozen repository"), and the statement that sets the visibility of a repository with its
 rule and its command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as
@@ -1037,7 +1038,8 @@ What this slice found, and what "The purge from a clone" answers:
 
 Decided by the author on 2026-12-11 (STEMMA-378). The rules of the hub are built (STEMMA-384), and
 so is the fetch that recognizes a purge with the local fold (STEMMA-386), the guard of the clone
-(STEMMA-387), and the local purge after a purge on the hub (STEMMA-388); the command is not.
+(STEMMA-387), the local purge after a purge on the hub (STEMMA-388), and `purge --follow`
+(STEMMA-390); `purge --remote` is not.
 ADR-014 ("A purge reaches the hub first") holds what a local purge does with remote references
 and statements.
 
@@ -1294,7 +1296,10 @@ revocation on `main` takes the effect from the statements of a key.
       A local purge of another blob than the one of the hub, or of one of two purges that the
       same fetch recorded, lifts the guard while the clone still holds removed commits
       (found in the review of STEMMA-387). The local purge after a purge on the hub (STEMMA-388)
-      left it open; `purge --follow` decides whether the line `purge` outlives the stub.
+      left it open. `purge --follow` (STEMMA-390) keeps the line with the stub: it derives every
+      blob of the recorded purges before its first local purge and purges them all, and if it
+      stops halfway its error names the blobs that are left. The gap stays for a person who
+      purges one blob by hand.
 - [ ] A pull request that only the clone closed, without submitting the closing. When the purge
       replaced the entry `fetch` of its opening, the next fetch names the opening after the closing,
       and the fold would read the pull request as open again (STEMMA-378).

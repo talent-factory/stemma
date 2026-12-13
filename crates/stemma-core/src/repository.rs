@@ -141,8 +141,8 @@ pub use namespace::{KeepNamespaceError, KeptNamespaceReadError, NamespaceError};
 pub use pin::PinError;
 pub use pull::PullError;
 pub use purge::{
-    Aborted, ApplyPurgeError, JournalError, PurgeError, PurgeFailure, PurgePlan, PurgeStep, Purged,
-    TagPolicy,
+    Aborted, ApplyPurgeError, FollowPurgeCheck, FollowPurgeError, FollowPurgePlan, FollowedPurge,
+    JournalError, PurgeError, PurgeFailure, PurgePlan, PurgeStep, Purged, TagPolicy,
 };
 pub use push::{
     AnchorFailure, PushError, PushTarget, Pushed, RemoteMerge, RemoteMergeError, Uploaded,
