@@ -1036,10 +1036,10 @@ What this slice found, and what "The purge from a clone" answers:
 ### The purge from a clone
 
 Decided by the author on 2026-12-11 (STEMMA-378). The rules of the hub are built (STEMMA-384), and
-so is the fetch that recognizes a purge with the local fold (STEMMA-386), and the guard of the
-clone (STEMMA-387); the command and the local purge after a purge on the hub are not. ADR-014
-("A purge reaches the hub first") holds what a local purge does with remote references and
-statements.
+so is the fetch that recognizes a purge with the local fold (STEMMA-386), the guard of the clone
+(STEMMA-387), and the local purge after a purge on the hub (STEMMA-388); the command is not.
+ADR-014 ("A purge reaches the hub first") holds what a local purge does with remote references
+and statements.
 
 - **The command** is `stemma purge BLOB --remote <name>`, with a reason and the key of the owner.
   Without `--apply` it shows the plan. With `--apply` the steps are: a fetch; the plan of the local
@@ -1293,8 +1293,8 @@ revocation on `main` takes the effect from the statements of a key.
       of that entry as soon as it rewrites the old tip or the old commit of the remote reference.
       A local purge of another blob than the one of the hub, or of one of two purges that the
       same fetch recorded, lifts the guard while the clone still holds removed commits
-      (found in the review of STEMMA-387). The slice of the local purge after a purge on the hub
-      (STEMMA-388) or `purge --follow` decides whether the line `purge` outlives the stub.
+      (found in the review of STEMMA-387). The local purge after a purge on the hub (STEMMA-388)
+      left it open; `purge --follow` decides whether the line `purge` outlives the stub.
 - [ ] A pull request that only the clone closed, without submitting the closing. When the purge
       replaced the entry `fetch` of its opening, the next fetch names the opening after the closing,
       and the fold would read the pull request as open again (STEMMA-378).
@@ -1323,7 +1323,7 @@ revocation on `main` takes the effect from the statements of a key.
       since format 24, so the fold tells the openings of one fetch apart (STEMMA-331, ADR-011).
 - [x] A local purge does not look at the commits that received statements name: the entry
       `fetch` names them by hash only (STEMMA-325). Decided in STEMMA-378: the plan reads them, and
-      such an entry becomes a stub (ADR-014); not built.
+      such an entry becomes a stub (ADR-014); built in STEMMA-388.
 - [ ] How commands name a pull request for people (a prefix of the hash, a running number in the
       lines of the hub). It belongs to the command surface.
 - [ ] A policy that names the writers of checks. Possible later without a break, because it only

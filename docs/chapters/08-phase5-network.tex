@@ -1108,10 +1108,11 @@ Er bewegt und entfernt aber keine: Zeigt eine auf einen Commit, den der Purge um
 lehnt er ab und nennt jede solche Referenz.
 Die Prüfung läuft unter der Sperre noch einmal und trifft dann auch einen Commit, den der Plan
 nur löscht: Eine Remote-Referenz, die jünger ist als der Plan, kann auf ihn zeigen.
-Dabei bleibt es.
-Den Weg macht heute \type{remote remove} frei, das die Remote-Referenzen des Remotes entfernt.
-Der Weg über einen Purge auf dem Hub ist entschieden, sein Befehl aber noch nicht gebaut
-(\in{Abschnitt}[sec:phase5-open]).
+Dabei bleibt es, und die Meldung nennt die Wege.
+Ein \type{fetch} nach dem Purge auf dem Hub bringt die Remote-Referenzen auf die neue Geschichte
+(\in{Abschnitt}[sec:follow-purge]).
+Für ein Remote, das nicht gepurgt wird, entfernt \type{remote remove} seine Remote-Referenzen.
+Der Befehl, der zuerst den Hub purgt, fehlt noch (\in{Abschnitt}[sec:phase5-open]).
 \stopinfobox
 
 Ein veraltetes Ref-Update beantwortet der Hub mit dem Stand jeder betroffenen Referenz.
@@ -1392,10 +1393,10 @@ Eine geholte Erklärung, die das Register des Klons nicht annimmt, etwa weil es 
 des Hubs, zählt im Klon nicht; \type{op verify} zählt sie, ohne einen Schaden zu melden.
 \type{op restore} eines Eintrags \type{fetch} setzt nur die Remote-Referenzen zurück; die Menge
 wächst nur.
-Ein lokaler Purge kennt die Commits der geholten Erklärungen nicht, weil der Eintrag sie nur mit
-ihrem Hash nennt (\in{Abschnitt}[sec:phase5-open]). Ersetzt er einen Merge, den ein Fetch nannte,
-ersetzt er den Eintrag \type{fetch} der Eröffnung mit; einen Eintrag \type{fetch} mit der
-Eröffnung eines offenen Pull Requests ersetzt er nicht.
+Der Eintrag nennt die geholten Erklärungen nur mit ihrem Hash, also liest ein lokaler Purge ihre
+Commits aus der Menge (\in{Abschnitt}[sec:follow-purge]).
+Ersetzt er einen Merge, den ein Fetch nannte, ersetzt er den Eintrag \type{fetch} der Eröffnung
+mit.
 Mit den Zeilen \type{statement} und \type{merge} steigt das Repository-Format auf Version 23,
 mit der Zeile \type{opening} auf Version 24 (ADR-009).
 \stopinfobox
@@ -2016,6 +2017,64 @@ Einen \type{push} aus einem Klon, der seit dem Purge nicht geholt hat, beurteilt
 \item Die Sperre endet mit dem Eintrag \type{fetch}, der den Purge aufgezeichnet hat.
 Ein lokaler Purge eines anderen Blobs macht diesen Eintrag ebenfalls zum Stub und hebt die
 Sperre auf, obwohl der Klon entfernte Commits noch hält (ADR-025, offene Punkte).
+\stopitemize
+\stopinfobox
+
+\subsection[sec:follow-purge]{Der lokale Purge nach dem Purge auf dem Hub}
+
+Nach dem Fetch, der einen Purge erkannt hat, zeigen die Remote-Referenzen auf die neue
+Geschichte.
+Der Klon hält die alte noch in seinen Branches, in den Einträgen \type{fetch}, die sie gebracht
+haben, und in den Erklärungen über ihre Commits.
+Ein Mensch entfernt sie mit einem lokalen Purge des Blobs (\in{Abschnitt}[sec:purge]).
+Dessen Plan berücksichtigt, was der Hub schon entschieden hat:
+
+\startitemize[n]
+\item Eine Remote-Referenz bewegt und entfernt der Purge nie.
+Nach dem Fetch zeigt sie auf die neue Geschichte und steht nicht im Weg.
+Hält ein Branch oder ein Tag des Hubs den Blob in eigenen Commits, lehnt der Plan ab, bis er
+dort bewegt oder gelöscht ist; die Meldung nennt jede solche Referenz.
+\item Ein Eintrag \type{fetch} nennt seine Erklärungen nur mit dem Hash.
+Der Plan liest sie aus der Menge, und nennt eine einen Commit, den der Purge umschreibt, wird der
+Eintrag ein Stub.
+Eine Erklärung, die die Menge nicht hält, platziert nichts und nennt hier keinen Commit.
+\item Eine Eröffnung, die der aufgezeichnete Purge ungültig macht, ist nicht offen.
+Sie hält den Purge nicht auf, und sie gilt auch nicht als Eröffnung, die sich nicht lesen lässt.
+Der Pull Request wird auf dem bewegten Branch neu eröffnet.
+\item Ein Eintrag \type{fetch}, der die Eröffnung eines offenen Pull Requests brachte, wird ein
+Stub, wenn der Purge dessen Kopf nicht umschreibt.
+Schreibt er den Kopf um, lehnt der Plan ab: Der Branch hält das Geheimnis in eigenen Commits und
+muss zuerst geschlossen oder gemergt werden.
+\stopitemize
+
+Nach dem Purge nennt kein Eintrag des Logs mehr einen Commit der alten Geschichte.
+Der Hub hält die Erklärungen weiter, die dort noch zählen.
+Der nächste Fetch nennt sie wieder, denn kein Eintrag nennt sie mehr, und eine Eröffnung erhält
+dabei die Nummer seines eigenen Eintrags.
+Die Dateien der Menge bleiben; solange kein Eintrag sie nennt, zählen sie nicht.
+
+\startinfobox
+{\bf Grenzen.}
+\startitemize
+\item Ein Eintrag \type{fetch} kann die Grenze eines Schlüssels gebracht haben, den ein anderes
+Log ausgemustert oder widerrufen hat (\in{Abschnitt}[sec:register]).
+Wird er ein Stub, rückte die Grenze ohne Ausgleich zum nächsten Eintrag \type{fetch}, der sie
+zeigt, und was der Schlüssel dazwischen signiert hat, zählte wieder.
+Ein Stub sagt nicht, welchen Eintrag er ersetzt hat.
+Darum gilt der früheste Stub, der keine Freigabe ersetzt hat und vor dem ersten Eintrag mit der
+Grenze liegt, als ihr Ort, wenn er nach dem letzten Eintrag \type{fetch} liegt, der dieselbe
+Remote-Referenz auf ein Register ohne die Grenze bewegt hat.
+Ein Stub davor kann die Grenze über diese Referenz nicht gebracht haben, also verschiebt ein
+älterer Purge keine.
+Ein anderes Remote oder ein anderer Branch mit älterem Register sagt darüber nichts.
+Was der Schlüssel zwischen diesem Stub und dem wirklichen Eintrag signiert hat, zählt nicht mehr.
+Hat der ersetzte Eintrag die Grenze über eine andere Referenz desselben Remotes gebracht, findet
+die Regel ihn nicht, und die Grenze rückt doch nach hinten.
+\item Eine lokale Freigabe, ein Schliessen oder ein Merge, die einen Pull Request mit der Nummer
+eines ersetzten Eintrags \type{fetch} nennen, werden mit ihm ersetzt: Der nächste Fetch gibt der
+Eröffnung eine neue Nummer.
+Ein Schliessen, das der Klon nicht eingereicht hat, geht dabei verloren, und der Pull Request ist
+nach dem nächsten Fetch wieder offen.
 \stopitemize
 \stopinfobox
 
@@ -3568,12 +3627,12 @@ Ein anderer Klon erkennt den Purge beim \type{fetch}, und seine Erklärungen üb
 Commits zählen nicht mehr (\in{Abschnitt}[sec:fetch-purge]).
 Befehle, die entfernte Commits wieder einbrächten, lehnt der Klon ab, bis ein Mensch den Purge
 auch dort ausführt (\in{Abschnitt}[sec:fetch-purge]).
+Was ein lokaler Purge danach mit Remote-Referenzen, Erklärungen und Pull Requests tut, ist gebaut
+(\in{Abschnitt}[sec:follow-purge]).
 Der Rest der Seite des Klons ist entschieden, aber noch nicht gebaut (ADR-014, ADR-025).
 Ein Befehl entfernt das Geheimnis zuerst auf dem Hub und danach im eigenen Klon.
 Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
 auf einem Hub lag, muss in jedem Fall ersetzt werden.
-Ein offener Pull Request, dessen Branch von einem entfernten Commit ausging, zählt nicht mehr und
-wird auf dem bewegten Branch neu eröffnet.
 Einen Branch, der das Geheimnis nur in eigenen Commits hält, nimmt der Befehl mit, wenn die Lease
 es erlaubt; sonst nennt er ihn, und das Geheimnis bleibt dort, bis der Branch bereinigt ist.
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem

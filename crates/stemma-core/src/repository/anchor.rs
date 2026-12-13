@@ -24,14 +24,14 @@ use std::path::{Path, PathBuf};
 use super::{raise_format, Repository, FORMAT_VERSION};
 use crate::fault;
 use crate::object::CommitId;
-use crate::oplog::{Entry, EntryHash, OpLogError, Record};
+use crate::oplog::{Entry, EntryHash, OpLogError, Record, StubKind};
 use crate::protocol::anchor::{Anchor, AnchorPayload, HeldAnchor, LogId, Point};
 use crate::protocol::record::{HubAddress, HubKeys, SealError};
 use crate::protocol::ParseError;
 use crate::protocol::{FormerKeys, RefList};
 use crate::refs::RefError;
 use crate::register::{Identity, KeyEntry, KeyState, Register};
-use crate::remote::{HubKeyError, RemoteError, RemoteName};
+use crate::remote::{HubKeyError, RemoteError, RemoteName, RemoteRefName};
 use crate::repository::FETCH;
 use crate::signature::Signer;
 use crate::store::{flush_directory, unique_temp_name, StoreError};
@@ -761,8 +761,19 @@ impl Repository {
     /// the entries before it count and the ones from it on do not; a retirement that a later
     /// fetch turned into a revocation counts from the first fetch. If no `fetch` entry brought
     /// it, no entry of this log stands before the bound. A bound of this log and a bound without
-    /// a log keep their number. `entries` are the entries of the
-    /// log, which the caller verified. The ID of the log is read, not made: a log of a version
+    /// a log keep their number.
+    ///
+    /// A purge replaces the entries `fetch` that named the history it rewrites by stubs, and a
+    /// stub does not say what it replaced, so the `fetch` entry that brought the bound first may
+    /// be one of them (ADR-014). A stub that does not replace an approval, and that lies after
+    /// the last `fetch` entry that moved a remote reference through which the first one brought
+    /// the bound, and before that first one, therefore counts as the place of the bound: the
+    /// earliest such stub, so that the bound does not move later. Such an earlier move lacks the
+    /// bound, so a stub before it cannot have brought it through that reference, and an older
+    /// purge moves no bound. Another remote, or another branch with an older register, says
+    /// nothing about the bound. A stub that brought it through another reference of the same
+    /// remote is not found this way, and the bound then moves later. `entries` are the entries of
+    /// the log, which the caller verified. The ID of the log is read, not made: a log of a version
     /// before 19 without one has every bound with a log as one of another log.
     ///
     /// # Errors
@@ -796,8 +807,9 @@ impl Repository {
         if !foreign {
             return Ok(register.clone());
         }
-        // The fetched commits in the order of the log, each with the number of its entry.
-        let mut fetched: Vec<(u64, CommitId)> = Vec::new();
+        // The fetched commits in the order of the log, each with the number of its entry and the
+        // remote reference that the entry moved to it.
+        let mut fetched: Vec<(u64, &RemoteRefName, CommitId)> = Vec::new();
         for entry in entries {
             let Record::Change(change) = entry.record() else {
                 continue;
@@ -805,40 +817,74 @@ impl Repository {
             if change.operation().as_str() != FETCH {
                 continue;
             }
-            for (_, moved) in change.remotes() {
+            for (name, moved) in change.remotes() {
                 if let Some(reference) = moved.after() {
-                    fetched.push((entry.number(), reference.commit));
+                    fetched.push((entry.number(), name, reference.commit));
                 }
             }
         }
         let mut registers: HashMap<CommitId, Option<Register>> = HashMap::new();
-        for (_, commit) in &fetched {
+        for (_, _, commit) in &fetched {
             if registers.contains_key(commit) {
                 continue;
             }
             // A fetched commit stays in the store: a purge refuses to rewrite what a remote
-            // reference names (ADR-014), so a missing one is damage and no reason to look on.
+            // reference names, and it replaces every entry that names a commit that it rewrites
+            // (ADR-014), so a missing one is damage and no reason to look on.
             let read = Register::at_commit(self.objects(), commit)
                 .map_err(|error| LogAnchorError::Register(Box::new(error)))?;
             registers.insert(*commit, read);
         }
+        // The stubs that can stand in the place of an entry `fetch`: those of any entry but an
+        // approval, and those of a purge before STEMMA-256, which do not say what they replaced.
+        let stubs: Vec<u64> = entries
+            .iter()
+            .filter(|entry| match entry.record() {
+                Record::Stub(stub) => stub.replaced() != Some(StubKind::Approval),
+                _ => false,
+            })
+            .map(Entry::number)
+            .collect();
         let brought = |identity: &Identity, held: &KeyEntry| -> u64 {
-            fetched
-                .iter()
-                .find(|(_, commit)| {
-                    registers
-                        .get(commit)
-                        .and_then(Option::as_ref)
-                        .and_then(|fetched| fetched.entry(identity))
-                        .is_some_and(|entry| {
-                            entry.keys().iter().any(|other| {
-                                other.key == held.key
-                                    && other.log == held.log
-                                    && other.state != KeyState::Active
-                            })
+            let shows = |commit: &CommitId| {
+                registers
+                    .get(commit)
+                    .and_then(Option::as_ref)
+                    .and_then(|fetched| fetched.entry(identity))
+                    .is_some_and(|entry| {
+                        entry.keys().iter().any(|other| {
+                            other.key == held.key
+                                && other.log == held.log
+                                && other.state != KeyState::Active
                         })
-                })
-                .map_or(1, |(number, _)| *number)
+                    })
+            };
+            let Some(first) = fetched
+                .iter()
+                .find(|(_, _, commit)| shows(commit))
+                .map(|(number, _, _)| *number)
+            else {
+                return 1;
+            };
+            // The remote references through which the first entry brought the bound. Every move
+            // before `first` lacks it, but only an earlier move of one of these references tells
+            // that the bound was not there yet: another remote, or another branch with an older
+            // register, says nothing about it.
+            let through: Vec<&RemoteRefName> = fetched
+                .iter()
+                .filter(|(number, _, commit)| *number == first && shows(commit))
+                .map(|(_, name, _)| *name)
+                .collect();
+            let quiet = fetched
+                .iter()
+                .filter(|(number, name, _)| *number < first && through.contains(name))
+                .map(|(number, _, _)| *number)
+                .max();
+            stubs
+                .iter()
+                .copied()
+                .find(|stub| *stub < first && quiet.is_none_or(|quiet| *stub > quiet))
+                .unwrap_or(first)
         };
         Ok(register.for_log(own, brought))
     }
