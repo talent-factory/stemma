@@ -960,7 +960,17 @@ fn a_clone_whose_directory_cannot_be_flushed_is_code_3_and_names_the_way_back() 
         "{}",
         failed.stderr
     );
+    assert!(
+        !failed.stderr.contains("nothing was made"),
+        "{}",
+        failed.stderr
+    );
     assert!(copy.join(".stemma").exists());
+    let names: Vec<_> = std::fs::read_dir(&copy)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [".stemma"], "no temporary directory stays");
     assert_eq!(ok(&copy, &["remote", "list"]).stdout, "");
     // A second call refuses the directory; once it is removed, the clone goes through.
     let refused = run(place.path(), &args);

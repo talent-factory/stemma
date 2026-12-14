@@ -4932,8 +4932,9 @@ ein \type{fetch} dort setzt fort, und die Meldung nennt den Aufruf \type{switch}
 \type{main} anlegt. Fehlt die Konfiguration des Remote, etwa weil schon das Sichern scheiterte,
 sagt die Meldung, dass das Verzeichnis zu löschen und der Klon zu wiederholen ist.
 
-{\bf Wiederholen.} Nach Exit-Code 1 und 6 ist nichts angelegt, und der Aufruf lässt sich
-wiederholen.
+{\bf Wiederholen.} Nach Exit-Code 1 und 6 ist kein Repository angelegt, und der Aufruf lässt
+sich wiederholen. Nennt die Meldung ein unfertiges Verzeichnis, das sich nicht entfernen liess,
+löscht man es zuerst; sonst lehnt ein zweiter Aufruf das Verzeichnis ab, weil es nicht leer ist.
 Nach einem Erfolg, nach Exit-Code 3 und nach einem Absturz, der das Verzeichnis
 zurückliess, lehnt ein zweiter Aufruf das Verzeichnis ab (Exit-Code 1).
 Zeigt \type{remote list} dort das Remote, setzt \type{fetch} fort, und

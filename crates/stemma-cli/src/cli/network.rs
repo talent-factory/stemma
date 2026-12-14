@@ -1133,6 +1133,8 @@ fn refuse_used_directory(directory: &Path) -> Result<(), NetworkError> {
 
 /// The error of a clone. Its fetch runs after the repository is made, so a failure there,
 /// `unknown-want` too, is an unfinished clone ([`CloneError::After`]), and a fetch there goes on.
+/// A repository that is complete but whose directory could not be flushed
+/// ([`InitError::NotDurable`]) is made as well, without its remote (STEMMA-395).
 fn clone_error(
     error: CloneError,
     address: &RemoteAddress,

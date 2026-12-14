@@ -235,7 +235,9 @@ impl Repository {
     ///
     /// [`CloneError::Before`] for a failure of the list or of the key of the hub
     /// ([`FetchError::HubKey`]), before anything was made;
-    /// [`CloneError::Init`] if the repository cannot be made; and [`CloneError::After`] for a
+    /// [`CloneError::Init`] if the repository cannot be made, or, with
+    /// [`InitError::NotDurable`], if it is complete but its directory could not be flushed: then
+    /// it stays without the configuration of the remote; and [`CloneError::After`] for a
     /// failure after the repository was made, which stays where it is with what it holds. Its
     /// `configured` says whether the configuration of the remote was written: then a
     /// [`fetch`](Self::fetch) of `remote` there goes on, and otherwise the directory holds an
@@ -1095,7 +1097,8 @@ pub enum CloneError {
     /// The authorizer refused `fetch`, or the list of references could not be read. Nothing was
     /// made.
     Before(FetchError),
-    /// The repository could not be made.
+    /// The repository could not be made. With [`InitError::NotDurable`] it is complete, but its
+    /// directory could not be flushed; it stays without the configuration of the remote.
     Init(InitError),
     /// The repository was made at `path`, and a later step failed. It stays with what it holds.
     After {
