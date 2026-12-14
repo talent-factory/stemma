@@ -8,8 +8,8 @@
 //! Exit codes (chapter 12): 0 for a report, also an empty one; 1 for a refusal, a failure of
 //! the hub, an unreachable one among them, a key file that cannot be read, a range that is not
 //! one, and a hub that took a merge while the report read it; 5 for damage, of the clone or of
-//! the record or the statements that the hub answered with; 6 for a hub that is busy or limits
-//! the requests.
+//! the record or the statements that the hub answered with; 6 for a hub that is busy, limits
+//! the requests, or fails as a gateway (502).
 
 use std::ffi::OsString;
 use std::fmt::Write as _;

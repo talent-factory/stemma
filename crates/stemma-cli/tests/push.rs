@@ -39,6 +39,8 @@ enum Mode {
     Serve,
     /// 503 with `Retry-After: 7` to every request.
     Busy,
+    /// 502 without a body to every request: a gateway in front of the hub failed (STEMMA-382).
+    BadGateway,
     /// The answers of the accepting side, but every anchor fails with 500.
     NoAnchors,
     /// The answers of the accepting side, but the receipt of an accepted update is cut.
@@ -245,6 +247,8 @@ fn answer(stream: TcpStream, side: &Side<'_>, state: &mut State) -> io::Result<(
             "",
             Vec::new(),
         )
+    } else if state.mode == Mode::BadGateway {
+        ("502 Bad Gateway", String::new(), "", Vec::new())
     } else if state.mode == Mode::Renamed && !signing_in {
         (
             "404 Not Found",
@@ -724,6 +728,26 @@ fn a_busy_hub_is_code_6_and_a_later_push_succeeds() {
                 .contains("`stemma fetch origin` says whether the hub holds the push"),
         "{}",
         busy.stderr
+    );
+    world.hub.set(Mode::Serve);
+    let later = world.push(copy, &["v1"]);
+    assert_eq!(later.code, 0, "{}", later.stderr);
+}
+
+/// Unlike a busy hub, a gateway that fails may have passed the update on to the hub: whether the
+/// hub holds the push is not known, so the push is code 3 and not 6 (STEMMA-382).
+#[test]
+fn a_gateway_that_fails_during_the_push_is_code_3_and_a_later_push_succeeds() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    ok(copy, &["tag", "--actor", ACTOR, "v1"]);
+    world.hub.set(Mode::BadGateway);
+    let failed = world.push(copy, &["v1"]);
+    assert_eq!(failed.code, 3, "{}", failed.stderr);
+    assert!(
+        failed.stderr.contains("status 502") && failed.stderr.contains("run `stemma fetch origin`"),
+        "{}",
+        failed.stderr
     );
     world.hub.set(Mode::Serve);
     let later = world.push(copy, &["v1"]);

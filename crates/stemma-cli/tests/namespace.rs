@@ -1999,6 +1999,45 @@ fn remote_visibility_ends_with_1_for_a_refusal_and_6_for_a_later_statement() {
 }
 
 #[test]
+fn remote_visibility_ends_with_6_for_a_gateway_that_fails_before_the_statement_is_sent() {
+    let Some(keys) = keys() else { return };
+    // A 502 to the reading of the statements, before the statement is sent: a later call can
+    // succeed (STEMMA-382). A 502 to the submission itself is 1, as the gateway may have passed
+    // the statement on, and a later call is then refused with `unchanged`.
+    for (sent, code, said) in [
+        (false, 6, "a later call can succeed"),
+        (true, 1, "so the hub may hold it"),
+    ] {
+        let refs = refs_of(&keys);
+        let (clone, _hub) = clone_with_remote(&keys, |hub| {
+            let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+            steps.push(always(message(refs)));
+            if sent {
+                steps.push(always(message(Vec::new())));
+            }
+            steps.push(always(("502 Bad Gateway", "", Vec::new())));
+            steps
+        });
+        let result = run(
+            clone.path(),
+            &[
+                "remote",
+                "visibility",
+                "origin",
+                "public",
+                "--key",
+                &keys.owner,
+                "--actor",
+                common::ACTOR,
+            ],
+        );
+        assert_eq!(result.code, code, "{}", result.stderr);
+        assert!(result.stderr.contains(said), "{}", result.stderr);
+        assert!(result.stdout.is_empty(), "{}", result.stdout);
+    }
+}
+
+#[test]
 fn list_says_that_a_public_repository_acts_as_private_for_an_owner() {
     let Some(keys) = keys() else { return };
     let private_only = |hub: &HubAddress, keys: &Keys| {

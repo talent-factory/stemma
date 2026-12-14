@@ -7,11 +7,11 @@
 //! configuration of the remote, signs in where the remote asks for it, and prints the result.
 //!
 //! Exit codes follow the rest of the program (chapter 12, ADR-023): 1 for a refusal of the hub or
-//! of the core and for a hub that gives no answer of the protocol, 3 if an entry is written or a
-//! clone is made and the rest could not finish, 5 for damage, and 6 for a lock that is held and
-//! for a hub that is busy (503) or limits the requests (429): a later call can succeed. A key of
-//! the hub that changed, a redirect, and a repository that the hub does not serve are reported as
-//! such.
+//! of the core and for a hub that gives no answer of the protocol with another status, 3 if an
+//! entry is written or a clone is made and the rest could not finish, 5 for damage, and 6 for a
+//! lock that is held and for a hub that is busy (503), limits the requests (429), or fails as a
+//! gateway (502): a later call can succeed. A key of the hub that changed, a redirect, and a
+//! repository that the hub does not serve are reported as such.
 //!
 //! Which local branch follows which remote reference (ADR-008): `clone` makes the branch `main`
 //! at `remotes/<remote>/heads/main` and checks it out, if the hub has `main`. `fetch` moves no
@@ -33,8 +33,8 @@ use stemma_core::refs::{BranchName, RefKind};
 use stemma_core::remote::{CaFile, HubKeyError, RemoteAddress, RemoteConfig, RemoteName};
 use stemma_core::remote::{RemoteRef, RemoteRefName};
 use stemma_core::repository::{
-    broke_off, read_ref_list, Changes, CloneError, FetchError, Fetched, InitOptions, PinError,
-    RemoteConfigError, RemoteSetup, Repository, Revision, SwitchTarget,
+    broke_off, read_ref_list, Changes, CloneError, FetchError, Fetched, InitError, InitOptions,
+    PinError, RemoteConfigError, RemoteSetup, Repository, Revision, SwitchTarget,
 };
 use stemma_core::signature::{KeyFingerprint, PublicKey, SshKeygen};
 use stemma_core::transport::{sign_in, SignInError, TransportError};
@@ -529,12 +529,12 @@ pub(super) fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
 }
 
 /// The error of a command that spoke to a hub, with what the status of the last answer adds: a
-/// busy hub, a limit on requests, and a token that the hub no longer accepts are code 6, a
-/// redirect is named with its new address, and a repository that the hub does not serve and a
-/// missing sign-in are said as such (ADR-023, ADR-024). A 404 is read as a missing repository,
-/// as its body `not-readable` or a body that cannot be read says. A caller that can meet the
-/// other bodies of a 404 reports them before: `renamed` ([`renamed_to`]) and `unknown-want`
-/// ([`fetch_error`]).
+/// busy hub, a limit on requests, a hub that fails as a gateway (502), and a token that the hub
+/// no longer accepts are code 6, a redirect is named with its new address, and a repository that
+/// the hub does not serve and a missing sign-in are said as such (ADR-023, ADR-024). A 404 is
+/// read as a missing repository, as its body `not-readable` or a body that cannot be read says. A
+/// caller that can meet the other bodies of a 404 reports them before: `renamed` ([`renamed_to`])
+/// and `unknown-want` ([`fetch_error`]).
 pub(super) fn with_status(
     message: String,
     kind: FailureKind,
@@ -542,7 +542,9 @@ pub(super) fn with_status(
 ) -> NetworkError {
     // The message of the transport names the status, the wait, and the new address already.
     match transport.last_status() {
-        Some(Status::Busy(_)) | Some(Status::RateLimited(_)) if kind == FailureKind::Other => {
+        Some(Status::Busy(_) | Status::RateLimited(_) | Status::BadGateway)
+            if kind == FailureKind::Other =>
+        {
             NetworkError::of_kind(
                 format!("{message}; a later call can succeed"),
                 FailureKind::Locked,
@@ -1133,6 +1135,8 @@ fn refuse_used_directory(directory: &Path) -> Result<(), NetworkError> {
 
 /// The error of a clone. Its fetch runs after the repository is made, so a failure there,
 /// `unknown-want` too, is an unfinished clone ([`CloneError::After`]), and a fetch there goes on.
+/// A repository that is complete but whose directory could not be flushed
+/// ([`InitError::NotDurable`]) is made as well, without its remote (STEMMA-395).
 fn clone_error(
     error: CloneError,
     address: &RemoteAddress,
@@ -1150,6 +1154,11 @@ fn clone_error(
             NetworkError::refused(format!("{error}; nothing was made"))
         }
         CloneError::Before(_) => with_status(format!("{error}; nothing was made"), kind, transport),
+        // The repository is complete and its directory stays, so code 1 ("nothing was made")
+        // would be wrong; its remote was never configured (STEMMA-395).
+        CloneError::Init(InitError::NotDurable { .. }) => NetworkError::incomplete(format!(
+            "{error}; its remote is not configured: remove the directory and clone again"
+        )),
         _ => NetworkError::of_kind(error.to_string(), kind),
     }
 }

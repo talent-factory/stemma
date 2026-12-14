@@ -943,6 +943,44 @@ fn a_clone_into_a_directory_that_is_not_empty_is_refused_and_leaves_it_alone() {
 }
 
 #[test]
+fn a_clone_whose_directory_cannot_be_flushed_is_code_3_and_names_the_way_back() {
+    let hub = Hub::start();
+    let place = Dir::new();
+    // An empty directory is taken, and it exists, so only the last flush of `init` meets it.
+    let copy = place.path().join("copy");
+    std::fs::create_dir(&copy).unwrap();
+    let args = ["clone", "--actor", ACTOR, &hub.address, "copy"];
+    let failed = run_failing(place.path(), &args, &[("read", &copy)]);
+    assert_eq!(failed.code, 3, "{}", failed.stderr);
+    assert!(
+        failed.stderr.contains("flushing that directory failed")
+            && failed
+                .stderr
+                .contains("remove the directory and clone again"),
+        "{}",
+        failed.stderr
+    );
+    assert!(
+        !failed.stderr.contains("nothing was made"),
+        "{}",
+        failed.stderr
+    );
+    assert!(copy.join(".stemma").exists());
+    let names: Vec<_> = std::fs::read_dir(&copy)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [".stemma"], "no temporary directory stays");
+    assert_eq!(ok(&copy, &["remote", "list"]).stdout, "");
+    // A second call refuses the directory; once it is removed, the clone goes through.
+    let refused = run(place.path(), &args);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    std::fs::remove_dir_all(&copy).unwrap();
+    ok(place.path(), &args);
+    assert!(ok(&copy, &["remote", "list"]).stdout.starts_with("origin "));
+}
+
+#[test]
 fn a_taken_name_is_refused_before_the_hub_is_asked_for_a_sign_in() {
     let hub = Hub::start();
     let local = repository();
