@@ -4926,15 +4926,14 @@ Commits, eine Zeile mit dem Fingerabdruck wie bei \type{remote add} und eine Zei
 die Fehler des Hubs wie bei \type{remote add}; ebenso ein Ziel, das es gibt und das kein leeres
 Verzeichnis ist, denn der Klon mischte sich mit dem, was dort liegt. Das prüft der Befehl, bevor er
 den Hub fragt. Exit-Code 6 wie bei \type{remote add}. Exit-Code 3: Das Repository ist
-angelegt, aber der Fetch oder der Branch \type{main} kam nicht zu Ende, oder die Ausgabe liess
-sich nicht schreiben. Das Verzeichnis bleibt;
+angelegt, aber das Sichern seines Verzeichnisses, der Fetch oder der Branch \type{main} kam
+nicht zu Ende, oder die Ausgabe liess sich nicht schreiben. Das Verzeichnis bleibt;
 ein \type{fetch} dort setzt fort, und die Meldung nennt den Aufruf \type{switch}, der
-\type{main} anlegt. Fehlt die Konfiguration des Remote, sagt die Meldung, dass das Verzeichnis
-zu löschen und der Klon zu wiederholen ist.
+\type{main} anlegt. Fehlt die Konfiguration des Remote, etwa weil schon das Sichern scheiterte,
+sagt die Meldung, dass das Verzeichnis zu löschen und der Klon zu wiederholen ist.
 
 {\bf Wiederholen.} Nach Exit-Code 1 und 6 ist nichts angelegt, und der Aufruf lässt sich
-wiederholen. Eine Ausnahme ist Exit-Code 1, wenn das Repository angelegt ist und nur das Sichern
-seines Verzeichnisses scheiterte: Dann löscht man das Verzeichnis zuerst.
+wiederholen.
 Nach einem Erfolg, nach Exit-Code 3 und nach einem Absturz, der das Verzeichnis
 zurückliess, lehnt ein zweiter Aufruf das Verzeichnis ab (Exit-Code 1).
 Zeigt \type{remote list} dort das Remote, setzt \type{fetch} fort, und

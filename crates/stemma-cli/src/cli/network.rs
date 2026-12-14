@@ -33,8 +33,8 @@ use stemma_core::refs::{BranchName, RefKind};
 use stemma_core::remote::{CaFile, HubKeyError, RemoteAddress, RemoteConfig, RemoteName};
 use stemma_core::remote::{RemoteRef, RemoteRefName};
 use stemma_core::repository::{
-    broke_off, read_ref_list, Changes, CloneError, FetchError, Fetched, InitOptions, PinError,
-    RemoteConfigError, RemoteSetup, Repository, Revision, SwitchTarget,
+    broke_off, read_ref_list, Changes, CloneError, FetchError, Fetched, InitError, InitOptions,
+    PinError, RemoteConfigError, RemoteSetup, Repository, Revision, SwitchTarget,
 };
 use stemma_core::signature::{KeyFingerprint, PublicKey, SshKeygen};
 use stemma_core::transport::{sign_in, SignInError, TransportError};
@@ -1150,6 +1150,11 @@ fn clone_error(
             NetworkError::refused(format!("{error}; nothing was made"))
         }
         CloneError::Before(_) => with_status(format!("{error}; nothing was made"), kind, transport),
+        // The repository is complete and its directory stays, so code 1 ("nothing was made")
+        // would be wrong; its remote was never configured (STEMMA-395).
+        CloneError::Init(InitError::NotDurable { .. }) => NetworkError::incomplete(format!(
+            "{error}; its remote is not configured: remove the directory and clone again"
+        )),
         _ => NetworkError::of_kind(error.to_string(), kind),
     }
 }
