@@ -1279,8 +1279,8 @@ Schlüssels zurück; sie gilt, wenn die Referenzliste diesen Schlüssel für ihr
 {\bf Wenn die Einreichung scheitert.}
 Die Erklärung zählt nach ihrem Eintrag trotzdem im Klon, und der Befehl endet mit dem Code
 des Fehlers: 1 für eine Ablehnung oder eine Antwort ausserhalb
-des Protokolls, 6 für einen besetzten Hub, und 3, wenn der Hub nicht erreichbar ist oder seine
-Antwort abbricht.
+des Protokolls, 6 für einen besetzten Hub oder einen, der als Gateway scheitert (502),
+und 3, wenn der Hub nicht erreichbar ist oder seine Antwort abbricht.
 \type{pr submit}, das nichts schreibt, endet bei einem nicht erreichbaren Hub mit Exit-Code 1,
 bei einem besetzten mit 6.
 Wie \type{fetch} die Erklärungen anderer Klone in die Menge bringt, beschreibt
@@ -1482,12 +1482,11 @@ Eröffnung, Freigaben und Prüfergebnisse ihm übermittelt sein, etwa mit \type{
 {\bf Was der Befehl meldet.}
 Exit-Code 1 für eine Ablehnung, bevor etwas gesendet ist, für eine Ablehnung des Hubs (403) mit
 ihrem vollen Grund und für ein veraltetes Ref-Update (409) mit dem Hinweis auf
-\type{fetch}. Exit-Code 6 für einen besetzten Hub (503), einen, der Anfragen begrenzt (429)
-oder als Gateway scheitert (502), und für ein \type{main}, das sich in jedem Versuch eines
-Merges bewegte.
+\type{fetch}. Exit-Code 6 für einen besetzten Hub (503) oder einen, der Anfragen begrenzt (429),
+und für ein \type{main}, das sich in jedem Versuch eines Merges bewegte.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
-aufgezeichnet hat; ein \type{fetch} klärt es, und nach einem Merge zeichnet ein erneuter
-\type{pr merge} ihn auf.
+aufgezeichnet hat, auch nach einem 502 auf das Ref-Update;
+ein \type{fetch} klärt es, und nach einem Merge zeichnet ein erneuter \type{pr merge} ihn auf.
 Scheitert nur der Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
 Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
 nicht, bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,

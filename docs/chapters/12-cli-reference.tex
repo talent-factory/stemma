@@ -365,6 +365,9 @@ Referenzen, oder das Log, dessen Schreiber jede Nummer an einen anderen verlor.
 Bei den Befehlen, die einen Hub fragen, steht Code 6 auch für einen Hub,
 der beschäftigt ist (503), die Anfragen begrenzt (429) oder als Gateway scheitert (502),
 und für eine abgelehnte Anmeldung.
+Das gilt auch, wenn diese Antwort ausserhalb des Protokolls liegt, etwa die Seite eines Proxys.
+Eine Ausnahme ist ein 502 auf das Ref-Update von \type{push} und \type{pr merge}: Das Gateway
+kann es an den Hub weitergegeben haben, und der Befehl endet mit Code 3.
 Bei \type{fetch}, \type{pr merge}, \type{remote visibility} und \type{namespace} steht er ausserdem
 für einen Stand, den ein anderer Schreiber inzwischen bewegte.
 Ein veralteter \type{push} (409) endet mit Code 1, denn vor der Wiederholung kommt ein
@@ -3914,8 +3917,9 @@ Fehler behält seinen Exit-Code, denn ein späterer Aufruf scheitert gleich, bis
 für einen Schlüssel, der die Anmeldung nicht signieren kann,
 einen anderen Schlüssel des Hubs (mit dem Befehl
 \type{remote pin}, der ihn festhält) oder eine Antwort ausserhalb des Protokolls, etwa die Seite
-eines Proxys oder ein Rumpf in zstd, der sich nicht entpacken lässt, 5 für eine beschädigte
-Erklärung im Klon und 6 für einen besetzten Hub oder eine abgelehnte Anmeldung.
+eines Proxys mit einem anderen Status als 502, 503 oder 429 oder ein Rumpf in zstd, der sich
+nicht entpacken lässt, 5 für eine beschädigte Erklärung im Klon und 6 für einen besetzten Hub,
+einen, der als Gateway scheitert (502), oder eine abgelehnte Anmeldung.
 Lehnt der Hub die Erklärung des Befehls ab,
 endet er mit Exit-Code 1; die Ablehnung einer älteren Erklärung desselben Pull Requests steht
 nur als Zeile da. Der Eintrag gilt im Klon in jedem Fall weiter. Ohne Eintrag enden mit
@@ -3927,7 +3931,8 @@ Request nennt, auch eine Nummer, die mehrere Pull Requests eines Fetch teilen.
 \type{submit} schreibt nichts und endet darum nie mit Exit-Code 3: mit 1, wenn der Pull Request
 nur im Klon gilt, wenn der Hub nicht erreichbar ist, eine Erklärung ablehnt
 oder nicht im Protokoll antwortet, mit 5 bei einer beschädigten Erklärung und mit 6 bei einem
-besetzten Hub; die Antworten bis dahin stehen auf der Standardausgabe. \type{show} endet ebenso.
+besetzten Hub oder einem, der als Gateway scheitert (502);
+die Antworten bis dahin stehen auf der Standardausgabe. \type{show} endet ebenso.
 Jeder Befehl, der eine Erklärung einreicht (\type{open}, \type{approve}, \type{close} und
 \type{submit}), endet mit Exit-Code 1 auch für ein Repository eines Namespace, dessen Regeln sich
 nicht bestimmen lassen (409, \type{update namespace-rules}), wie bei \type{remote add}:
@@ -5151,14 +5156,16 @@ Die Meldung nennt den neuen Namen und die neue Adresse, das Remote behält seine
 nichts bewegte sich, und die Meldung nennt die Aufrufe \type{remote remove} und
 \type{remote add}, mit denen ein Mensch der Umbenennung folgt;
 ebenso bei \type{pr merge} über den Hub und beim Einreichen einer Erklärung.
-Exit-Code 6 für einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429)
-oder als Gateway scheitert (502), und eine gehaltene Sperre;
+Exit-Code 6 für einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429),
+und eine gehaltene Sperre, ebenso für einen Hub, der als Gateway scheitert (502), bevor das
+Ref-Update gesendet ist;
 bei \type{pr merge} über den Hub auch für einen Fetch davor, dessen gewollten Commit der Hub mit
 404 und \type{unknown-want} ablehnt, wie bei \type{fetch}.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
 aufgezeichnet hat:
-Die Antwort blieb aus, die Quittung liess sich nicht lesen oder prüfen,
-der Eintrag scheiterte nach ihr, oder die Ausgabe liess sich danach nicht schreiben;
+Die Antwort blieb aus oder war ein 502 auf das Ref-Update, denn das Gateway kann es an den Hub
+weitergegeben haben, die Quittung liess sich nicht lesen oder prüfen, der Eintrag scheiterte nach
+ihr, oder die Ausgabe liess sich danach nicht schreiben;
 \type{fetch} klärt den Stand.
 Exit-Code 5 für einen Schaden im Repository.
 

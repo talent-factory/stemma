@@ -11,7 +11,8 @@
 //! Exit codes (chapter 12): 0 when the hub holds the statement; 1 for a refusal of the hub
 //! (`private-only`, `unchanged`, `key`, `not-owner`, `no-main`, `frozen`, and `previous -`, which
 //! says that the statements of the hub went back), a renamed repository, a statement that cannot
-//! be signed, and a hub that cannot be reached or gives no answer of the protocol; 2 for a usage
+//! be signed, and a hub that cannot be reached or gives no answer of the protocol with another
+//! status; 2 for a usage
 //! error; 5 for damage of the configuration of the remote; 6 for `previous <hash>`, when another
 //! owner changed the visibility first, for a hub that is busy (503), limits the requests (429), or
 //! fails as a gateway (502), and for a sign-in that the hub refused: a later call can succeed.

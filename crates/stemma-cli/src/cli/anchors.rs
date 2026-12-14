@@ -11,7 +11,8 @@
 //! stands (a cut or rewritten tail, also an anchor that the hub holds as contradicting), and a
 //! record of the hub that is cut, rewritten, or does not hold; 6 for a lock that is held and a
 //! hub that is busy, limits the requests, or fails as a gateway (502); 1 for every other
-//! failure, among them a refusal of the hub and a hub that gives no answer of the protocol. None
+//! failure, among them a refusal of the hub and a hub that gives no answer of the protocol with
+//! another status. None
 //! of them writes an entry of the log; `op anchor` keeps the confirmation (`anchors/<remote>`,
 //! ADR-009), so a failure after the hub confirmed is 1 or 5 and never 3: the hub holds the
 //! anchor, and the next anchor or push sends its own.

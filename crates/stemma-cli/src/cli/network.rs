@@ -7,7 +7,7 @@
 //! configuration of the remote, signs in where the remote asks for it, and prints the result.
 //!
 //! Exit codes follow the rest of the program (chapter 12, ADR-023): 1 for a refusal of the hub or
-//! of the core and for a hub that gives no answer of the protocol, 3 if an entry is written or a
+//! of the core and for a hub that gives no answer of the protocol with another status, 3 if an entry is written or a
 //! clone is made and the rest could not finish, 5 for damage, and 6 for a lock that is held and
 //! for a hub that is busy (503), limits the requests (429), or fails as a gateway (502): a later
 //! call can succeed. A key of the hub that changed, a redirect, and a repository that the hub
