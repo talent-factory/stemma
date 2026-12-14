@@ -414,7 +414,6 @@ fn read_all_held(
     Ok((held, keys))
 }
 
-/// Asks the authorizer for `operation` with the target `remote <name>`.
 /// Asks the authorizer for `submit` to the remote `remote`, as every submission does; `purge
 /// --remote` asks before it sends anything (STEMMA-389).
 pub(super) fn authorize_submit(
@@ -425,6 +424,7 @@ pub(super) fn authorize_submit(
     authorize(SUBMIT, remote, actor, authorizer)
 }
 
+/// Asks the authorizer for `operation` with the target `remote <name>`.
 fn authorize(
     operation: &str,
     remote: &RemoteName,

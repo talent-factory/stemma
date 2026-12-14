@@ -1096,9 +1096,10 @@ and statements.
   part of the result and not an error of the core. The command line ends with exit code 3 then,
   which has precedence over 5 and 6 once the hub holds the purge, and `stemma purge BLOB
   --apply` finishes the purge of the clone once the branch is moved or the pull request is
-  closed; a journal that the local purge left names `--resume` instead. Without `--apply`, `plan_remote_purge` plans by the remote references as they are and
-  sends nothing; it marks each branch that holds the blob only in commits of its own, as its
-  move depends on a lease that only the hub knows.
+  closed; a journal that the local purge left names `--resume` instead. Without `--apply`,
+  `plan_remote_purge` plans by the remote references as they are and sends nothing; it marks
+  each branch that holds the blob only in commits of its own, as its move depends on a lease
+  that only the hub knows.
 - **A branch that holds the blob only in commits of its own** reaches no removed commit, such as the
   branch that brought the secret to `main`, as a merge keeps one parent. The command takes it into
   the update if the ordinary rule allows the move, so if the owner is its write owner or its lease

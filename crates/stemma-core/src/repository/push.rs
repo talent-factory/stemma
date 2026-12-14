@@ -457,7 +457,8 @@ impl Repository {
     }
 
     /// Refuses moves whose entry `push` could not be written ([`MAX_ENTRY_LEN`]), with the line
-    /// `purge` of `purge --remote` if there is one, before anything is sent: the hub would accept the update, and the clone could not record it.
+    /// `purge` of `purge --remote` if there is one, before anything is sent: the hub would accept
+    /// the update, and the clone could not record it.
     pub(super) fn require_entry_fits(
         &self,
         remote: &RemoteName,

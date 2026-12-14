@@ -330,8 +330,9 @@ impl Repository {
         let moves = self
             .moves_of(remote, &purge.targets(statement.hash(), &left_out))
             .map_err(RemotePurgeError::Push)?;
-        // The line `purge` of the entry names the identity that the hub gives the signer, the
-        // actor of this human owner (an agent was refused in step 1).
+        // For the size check only: the recorded line `purge` names the identity of the receipt
+        // (`held.actor()`, step 7); the id of this human owner stands in for it (an agent was
+        // refused in step 1).
         let identity = match actor.view() {
             crate::ActorRef::Human { id } => Identity::human(id).ok(),
             _ => None,
@@ -566,8 +567,8 @@ fn leased_only(
 #[non_exhaustive]
 pub enum RemotePurgeError {
     /// The plan of the local purge failed or refused, before anything was sent: an agent, the
-    /// authorizer, the blob, a tag, a reference of another remote, an open pull request, or a
-    /// failure to read (see [`PurgeError`]).
+    /// authorizer, the blob, a tag, a reference of another remote, or a failure to read (see
+    /// [`PurgeError`]). An open pull request does not refuse it ([`RemotePurge::open_pulls`]).
     Plan(PurgeError),
     /// The plan of the local purge failed or refused after the fetch, which wrote its entry
     /// (`fetch_entry`, if anything moved). Nothing of the purge was sent.

@@ -225,15 +225,16 @@ Facts that bound the design:
     `repository/purge/remote.rs`, the options `--remote`, `--reason`, and `--key`). The plan of
     the local purge runs with the remote references of the named remote as roots that it may
     rewrite (`plan_blob_for`): the refusal of a remote reference holds for the other remotes
-    only, and the rewritten commits of the named remote are the moves of the hub. An open pull
-    request whose head it rewrites is named and does not refuse the plan of the remote, as
-    decided above; the local purge after the receipt refuses it unless the purge voided it. They are
-    written into the store before the upload and named by nothing until the receipt. ADR-025
+    only, and the rewritten commits of the named remote are the moves of the hub. They are
+    written into the store before the upload and named by nothing until the receipt. An open
+    pull request whose head it rewrites is named and does not refuse the plan of the remote, as
+    decided above; the local purge after the receipt refuses it unless the purge voided it. ADR-025
     lists an open conflict among the refusals; the local plan has none, as it rewrites a commit
     with a conflict like any other (STEMMA-195), so no conflict ends the command. The local
     purge after the receipt is `apply_purge_with` with the same decision about tags; it plans
     again under its lock, and its failure is part of the result and not an error of the command
-    (exit code 3 on the command line), as the hub holds the purge.  - **Another clone follows by a purge of its own**, which a person starts. `fetch` recognizes the
+    (exit code 3 on the command line), as the hub holds the purge.
+  - **Another clone follows by a purge of its own**, which a person starts. `fetch` recognizes the
     purge and the clone is guarded until then (ADR-025). The person runs `stemma purge BLOB
     --apply` with the blob ID from the owner, or `stemma purge --follow <name>`, which derives the
     blobs from the old and the new history. It purges only if the rewrite of the old tip without

@@ -289,6 +289,13 @@ fn a_stale_update_ends_the_command_and_is_not_repeated() {
     assert_eq!(p.hub().updates.get(), updates + 1, "sent once");
     assert_eq!(p.hub().branch("main"), Some(merged));
     assert_eq!(p.m.f.local("main"), Some(merged));
+
+    // The way that the error names: the command again. The hub holds the statement of the first
+    // run, which is the same statement, and the second run purges the hub and the clone.
+    let purged = p.purge_remote().unwrap();
+    assert_eq!(p.hub().branch("main"), Some(purged.purge.new_main()));
+    purged.local.unwrap();
+    assert_eq!(p.m.f.local("main"), Some(purged.purge.new_main()));
 }
 
 #[test]
@@ -520,4 +527,25 @@ fn an_open_pull_request_on_a_branch_with_the_blob_does_not_stop_the_purge_of_the
     assert_eq!(p.hub().branch("main"), Some(purged.purge.new_main()));
     assert_eq!(purged.purge.open_pulls(), [number]);
     assert!(purged.local.is_err(), "{:?}", purged.local);
+}
+
+#[test]
+fn an_open_pull_request_that_forked_from_a_removed_commit_does_not_hold_the_clone_back() {
+    let mut p = Purging::new();
+    p.delete_feature();
+    let fork = p.child_of("mia", p.merged, "docs/fork.md");
+    p.create("heads/fork", fork, &mia());
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("fork"), fork, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let entry = PullEntry::open(now(), human("mia"), branch("fork"), fork, vec![], None).unwrap();
+    let number = by_hand::pull_naming(&p.m.f.clone, &human("mia"), entry, &opening).number();
+
+    let purged = p.purge_remote().unwrap();
+
+    // The plan names the pull request; the purge of the hub voids it, as its branch forked from
+    // a removed commit, so the local purge does not wait for it (ADR-025).
+    assert_eq!(purged.purge.open_pulls(), [number]);
+    purged.local.unwrap();
+    assert_eq!(p.m.f.local("main"), p.hub().branch("main"));
 }

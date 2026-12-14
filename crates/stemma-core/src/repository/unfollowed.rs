@@ -1,7 +1,8 @@
 //! The guard of a clone that has not followed a purge of `main` on its hub (ADR-025, STEMMA-387).
 //!
 //! A fetch that recognized a purge records it in its entry `fetch` with the old and the new tip
-//! (STEMMA-386). The clone keeps the old objects until a person purges it (ADR-014), and its
+//! (STEMMA-386); `purge --remote` records its own purge of the hub the same way in its entry
+//! `push` (STEMMA-389), and below "the entry `fetch`" stands for either. The clone keeps the old objects until a person purges it (ADR-014), and its
 //! local branches may still name the old history. `merge`, `rebase`, `pr merge` and `push`
 //! therefore ask [`Repository::refuse_unfollowed`] before they write a snapshot, a commit, or a
 //! reference, or send anything (`pr merge` with a hub after the fetch of its attempt): a command

@@ -11,8 +11,9 @@
 //! one line, a refused statement, a refusal of the hub, a stale update); 3 once the hub holds the
 //! purge, or may hold it, and the clone has not followed: the clone did not record the receipt,
 //! the outcome on the hub is not known, or the local purge failed or was held back; 5 for damage
-//! and 6 for a lock or a busy hub before the receipt. The fetch of the first step keeps the codes
-//! of `fetch`, and the push those of `push`.
+//! and 6 for a lock or a busy hub before the receipt. The fetch before the purge keeps the codes
+//! of `fetch`, the submission of the statement those of `submit`, and the update those of
+//! `push`.
 
 use std::io::{self, Write};
 
@@ -121,29 +122,43 @@ pub(super) fn purge_remote(
 
 /// The error of a purge that the hub holds while the clone has not followed: exit code 3, which
 /// has precedence over 5 and 6 once the hub holds the purge. A refusal of the plan, or a failure
-/// before the journal, is finished by `purge BLOB --apply`; a journal names its own way on
-/// (`--resume`), which the error says. `written` is a failure to write the result.
+/// before the journal, also after a snapshot of the working copy, is finished by `purge BLOB
+/// --apply`; a journal names its own way on (`--resume`), which the error says. A purge that was
+/// made but not made durable is named as made. `written` is a failure to write the result.
 fn local_failure(
     error: &ApplyPurgeError,
     purged: &RemotePurged,
     blob: ObjectId,
     written: Option<io::Error>,
 ) -> CliError {
-    let way = match error {
-        ApplyPurgeError::Plan(_) | ApplyPurgeError::Snapshot(_) | ApplyPurgeError::Start(_) => {
-            format!("; run `stemma purge {blob} --apply` once that is resolved")
-        }
-        _ => String::new(),
+    let way = if before_journal(error) {
+        format!("; run `stemma purge {blob} --apply` once that is resolved")
+    } else {
+        String::new()
     };
     let unwritten = written.map_or_else(String::new, |error| {
         format!("; the result could not be written either: {error}")
     });
+    let state = if error.made() && !error.pending() {
+        "this clone is purged, but not durably"
+    } else {
+        "this clone is not purged yet"
+    };
     NetworkError::incomplete(format!(
-        "the hub holds the purge as record entry {}, but this clone is not purged yet: \
-         {error}{way}{unwritten}",
+        "the hub holds the purge as record entry {}, but {state}: {error}{way}{unwritten}",
         purged.receipt.number()
     ))
     .into()
+}
+
+/// Whether the local purge failed before it wrote a journal, also after a snapshot of the working
+/// copy: `purge BLOB --apply` starts it again.
+fn before_journal(error: &ApplyPurgeError) -> bool {
+    match error {
+        ApplyPurgeError::Plan(_) | ApplyPurgeError::Snapshot(_) | ApplyPurgeError::Start(_) => true,
+        ApplyPurgeError::AfterSnapshot { source, .. } => before_journal(source),
+        _ => false,
+    }
 }
 
 /// The exit code and the words of a failed `purge --remote`. A refusal of the plan before the
@@ -189,6 +204,18 @@ fn failure(
         }
         .into(),
         RemotePurgeError::Objects(inner) => NetworkError::of_kind(message, inner.kind()).into(),
+        // The words, the hints, and the exit code of `submit`: a busy hub is 6, damage 5.
+        RemotePurgeError::Statement(inner) => match hub {
+            Some((address, transport)) => super::statements::hub_error(
+                &inner,
+                remote,
+                address,
+                transport,
+                "nothing of the purge was sent",
+            ),
+            None => NetworkError::refused(message),
+        }
+        .into(),
         _ => NetworkError::refused(message).into(),
     }
 }
@@ -256,10 +283,11 @@ fn plan_text(purge: &RemotePurge, move_tags: bool) -> String {
 fn purged_remote_text(purged: &RemotePurged, remote: &RemoteName) -> String {
     let purge = &purged.purge;
     let mut text = String::new();
-    // What the fetch of the first step found: a purge of another owner, as `fetch` reports it.
+    // What the fetch before the purge found: a purge of another owner, as `fetch` reports it.
     for found in &purged.fetched.purges {
         text.push_str(&format!(
-            "The fetch found that `main` was purged on `{remote}` by {}: {} -> {}\n    reason: {}\n",
+            "The fetch found that `main` was purged on `{remote}` by {}: {} -> {}\n    \
+             reason: {}\n",
             found.owner,
             short_id(found.old),
             short_id(found.new),
@@ -311,6 +339,9 @@ fn purged_remote_text(purged: &RemotePurged, remote: &RemoteName) -> String {
         Ok(local) => {
             let (_, lines) = purged_text("Purged this clone of", local);
             text.push_str(&lines);
+        }
+        Err(error) if error.made() && !error.pending() => {
+            text.push_str("This clone is purged, but not durably; see the error below\n")
         }
         Err(_) => text.push_str("This clone is not purged yet; see the error below\n"),
     }
