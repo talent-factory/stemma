@@ -444,12 +444,14 @@ Abschnitt 3.3 für die geordneten Tabellen \stopxcell
 \stopxrow
 \startxrow
 \startxcell Maximum über eine Liste von Policies: je Pfad die höchste Stufe, je Stufe die
-grösste Zahl von Freigaben, für die Schranken der kleinste Wert; kommutativ, assoziativ und
-idempotent, also unabhängig von Reihenfolge und Wiederholung; $O(k\,p\,l)$ für $k$ Policies
+grösste Zahl von Freigaben, für \type{reservation} und \type{max-unverified} der kleinste Wert;
+kommutativ, assoziativ und idempotent, also in Stufen, Freigaben und Schranken unabhängig von
+Reihenfolge und Wiederholung;
+$O(k\,p\,l)$ Mustervergleiche für $k$ Policies, $p$ berührte Pfade und $l$ Zeilen je Policy
 \stopxcell
 \startxcell \type{Combined::level_of}, \type{Combined::level_of_path} (\type{policy.rs}) \stopxcell
-\startxcell Abschnitt 1.1, Maximum über eine Folge; Mustervergleich wie bei der Ausschlussdatei
-(Abschnitt 5.4) \stopxcell
+\startxcell Nicht im Buch; Maximum über eine Folge (Abschnitt 1.1), Mustervergleich wie bei der
+Ausschlussdatei (Abschnitt 5.4) \stopxcell
 \stopxrow
 \startxrow
 \startxcell Challenge und Antwort: Der Klon signiert Adresse des Hubs und Nonce mit dem Typ
@@ -808,9 +810,9 @@ Konstruieren Sie dann einen Verlauf mit einem Merge, in dem ein Lauf, der nur an
 Wie viele sind es im schlimmsten Fall, und warum sendet ein solcher Lauf nie zu wenig?
 \item (DUA) Beweisen Sie durch Induktion über den Strom, dass jeder Anfang, der mit einem Commit
 endet, ein vollständiger Stand ist (\in{Abschnitt}[sec:fetch-answer]).
-Nehmen Sie an, ein Sender schreibe einen Commit vor einem seiner Eltern.
-Was hielte das Journal eines abgebrochenen Fetch dann fest,
-und welche Zusage eines \type{have} wäre beim nächsten Versuch falsch
+Angenommen, ein Sender schreibt einen Commit vor einem seiner Eltern.
+Was hält das Journal eines abgebrochenen Fetch dann fest,
+und welche Zusage eines \type{have} ist beim nächsten Versuch falsch
 (\in{Abschnitt}[sec:fetch-resume])?
 \item (DUA) Die Prüfung der Verbindung überspringt einen Teilbaum,
 den ein Elternteil am selben Pfad mit derselben ID hat.
@@ -850,8 +852,8 @@ mit nennenswerter Wahrscheinlichkeit wiederholt, und was eine Wiederholung einem
 \item (AISE) Lassen Sie einen Agenten in einem Klon arbeiten und pushen,
 und senden Sie am Ende der Sitzung einen Anker mit \type{op anchor}.
 Schneiden Sie danach das Ende des Operation Log ab, indem Sie \type{.stemma} durch eine Kopie
-aus der Mitte der Sitzung ersetzen, wie es ein zurückgespieltes Backup täte.
-Was meldet \type{op verify --hub}, und welche Kürzung bliebe unbemerkt
+aus der Mitte der Sitzung ersetzen, wie es beim Zurückspielen eines Backups geschieht.
+Was meldet \type{op verify --hub}, und welche Kürzung bemerkt die Prüfung nicht
 (\in{Abschnitt}[sec:anchor-confirm])?
 Entwerfen Sie eine Regel, wann ein Agent einen Anker senden muss, und begründen Sie ihre Kosten.
 \item (AISE) Der Schlüssel eines Agenten gilt als gestohlen.
@@ -863,8 +865,8 @@ und begründen Sie, warum der Bericht diese Entscheidung nicht selbst trifft.
 \item (AISE) Ein Mensch hat einen Hardware-Schlüssel, seine Agenten haben Schlüssel in Dateien.
 Teilen Sie die Arbeit an einer Änderung der Stufe~3 so auf, dass jede Signatur, die ein Mensch
 verantworten muss, eine Berührung verlangt, und zählen Sie die Berührungen.
-Welche Annahme über das Token prüft Stemma nicht (ADR-020),
-und wie würden Sie sie mit einem echten Token prüfen?
+Welche Annahme über das Hardware-Token prüft Stemma nicht (ADR-020),
+und wie würden Sie sie mit einem echten Hardware-Token prüfen?
 \item (AISE) Ein Agent setzt \type{main} in seinem Klon von Hand, am Kern vorbei, auf einen
 Commit, den niemand freigegeben hat, und versucht, \type{main} auf dem Hub ebenso zu bewegen.
 An welcher Stelle lehnt der Hub ab, und mit welcher Begründung
@@ -1181,7 +1183,7 @@ Bevor eine Zahl in ein ADR kam, wurde gemessen, an echten Stemma-Speichern über
 Loopback-Adresse und an einem synthetischen Verlauf, den \type{scripts/synthetic-history.py}
 mit festem Startwert erzeugt (\type{docs/research/store-measurement.md}).
 Die Notiz leitet Schwellen ab, sagt für jede, ob die Messung sie erreicht, und entscheidet nichts;
-ihre Werte stehen als Vorschläge in ADR-015 und ADR-023.
+ihre Werte stehen als Vorschläge in ADR-015, ADR-023 und ADR-025.
 Ebenso entstanden Stufe und Fenster der Kompression in ADR-029 aus einer Messung.
 Die Notiz nennt auch die Bedingungen: ein Rechner mit macOS, andere Last auf derselben Maschine,
 einzelne Läufe oder Mediane aus fünf.
@@ -1199,9 +1201,9 @@ So entstand dieser Abschnitt neben den Abbildungen für \in{Kapitel}[chap:phase5
 Die Abbildungen gehen zuerst auf \type{main}, und der Text folgt ihnen.
 
 Eine Grenze nennt die Phase ausdrücklich.
-Der Hardware-Schlüssel ist nur mit dem nachgebildeten Token \type{sk-dummy} aus den Tests von
-OpenSSH erprobt.
-Ein Lauf mit einem echten Token braucht einen Menschen, der es berührt,
+Der Hardware-Schlüssel ist nur mit dem nachgebildeten Hardware-Token \type{sk-dummy}
+aus den Tests von OpenSSH erprobt.
+Ein Lauf mit einem echten Hardware-Token braucht einen Menschen, der es berührt,
 und bleibt in ADR-020 als offener Punkt stehen.
 \in{Kapitel}[chap:phase5] wiederholt das im Umfang, bei den Grenzen und in den offenen Fragen,
 damit kein Leser den Typ des Schlüssels für eine erprobte Eigenschaft hält.
