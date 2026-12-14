@@ -22,9 +22,11 @@
 //! the fetch of its attempt), for an upload that failed on the carrier, for a refusal of the hub
 //! (403, with the typed reason, nothing written) and for a stale update (409, with a hint to
 //! fetch); 3 if the hub may hold the push or holds it and the clone did not record it, which a
-//! fetch settles, also when the clone failed on damage after the receipt; 5 for damage before
-//! it; 6 for a lock that is held, a hub that is busy (503) or limits
-//! the requests (429), and a `main` on the hub that moved in every attempt of a merge.
+//! fetch settles, also when the clone failed on damage after the receipt or a gateway answered
+//! the update with 502 and no error message of the protocol (it may have passed the update on); 5 for damage before it; 6 for a lock
+//! that is held, a hub that is busy (503) or limits the requests (429), a gateway that fails
+//! (502) before the update was sent, and a `main` on the hub that moved in every attempt of a
+//! merge.
 
 use std::ffi::OsString;
 use std::io::Write;

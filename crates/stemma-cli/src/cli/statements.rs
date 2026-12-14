@@ -29,9 +29,10 @@
 //! Exit codes (chapter 12): after an entry was written, 3 if the hub could not be reached or its
 //! answer broke off, 1 if the hub refused the statement of the command (the refusal of an older
 //! statement is a line only), and any other failure keeps its own code: 1, 5 for damage, 6 for
-//! a hub that is busy or limits the requests. `pr submit` and `pr show` write nothing and end
-//! with 1 for a refusal and a failure of the hub, an unreachable one among them, 5 for damage,
-//! and 6 for a hub that is busy or limits the requests.
+//! a hub that is busy, limits the requests, or fails as a gateway (502). `pr submit` and
+//! `pr show` write nothing and end with 1 for a refusal and a failure of the hub, an unreachable
+//! one among them, 5 for damage, and 6 for a hub that is busy, limits the requests, or fails as
+//! a gateway.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -50,6 +51,7 @@ use stemma_core::register::Register;
 use stemma_core::remote::{RemoteAddress, RemoteConfig, RemoteName};
 use stemma_core::repository::{FetchError, Outcome, Repository, Submission, SubmitError};
 use stemma_core::{Actor, AllowAll};
+use stemma_remote::Status;
 
 use super::network::{
     connect, connect_noting, key_hint, parse_remote_name, read_public_key, renamed, renamed_to,
@@ -385,6 +387,14 @@ pub(super) fn hub_error(
                 "the statements after the answered ones were not submitted"
             };
             renamed(message, unchanged(remote, &new, nothing))
+        }
+        // A gateway may have passed the sent statement on to the hub before it failed (502), as
+        // for the update of a push: a later call is refused with `unchanged` if the hub holds
+        // it, so this is no code 6, but the code of a hub that broke off after the statement.
+        None if matches!(error, SubmitError::Sent(_))
+            && transport.last_status() == Some(&Status::BadGateway) =>
+        {
+            NetworkError::refused(message)
         }
         None => with_status(message, submit_kind(error), transport),
     }

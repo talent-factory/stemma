@@ -362,10 +362,15 @@ lesen lassen oder der Eintrag vor dem ältesten gezeigten beschädigt ist.
 Ein Skript wiederholt den Befehl nicht; eine Person sieht sich das Repository an.
 \item {\bf 6:} Der Befehl ist gescheitert, weil eine Sperre gehalten ist: die Sperre der
 Referenzen, oder das Log, dessen Schreiber jede Nummer an einen anderen verlor.
-Bei den Befehlen, die einen Hub fragen, steht Code 6 auch für einen Hub, der beschäftigt ist (503)
-oder die Anfragen begrenzt (429), und für eine abgelehnte Anmeldung.
-Bei \type{account} und \type{namespace} gilt das auch für einen Hub, der als Gateway scheitert
-(502); die übrigen Befehle enden dann mit Code 1.
+Bei den Befehlen, die einen Hub fragen, steht Code 6 auch für einen Hub,
+der beschäftigt ist (503), die Anfragen begrenzt (429) oder als Gateway scheitert (502),
+und für eine abgelehnte Anmeldung.
+Das gilt auch, wenn diese Antwort ausserhalb des Protokolls liegt, etwa die Seite eines Proxys.
+Ausnahmen sind ein 502 ohne Fehlermeldung des Protokolls auf das Ref-Update von \type{push},
+\type{pr merge} und \type{purge --remote} und auf die gesendete Erklärung von
+\type{remote visibility}: Das Gateway kann sie an den Hub weitergegeben haben.
+Die drei ersten enden dann mit Code 3, \type{remote visibility} mit Code 1, wie bei einem Hub,
+der nach dem Senden nicht mehr antwortet.
 Bei \type{fetch}, \type{pr merge}, \type{remote visibility} und \type{namespace} steht er ausserdem
 für einen Stand, den ein anderer Schreiber inzwischen bewegte.
 Ein veralteter \type{push} (409) endet mit Code 1, denn vor der Wiederholung kommt ein
@@ -3915,8 +3920,9 @@ Fehler behält seinen Exit-Code, denn ein späterer Aufruf scheitert gleich, bis
 für einen Schlüssel, der die Anmeldung nicht signieren kann,
 einen anderen Schlüssel des Hubs (mit dem Befehl
 \type{remote pin}, der ihn festhält) oder eine Antwort ausserhalb des Protokolls, etwa die Seite
-eines Proxys oder ein Rumpf in zstd, der sich nicht entpacken lässt, 5 für eine beschädigte
-Erklärung im Klon und 6 für einen besetzten Hub oder eine abgelehnte Anmeldung.
+eines Proxys mit einem anderen Status als 502, 503 oder 429 oder ein Rumpf in zstd, der sich
+nicht entpacken lässt, 5 für eine beschädigte Erklärung im Klon und 6 für einen besetzten Hub,
+einen, der als Gateway scheitert (502), oder eine abgelehnte Anmeldung.
 Lehnt der Hub die Erklärung des Befehls ab,
 endet er mit Exit-Code 1; die Ablehnung einer älteren Erklärung desselben Pull Requests steht
 nur als Zeile da. Der Eintrag gilt im Klon in jedem Fall weiter. Ohne Eintrag enden mit
@@ -3928,7 +3934,8 @@ Request nennt, auch eine Nummer, die mehrere Pull Requests eines Fetch teilen.
 \type{submit} schreibt nichts und endet darum nie mit Exit-Code 3: mit 1, wenn der Pull Request
 nur im Klon gilt, wenn der Hub nicht erreichbar ist, eine Erklärung ablehnt
 oder nicht im Protokoll antwortet, mit 5 bei einer beschädigten Erklärung und mit 6 bei einem
-besetzten Hub; die Antworten bis dahin stehen auf der Standardausgabe. \type{show} endet ebenso.
+besetzten Hub oder einem, der als Gateway scheitert (502);
+die Antworten bis dahin stehen auf der Standardausgabe. \type{show} endet ebenso.
 Jeder Befehl, der eine Erklärung einreicht (\type{open}, \type{approve}, \type{close} und
 \type{submit}), endet mit Exit-Code 1 auch für ein Repository eines Namespace, dessen Regeln sich
 nicht bestimmen lassen (409, \type{update namespace-rules}), wie bei \type{remote add}:
@@ -4635,8 +4642,9 @@ gesendet wurde, sagt sie das.
 Beides ist Exit-Code 1.
 Die beiden anderen Fälle sind Exit-Code 6.
 Der Client ändert bei einer Umbenennung keine Konfiguration von sich aus (ADR-027).
-Exit-Code 6: Die Sperre der Referenzen ist gehalten, oder der Hub ist beschäftigt (503) oder
-begrenzt die Anfragen (429), oder er hat die signierte Challenge mit 401 abgelehnt, oder er nimmt
+Exit-Code 6: Die Sperre der Referenzen ist gehalten, oder der Hub ist beschäftigt (503),
+begrenzt die Anfragen (429) oder scheitert als Gateway (502),
+oder er hat die signierte Challenge mit 401 abgelehnt, oder er nimmt
 das Token einer gelungenen Anmeldung nicht mehr an; ein späterer Aufruf kann gelingen, im
 letzten Fall mit einer neuen Anmeldung.
 Exit-Code 3: Der Eintrag steht im Log, aber die Konfiguration liess sich nicht schreiben, oder
@@ -4860,8 +4868,8 @@ Sichtbarkeit schon), \type{not-owner} (kein menschlicher Owner), \type{key}, \ty
 Befehl sie las); eine Erklärung, die sich nicht signieren lässt; ein umbenanntes Repository,
 dessen neuen Namen die Meldung nennt, wobei das Remote seine Adresse behält; ein unbekanntes
 Remote, ein Remote ohne festgehaltenen Schlüssel, eine Antwort, die eine andere Erklärung oder
-ein anderer Schlüssel signiert hat, ein Hub, der nicht erreichbar ist
-oder als Gateway scheitert (502),
+ein anderer Schlüssel signiert hat, ein Hub, der nicht erreichbar ist, ein Gateway, das nach
+dem Senden der Erklärung scheitert (502), denn es kann sie weitergegeben haben,
 und ein Repository eines Namespace, dessen Regeln sich nicht bestimmen lassen
 (409, \type{update namespace-rules}), wie bei \type{remote add}.
 Exit-Code 2: ein Aufruffehler, etwa eine andere Sichtbarkeit als \type{public} oder
@@ -4869,7 +4877,8 @@ Exit-Code 2: ein Aufruffehler, etwa eine andere Sichtbarkeit als \type{public} o
 Exit-Code 5: eine beschädigte Konfiguration des Remote.
 Exit-Code 6: \type{previous <Hash>}, wenn ein anderer Owner die Sichtbarkeit dazwischen geändert
 hat;
-ein Hub, der beschäftigt ist (503) oder Anfragen begrenzt (429), und eine abgelehnte Anmeldung.
+ein Hub, der beschäftigt ist (503), Anfragen begrenzt (429) oder als Gateway scheitert (502),
+bevor die Erklärung gesendet ist, und eine abgelehnte Anmeldung.
 Scheitert der Befehl, nachdem er die Erklärung gesendet hat, ohne dass der Hub mit einem Fehler
 antwortet, sagt die Meldung das; der Hub kann sie dann halten, und ein neuer Aufruf endet mit
 \type{unchanged}, wenn er es tut.
@@ -5152,13 +5161,16 @@ nichts bewegte sich, und die Meldung nennt die Aufrufe \type{remote remove} und
 \type{remote add}, mit denen ein Mensch der Umbenennung folgt;
 ebenso bei \type{pr merge} über den Hub und beim Einreichen einer Erklärung.
 Exit-Code 6 für einen besetzten Hub (503), einen Hub, der Anfragen begrenzt (429),
-und eine gehaltene Sperre;
+und eine gehaltene Sperre, ebenso für einen Hub, der als Gateway scheitert (502), bevor das
+Ref-Update gesendet ist;
 bei \type{pr merge} über den Hub auch für einen Fetch davor, dessen gewollten Commit der Hub mit
 404 und \type{unknown-want} ablehnt, wie bei \type{fetch}.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
 aufgezeichnet hat:
-Die Antwort blieb aus, die Quittung liess sich nicht lesen oder prüfen,
-der Eintrag scheiterte nach ihr, oder die Ausgabe liess sich danach nicht schreiben;
+Die Antwort blieb aus oder war ein 502 ohne Fehlermeldung des Protokolls auf das Ref-Update,
+denn das Gateway kann es an den Hub weitergegeben haben,
+die Quittung liess sich nicht lesen oder prüfen, der Eintrag scheiterte nach ihr,
+oder die Ausgabe liess sich danach nicht schreiben;
 \type{fetch} klärt den Stand.
 Exit-Code 5 für einen Schaden im Repository.
 
@@ -5267,7 +5279,8 @@ schickte: eine Antwort, die sich nicht lesen lässt, ein Bruch der Kette, ein Ei
 Erklärung eines anderen Repositorys oder ohne Signatur des Hubs, Erklärungen ausserhalb der
 Ordnung des Hubs und eine Bewegung von \type{main}, deren Beleg der Hub vor ihr nicht hielt,
 obwohl die Erklärungen über sie hinaus reichen.
-Exit-Code 6: ein beschäftigter Hub, einer, der Anfragen begrenzt, oder eine abgelehnte Anmeldung.
+Exit-Code 6: ein beschäftigter Hub, einer, der Anfragen begrenzt oder als Gateway scheitert
+(502), oder eine abgelehnte Anmeldung.
 
 {\bf Wiederholen.}
 \type{activity} liest nur und lässt sich nach Erfolg, Fehler und Absturz wiederholen.
