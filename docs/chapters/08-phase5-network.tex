@@ -329,6 +329,14 @@ Erst jetzt ruft der Hub die annehmende Operation auf; sie prüft unter der Sperr
 zusammenhängen, und bewegt die Referenz mit Compare-and-Swap.
 \stopitemize
 
+\in{Abbildung}[fig:push-flow] zeigt die Anfragen eines Push mit den Schritten im Klon und die
+beiden Stellen, an denen ein Absturz etwas offen lässt.
+
+\startplacefigure[title={Push zwischen Klon und Hub mit Absturzpunkten},
+    reference=fig:push-flow,location=here]
+\externalfigure[images/push-flow.pdf][width=0.9\textwidth]
+\stopplacefigure
+
 Der Upload ist idempotent: Er kann wiederholt und an Commit-Grenzen in mehrere Anfragen geteilt
 werden.
 Ein abgelehnter Push hinterlässt unbenannte Objekte auf dem Hub, die er nie ausliefert.
@@ -499,6 +507,14 @@ Eine letzte Zeile ohne Zeilenende, die der Anfang einer Zeile ist, wie ein Fetch
 stammt von einem Prozess, der beim Schreiben endete; sie wird beim Öffnen abgeschnitten.
 Jeden anderen Inhalt, auch in einer letzten Zeile ohne Zeilenende, lehnt der Leser mit der
 Nummer der Zeile ab.
+
+\in{Abbildung}[fig:fetch-flow] zeigt den ganzen Fetch mit seinen Anfragen und was ein Absturz an
+jeder Stelle hinterlässt.
+
+\startplacefigure[title={Fetch zwischen Klon und Hub mit Absturzpunkten},
+    reference=fig:fetch-flow,location=here]
+\externalfigure[images/fetch-flow.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 \subsection{Nachrichten und Anfragen}
 
@@ -1031,6 +1047,13 @@ Commits ein aktiver Schlüssel dieses Akteurs.
 Bei $k$ Einträgen mit zusammen $r$ Referenzen und $n$ Namen kostet die Prüfung der Ketten
 $O(k + r \log n)$ Schritte, dazu das Lesen der Bytes und zwei Signaturen je Eintrag.
 Der Stand braucht Speicher für $n$ Namen, und die Prüfung nimmt die Einträge einzeln entgegen.
+\in{Abbildung}[fig:record-chains] zeigt beide Ketten an fünf Einträgen, mit einem Namen, der
+gelöscht und neu angelegt wird.
+
+\startplacefigure[title={Die Kette des Repositorys und die Ketten der Namen},
+    reference=fig:record-chains,location=here]
+\externalfigure[images/record-chains.pdf][width=\textwidth]
+\stopplacefigure
 
 \startinfobox
 {\bf Grenzfälle der Aufzeichnung.}
@@ -1263,6 +1286,14 @@ der Hub hält und mit welchen Zeilen; eine Erklärung, die nur der Klon hat, hei
 \type{not on the hub}.
 \stopitemize
 
+\in{Abbildung}[fig:pr-two-clones] zeigt den Ablauf bis zum Merge über den Hub und zu dem
+\type{fetch}, mit dem auch Klon \type{b} den Merge erfährt.
+
+\startplacefigure[title={Ein Pull Request über zwei Klone},
+    reference=fig:pr-two-clones,location=here]
+\externalfigure[images/pr-two-clones.pdf][width=\textwidth]
+\stopplacefigure
+
 {\bf Offline.}
 Ist der Hub nicht erreichbar, bleibt der Eintrag, und die Erklärung zählt im Klon; der Befehl
 endet mit Exit-Code 3 und nennt \type{stemma pr submit}. Wer weiss, dass er offline ist, sagt es
@@ -1477,6 +1508,13 @@ Bewegte ein anderer Schreiber \type{main} auf dem Hub dazwischen, antwortet der 
 Zeile nennt den Versuch, in dem der Merge landete. Die Stufe kommt aus der Policy von \type{T};
 \type{--level} lehnt der Befehl ab. Weil der Hub die Erklärungen zählt, die er hält, müssen
 Eröffnung, Freigaben und Prüfergebnisse ihm übermittelt sein, etwa mit \type{pr submit}.
+\in{Abbildung}[fig:remote-pointers] zeigt, wohin \type{fetch}, \type{push} und ein Merge über den
+Hub die Zeiger im Klon und auf dem Hub bewegen.
+
+\startplacefigure[title={Zeiger im Klon und auf dem Hub nach fetch, push und einem Merge},
+    reference=fig:remote-pointers,location=here]
+\externalfigure[images/remote-pointers.pdf][width=\textwidth]
+\stopplacefigure
 
 \startinfobox
 {\bf Was der Befehl meldet.}
@@ -2263,6 +2301,13 @@ Jeder Aufruf vollendet den letzten Eintrag, bevor er einen neuen schreibt, also 
 letzte Eintrag unvollendet sein, und jede seiner Referenzen steht am alten oder am neuen Wert.
 Steht eine Referenz an keinem der beiden Werte, hat jemand sie an der Operation vorbei bewegt;
 der Aufruf meldet das und repariert nichts.
+\in{Abbildung}[fig:accept-ref-update] zeigt die Schritte, die Grenze der Ablehnungen und den Weg
+zurück nach einem Absturz.
+
+\startplacefigure[title={Die annehmende Operation mit Ablehnung und Absturzpunkt},
+    reference=fig:accept-ref-update,location=here]
+\externalfigure[images/accept-ref-update.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 Die erste Fassung liest bei jedem Aufruf die ganze Aufzeichnung unter der Sperre.
 Bei $k$ Einträgen kostet ein Ref-Update deshalb $O(k)$ Schritte und zwei Signaturprüfungen je
@@ -2440,9 +2485,14 @@ Die Aussage aus ADR-011 lautet genauer: Ein Hub sieht nie einen Eintrag des Logs
 Nummer und Hash der Spitze.
 Ein Push sendet den Anker nach der Quittung, als eigene Anfrage.
 Der Anker deckt so den Eintrag \type{push}, der die Quittung nennt, und Log und Aufzeichnung
-binden einander.
+binden einander (\in{Abbildung}[fig:anchors]).
 Ein Log gehört zu einem \type{.stemma} und trägt eine zufällige Log-ID, denn ein Akteur kann zwei
 Klone mit demselben Schlüssel haben, und mehrere Akteure schreiben in ein Log.
+
+\startplacefigure[title={Anker in beide Richtungen zwischen Operation Log und Aufzeichnung},
+    reference=fig:anchors,location=here]
+\externalfigure[images/anchors.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 Einen widersprechenden Anker, dieselbe Nummer mit anderem Hash oder eine kleinere Nummer, hält
 der Hub als solchen fest, mit der Signatur des Akteurs als Beleg.
@@ -2738,6 +2788,13 @@ Maximum nie unter sie fällt.
 Die Datei der Namespace-Policy heisst \type{.stemma-namespace-policy}, liegt in der Wurzel des
 Namespace-Repositorys und ist in jedem Repository immer Stufe 3; die \type{.stemma-policy} des
 Namespace-Repositorys regelt nur dieses selbst.
+\in{Abbildung}[fig:namespace] zeigt einen Namespace mit zwei Repositories und wie die beiden
+Policies für eine Änderung zu einem Urteil werden.
+
+\startplacefigure[title={Ein Namespace: Namespace-Repository, die beiden Policies und ihr Maximum},
+    reference=fig:namespace,location=here]
+\externalfigure[images/namespace.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 {\bf Das Maximum über eine Liste.}
 Der Kern kombiniert beliebig viele Policies desselben Formats, nicht genau zwei

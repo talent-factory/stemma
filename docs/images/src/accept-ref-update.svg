@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 620" font-family="Helvetica, Arial, sans-serif">
+<title>Die annehmende Operation: Schritte vor und unter der Sperre, Eintrag vor der Bewegung und die Vollendung nach einem Absturz</title>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker>
+</defs>
+<rect x="0" y="0" width="640" height="620" fill="#FFFFFF"/>
+
+<!-- 1: before the lock -->
+<rect x="60" y="40" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="40" width="8" height="40" fill="#64748B"/>
+<text x="80" y="57" font-size="12.5" font-weight="bold" fill="#0F172A">1  Adresse und ID vergleichen</text>
+<text x="96" y="73" font-size="11" fill="#64748B">liest nichts vom Repository</text>
+<text x="372" y="57" font-size="11" fill="#64748B">vor der Sperre: nur der Vergleich mit dem</text>
+<text x="372" y="72" font-size="11" fill="#64748B">Ref-Update, dessen Signatur schon geprüft ist</text>
+<line x1="205" y1="80" x2="205" y2="98" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 2 to 9: under the lock -->
+<rect x="60" y="100" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="100" width="8" height="40" fill="#64748B"/>
+<text x="80" y="117" font-size="12.5" font-weight="bold" fill="#0F172A">2  Sperre der Referenzen nehmen</text>
+<text x="96" y="133" font-size="11" fill="#64748B">ohne zu warten; Autorisierer fragen</text>
+<line x1="205" y1="140" x2="205" y2="150" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="60" y="152" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="152" width="8" height="40" fill="#64748B"/>
+<text x="80" y="169" font-size="12.5" font-weight="bold" fill="#0F172A">3  Aufzeichnung lesen</text>
+<text x="96" y="185" font-size="11" fill="#64748B">Ketten prüfen, letzten Eintrag vollenden</text>
+<line x1="205" y1="192" x2="205" y2="202" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="60" y="204" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="204" width="8" height="40" fill="#64748B"/>
+<text x="80" y="221" font-size="12.5" font-weight="bold" fill="#0F172A">4  <tspan font-family="Courier, monospace">previous</tspan> und <tspan font-family="Courier, monospace">old</tspan> prüfen</text>
+<text x="96" y="237" font-size="11" fill="#64748B">gegen die Kette jedes Namens</text>
+<line x1="205" y1="244" x2="205" y2="254" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="60" y="256" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="256" width="8" height="40" fill="#64748B"/>
+<text x="80" y="273" font-size="12.5" font-weight="bold" fill="#0F172A">5  Namen und Objekte prüfen</text>
+<text x="96" y="289" font-size="11" fill="#64748B">Zusammenhang jedes neuen Commits</text>
+<line x1="205" y1="296" x2="205" y2="306" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="60" y="308" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="308" width="8" height="40" fill="#64748B"/>
+<text x="80" y="325" font-size="12.5" font-weight="bold" fill="#0F172A">6  Absender bestimmen</text>
+<text x="96" y="341" font-size="11" fill="#64748B">Register an der Spitze von <tspan font-family="Courier, monospace">main</tspan></text>
+<line x1="205" y1="348" x2="205" y2="358" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="60" y="360" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="360" width="8" height="40" fill="#64748B"/>
+<text x="80" y="377" font-size="12.5" font-weight="bold" fill="#0F172A">7  Über jede Referenz urteilen</text>
+<text x="96" y="393" font-size="11" fill="#64748B">Autorisierer, Lease, Gate oder Purge</text>
+<line x1="205" y1="400" x2="205" y2="430" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<line x1="60" y1="416" x2="356" y2="416" stroke="#64748B" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="372" y="412" font-size="12" font-weight="bold" fill="#64748B">Ablehnung bis hier</text>
+<text x="372" y="428" font-size="11" fill="#64748B">Antwort <tspan font-family="Courier, monospace">stale</tspan> oder <tspan font-family="Courier, monospace">refused</tspan>; kein Eintrag,</text>
+<text x="372" y="443" font-size="11" fill="#64748B">keine Referenz dieses Ref-Updates bewegt</text>
+
+<rect x="60" y="432" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="432" width="8" height="40" fill="#6B46C1"/>
+<text x="80" y="449" font-size="12.5" font-weight="bold" fill="#6B46C1">8  Eintrag schreiben</text>
+<text x="96" y="465" font-size="11" fill="#64748B">signiert vom Hub, dauerhaft abgelegt</text>
+<line x1="205" y1="472" x2="205" y2="502" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<line x1="60" y1="488" x2="356" y2="488" stroke="#B91C1C" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="372" y="484" font-size="12" font-weight="bold" fill="#B91C1C">Absturz nach dem Eintrag</text>
+<text x="372" y="500" font-size="11" fill="#0F172A">Das Ref-Update ist angenommen; einige</text>
+<text x="372" y="515" font-size="11" fill="#0F172A">Referenzen stehen noch am alten Wert.</text>
+<text x="372" y="530" font-size="11" fill="#0F172A">Der nächste Aufruf vollendet sie in</text>
+<text x="372" y="545" font-size="11" fill="#0F172A">Schritt 3, bevor er selbst urteilt.</text>
+
+<rect x="60" y="504" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="60" y="504" width="8" height="40" fill="#2F7D32"/>
+<text x="80" y="521" font-size="12.5" font-weight="bold" fill="#2F7D32">9  Referenzen bewegen</text>
+<text x="96" y="537" font-size="11" fill="#64748B">Löschungen zuerst; Eintrag als Quittung</text>
+
+<!-- Return path: the next call completes the entry in step 3 -->
+<path d="M356,496 H362 V172 H352" fill="none" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+<text x="372" y="168" font-size="11" fill="#64748B">der nächste Aufruf vollendet</text>
+<text x="372" y="183" font-size="11" fill="#64748B">hier die Bewegungen</text>
+
+<!-- Bracket of the lock -->
+<path d="M54,100 H46 V544 H54" fill="none" stroke="#64748B" stroke-width="1.5"/>
+<text x="36" y="322" font-size="11" fill="#64748B" text-anchor="middle" transform="rotate(-90 36 322)">unter der Sperre der Referenzen</text>
+
+<text x="20" y="580" font-size="11" fill="#64748B">Alle Referenzen eines Ref-Updates bewegen sich oder keine. Der Upload der Objekte liegt davor</text>
+<text x="20" y="596" font-size="11" fill="#64748B">und läuft ohne Sperre; nur diese Operation bewegt Referenzen.</text>
+</svg>

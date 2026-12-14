@@ -11,18 +11,27 @@ Die Übersicht (\in{Abbildung}[fig:commands]) zeigt auf einen Blick, welche Zone
 ein Befehl berührt: das Arbeitsverzeichnis, den Working-Copy-Commit,
 die Zeiger (Branch, HEAD und Tags) oder das Operation Log.
 Der Zeiger auf den Working-Copy-Commit gehört zur Zone des Working-Copy-Commits.
-Die Befehle der Zusammenarbeit (\type{enforce}, \type{register}, \type{pr}, \type{check} und
-\type{lease}) und die Befehle, die einen Hub fragen, fehlen in der Abbildung; ihre Abschnitte
-nennen, was sie bewegen.
+\in{Abbildung}[fig:commands-hub] tut dasselbe für die Befehle der Zusammenarbeit und des Hubs
+und zeigt in einer eigenen Spalte, ob ein Befehl den Hub nur liest oder dort etwas ändert.
+Der Hub ist keine Zone des Klons; die Remote-Referenzen gehören zur Zone der Zeiger.
 \in{Tabelle}[tab:zones] nennt für die Befehle, bei denen die Zeile mehr zeigt als eine feste
 Wirkung, was sich im Einzelfall bewegt.
 
-\startplacetable[title={Was ein Befehl in seiner Zone bewegt},reference=tab:zones]
-\startxtable[frame=off,option=stretch]
+\startplacetable[title={Was ein Befehl in seiner Zone bewegt},reference=tab:zones,
+    location=split]
+\startxtable[frame=off,split=yes,option=stretch]
+\startxtablehead
 \startxrow[topframe=on,bottomframe=on]
 \startxcell[width=0.26\textwidth] {\bf Befehl} \stopxcell
 \startxcell {\bf Wirkung auf die Zonen} \stopxcell
 \stopxrow
+\stopxtablehead
+\startxtablenext
+\startxrow[topframe=on,bottomframe=on]
+\startxcell[width=0.26\textwidth] {\bf Befehl} \stopxcell
+\startxcell {\bf Wirkung auf die Zonen} \stopxcell
+\stopxrow
+\stopxtablenext
 \startxrow
 \startxcell \type{op restore} \stopxcell
 \startxcell Es hängt vom Eintrag ab, welche Zeiger und Dateien sich bewegen; die Zeile zeigt den Höchstfall. \stopxcell
@@ -76,15 +85,39 @@ des Aufrufs. \stopxcell
 Worktrees, löscht dann sein Verzeichnis und sein Zustandsverzeichnis und nimmt dort HEAD und
 Working-Copy-Commit weg; die Zeile zeigt diesen Worktree. \stopxcell
 \stopxrow
-\startxrow[bottomframe=on]
+\startxrow
 \startxcell \type{worktree list} \stopxcell
 \startxcell Der Befehl liest nur und hat keine Zeile. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{pr} \stopxcell
+\startxcell Die Zeile zeigt \type{pr merge}: Er bewegt \type{main} und zieht den Worktree nach,
+der \type{main} ausgecheckt hat. \type{open}, \type{approve} und \type{close} schreiben eine
+Erklärung und einen Eintrag; den Hub erreichen alle nur über ein Remote. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{check}, \type{lease} \stopxcell
+\startxcell \type{check list} und \type{lease show} lesen nur; \type{check record} erreicht den
+Hub nur mit \type{--remote}. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{remote list} \stopxcell
+\startxcell Der Befehl liest nur die Konfiguration und hat keine Zeile. \stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{purge --follow} \stopxcell
+\startxcell Der Befehl fragt keinen Hub und hat die Zeile von \type{purge --apply}. \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
 
 \startplacefigure[title={Welcher Befehl berührt welche Zone},reference=fig:commands,location=here]
 \externalfigure[images/commands.pdf][width=\textwidth]
+\stopplacefigure
+
+\startplacefigure[title={Welcher Befehl der Zusammenarbeit und des Hubs berührt welche Zone},
+    reference=fig:commands-hub,location=here]
+\externalfigure[images/commands-hub.pdf][width=\textwidth]
 \stopplacefigure
 
 \section{Aufruf und gemeinsame Regeln}
