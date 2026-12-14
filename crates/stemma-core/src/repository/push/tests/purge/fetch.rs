@@ -3,9 +3,16 @@
 //! statements out where the clone lacks the old history, and the local fold leaves out the
 //! statements about removed commits, those that the clone made and those that it received.
 
+use std::cell::Cell;
+use std::collections::HashSet;
+
 use super::*;
+use crate::object::{Blob, BlobId, ObjectId, Tree, TreeId};
 use crate::oplog::ReceivedPurge;
+use crate::repository::accept::{reached_from_all, selection_of_fetch};
 use crate::repository::{Fetched, HubPurge, Restored};
+use crate::store::{sealed, RawObject, StoreError};
+use crate::testutil::DISK_MESSAGE;
 
 impl Purging {
     /// Purges `main` of the hub back to the root, with `more` moves in the same update, and
@@ -378,3 +385,122 @@ fn a_second_purge_that_removes_the_new_tip_of_the_first_keeps_the_history_of_mai
 }
 
 mod follow;
+
+/// A store that serves `left` reads (`get` and `contains`) and fails every read after them, so
+/// that one judgement of the void statements can succeed and a second one fail.
+struct FailingAfter<'a> {
+    inner: &'a dyn ObjectStore,
+    left: Cell<usize>,
+}
+
+impl FailingAfter<'_> {
+    /// Takes one read from the budget, or fails once it is spent.
+    fn read(&self) -> Result<(), StoreError> {
+        let left = self
+            .left
+            .get()
+            .checked_sub(1)
+            .ok_or_else(|| StoreError::Io {
+                operation: "read the object file",
+                path: std::path::PathBuf::from("objects/b3/00/faulty"),
+                source: std::io::Error::other(DISK_MESSAGE),
+            })?;
+        self.left.set(left);
+        Ok(())
+    }
+}
+
+impl sealed::Sealed for FailingAfter<'_> {}
+
+impl ObjectStore for FailingAfter<'_> {
+    fn put_blob(&self, blob: &Blob) -> Result<BlobId, StoreError> {
+        self.inner.put_blob(blob)
+    }
+
+    fn put_tree(&self, tree: &Tree) -> Result<TreeId, StoreError> {
+        self.inner.put_tree(tree)
+    }
+
+    fn put_commit(&self, commit: &Commit) -> Result<CommitId, StoreError> {
+        self.inner.put_commit(commit)
+    }
+
+    fn get(&self, id: &ObjectId) -> Result<Option<RawObject>, StoreError> {
+        self.read()?;
+        self.inner.get(id)
+    }
+
+    fn contains(&self, id: &ObjectId) -> Result<bool, StoreError> {
+        self.read()?;
+        self.inner.contains(id)
+    }
+}
+
+#[test]
+fn a_failing_store_voids_the_same_statements_for_the_selection_and_the_merges() {
+    let mut p = Purging::new();
+    let head = p.m.head;
+    let merged_pull = p.m.opening;
+    // Mia opens a pull request on the head of the merged one; the purge back to that head keeps
+    // both, so a store that serves every read voids neither.
+    let side = p.child_of("mia", head, "docs/side.md");
+    p.create("heads/side", side, &mia());
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("side"), side, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    p.submit(&opening).unwrap();
+    let statement = p.statement(head, &daniel());
+    p.submit(&statement).unwrap();
+    p.send(vec![p.main_to(head, Some(statement.hash()))], &daniel())
+        .unwrap();
+
+    let range = crate::protocol::held::Range::try_new(1, None).unwrap();
+    let held = held_in(
+        &mut *p.hub().statements.borrow_mut(),
+        &range,
+        ReadAccess::Granted,
+    )
+    .unwrap();
+    let entries = p.hub().entries();
+    let store = p.hub().repository.objects();
+    // What the references of the hub reach, as the fetch of a clone passes it after a purge.
+    let live = reached_from_all(store, [head, side]).unwrap();
+    // Whether the opening is selected and the merge named, where the store fails after `left`
+    // reads, and how many reads the selection took.
+    let verdict = |left: usize, live: Option<&HashSet<CommitId>>| {
+        let failing = FailingAfter {
+            inner: store,
+            left: Cell::new(left),
+        };
+        let selection = selection_of_fetch(&held, &entries, &register_of(), &failing, live);
+        let selected = selection
+            .statements
+            .iter()
+            .any(|one| one.hash() == opening.hash());
+        let merged = selection
+            .merges
+            .iter()
+            .any(|merge| merge.pull == merged_pull);
+        ((selected, merged), left - failing.left.get())
+    };
+    for live in [None, Some(&live)] {
+        // A store that fails at once voids both, one that serves every read neither.
+        assert_eq!(verdict(0, live).0, (false, false));
+        let (whole, reads) = verdict(usize::MAX, live);
+        assert_eq!(
+            whole,
+            (true, true),
+            "a store that serves every read voids nothing"
+        );
+        // Wherever the store fails, the opening and the merge get one verdict.
+        for left in 0..=reads {
+            let ((selected, merged), _) = verdict(left, live);
+            assert_eq!(
+                selected,
+                merged,
+                "after {left} reads, live {}",
+                live.is_some()
+            );
+        }
+    }
+}
