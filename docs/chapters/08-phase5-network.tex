@@ -1218,8 +1218,8 @@ Lehnt der Hub einen gewollten Commit mit 404 und dem Fehler \type{unknown-want} 
 seiner Referenzen bewegt, nachdem \type{fetch} die Liste las.
 Die Meldung nennt den Commit statt eines fehlenden Repositorys, und der Befehl endet mit
 Exit-Code 6, denn ein neuer Aufruf liest die Liste wieder.
-Ist der Hub beschäftigt (503) oder begrenzt er die Anfragen (429), endet der Befehl mit
-Exit-Code 6: Ein späterer Aufruf kann gelingen.
+Ist der Hub beschäftigt (503), begrenzt er die Anfragen (429) oder scheitert er als Gateway
+(502), endet der Befehl mit Exit-Code 6: Ein späterer Aufruf kann gelingen.
 In jedem dieser Fälle schreibt der Befehl keinen Eintrag und bewegt keine Remote-Referenz; was an
 Objekten schon ankam, bleibt für den nächsten Fetch.
 \stopinfobox
@@ -1482,11 +1482,13 @@ Eröffnung, Freigaben und Prüfergebnisse ihm übermittelt sein, etwa mit \type{
 {\bf Was der Befehl meldet.}
 Exit-Code 1 für eine Ablehnung, bevor etwas gesendet ist, für eine Ablehnung des Hubs (403) mit
 ihrem vollen Grund und für ein veraltetes Ref-Update (409) mit dem Hinweis auf
-\type{fetch}. Exit-Code 6 für einen besetzten Hub (503) oder einen, der Anfragen begrenzt (429),
-und für ein \type{main}, das sich in jedem Versuch eines Merges bewegte. Exit-Code 3, wenn der Hub
-den Push vielleicht oder sicher hält und der Klon ihn nicht aufgezeichnet hat; ein \type{fetch}
-klärt es, und nach einem Merge zeichnet ein erneuter \type{pr merge} ihn auf. Scheitert nur der
-Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
+\type{fetch}. Exit-Code 6 für einen besetzten Hub (503), einen, der Anfragen begrenzt (429)
+oder als Gateway scheitert (502), und für ein \type{main}, das sich in jedem Versuch eines
+Merges bewegte.
+Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
+aufgezeichnet hat; ein \type{fetch} klärt es, und nach einem Merge zeichnet ein erneuter
+\type{pr merge} ihn auf.
+Scheitert nur der Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
 Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
 nicht, bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,
 prüft \type{op verify} das Log; hat der Hub den Schlüssel gesperrt, hilft nur sein Betreiber;

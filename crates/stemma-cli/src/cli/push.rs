@@ -23,8 +23,8 @@
 //! (403, with the typed reason, nothing written) and for a stale update (409, with a hint to
 //! fetch); 3 if the hub may hold the push or holds it and the clone did not record it, which a
 //! fetch settles, also when the clone failed on damage after the receipt; 5 for damage before
-//! it; 6 for a lock that is held, a hub that is busy (503) or limits
-//! the requests (429), and a `main` on the hub that moved in every attempt of a merge.
+//! it; 6 for a lock that is held, a hub that is busy (503), limits the requests (429), or fails
+//! as a gateway (502), and a `main` on the hub that moved in every attempt of a merge.
 
 use std::ffi::OsString;
 use std::io::Write;

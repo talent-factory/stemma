@@ -29,9 +29,10 @@
 //! Exit codes (chapter 12): after an entry was written, 3 if the hub could not be reached or its
 //! answer broke off, 1 if the hub refused the statement of the command (the refusal of an older
 //! statement is a line only), and any other failure keeps its own code: 1, 5 for damage, 6 for
-//! a hub that is busy or limits the requests. `pr submit` and `pr show` write nothing and end
-//! with 1 for a refusal and a failure of the hub, an unreachable one among them, 5 for damage,
-//! and 6 for a hub that is busy or limits the requests.
+//! a hub that is busy, limits the requests, or fails as a gateway (502). `pr submit` and
+//! `pr show` write nothing and end with 1 for a refusal and a failure of the hub, an unreachable
+//! one among them, 5 for damage, and 6 for a hub that is busy, limits the requests, or fails as
+//! a gateway.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
