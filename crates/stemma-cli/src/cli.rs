@@ -7196,6 +7196,56 @@ mod tests {
     }
 
     #[test]
+    fn a_follow_that_moved_a_pointer_ends_with_code_3_and_a_mismatch_with_code_1() {
+        use stemma_core::object::Blob;
+        use stemma_core::repository::{ApplyPurgeError, FollowPurgeCheck, FollowPurgeError};
+        let (dir, entry, old, rewritten) = {
+            let (_, _, first, _, _) = merge_commit("follow-codes");
+            let (dir, entry) = repository_with_entry("follow-codes");
+            let old = Repository::open(&dir)
+                .unwrap()
+                .refs()
+                .working_copy()
+                .unwrap();
+            let rewritten = first.rewrite(first.tree(), first.author().clone(), 9, "rewritten");
+            (dir, entry, old, rewritten.id())
+        };
+        let blob = Blob::new("key=hunter2").id();
+        // The snapshot of the first purge moved the working copy, then failed: nothing is purged
+        // and no journal is written, but a pointer moved, as for `purge BLOB --apply`.
+        let moved = FollowPurgeError::Apply {
+            purged: Vec::new(),
+            left: vec![blob],
+            error: Box::new(ApplyPurgeError::Snapshot(SnapshotError::Update(
+                UpdateError::PartlyMoved {
+                    entry: Box::new(entry),
+                    source: RefError::Locked {
+                        path: dir.clone(),
+                        holder: stemma_core::refs::LockHolder::Unknown,
+                    },
+                },
+            ))),
+        };
+        assert!(moved.made());
+        assert_eq!(CliError::FollowPurge(moved).exit_code(), ExitCode::from(3));
+        let mismatch = FollowPurgeError::Mismatch(Box::new(FollowPurgeCheck {
+            old,
+            rewritten,
+            expected: None,
+        }));
+        assert!(
+            mismatch.to_string().contains("make a new clone of the hub"),
+            "{mismatch}"
+        );
+        assert_eq!(
+            CliError::FollowPurge(mismatch).exit_code(),
+            ExitCode::FAILURE,
+            "nothing was written"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_commit_with_two_parents_lists_both_in_the_text_and_the_json() {
         let (dir, first_id, first, merge_id, merge) = merge_commit("log-two-parents");
         let second_id = merge.parents()[1];

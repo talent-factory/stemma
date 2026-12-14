@@ -520,3 +520,54 @@ fn a_missing_new_tip_is_damage_and_not_another_rewrite() {
     );
     assert_eq!(error.kind(), FailureKind::Damaged);
 }
+
+#[test]
+fn a_local_branch_on_the_old_history_is_rewritten_with_it() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    // Work of the clone that the hub never saw: a commit on the merge, which still names the
+    // secret in its tree, on a branch of its own.
+    let register = register_of().encode();
+    let files =
+        p.m.f
+            .files_with(&register, &[("docs/a.md", "a\n"), ("notes.md", "mine\n")]);
+    let topic = p.m.f.commit("daniel", &files, vec![merged]);
+    p.m.f.set("topic", topic);
+    let new = p.purge_blobs(merged, &[secret_a()], &[]);
+    p.fetch_from_hub(&clone);
+    assert!(
+        clone.refuse_unfollowed(&[topic]).is_err(),
+        "the guard holds"
+    );
+
+    let planned = plan(&clone, "daniel").unwrap();
+
+    assert_eq!(planned.blobs(), [secret_a()]);
+    let moved = planned.plans()[0]
+        .rewrites()
+        .iter()
+        .any(|(old, _)| *old == topic);
+    assert!(moved, "the plan rewrites the commit of the branch");
+
+    follow(&clone, "daniel").unwrap();
+
+    let rewritten = clone.refs().branch(&branch("topic")).unwrap().unwrap();
+    assert_ne!(rewritten, topic, "the branch moved to the rewrite");
+    let commit = clone.objects().get_commit(&rewritten).unwrap().unwrap();
+    assert_eq!(
+        commit.parents(),
+        [new],
+        "it sits on the new history of the hub"
+    );
+    assert_eq!(main_of(&clone), Some(new));
+    assert!(!holds(&clone, secret_a()));
+    assert!(
+        holds(&clone, Blob::new("mine\n").id()),
+        "the work of the clone stays"
+    );
+    assert!(
+        clone.refuse_unfollowed(&[rewritten]).is_ok(),
+        "the guard ends"
+    );
+}

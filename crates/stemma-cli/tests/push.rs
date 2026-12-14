@@ -1531,3 +1531,102 @@ fn purge_remote_shows_its_plan_then_purges_the_hub_first_and_the_clone_after_it(
     );
     assert_eq!(again.code, 1, "{}", again.stderr);
 }
+
+// Another clone follows the purge of the hub, `purge --follow` (STEMMA-390).
+
+#[test]
+fn another_clone_follows_the_purge_of_the_hub_with_purge_follow() {
+    let Some(world) = World::new() else { return };
+    let other = world.clone_as("other");
+    let secret = blob_of("hello\n");
+    let purged = run(
+        &world.copy,
+        &[
+            "purge",
+            &secret,
+            "--remote",
+            "origin",
+            "--apply",
+            "--reason",
+            "a key was committed",
+            "--key",
+            &world.key,
+            "--actor",
+            ACTOR,
+        ],
+    );
+    assert_eq!(purged.code, 0, "{}", purged.stderr);
+    let new = world.hub.branch("main").unwrap();
+    let old = branch_commit(&other, "main");
+    assert_ne!(old, new);
+    ok(&other, &["fetch", "--actor", ACTOR, "origin"]);
+
+    // The plan writes nothing.
+    let entries = operations(&other).len();
+    let plan = run(&other, &["purge", "--follow", "origin", "--actor", ACTOR]);
+
+    assert_eq!(plan.code, 0, "{}", plan.stderr);
+    let lines: Vec<&str> = plan.stdout.lines().collect();
+    assert_eq!(
+        lines[0],
+        "Would follow the purges of `main` on origin; nothing is written"
+    );
+    assert!(
+        lines.contains(&format!("    purge {old} -> {new} by human daniel").as_str()),
+        "{}",
+        plan.stdout
+    );
+    assert!(
+        lines.contains(&format!("    rewrite {old} -> {new} (the new tip of the purge)").as_str()),
+        "{}",
+        plan.stdout
+    );
+    assert!(
+        lines.contains(&format!("    blob {secret}").as_str()),
+        "{}",
+        plan.stdout
+    );
+    assert_eq!(
+        lines.last(),
+        Some(
+            &"Run it with --follow origin --apply; each blob is purged in turn, and a purge \
+              cannot be undone"
+        )
+    );
+    assert_eq!(branch_commit(&other, "main"), old, "nothing is written");
+    assert_eq!(operations(&other).len(), entries);
+
+    let followed = run(
+        &other,
+        &["purge", "--follow", "origin", "--apply", "--actor", ACTOR],
+    );
+
+    assert_eq!(followed.code, 0, "{}", followed.stderr);
+    assert!(
+        followed
+            .stdout
+            .starts_with("Followed the purges of `main` on origin: purged 1 blob\n"),
+        "{}",
+        followed.stdout
+    );
+    assert!(
+        followed.stdout.contains(&format!("Purged blob {secret}")),
+        "{}",
+        followed.stdout
+    );
+    assert_eq!(
+        branch_commit(&other, "main"),
+        new,
+        "the same commits as the hub"
+    );
+    // The entries `fetch` are stubs now: there is no purge left to follow.
+    let again = run(&other, &["purge", "--follow", "origin", "--actor", ACTOR]);
+    assert_eq!(again.code, 1, "{}", again.stderr);
+    assert!(
+        again
+            .stderr
+            .contains("no fetch from `origin` recorded a purge"),
+        "{}",
+        again.stderr
+    );
+}
