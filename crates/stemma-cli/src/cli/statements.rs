@@ -51,6 +51,7 @@ use stemma_core::register::Register;
 use stemma_core::remote::{RemoteAddress, RemoteConfig, RemoteName};
 use stemma_core::repository::{FetchError, Outcome, Repository, Submission, SubmitError};
 use stemma_core::{Actor, AllowAll};
+use stemma_remote::Status;
 
 use super::network::{
     connect, connect_noting, key_hint, parse_remote_name, read_public_key, renamed, renamed_to,
@@ -386,6 +387,14 @@ pub(super) fn hub_error(
                 "the statements after the answered ones were not submitted"
             };
             renamed(message, unchanged(remote, &new, nothing))
+        }
+        // A gateway may have passed the sent statement on to the hub before it failed (502), as
+        // for the update of a push: a later call is refused with `unchanged` if the hub holds
+        // it, so this is no code 6, but the code of a hub that broke off after the statement.
+        None if matches!(error, SubmitError::Sent(_))
+            && transport.last_status() == Some(&Status::BadGateway) =>
+        {
+            NetworkError::refused(message)
         }
         None => with_status(message, submit_kind(error), transport),
     }

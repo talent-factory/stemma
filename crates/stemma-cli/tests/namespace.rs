@@ -1999,11 +1999,15 @@ fn remote_visibility_ends_with_1_for_a_refusal_and_6_for_a_later_statement() {
 }
 
 #[test]
-fn remote_visibility_ends_with_6_for_a_hub_that_fails_as_a_gateway() {
+fn remote_visibility_ends_with_6_for_a_gateway_that_fails_before_the_statement_is_sent() {
     let Some(keys) = keys() else { return };
-    // A 502 to the reading of the statements, before the statement is sent, and to the
-    // submission itself: a later call can succeed (STEMMA-382).
-    for sent in [false, true] {
+    // A 502 to the reading of the statements, before the statement is sent: a later call can
+    // succeed (STEMMA-382). A 502 to the submission itself is 1, as the gateway may have passed
+    // the statement on, and a later call is then refused with `unchanged`.
+    for (sent, code, said) in [
+        (false, 6, "a later call can succeed"),
+        (true, 1, "so the hub may hold it"),
+    ] {
         let refs = refs_of(&keys);
         let (clone, _hub) = clone_with_remote(&keys, |hub| {
             let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
@@ -2027,12 +2031,8 @@ fn remote_visibility_ends_with_6_for_a_hub_that_fails_as_a_gateway() {
                 common::ACTOR,
             ],
         );
-        assert_eq!(result.code, 6, "{}", result.stderr);
-        assert!(
-            result.stderr.contains("a later call can succeed"),
-            "{}",
-            result.stderr
-        );
+        assert_eq!(result.code, code, "{}", result.stderr);
+        assert!(result.stderr.contains(said), "{}", result.stderr);
         assert!(result.stdout.is_empty(), "{}", result.stdout);
     }
 }

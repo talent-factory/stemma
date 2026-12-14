@@ -11,10 +11,10 @@
 //! one line, a refused statement, a refusal of the hub, a stale update); 3 once the hub holds the
 //! purge, or may hold it, and the clone has not followed: the clone did not record the receipt,
 //! the outcome on the hub is not known, or the local purge failed or was held back; 5 for damage
-//! and 6 for a lock, or a hub that is busy, limits the requests, or fails as a gateway (502),
-//! before the receipt. The fetch before the purge keeps the codes
-//! of `fetch`, the submission of the statement those of `submit`, and the update those of
-//! `push`.
+//! and 6 for a lock, or a hub that is busy, limits the requests, or fails as a gateway (502)
+//! before the update was sent; a 502 to the update itself is 3, as for `push`. The fetch before
+//! the purge keeps the codes of `fetch`, the submission of the statement those of `submit`, and
+//! the update those of `push`.
 
 use std::io::{self, Write};
 

@@ -1485,7 +1485,7 @@ ihrem vollen Grund und für ein veraltetes Ref-Update (409) mit dem Hinweis auf
 \type{fetch}. Exit-Code 6 für einen besetzten Hub (503) oder einen, der Anfragen begrenzt (429),
 und für ein \type{main}, das sich in jedem Versuch eines Merges bewegte.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
-aufgezeichnet hat, auch nach einem 502 auf das Ref-Update;
+aufgezeichnet hat, auch nach einem 502 ohne Fehlermeldung des Protokolls auf das Ref-Update;
 ein \type{fetch} klärt es, und nach einem Merge zeichnet ein erneuter \type{pr merge} ihn auf.
 Scheitert nur der Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
 Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
