@@ -2051,8 +2051,8 @@ Hubs liegt, damit die Meldung den Purge nennt.
 \item \type{push}: der neue Commit jeder Referenz, die sich bewegt.
 \stopitemize
 Die Ablehnung endet mit Exit-Code 1 und nennt den Commit, den Purge mit alter und neuer Spitze
-und seinem Owner und den Weg weiter: einen Purge des Klons, den ein Mensch ausführt, mit der ID
-des Blobs vom Owner.
+und seinem Owner und den Weg weiter: einen Purge des Klons, den ein Mensch ausführt, mit
+\type{purge --follow} (\in{Abschnitt}[sec:follow-purge]) oder mit der ID des Blobs vom Owner.
 Danach nennen die Branches die umgeschriebenen Commits, und die Einträge \type{fetch} mit der
 alten Geschichte sind Stubs; alle vier Befehle arbeiten wieder.
 Ein Befehl, der keinen entfernten Commit mitbringt, arbeitet schon vorher wie bisher, etwa ein
@@ -2071,8 +2071,7 @@ Ein Klon ohne diesen Commit lässt sie weg; er urteilt strenger, bis der Hub die
 \item Eine Erklärung, die der Klon nach dem Fetch des Purge und vor seinem eigenen Purge macht,
 liegt nach dem Purge und zählt weiter (ADR-025).
 \item Der Fetch schreibt keinen Branch um.
-Ein Befehl, mit dem der Klon dem Purge folgt (\type{purge --follow}), ist entschieden, aber noch
-nicht gebaut (\in{Abschnitt}[sec:phase5-open]).
+Mit \type{purge --follow} folgt der Klon dem Purge (\in{Abschnitt}[sec:follow-purge]).
 \item Die Sperre kennt Commits und nicht den Blob: Ein Branch, der den Blob nur in eigenen
 Commits hält, bringt ihn mit, wie auf dem Hub.
 \item Die Sperre kennt nur die Purges, die ein Fetch aufgezeichnet hat.
@@ -2116,9 +2115,58 @@ Der nächste Fetch nennt sie wieder, denn kein Eintrag nennt sie mehr, und eine 
 dabei die Nummer seines eigenen Eintrags.
 Die Dateien der Menge bleiben; solange kein Eintrag sie nennt, zählen sie nicht.
 
+Die ID des Blobs nennt die Erklärung des Purge nicht, denn jeder Leser sähe sie für immer.
+Wer sie nicht vom Owner hat, folgt mit \type{stemma purge --follow <name>} (ADR-014).
+Der Befehl leitet die Blobs aus der alten und der neuen Geschichte ab, die der Klon hält.
+Die alte Geschichte ist, was die alten Spitzen der aufgezeichneten Purges des Remotes erreichen,
+und was die Remote-Referenz \type{main} vor jedem dieser Fetches erreichte.
+Die neue ist, was die neue Spitze und \type{main} nach dem letzten dieser Fetches erreichen.
+Eine frühere neue Spitze kann die alte Spitze eines späteren Purge sein.
+Ein Blob, den ein Baum der alten Geschichte nennt und kein Baum der neuen, hat die Geschichte
+verlassen.
+Ein Purge nimmt nur den Blob selbst aus einem Baum, also sind das genau die gepurgten Blobs.
+
+Bevor er etwas schreibt, schreibt der Befehl jede Spitze der alten Geschichte, die der Klon hält,
+im Speicher ohne diese Blobs um und prüft das Ergebnis.
+Es muss in jedem Fall ein Commit der neuen Geschichte sein, und dazu gilt:
+
+\startitemize[n]
+\item Hält der Klon die alte und die neue Spitze eines Purge, muss die Umschreibung der alten
+Spitze die der neuen sein.
+Beim letzten Purge ist das genau die neue Spitze, die der Eintrag der Aufzeichnung nennt.
+Hat ein Fetch die neue Spitze eines früheren Purge gebracht, bevor ein späterer sie umschrieb,
+verlieren beide die späteren Blobs gleich.
+Ein \type{main}, das auf dem Hub seither weiterging, stört nicht: Verglichen wird mit der Spitze
+des Purge, nicht mit dem heutigen \type{main}.
+\item Hält der Klon die alte Spitze nicht, weil \type{main} zwischen seinem letzten Fetch und dem
+Purge weiterging, bleibt es bei der Regel über die neue Geschichte
+(entschieden mit dem Autor am 13.~Dezember 2026).
+Die Commits dazwischen kamen nicht mit einem Abruf von \type{main} in den Klon, also berührt
+sein Purge nichts, was er nicht prüfen kann.
+Eine Ausnahme ist ein eigener Commit, der \type{main} auf dem Hub über einen anderen Branch
+erreicht hat: \type{--follow} sieht ihn nicht und meldet, es gebe nichts zu purgen; für ihn
+nennt die Meldung \type{purge BLOB --apply} mit der ID des Blobs vom Owner.
+\stopitemize
+
+Stimmt eine Umschreibung nicht, hat der Owner die Geschichte anders umgeschrieben als ein Purge,
+und der Befehl lehnt ab; der Ausweg ist ein neuer Klon.
+Sonst purgt er jeden Blob für sich, in der Reihenfolge der IDs.
+Das ergibt dieselben Commits wie ein Purge aller Blobs auf einmal, denn jeder nimmt nur seinen
+Blob aus den Bäumen.
+Ohne \type{--apply} zeigt der Befehl den Plan, und nur ein Mensch darf ihn ausführen.
+
 \startinfobox
 {\bf Grenzen.}
 \startitemize
+\item Bricht \type{purge --follow} nach dem ersten Blob ab, sind die Einträge \type{fetch} meist
+schon Stubs, und ein zweiter Aufruf findet keinen Purge mehr.
+Die Meldung nennt die Blobs, die bleiben; \type{stemma purge BLOB --apply} purgt jeden davon,
+nach \type{stemma purge --resume}, wenn der gescheiterte Purge sein Journal hinterliess.
+Bis dahin kennt die Sperre diese Blobs nicht mehr, denn die Stubs haben sie beendet (ADR-025).
+\item Wie jeder lokale Purge macht \type{purge --follow} jeden Eintrag zum Stub, der einen
+umgeschriebenen Commit nennt, auch einen Eintrag \type{fetch} eines anderen Remotes mit einem
+Purge seines Hubs.
+Dieser Purge ist danach nicht mehr aufgezeichnet, und seine Sperre endet (ADR-025).
 \item Ein Eintrag \type{fetch} kann die Grenze eines Schlüssels gebracht haben, den ein anderes
 Log ausgemustert oder widerrufen hat (\in{Abschnitt}[sec:register]).
 Wird er ein Stub, rückte die Grenze ohne Ausgleich zum nächsten Eintrag \type{fetch}, der sie
@@ -3690,14 +3738,12 @@ Ein anderer Klon erkennt den Purge beim \type{fetch}, und seine Erklärungen üb
 Commits zählen nicht mehr (\in{Abschnitt}[sec:fetch-purge]).
 Befehle, die entfernte Commits wieder einbrächten, lehnt der Klon ab, bis ein Mensch den Purge
 auch dort ausführt (\in{Abschnitt}[sec:fetch-purge]).
-Was ein lokaler Purge danach mit Remote-Referenzen, Erklärungen und Pull Requests tut, ist gebaut
-(\in{Abschnitt}[sec:follow-purge]).
+Was ein lokaler Purge danach mit Remote-Referenzen, Erklärungen und Pull Requests tut, ist gebaut,
+ebenso \type{purge --follow}, das die Blobs selbst ableitet (\in{Abschnitt}[sec:follow-purge]).
 Der Befehl, der das Geheimnis zuerst auf dem Hub und danach im eigenen Klon entfernt, ist gebaut
 (\in{Abschnitt}[sec:purge-remote]).
 Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
 auf einem Hub lag, muss in jedem Fall ersetzt werden.
-Entschieden, aber noch nicht gebaut ist \type{purge --follow}, mit dem ein anderer Klon die
-Blobs aus der alten und der neuen Geschichte ableitet (ADR-014).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
 Vorschläge in ADR-015 und ADR-023 eingetragen

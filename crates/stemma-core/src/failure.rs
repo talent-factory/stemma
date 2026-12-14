@@ -15,10 +15,10 @@ use crate::merge::MergeError;
 use crate::oplog::OpLogError;
 use crate::refs::RefError;
 use crate::repository::{
-    ApplyPurgeError, CheckoutError, CommitError, DiffError, InitError, JournalError,
-    MergeBranchError, OpenError, PurgeError, PurgeFailure, RebaseError, RestoreError, RewriteError,
-    SnapshotError, StatusError, SwitchError, TrackError, UnfollowedError, UpdateError,
-    WorktreeError,
+    ApplyPurgeError, CheckoutError, CommitError, DiffError, FollowPurgeError, InitError,
+    JournalError, MergeBranchError, OpenError, PurgeError, PurgeFailure, RebaseError, RestoreError,
+    RewriteError, SnapshotError, StatusError, SwitchError, TrackError, UnfollowedError,
+    UpdateError, WorktreeError,
 };
 use crate::store::{ReadError, StoreError};
 use crate::verify::VerifyError;
@@ -965,6 +965,16 @@ impl Classify for PurgeError {
             | Self::Unsound { .. } => FailureKind::Other,
             // A statement that cannot be read is damage of the set.
             Self::UnreadableOpening { .. } => FailureKind::Damaged,
+        }
+    }
+}
+
+impl Classify for FollowPurgeError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            Self::Plan(error) => error.kind(),
+            Self::Apply { error, .. } => error.kind(),
+            Self::NoPurge { .. } | Self::Mismatch(_) => FailureKind::Other,
         }
     }
 }

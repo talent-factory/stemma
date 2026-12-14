@@ -40,7 +40,7 @@ impl Purging {
 
     /// Lands a second pull request of Mia on `main` of the hub through the clone of Daniel, so
     /// that `main` moves past the merge, and returns its tip.
-    fn land_another(&mut self) -> CommitId {
+    pub(super) fn land_another(&mut self) -> CommitId {
         let tip = self.merged;
         let head = self.child_of("mia", tip, "docs/b.md");
         self.m.f.set("second", head);

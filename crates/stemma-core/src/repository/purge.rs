@@ -12,12 +12,16 @@
 //! finishes or undoes a purge that stopped (STEMMA-48).
 
 mod apply;
+mod follow;
 mod journal;
 mod remote;
+#[cfg(test)]
+pub(crate) use follow::rewrite_into;
 #[cfg(any(fuzzing, test))]
 pub(crate) use journal::fuzz as fuzz_journal;
 
 pub use apply::{Aborted, ApplyPurgeError, PurgeFailure, PurgeStep, Purged};
+pub use follow::{FollowPurgeCheck, FollowPurgeError, FollowPurgePlan, FollowedPurge};
 pub use journal::JournalError;
 pub use remote::{HubBranch, LeftOut, RemotePurge, RemotePurgeError, RemotePurged};
 
@@ -651,7 +655,8 @@ struct Places {
 /// what is kept does not read the history a second time.
 struct Planner<'a> {
     objects: &'a FsObjectStore,
-    blob: BlobId,
+    /// The blobs that leave the trees: the purged one, or the ones that `--follow` derived.
+    blobs: HashSet<ObjectId>,
     /// Every tree that was looked at, with the ID of its new version if it holds the blob.
     trees: HashMap<TreeId, Option<TreeId>>,
     /// The subtrees of every tree, old and new, and whether it names the blob itself.
@@ -680,9 +685,15 @@ struct Planner<'a> {
 
 impl<'a> Planner<'a> {
     fn new(objects: &'a FsObjectStore, blob: BlobId) -> Self {
+        Self::with_blobs(objects, &[blob])
+    }
+
+    /// A planner that takes every blob of `blobs` out of the trees at once, as the purges of
+    /// these blobs one after another do (ADR-014, `purge --follow`).
+    fn with_blobs(objects: &'a FsObjectStore, blobs: &[BlobId]) -> Self {
         Self {
             objects,
-            blob,
+            blobs: blobs.iter().map(|blob| blob.object_id()).collect(),
             trees: HashMap::new(),
             tree_links: HashMap::new(),
             tree_files: HashMap::new(),
@@ -786,7 +797,7 @@ impl<'a> Planner<'a> {
         let mut directories = Vec::new();
         for entry in tree.entries() {
             if FileMode::from_entry_mode(entry.mode()).is_some() {
-                if entry.id() == self.blob.object_id() {
+                if self.blobs.contains(&entry.id()) {
                     changed = true;
                     holds_blob = true;
                     files.push(entry.name().to_owned());
@@ -889,7 +900,7 @@ impl<'a> Planner<'a> {
         for id in self.objects.ids().map_err(store)? {
             let known = self.trees.contains_key(&TreeId::new(id))
                 || self.commits.contains_key(&CommitId::new(id))
-                || id == self.blob.object_id();
+                || self.blobs.contains(&id);
             if known {
                 continue;
             }
@@ -972,7 +983,7 @@ impl<'a> Planner<'a> {
             trees.extend(found.trees);
         }
         // The purged blob goes with the delete set already.
-        blobs.remove(&self.blob);
+        blobs.retain(|blob| !self.blobs.contains(&blob.object_id()));
         // Only what a command stored is deleted: the view of most commits was never shown.
         let stored = |id: ObjectId| self.objects.contains(&id).map_err(store);
         let mut views = Views {

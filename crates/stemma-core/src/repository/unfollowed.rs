@@ -8,7 +8,8 @@
 //! reference, or send anything (`pr merge` with a hub after the fetch of its attempt): a command
 //! that would bring a removed commit along is refused, such as a `rebase` of the old `main` onto
 //! the new one, which would replay the removed commits and with them the secret. No fetch moves a
-//! local branch (ADR-008), so the way on is a local purge by a person.
+//! local branch (ADR-008), so the way on is a local purge by a person, with
+//! `stemma purge --follow <name>` (STEMMA-390) or with the blob ID.
 //!
 //! A commit brings a removed commit along if its history reaches one: a commit that the old
 //! history of a recorded purge reaches and the new history does not. The old history is what the
@@ -83,7 +84,8 @@ impl fmt::Display for UnfollowedError {
                 f,
                 "commit {} reaches commits that the purge of `main` on the hub by {} removed \
                  ({} to {}), and this clone has not followed the purge: a person purges it \
-                 first, with `stemma purge BLOB --apply` and the blob ID from the owner",
+                 first, with `stemma purge --follow <name> --apply` for the remote of the hub, \
+                 or with `stemma purge BLOB --apply` and the blob ID from the owner",
                 found.commit, found.owner, found.old, found.new
             ),
             Self::Log(error) => write!(f, "the log of the recorded purges: {error}"),
