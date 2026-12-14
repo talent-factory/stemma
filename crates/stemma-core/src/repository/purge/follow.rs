@@ -4,8 +4,8 @@
 //! The person names the remote, not the blob: the purge statement does not name it (ADR-014).
 //! The blobs are derived from the history. The old history is what the old tips of the purges
 //! that the entries `fetch` of the remote recorded reach, and what the remote reference `main`
-//! reached before each such fetch; the new history is what the new tip of the last recorded purge
-//! and the remote reference `main` after its fetch reach. A blob that a tree of the old history
+//! reached before each such fetch; the new history is what the new tips of the purges that the
+//! last such fetch recorded and the remote reference `main` after it reach. A blob that a tree of the old history
 //! names and no tree of the new history names left the history. Every other blob stays, as a
 //! purge takes only the purged blob out of a tree, so for the purges of the hub these are exactly
 //! the purged blobs that the clone holds.
@@ -18,8 +18,10 @@
 //! recorded before a later purge rewrote its new tip, both lose the later blobs alike. Where the
 //! clone does not hold the old tip, because `main` moved on the hub between the last fetch and the
 //! purge, the rule on the new history is all (decided by the author on 2026-12-13, STEMMA-390):
-//! the commits between the tip that it held and the old tip were never in the clone, so its purge
-//! touches nothing that it cannot check.
+//! the commits between the tip that it held and the old tip did not come to the clone by a fetch
+//! of `main`, so its purge touches nothing that it cannot check. A commit of its own that reached
+//! `main` on the hub by a push of another branch is such a commit: the follow does not see it,
+//! and its blob is purged with `stemma purge BLOB --apply` (ADR-014, open items).
 //!
 //! If a rewrite does not match, the owner rewrote the history in another way than a purge does,
 //! and the command refuses: a new clone is the way out. The rewrite is the same as that of the
@@ -149,9 +151,12 @@ pub enum FollowPurgeError {
     Plan(PurgeError),
     /// The purge of a blob was refused or stopped. The purges before it are made.
     Apply {
+        /// The remote whose purges were followed.
+        remote: RemoteName,
         /// The purges that are made, in the order of the blobs.
         purged: Vec<Purged>,
-        /// The blob whose purge failed, and the blobs after it, which are still to purge.
+        /// The blobs that are still to purge: the one whose purge failed, unless the failure came
+        /// after its purge was finished, and the blobs after it.
         left: Vec<BlobId>,
         /// Why the purge of the first of them failed.
         error: Box<ApplyPurgeError>,
@@ -183,7 +188,9 @@ impl fmt::Display for FollowPurgeError {
             Self::NoPurge { remote } => write!(
                 f,
                 "no fetch from `{remote}` recorded a purge of `main` that this clone has not \
-                 followed; `stemma fetch {remote}` recognizes a purge of the hub"
+                 followed; `stemma fetch {remote}` recognizes a purge of the hub, and a `purge \
+                 --follow` that stopped halfway is finished with `stemma purge BLOB --apply` for \
+                 the blobs that its error named"
             ),
             Self::Mismatch(check) => {
                 write!(
@@ -208,6 +215,7 @@ impl fmt::Display for FollowPurgeError {
             }
             Self::Plan(error) => error.fmt(f),
             Self::Apply {
+                remote,
                 purged,
                 left,
                 error,
@@ -221,14 +229,26 @@ impl fmt::Display for FollowPurgeError {
                 }
                 let left: Vec<String> = left.iter().map(ToString::to_string).collect();
                 if error.pending() {
-                    // `purge BLOB --apply` is refused while the journal stays, and `--resume`
-                    // may finish the purge of the first of the blobs.
+                    // `purge BLOB --apply` is refused while the journal stays. The journal may be
+                    // that of the first of the blobs, or of a purge that stopped before the
+                    // command: `--resume` finishes it, `--abort` may undo it.
                     write!(
                         f,
-                        "{error}; then still to purge, each with `stemma purge BLOB --apply`, \
-                         those of these blobs that the clone still holds: {}",
+                        "{error}; then `stemma purge --follow {remote} --apply` follows again if \
+                         it still finds the purges, else purge each with `stemma purge BLOB \
+                         --apply` those of these blobs that the clone still holds: {}",
                         left.join(", ")
                     )
+                } else if purged.is_empty() && !finished(error) {
+                    // No purge entry is written, so the entries that recorded the purges are no
+                    // stubs: the follow can run again, with its check of the rewrite.
+                    write!(
+                        f,
+                        "{error}; nothing is purged, so `stemma purge --follow {remote} --apply` \
+                         may run again"
+                    )
+                } else if left.is_empty() {
+                    write!(f, "{error}; no blob is left to purge")
                 } else {
                     write!(
                         f,
@@ -238,6 +258,16 @@ impl fmt::Display for FollowPurgeError {
                 }
             }
         }
+    }
+}
+
+/// Whether the purge that failed is finished nevertheless: only the flush after the removal of
+/// its journal failed, so its blob is gone.
+fn finished(error: &ApplyPurgeError) -> bool {
+    match error {
+        ApplyPurgeError::NotDurable { entries, .. } => !entries.is_empty(),
+        ApplyPurgeError::AfterSnapshot { source, .. } => finished(source),
+        _ => false,
     }
 }
 
@@ -283,7 +313,8 @@ impl Repository {
             .oplog()
             .entries()
             .map_err(|error| FollowPurgeError::Plan(PurgeError::Log(error)))?;
-        // An entry `fetch` moves the remote references of one remote.
+        // An entry `fetch` moves the remote references of one remote, and so does the entry
+        // `push` of `purge --remote` (STEMMA-389) until its local purge makes a stub of it.
         let of_remote: Vec<Entry> = entries
             .into_iter()
             .filter(|entry| {
@@ -336,8 +367,9 @@ impl Repository {
             .copied()
             .collect();
         if removed.is_empty() {
-            // The clone holds nothing of the old history that the new one lacks: it followed
-            // already, or the purges removed only commits that it never held.
+            // The clone holds nothing of the old history that the new one lacks: the purges
+            // removed only commits that its fetches never brought. A commit of its own that
+            // reached `main` on the hub by another branch is not part of that history.
             return Ok(plan);
         }
         plan.blobs = derive_blobs(objects, &kept, &removed).map_err(FollowPurgeError::Plan)?;
@@ -380,11 +412,14 @@ impl Repository {
             match self.apply_purge_with(blob.object_id(), actor, authorizer, tags) {
                 Ok(one) => purged.push(one),
                 Err(error) => {
+                    // A purge that is finished but not flushed took its blob: it is not left.
+                    let from = if finished(&error) { index + 1 } else { index };
                     return Err(FollowPurgeError::Apply {
+                        remote: remote.clone(),
                         purged,
-                        left: plan.blobs[index..].to_vec(),
+                        left: plan.blobs[from..].to_vec(),
                         error: Box::new(error),
-                    })
+                    });
                 }
             }
         }
@@ -511,4 +546,65 @@ pub(crate) fn rewrite_into(objects: &FsObjectStore, tip: CommitId, blobs: &[Blob
     }
     batch.finish().unwrap();
     planner.commits[&tip]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::Blob;
+    use crate::repository::JournalError;
+
+    fn not_durable() -> ApplyPurgeError {
+        ApplyPurgeError::NotDurable {
+            entries: vec![7],
+            source: Box::new(JournalError::NotFlushed {
+                path: "stemma".into(),
+                source: std::io::Error::other("no flush"),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_purge_that_is_finished_but_not_flushed_took_its_blob() {
+        assert!(finished(&not_durable()));
+        let undone = ApplyPurgeError::NotDurable {
+            entries: Vec::new(),
+            source: Box::new(JournalError::NotFlushed {
+                path: "stemma".into(),
+                source: std::io::Error::other("no flush"),
+            }),
+        };
+        assert!(!finished(&undone), "an abort removed no blob");
+        assert!(!finished(&ApplyPurgeError::Pending {
+            path: "stemma/purge-pending".into()
+        }));
+
+        let remote = RemoteName::try_new("origin").unwrap();
+        let last = FollowPurgeError::Apply {
+            remote: remote.clone(),
+            purged: Vec::new(),
+            left: Vec::new(),
+            error: Box::new(not_durable()),
+        };
+        assert!(last.made());
+        let message = last.to_string();
+        assert!(message.contains("entry 7"), "{message}");
+        assert!(message.ends_with("no blob is left to purge"), "{message}");
+        assert!(!message.contains("may run again"), "{message}");
+
+        let later = Blob::new("later").id();
+        let more = FollowPurgeError::Apply {
+            remote,
+            purged: Vec::new(),
+            left: vec![later],
+            error: Box::new(not_durable()),
+        };
+        let message = more.to_string();
+        assert!(
+            message.ends_with(&format!(
+                "still to purge, each with `stemma purge BLOB --apply`: {later}"
+            )),
+            "{message}"
+        );
+    }
 }

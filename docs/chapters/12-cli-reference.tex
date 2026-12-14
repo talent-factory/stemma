@@ -4319,18 +4319,29 @@ Owner, die Zeilen \type{rewrite} jede geprüfte Spitze mit ihrer Umschreibung, u
 verglichen wurde. Mit \type{--apply} lautet die erste Zeile
 \type{Followed the purges of `main` on origin: purged 1 blob}, darauf folgt für jeden Blob die
 Ausgabe von \type{purge BLOB --apply}. Hält der Klon nichts von der alten Geschichte, das der
-neuen fehlt, gibt der Befehl nur \type{Nothing to purge: this clone holds no commit that the
-purges of `main` on origin removed} aus und schreibt nichts.
+neuen fehlt, gibt der Befehl nur eine Zeile aus, die mit \type{Nothing to purge} beginnt, und
+schreibt nichts. Die alte Geschichte ist dabei die, die seine Abrufe von \type{main} gebracht
+haben. Ein eigener Commit, der \type{main} auf dem Hub über einen anderen Branch erreicht hat,
+gehört nicht dazu; die Zeile nennt für ihn \type{stemma purge BLOB --apply} mit der ID des
+Blobs vom Owner.
 
 Mit Exit-Code 1 lehnt \type{--follow} ab, wenn kein Eintrag \type{fetch} des Remotes einen
 Purge aufgezeichnet hat, dem der Klon noch nicht gefolgt ist (\type{no fetch from `origin`
-recorded a purge of `main`}), und wenn eine Umschreibung nicht passt: Dann hat der Owner die
+recorded a purge of `main`}); die Meldung erinnert daran, dass ein \type{--follow}, das auf
+halbem Weg stehen blieb, mit \type{purge BLOB --apply} zu Ende geht.
+Ebenso lehnt es ab, wenn eine Umschreibung nicht passt: Dann hat der Owner die
 Geschichte anders umgeschrieben als ein Purge, die Meldung nennt die Spitze und ihre Umschreibung,
 und der Ausweg ist ein neuer Klon. In beiden Fällen ist nichts geschrieben. Die Fehler des Plans
 jedes Blobs gelten wie unten. Scheitert der Purge eines Blobs, nennt die Meldung die Blobs, die
 schon gepurgt sind, und die, die bleiben; diese purgt \type{stemma purge BLOB --apply}, denn der
 erste Purge hat die Einträge \type{fetch} meist schon durch Stubs ersetzt.
-Hinterliess der gescheiterte Purge sein Journal, kommt zuerst \type{stemma purge --resume}.
+Ist noch nichts gepurgt und kein Journal da, ist auch kein Eintrag ein Stub; dann sagt die
+Meldung, dass \type{--follow NAME --apply} noch einmal laufen kann.
+Besteht ein Journal, auch eines von einem Purge vor dem Befehl, kommt zuerst
+\type{stemma purge --resume} oder \type{--abort}; danach folgt \type{--follow} erneut, wenn es
+die Purges noch findet, sonst purgt \type{purge BLOB --apply} die genannten Blobs, die der Klon
+noch hält. Ist ein Purge fertig und scheitert nur das Leeren des Verzeichnisses auf die Platte,
+zählt sein Blob als gepurgt und nicht als verbleibend.
 Die Ausgabe der gemachten Purges steht vor der Meldung, mit ihren Pfaden und Warnungen.
 Ist dabei schon ein Purge gemacht, ein Journal geschrieben oder ein Zeiger bewegt, endet der
 Befehl mit Exit-Code 3.

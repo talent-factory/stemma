@@ -1260,8 +1260,8 @@ enum CliError {
     /// The purge, its resume, or its abort was refused or stopped.
     /// [`ApplyPurgeError::pending`] says whether its journal stays.
     ApplyPurge(ApplyPurgeError),
-    /// `purge --follow` was refused, or it stopped; [`FollowPurgeError::made`] says whether a
-    /// purge was made.
+    /// `purge --follow` was refused, or it stopped; [`FollowPurgeError::made`] says whether
+    /// something was written: a purge, a journal, or a moved pointer.
     FollowPurge(FollowPurgeError),
     /// The purge, its resume, or its abort was made, but the result could not be written.
     PurgedOutput {
@@ -2847,10 +2847,14 @@ fn follow_purge(
     }
 }
 
-/// The line of a clone that holds none of the blobs that the purges removed.
+/// The line of a clone that holds none of the commits that the purges removed from the history
+/// that its fetches brought. A commit of its own that reached `main` on the hub by a push of
+/// another branch is not part of that history, so the line names the way out for it.
 fn nothing_to_follow(plan: &FollowPurgePlan) -> String {
     format!(
-        "Nothing to purge: this clone holds no commit that the purges of `main` on {} removed",
+        "Nothing to purge: this clone holds no commit that the purges of `main` on {} removed \
+         from what its fetches brought; a commit of its own that reached `main` on the hub by \
+         another branch is purged with `stemma purge BLOB --apply`",
         plan.remote()
     )
 }
@@ -7214,6 +7218,7 @@ mod tests {
         // The snapshot of the first purge moved the working copy, then failed: nothing is purged
         // and no journal is written, but a pointer moved, as for `purge BLOB --apply`.
         let moved = FollowPurgeError::Apply {
+            remote: stemma_core::remote::RemoteName::try_new("origin").unwrap(),
             purged: Vec::new(),
             left: vec![blob],
             error: Box::new(ApplyPurgeError::Snapshot(SnapshotError::Update(

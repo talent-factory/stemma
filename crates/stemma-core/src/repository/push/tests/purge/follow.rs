@@ -175,6 +175,99 @@ fn a_clone_without_a_recorded_purge_has_nothing_to_follow() {
 }
 
 #[test]
+fn a_follow_takes_only_the_purges_that_the_fetches_of_its_remote_recorded() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    p.purge_blobs(merged, &[secret_a()], &[]);
+    p.fetch_from_hub(&clone);
+    let upstream = RemoteName::try_new("upstream").unwrap();
+
+    let error = clone
+        .plan_follow(&upstream, &human("daniel"), &AllowAll, TagPolicy::Refuse)
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, FollowPurgeError::NoPurge { remote } if remote == &upstream),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("stopped halfway"), "{error}");
+    assert_eq!(plan(&clone, "daniel").unwrap().blobs(), [secret_a()]);
+}
+
+#[test]
+fn a_clone_that_holds_none_of_the_removed_commits_has_nothing_to_purge() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let dir = TempDir::new();
+    // Ana clones while `main` is at the merge; the purge removes only the blob of a commit that
+    // `main` gained after it, so her clone holds nothing that the purge removed.
+    let other = p.clone_at_merge(&dir);
+    let old = p.land_another();
+    let work = Blob::new("work\n").id();
+    // Mia holds `second` by a lease, as its commit is hers: she deletes it first.
+    let second = p.move_to("heads/second", None);
+    p.send(vec![second], &mia()).unwrap();
+    p.purge_blobs(old, &[work], &[]);
+    p.fetch_from_hub(&other);
+    let entries = other.oplog().entries().unwrap().len();
+
+    let planned = plan(&other, "ana").unwrap();
+
+    assert!(planned.blobs().is_empty(), "{:?}", planned.blobs());
+    assert!(planned.checks().is_empty(), "{:?}", planned.checks());
+    let followed = follow(&other, "ana").unwrap();
+    assert!(followed.purged().is_empty());
+    assert_eq!(main_of(&other), Some(merged));
+    assert_eq!(
+        other.oplog().entries().unwrap().len(),
+        entries,
+        "nothing is written"
+    );
+    // No stub is made, so the answer stays the same.
+    assert!(plan(&other, "ana").unwrap().blobs().is_empty());
+}
+
+#[test]
+fn a_journal_that_was_pending_before_the_follow_stops_it_before_the_first_purge() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    p.purge_blobs(merged, &[secret_a()], &[]);
+    p.fetch_from_hub(&clone);
+    let journal = clone.metadata_dir().join(crate::refs::PURGE_JOURNAL);
+    std::fs::write(&journal, b"journal").unwrap();
+
+    let error = follow(&clone, "daniel").unwrap_err();
+
+    let FollowPurgeError::Apply {
+        purged,
+        left,
+        error: cause,
+        ..
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert!(purged.is_empty());
+    assert_eq!(left, &[secret_a()]);
+    assert!(cause.pending());
+    assert!(error.made(), "the journal keeps every writer out: code 3");
+    let message = error.to_string();
+    assert!(
+        message.contains("`stemma purge --follow origin --apply` follows again"),
+        "{message}"
+    );
+    assert!(message.contains(&secret_a().to_string()), "{message}");
+    assert_eq!(main_of(&clone), Some(merged));
+
+    // Once the journal is gone, the follow runs again: no entry is a stub.
+    std::fs::remove_file(&journal).unwrap();
+    follow(&clone, "daniel").unwrap();
+    assert!(!holds(&clone, secret_a()));
+}
+
+#[test]
 fn a_clone_follows_two_purges_of_two_blobs_in_one_go() {
     let mut p = Purging::new();
     let merged = p.merged;
@@ -407,6 +500,7 @@ fn a_follow_that_stops_halfway_names_the_blobs_that_are_left() {
         purged,
         left,
         error: cause,
+        ..
     } = &error
     else {
         panic!("the purge of the second blob fails: {error:?}");

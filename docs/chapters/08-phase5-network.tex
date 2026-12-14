@@ -2141,8 +2141,11 @@ des Purge, nicht mit dem heutigen \type{main}.
 \item Hält der Klon die alte Spitze nicht, weil \type{main} zwischen seinem letzten Fetch und dem
 Purge weiterging, bleibt es bei der Regel über die neue Geschichte
 (entschieden mit dem Autor am 13.~Dezember 2026).
-Die Commits dazwischen hatte der Klon nie, also berührt sein Purge nichts, was er nicht prüfen
-kann.
+Die Commits dazwischen kamen nicht mit einem Abruf von \type{main} in den Klon, also berührt
+sein Purge nichts, was er nicht prüfen kann.
+Eine Ausnahme ist ein eigener Commit, der \type{main} auf dem Hub über einen anderen Branch
+erreicht hat: \type{--follow} sieht ihn nicht und meldet, es gebe nichts zu purgen; für ihn
+nennt die Meldung \type{purge BLOB --apply} mit der ID des Blobs vom Owner.
 \stopitemize
 
 Stimmt eine Umschreibung nicht, hat der Owner die Geschichte anders umgeschrieben als ein Purge,
