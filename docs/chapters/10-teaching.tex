@@ -12,6 +12,13 @@ und ab Phase~3 die Merge-Basis in einem Graphen, die Summe von Trees und den Zei
 Phase~4 fügt fünf kleine Verfahren hinzu: die Bisektion über ein rotes Fenster,
 die Stufe einer Änderung als Maximum über ihre Pfade, die Neuzählung der Freigaben,
 die Trennung der Domänen in signierten Bytes und die Lease als Zustand mit träger Erneuerung.
+Phase~5 bringt die Verfahren des Netzes (\in{Kapitel}[chap:phase5]):
+die Differenz der erreichbaren Commits mit \type{want} und \type{have},
+die Ordnung des Objektstroms mit der Induktion über ihn,
+die Prüfung der Verbindung beim Empfänger,
+die Aufzeichnung als Hash-Kette mit einer Kette je Name und \type{previous} gegen den Fall ABA,
+die Faltung der Erklärungen eines Namespace, das Maximum über eine Liste von Policies
+sowie Challenge und Antwort.
 Welche Algorithmen des Codes im Kursbuch stehen, zeigt \in{Tabelle}[tab:algorithms].
 
 Der Kurs AISE, AI Assisted Software Engineering, findet Akteure mit Sponsor und die Herkunft
@@ -43,6 +50,27 @@ Wird ein kompromittierter Schlüssel widerrufen, werden die Freigaben ungültig,
 die er signiert hat, und gehört er einem Sponsor,
 entzieht die Kaskade zugleich die Schlüssel seiner Agenten
 (\in{Abschnitt}[sec:register]).
+
+Phase~5 verlässt die Maschine des Agenten, und ihre Funktionen antworten auf die Probleme,
+die dort bleiben.
+Ein Agent läuft mit den Rechten seines Menschen und kann am Kern vorbei schreiben;
+der Hub prüft jede Bewegung einer geteilten Referenz mit denselben Operationen des Kerns noch
+einmal, auf einer Maschine, die der Agent nicht erreicht (\in{Abschnitt}[sec:hub-enforcement]).
+Ein Agent, der einen Fehler verbergen will, kann das Ende des Operation Log abschneiden,
+und keine Signatur verhindert das;
+ein Anker auf dem Hub macht das abgeschnittene Ende sichtbar (\in{Abschnitt}[sec:anchor-confirm]).
+Wird der Schlüssel eines Agenten gestohlen, müssen Menschen wissen, was er seither bewirkt hat;
+\type{activity} stellt es aus der Aufzeichnung und den Erklärungen zusammen,
+ohne etwas zu ändern (\in{Abschnitt}[sec:threat-model]).
+Ein Schlüssel in einer Datei signiert für jeden Prozess des Benutzers,
+also auch für einen Agenten, der als sein Mensch auftreten will;
+ein Hardware-Schlüssel verlangt eine Berührung je Signatur und hält so die Handlungen der
+Stufe~3 bei einem anwesenden Menschen.
+In einem Kurs kann ein Agent der Studierenden ein Repository laufend beschädigen,
+oder ein gestohlener Schlüssel übernimmt es;
+die Lehrperson friert es als Owner des Namespace ein und hält damit jedes Schreiben an,
+ohne selbst eine Referenz bewegen zu können, die das Register nicht deckt
+(\in{Abschnitt}[sec:namespaces]).
 
 Die Agentenfunktionen von Phase~2 beantworten je ein Problem der Arbeit mit Agenten.
 \type{diff --exit-code} gibt einem Skript die Antwort \quotation{gibt es Änderungen?}
@@ -362,6 +390,76 @@ kein Dienst beendet eine Lease, sie gilt nach dem Ablauf als frei; Kosten $O(1)$
 \startxcell \type{claim}, \type{Lease::renewed} (\type{lease.rs}) \stopxcell
 \startxcell Nicht im Buch; verwandt mit dem gegenseitigen Ausschluss weiter oben, aber mit einer
 Frist statt der Prüfung des Betriebssystems \cite[silberschatz2018os] \stopxcell
+\stopxrow
+\startxrow
+\startxcell Antwort auf einen Fetch als Differenz $R(W) \setminus R(H)$ der erreichbaren Commits:
+zuerst die ganze Menge unter den bekannten \type{have}, dann eine Tiefensuche von den
+\type{want}, die an ihr umkehrt; Kosten $O(n + m)$ Commits für $n$ gesendete und $m$ unter den
+\type{have} (\in{Abschnitt}[sec:fetch-answer]) \stopxcell
+\startxcell \type{Graph::closure}, \type{Graph::commits_to_send}, \type{Reach::reaches}
+(\type{serve.rs}) \stopxcell
+\startxcell Abschnitt 4.2, Erreichbarkeit in gerichteten Graphen und Tiefensuche;
+Abschnitt 3.5, Mengen; Verhandlung von Git \cite[git-pack-protocol] \stopxcell
+\stopxrow
+\startxrow
+\startxcell Ordnung des Objektstroms: Commits in Postorder über die Elternkanten, vor jedem
+Commit seine neuen Blobs und Trees, ein Tree nach dem, was er nennt;
+jeder Anfang, der mit einem Commit endet, ist ein vollständiger Stand (Induktion über den Strom),
+darauf beruht die Wiederaufnahme \stopxcell
+\startxcell \type{Graph::commits_to_send}, \type{send_tree}, \type{send_commit}
+(\type{serve.rs}) \stopxcell
+\startxcell Abschnitt 4.2, topologische Ordnung (dort die umgekehrte Postorder, weil die Kanten
+in die andere Richtung zeigen) \stopxcell
+\stopxrow
+\startxrow
+\startxcell Prüfung der Verbindung beim Empfänger: Tiefensuche von den neuen Spitzen bis zu
+Commits unter eigenen Referenzen, ein Commit nach seinen Eltern; ein Teilbaum mit derselben ID
+wie am selben Pfad eines Elternteils wird übersprungen; $O(n)$ Objekte für $n$ neue, dazu einmal
+$O(m)$ Commits unter den eigenen Referenzen \stopxcell
+\startxcell \type{Connectivity::ensure_complete}, \type{Connectivity::check_trees}
+(\type{receive.rs}) \stopxcell
+\startxcell Abschnitt 4.2, Tiefensuche; der Schluss über gleiche IDs ist der des Merkle-Graphen
+\cite[merkle1987] \stopxcell
+\stopxrow
+\startxrow
+\startxcell Aufzeichnung der Ref-Updates: Hash-Kette über das Repository und eine Kette je Name;
+\type{previous} statt des erwarteten Commits schliesst den Fall ABA, sodass ein Ref-Update
+höchstens einmal zählt; Prüfung in $O(k + r \log n)$ für $k$ Einträge, $r$ Referenzen und
+$n$ Namen \stopxcell
+\startxcell \type{Chain::check}, \type{Chain::append}, \type{Chain::accept}
+(\type{protocol/record.rs}) \stopxcell
+\startxcell Nicht im Buch; Haber und Stornetta \cite[haber1991timestamp],
+Crosby und Wallach \cite[crosby2009tamper], Certificate Transparency \cite[laurie2013ct];
+ABA bei Herlihy und Shavit \cite[herlihy2008art]; Abschnitt 3.3 für die geordnete Tabelle der
+Namen \stopxcell
+\stopxrow
+\startxrow
+\startxcell Faltung der Erklärungen eines Namespace: eine reine Funktion
+$S_k = \mathit{apply}(S_{k-1}, e_k)$ in der Ordnung des Hubs, jede Erklärung mit der Nummer
+ihrer Vorgängerin; $O(k \log k)$ für $k$ Erklärungen, $O(k^2)$ mit Umbenennungen und
+freigegebenen Namen \stopxcell
+\startxcell \type{fold}, \type{NamespaceState::apply} (\type{protocol/namespace.rs}) \stopxcell
+\startxcell Nicht im Buch; replizierte Zustandsmaschine \cite[schneider1990state];
+Abschnitt 3.3 für die geordneten Tabellen \stopxcell
+\stopxrow
+\startxrow
+\startxcell Maximum über eine Liste von Policies: je Pfad die höchste Stufe, je Stufe die
+grösste Zahl von Freigaben, für die Schranken der kleinste Wert; kommutativ, assoziativ und
+idempotent, also unabhängig von Reihenfolge und Wiederholung; $O(k\,p\,l)$ für $k$ Policies
+\stopxcell
+\startxcell \type{Combined::level_of}, \type{Combined::level_of_path} (\type{policy.rs}) \stopxcell
+\startxcell Abschnitt 1.1, Maximum über eine Folge; Mustervergleich wie bei der Ausschlussdatei
+(Abschnitt 5.4) \stopxcell
+\stopxrow
+\startxrow
+\startxcell Challenge und Antwort: Der Klon signiert Adresse des Hubs und Nonce mit dem Typ
+\type{challenge} in der Kopfzeile, der Hub prüft zuerst die Adresse und dann die Nonce;
+Frische durch die Nonce, Bindung an den Hub durch die Adresse; Kosten fest, zwei Anfragen und
+eine Signatur je Befehl \stopxcell
+\startxcell \type{Challenge::answer}, \type{SignedChallenge::check}
+(\type{protocol/sign_in.rs}) \stopxcell
+\startxcell Nicht im Buch; Identifikation mit Challenge und Antwort, Menezes und andere
+\cite[menezes1996handbook], Kapitel 10 \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
@@ -692,6 +790,97 @@ Heute nimmt \type{pr merge} die Stufe aus \type{--level} und verlangt keine Frei
 vergleichen Sie, was Sie sehen, mit dem Zielzustand von ADR-004.
 \stopitemize
 
+\subsection{Phase 5}
+
+Die Übungen der Phase 5 stützen sich auf \in{Kapitel}[chap:phase5];
+die Verfahren stehen in \in{Tabelle}[tab:algorithms].
+Für die Übungen mit einem Hub genügen zwei Repositories, die über den Transport im Speicher
+verbunden sind, wie in den Tests des Kerns.
+
+\startitemize[n]
+\item (DUA) Die Antwort auf einen Fetch sendet $R(W) \setminus R(H)$
+(\in{Abschnitt}[sec:fetch-answer]).
+Zeigen Sie, dass die Tiefensuche, die an $R(H)$ umkehrt, genau diese Commits ausgibt
+und jeden nach seinen Eltern.
+Leiten Sie die Kosten $O(n + m)$ her.
+Konstruieren Sie dann einen Verlauf mit einem Merge, in dem ein Lauf, der nur an den
+\type{have} selbst umkehrt, Commits sendet, die der Empfänger schon hat.
+Wie viele sind es im schlimmsten Fall, und warum sendet ein solcher Lauf nie zu wenig?
+\item (DUA) Beweisen Sie durch Induktion über den Strom, dass jeder Anfang, der mit einem Commit
+endet, ein vollständiger Stand ist (\in{Abschnitt}[sec:fetch-answer]).
+Nehmen Sie an, ein Sender schreibe einen Commit vor einem seiner Eltern.
+Was hielte das Journal eines abgebrochenen Fetch dann fest,
+und welche Zusage eines \type{have} wäre beim nächsten Versuch falsch
+(\in{Abschnitt}[sec:fetch-resume])?
+\item (DUA) Die Prüfung der Verbindung überspringt einen Teilbaum,
+den ein Elternteil am selben Pfad mit derselben ID hat.
+Zeigen Sie, dass das richtig ist, wenn die Eltern vollständig sind,
+und nennen Sie die Eigenschaft der Hashfunktion, die der Schluss braucht.
+Warum muss der Empfänger auch Objekte lesen, die schon vor der Übertragung im Speicher lagen?
+Geben Sie einen Fetch an, bei dem der erste neue Commit den ganzen Verlauf unter den eigenen
+Referenzen kostet, und einen, bei dem er nichts kostet.
+\item (DUA) Eine Referenz geht von A nach B und zurück nach A.
+Zeigen Sie an diesem Verlauf, dass ein Compare-and-Swap auf den Commit allein ein altes,
+signiertes Ref-Update ein zweites Mal annimmt.
+Beweisen Sie dann, dass mit \type{previous} jedes Ref-Update höchstens einmal zählt
+(\in{Abschnitt}[sec:ref-update]).
+Die Kette eines Namens überlebt sein Löschen.
+Was würde ein Angreifer gewinnen, wenn ein neu angelegter Name seine Kette wieder mit
+\type{-} begänne?
+\item (DUA) Die Faltung der Erklärungen eines Namespace ist eine reine Funktion
+(\in{Abschnitt}[sec:namespace-statements]).
+Zeigen Sie, dass ein Hub und ein Klon, die dieselbe Liste falten, denselben Zustand erreichen,
+und welche Rolle dabei die Zeile \type{after} spielt.
+Leiten Sie $O(k \log k)$ her und geben Sie eine Folge von Erklärungen an, die $O(k^2)$ erreicht.
+Vergleichen Sie die Faltung mit einer replizierten Zustandsmaschine
+\cite[schneider1990state]: Was übernimmt der Hub, was dort ein Protokoll für die Einigung leistet?
+\item (DUA) Zeigen Sie, dass die Kombination der Policies kommutativ, assoziativ und idempotent
+ist und dass eine weitere Policy keine Grösse lockert (\in{Abschnitt}[sec:namespaces]).
+Eine Namespace-Policy soll in Repositories mit \type{src/}, \type{tests/} und \type{docs/}
+nur den Pfad \type{tests/} auf Stufe~3 heben.
+Erklären Sie, warum eine Policy mit der einen Zeile für \type{tests/} das nicht leistet,
+und schreiben Sie eine, die es leistet.
+Was geschieht mit einem Verzeichnis, das ein Repository später neu anlegt?
+\item (DUA) Die Anmeldung signiert Adresse und Nonce mit dem Typ \type{challenge}
+(\in{Abschnitt}[sec:hub-auth]).
+Beschreiben Sie für jeden der drei Teile den Angriff, der ohne ihn gelänge.
+Warum prüft der Klon die Adresse, bevor er signiert, und nicht erst der Hub?
+Schätzen Sie ab, nach wie vielen Challenges sich eine Nonce von 16 zufälligen Bytes
+mit nennenswerter Wahrscheinlichkeit wiederholt, und was eine Wiederholung einem Angreifer nützt.
+\item (AISE) Lassen Sie einen Agenten in einem Klon arbeiten und pushen,
+und senden Sie am Ende der Sitzung einen Anker mit \type{op anchor}.
+Schneiden Sie danach das Ende des Operation Log ab, indem Sie \type{.stemma} durch eine Kopie
+aus der Mitte der Sitzung ersetzen, wie es ein zurückgespieltes Backup täte.
+Was meldet \type{op verify --hub}, und welche Kürzung bliebe unbemerkt
+(\in{Abschnitt}[sec:anchor-confirm])?
+Entwerfen Sie eine Regel, wann ein Agent einen Anker senden muss, und begründen Sie ihre Kosten.
+\item (AISE) Der Schlüssel eines Agenten gilt als gestohlen.
+Stellen Sie mit \type{activity} zusammen, was der Schlüssel in einem Bereich der Aufzeichnung
+bewirkt hat (\in{Abschnitt}[sec:threat-model]).
+Was zeigt der Bericht nicht, etwa eine Arbeit, die nie den Hub erreichte?
+Entscheiden Sie für jeden Befund zwischen Revert, Purge und keinem Eingriff
+und begründen Sie, warum der Bericht diese Entscheidung nicht selbst trifft.
+\item (AISE) Ein Mensch hat einen Hardware-Schlüssel, seine Agenten haben Schlüssel in Dateien.
+Teilen Sie die Arbeit an einer Änderung der Stufe~3 so auf, dass jede Signatur, die ein Mensch
+verantworten muss, eine Berührung verlangt, und zählen Sie die Berührungen.
+Welche Annahme über das Token prüft Stemma nicht (ADR-020),
+und wie würden Sie sie mit einem echten Token prüfen?
+\item (AISE) Ein Agent setzt \type{main} in seinem Klon von Hand, am Kern vorbei, auf einen
+Commit, den niemand freigegeben hat, und versucht, \type{main} auf dem Hub ebenso zu bewegen.
+An welcher Stelle lehnt der Hub ab, und mit welcher Begründung
+(\in{Abschnitt}[sec:hub-enforcement])?
+Was hätte die lokale Durchsetzung von Phase~4 dagegen ausgerichtet?
+\item (AISE) Entwerfen Sie einen Namespace für einen Kurs mit einer Lehrperson und
+zwanzig Studierenden, die je mit einem Agenten arbeiten (\in{Abschnitt}[sec:namespace-commands]).
+Legen Sie die Namespace-Policy und die Zeile \type{demand-namespace-owners} fest.
+Ein Agent aus dem Kurs pusht in einer Schleife Branches und eröffnet Pull Requests,
+die das Repository füllen.
+Spielen Sie den Weg zurück durch und bestimmen Sie die Reihenfolge von Einfrieren,
+Aufheben, Widerruf des Schlüssels und Revert:
+Welche Schritte verlangen ein Repository, das nicht eingefroren ist, und warum?
+Warum kann die Lehrperson als Owner des Namespace die Referenzen nicht selbst zurücksetzen?
+\stopitemize
+
 \section[sec:agents]{Wie Stemma mit Agenten entsteht}
 
 Stemma wird von einem Menschen und mehreren Agenten gemeinsam entwickelt.
@@ -964,6 +1153,60 @@ weil jede Scheibe für sich richtig war.
 Danach liefen mehrere Agenten in eigenen Git-Worktrees nebeneinander an den Kapiteln:
 Aufgaben, die dieselbe Datei ändern, ordnet die Planung nacheinander,
 und der Mensch prüft jeden Pull Request einzeln, bevor er mergt.
+
+\subsection{Phase 5: zwei Repositories, Messungen und Wellen}
+
+Mit Phase~5 verteilt sich die Arbeit auf zwei Repositories.
+Der Kern, das Protokoll und der Klon liegen hier, der Hub liegt im getrennten Projekt
+stemma-hub (ADR-022).
+Ein Agent arbeitet in einer Sitzung in einem der beiden, und nur dessen Tests laufen in seiner
+Prüfung.
+Der Vertrag zwischen beiden steht deshalb in Dateien, die ein Test prüft:
+Jede Nachricht ist ein Typ des Kerns mit Schreiber und strengem Leser,
+und zu jeder liegen Beispielnachrichten in \type{crates/stemma-core/protocol-examples/}.
+Die Tests hier halten fest, dass der Leser jedes Beispiel annimmt und der Schreiber genau diese
+Bytes schreibt.
+Der Hub liest dieselben Beispiele über seine Abhängigkeit vom Kern als Konformitätstests.
+Die Aufzählung der Nachrichten ist abgeschlossen, sodass ein Test im Hub nicht mehr übersetzt,
+sobald eine neue Nachricht dazukommt; er kann sie nicht übergehen.
+Eine Änderung, die beide Repositories berührt, kommt zuerst hierher und danach in den Hub,
+der seine Abhängigkeit auf einen Commit von \type{main} anhebt.
+Eine Scheibe, die das Protokoll ändert, gilt erst als fertig, wenn der Hub mit dieser Abhängigkeit
+grün ist.
+So hängt die Einigung nicht davon ab, dass sich zwei Sitzungen an dieselbe Abmachung erinnern.
+
+Mehrere Entscheidungen der Phase nannten Auslöser ohne Zahl, etwa für ein Pack-Format oder für
+die Zeit, die ein Ref-Update den Hub hält.
+Bevor eine Zahl in ein ADR kam, wurde gemessen, an echten Stemma-Speichern über einen Hub auf der
+Loopback-Adresse und an einem synthetischen Verlauf, den \type{scripts/synthetic-history.py}
+mit festem Startwert erzeugt (\type{docs/research/store-measurement.md}).
+Die Notiz leitet Schwellen ab, sagt für jede, ob die Messung sie erreicht, und entscheidet nichts;
+ihre Werte stehen als Vorschläge in ADR-015 und ADR-023.
+Ebenso entstanden Stufe und Fenster der Kompression in ADR-029 aus einer Messung.
+Die Notiz nennt auch die Bedingungen: ein Rechner mit macOS, andere Last auf derselben Maschine,
+einzelne Läufe oder Mediane aus fünf.
+Erst mit diesen Angaben kann der Mensch beurteilen, wie weit eine Zahl trägt.
+
+Die Unter-Issues der Phase liefen in Wellen nebeneinander, je Issue ein Agent in einem eigenen
+Git-Worktree.
+Der Auftrag eines Agenten nennt die Aufgaben, die gleichzeitig laufen, und verbietet,
+Dateien anzufassen, die nicht zur eigenen Aufgabe gehören.
+Dateien, die viele Aufgaben berühren, führt \type{.claude/wave.md} als Hotspots,
+etwa die Befehlsreferenz und die ADRs.
+Zwei Aufgaben dürfen dieselbe Datei an verschiedenen Stellen ändern, wenn ihre Reihenfolge
+feststeht.
+So entstand dieser Abschnitt neben den Abbildungen für \in{Kapitel}[chap:phase5]:
+Die Abbildungen gehen zuerst auf \type{main}, und der Text folgt ihnen.
+
+Eine Grenze nennt die Phase ausdrücklich.
+Der Hardware-Schlüssel ist nur mit dem nachgebildeten Token \type{sk-dummy} aus den Tests von
+OpenSSH erprobt.
+Ein Lauf mit einem echten Token braucht einen Menschen, der es berührt,
+und bleibt in ADR-020 als offener Punkt stehen.
+\in{Kapitel}[chap:phase5] wiederholt das im Umfang, bei den Grenzen und in den offenen Fragen,
+damit kein Leser den Typ des Schlüssels für eine erprobte Eigenschaft hält.
+Wie in Phase~4 gibt der Agent das Urteil über das, was er nicht prüfen konnte, an den Menschen
+zurück.
 
 \subsection{Das Buch neben dem Code}
 
