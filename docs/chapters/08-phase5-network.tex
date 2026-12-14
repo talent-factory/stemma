@@ -264,6 +264,19 @@ selben Pfad mit derselben ID hat, einen Tree nach dem, was er nennt, und danach 
 Jedes Objekt steht im Strom nur einmal.
 \stopitemize
 
+In Mengen geschrieben ist der Strom eine Differenz.
+Sei $R(X)$ die Menge der Commits, die von einem Commit der Menge $X$ über Elternkanten
+erreichbar sind, die Commits von $X$ eingeschlossen.
+Sei $W$ die Menge der \type{want} und $H$ die Menge der bekannten \type{have}.
+Die Antwort sendet die Commits von $R(W) \setminus R(H)$ und zu jedem die Objekte, die er
+gegenüber seinen Eltern neu hat.
+Schritt~3 berechnet dafür zuerst $R(H)$ ganz und läuft dann mit einer Tiefensuche von $W$
+abwärts, die an einem Commit von $R(H)$ umkehrt (\type{Graph::closure} und
+\type{Graph::commits_to_send}).
+Ein Commit kommt in die Ausgabe, wenn alle seine Eltern fertig sind, also in Postorder.
+Weil die Kanten vom Kind zum Elternteil zeigen, ist diese Postorder eine Ordnung, in der jeder
+Commit nach seinen Eltern steht.
+
 Die ersten drei Schritte lesen ausser den Referenzen nur Commits und liegen vor dem ersten Byte
 des Stroms.
 Ein \type{want}, das kein Branch und kein Tag erreicht, lehnt die Operation deshalb ab, bevor
@@ -293,6 +306,15 @@ Beim Schreiben liest die Antwort jeden gesendeten Commit und seine Eltern noch e
 neuen Trees und Blobs und die Trees der Eltern an den geänderten Pfaden, wie beim Empfänger.
 Was den Lauf abkürzen könnte, etwa eine Generationsnummer je Commit, ist ein offener Punkt von
 ADR-023.
+
+Erreichbarkeit in gerichteten Graphen, die Tiefensuche und ihre Postorder stehen in
+Abschnitt~4.2 von Sedgewick und Wayne \cite[sedgewick2011algorithms].
+Git berechnet dieselbe Differenz, verhandelt sie aber in mehreren Runden: Der Client nennt seine
+\type{have} in Gruppen, der Server bestätigt die bekannten mit \type{ACK}, und am Ende kommt ein
+Pack mit Deltas \cite[git-pack-protocol].
+Stemma kommt mit einer Runde aus, weil jeder Klon den vollen Objektspeicher hält (ADR-015) und
+deshalb jede seiner Spitzen ein \type{have} sein kann.
+Das Verfahren steht mit der Stelle im Code in \in{Tabelle}[tab:algorithms].
 
 \startinfobox
 {\bf Grenzfälle der Antwort.}
@@ -419,6 +441,23 @@ Die Invariante dahinter: Eine Referenz zeigt nur auf einen Commit, dessen ganzer
 Speicher liegt und lesbar ist.
 Sie hält, weil die Referenz sich erst nach dem Lauf bewegt, und sie ist die Voraussetzung dafür,
 dass eine einzige Runde mit \type{want} und \type{have} genügt.
+
+Genauer nennt die Prüfung einen Commit vollständig, wenn eine eigene Referenz ihn erreicht oder
+wenn seine Eltern vollständig sind und jedes Objekt seiner Trees, das kein Elternteil am selben
+Pfad mit derselben ID hat, vorhanden und von der richtigen Art ist, und jeder Tree lesbar.
+Der Lauf (\type{Connectivity::ensure_complete}) prüft einen Commit erst, wenn seine Eltern
+geprüft sind, also wieder in Postorder.
+Dass er richtig urteilt, zeigt eine Induktion über diese Ordnung.
+Für einen Commit unter einer eigenen Referenz gilt die Aussage nach der Invariante.
+Für jeden anderen sind die Eltern nach der Annahme der Induktion vollständig.
+Ein Teilbaum, den der Lauf überspringt, hat dieselbe ID wie ein Teilbaum eines Elternteils, und
+weil die ID den ganzen Inhalt darunter festlegt, liegt er schon vollständig im Speicher.
+Der Lauf überspringt auch ein Objekt, das er schon für einen anderen Commit geprüft hat;
+das ist richtig, weil jener Commit die Prüfung bestanden hat, das Objekt also vollständig ist.
+Diesen Schluss trägt der Merkle-Graph \cite[merkle1987]: Er verlangt eine kollisionsresistente
+Hashfunktion und einen Empfänger, der jede ID selbst berechnet, wie es hier geschieht.
+Die Suche selbst ist die Tiefensuche aus Abschnitt~4.2 von Sedgewick und Wayne
+\cite[sedgewick2011algorithms], und \in{Tabelle}[tab:algorithms] nennt die Stelle im Code.
 
 \startinfobox
 {\bf Grenzfälle beim Empfang.}
@@ -821,6 +860,25 @@ Das ist die eine Ausnahme von der Regel, dass ein Transport keine Nachricht lies
 (\in{Abschnitt}[sec:remote-split]).
 \stopitemize
 
+Das Verfahren ist eine Identifikation mit Challenge und Antwort über eine Signatur, wie sie
+Menezes, van Oorschot und Vanstone in Kapitel~10 beschreiben \cite[menezes1996handbook].
+Jeder Teil der signierten Bytes schliesst einen Angriff aus.
+Die Nonce macht die Antwort frisch: Eine mitgeschnittene Antwort zählt nicht mehr, sobald der
+Hub die Nonce nicht mehr annimmt.
+Die Adresse bindet die Antwort an einen Hub: Ein fremder Hub, der die Challenge eines echten
+weiterreicht, bekommt keine Antwort, weil der Klon eine fremde Adresse ablehnt;
+setzt er seine eigene ein, gilt die Antwort nur für ihn.
+Der Typ \type{challenge} in der Kopfzeile trennt die Anmeldung von den anderen Beweisen desselben
+Schlüssels.
+Die Zeile \type{key} nennt den Schlüssel, für den der Hub das Token ausgibt;
+weil sie mitsigniert ist, kann niemand die Antwort einem anderen Schlüssel zuschreiben.
+Die Invariante des Hubs lautet: Er gibt ein Token nur für eine Antwort aus, die seine Adresse
+nennt, deren Nonce er annimmt und deren Signatur der genannte Schlüssel gemacht hat
+(\type{Challenge::answer} im Klon, \type{SignedChallenge::parse} und
+\type{SignedChallenge::check} im Hub).
+Die Kosten sind fest: zwei Anfragen, eine Signatur und eine Prüfung je Befehl, unabhängig vom
+Repository.
+
 Das Token gibt der Hub nach den ersten zwei Fragen aus, ohne das Register zu fragen.
 Was der Schlüssel darf, hängt von der Anfrage ab:
 Ein öffentliches Repository verlangt kein Recht, ein privates einen Eintrag im Register oder das
@@ -923,6 +981,8 @@ oder keine.
 Der Grund ist ein Fall, den der blosse Commit nicht unterscheidet: Eine Referenz geht von A nach
 B und zurück nach A.
 Ein altes, signiertes Ref-Update, das A erwartet, würde wieder passen und ein zweites Mal zählen.
+Die Literatur zu nebenläufigen Datenstrukturen kennt das als ABA-Problem eines
+Compare-and-Swap \cite[herlihy2008art].
 Die Einträge zu einem Namen bilden aber eine Kette, und nach zwei Bewegungen ist der letzte
 Eintrag ein anderer.
 Ein Ref-Update zählt deshalb genau einmal, und die Kette eines Namens überlebt auch sein Löschen.
@@ -1031,6 +1091,29 @@ Commits ein aktiver Schlüssel dieses Akteurs.
 Bei $k$ Einträgen mit zusammen $r$ Referenzen und $n$ Namen kostet die Prüfung der Ketten
 $O(k + r \log n)$ Schritte, dazu das Lesen der Bytes und zwei Signaturen je Eintrag.
 Der Stand braucht Speicher für $n$ Namen, und die Prüfung nimmt die Einträge einzeln entgegen.
+Der Faktor $\log n$ kommt von der geordneten Tabelle der Namen im Stand.
+
+Die Aufzeichnung ist damit eine Hash-Kette mit zwei Arten von Verweisen.
+Die Zeile \type{previous} der Zeilen des Hubs verbindet jeden Eintrag mit dem vorigen Eintrag des
+Repositorys, und das \type{previous} einer Zeile \type{ref} verbindet ihn mit dem vorigen Eintrag
+desselben Namens.
+Die Invariante: Zu jedem Namen nennt der Stand den Hash des letzten Eintrags, der den Namen
+bewegt hat, und den Commit, den dieser Eintrag hinterliess.
+Daraus folgt, dass ein Ref-Update höchstens einmal zählt.
+Nach seiner Annahme ist der neue Eintrag der letzte seines Namens, und jeder spätere Eintrag
+trägt eine grössere Nummer.
+Weil der Hash die Nummer deckt, hat keiner dieser Einträge den Hash, den das Ref-Update als
+\type{previous} nennt, solange die Hashfunktion kollisionsresistent ist; das Ref-Update passt also
+nie wieder.
+Ein Ref-Update, das einen Namen anlegt, nennt \type{previous -}.
+Es passt nur, solange der Stand den Namen nicht kennt, und der Stand vergisst einen Namen nie,
+auch nicht nach dem Löschen.
+Die Hash-Kette geht auf das Zeitstempeln von Dokumenten zurück \cite[haber1991timestamp], und
+Crosby und Wallach untersuchen, was ein solches Log gegen seinen Schreiber beweist
+\cite[crosby2009tamper].
+Certificate Transparency führt ein öffentliches Log, an das nur angehängt wird, über einen
+Baum aus Hashes statt einer Kette, und sein Betreiber beantwortet jede Aufnahme mit einer signierten
+Zusage \cite[laurie2013ct]; die Quittung des Hubs spielt eine ähnliche Rolle.
 
 \startinfobox
 {\bf Grenzfälle der Aufzeichnung.}
@@ -2746,10 +2829,21 @@ Für einen Pfad zählt die höchste Stufe, die eine der Policies ihm gibt, für 
 grösste Zahl von Freigaben, für \type{reservation} und \type{max-unverified} der kleinste
 Wert, für die Eskalation abgeschwächter Tests die höchste Stufe.
 Lease und Operationen bleiben Sache der Policy des Repositorys.
-Die Invariante: Eine weitere Policy senkt nie, was eine andere verlangt, und die Reihenfolge der
-Policies spielt keine Rolle, denn das Maximum ist kommutativ und assoziativ.
+Die Invariante: Eine weitere Policy senkt nie, was eine andere verlangt, und für Stufen,
+Freigaben und Schranken spielt die Reihenfolge der Policies keine Rolle,
+denn das Maximum ist kommutativ und assoziativ.
+Es ist auch idempotent: Steht dieselbe Policy zweimal in der Liste, ändert das nichts.
+Ordnet man jede Grösse nach \quotation{strenger}, so ist der kleinste Wert von
+\type{reservation} und von \type{max-unverified} der strengste,
+und die Kombination ist in jeder Grösse das Maximum dieser Ordnung.
+Nur die Gründe, die eine Eskalation nennt, können von der Reihenfolge abhängen:
+Geben zwei Policies dieselbe Stufe mit gleich vielen Gründen, nennt die Kombination die der
+späteren.
 Die Kosten wachsen linear mit der Zahl der Policies, $O(k\,p\,l)$ Mustervergleiche für $k$
 Policies.
+Das Maximum über eine Folge ist ein einziger Durchlauf (Abschnitt~1.1 von Sedgewick und Wayne
+\cite[sedgewick2011algorithms]), und die Regel für eine einzelne Policy steht in
+\in{Abschnitt}[sec:policy-file].
 Eine Folge ist zu beachten: Auch für die Namespace-Policy hat ein Pfad, den sie nicht nennt,
 Stufe 2.
 Soll sie nur einzelne Pfade anheben, nennt sie die übrigen mit ihrer niedrigeren Stufe, etwa
@@ -2945,6 +3039,12 @@ $O(k^2)$.
 Weil der Hub und ein Klon dieselbe Funktion auf dieselbe signierte Liste anwenden, kommen sie
 zum selben Zustand; den Register-Commit jeder Zeile kann ein Klon mit seinem Speicher
 nachprüfen.
+Formal ist der Zustand nach $k$ Erklärungen $S_k = \mathit{apply}(S_{k-1}, e_k)$, beginnend mit
+der Reservierung $S_1 = \mathit{reserve}(e_1)$.
+Das ist der Ansatz der replizierten Zustandsmaschine \cite[schneider1990state]: Wer dieselben
+Eingaben in derselben Ordnung einer deterministischen Funktion gibt, erreicht denselben Zustand.
+Die Ordnung legt hier der Hub mit seinen Nummern fest, und die Zeile \type{after} stellt sicher,
+dass jede Erklärung auf den Zustand signiert wurde, auf den sie angewendet wird.
 
 \startinfobox
 {\bf Wiederholte und veraltete Erklärungen.}
