@@ -452,6 +452,8 @@ Für einen Commit unter einer eigenen Referenz gilt die Aussage nach der Invaria
 Für jeden anderen sind die Eltern nach der Annahme der Induktion vollständig.
 Ein Teilbaum, den der Lauf überspringt, hat dieselbe ID wie ein Teilbaum eines Elternteils, und
 weil die ID den ganzen Inhalt darunter festlegt, liegt er schon vollständig im Speicher.
+Der Lauf überspringt auch ein Objekt, das er schon für einen anderen Commit geprüft hat;
+das ist richtig, weil jener Commit die Prüfung bestanden hat, das Objekt also vollständig ist.
 Diesen Schluss trägt der Merkle-Graph \cite[merkle1987]: Er verlangt eine kollisionsresistente
 Hashfunktion und einen Empfänger, der jede ID selbst berechnet, wie es hier geschieht.
 Die Suche selbst ist die Tiefensuche aus Abschnitt~4.2 von Sedgewick und Wayne
@@ -868,6 +870,8 @@ weiterreicht, bekommt keine Antwort, weil der Klon eine fremde Adresse ablehnt;
 setzt er seine eigene ein, gilt die Antwort nur für ihn.
 Der Typ \type{challenge} in der Kopfzeile trennt die Anmeldung von den anderen Beweisen desselben
 Schlüssels.
+Die Zeile \type{key} nennt den Schlüssel, für den der Hub das Token ausgibt;
+weil sie mitsigniert ist, kann niemand die Antwort einem anderen Schlüssel zuschreiben.
 Die Invariante des Hubs lautet: Er gibt ein Token nur für eine Antwort aus, die seine Adresse
 nennt, deren Nonce er annimmt und deren Signatur der genannte Schlüssel gemacht hat
 (\type{Challenge::answer} im Klon, \type{SignedChallenge::parse} und
@@ -1101,6 +1105,9 @@ trägt eine grössere Nummer.
 Weil der Hash die Nummer deckt, hat keiner dieser Einträge den Hash, den das Ref-Update als
 \type{previous} nennt, solange die Hashfunktion kollisionsresistent ist; das Ref-Update passt also
 nie wieder.
+Ein Ref-Update, das einen Namen anlegt, nennt \type{previous -}.
+Es passt nur, solange der Stand den Namen nicht kennt, und der Stand vergisst einen Namen nie,
+auch nicht nach dem Löschen.
 Die Hash-Kette geht auf das Zeitstempeln von Dokumenten zurück \cite[haber1991timestamp], und
 Crosby und Wallach untersuchen, was ein solches Log gegen seinen Schreiber beweist
 \cite[crosby2009tamper].
@@ -2822,12 +2829,16 @@ Für einen Pfad zählt die höchste Stufe, die eine der Policies ihm gibt, für 
 grösste Zahl von Freigaben, für \type{reservation} und \type{max-unverified} der kleinste
 Wert, für die Eskalation abgeschwächter Tests die höchste Stufe.
 Lease und Operationen bleiben Sache der Policy des Repositorys.
-Die Invariante: Eine weitere Policy senkt nie, was eine andere verlangt, und die Reihenfolge der
-Policies spielt keine Rolle, denn das Maximum ist kommutativ und assoziativ.
+Die Invariante: Eine weitere Policy senkt nie, was eine andere verlangt, und für Stufen,
+Freigaben und Schranken spielt die Reihenfolge der Policies keine Rolle,
+denn das Maximum ist kommutativ und assoziativ.
 Es ist auch idempotent: Steht dieselbe Policy zweimal in der Liste, ändert das nichts.
 Ordnet man jede Grösse nach \quotation{strenger}, so ist der kleinste Wert von
 \type{reservation} und von \type{max-unverified} der strengste,
 und die Kombination ist in jeder Grösse das Maximum dieser Ordnung.
+Nur die Gründe, die eine Eskalation nennt, können von der Reihenfolge abhängen:
+Geben zwei Policies dieselbe Stufe mit gleich vielen Gründen, nennt die Kombination die der
+späteren.
 Die Kosten wachsen linear mit der Zahl der Policies, $O(k\,p\,l)$ Mustervergleiche für $k$
 Policies.
 Das Maximum über eine Folge ist ein einziger Durchlauf (Abschnitt~1.1 von Sedgewick und Wayne

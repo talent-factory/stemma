@@ -58,14 +58,16 @@ der Hub prüft jede Bewegung einer geteilten Referenz mit denselben Operationen 
 einmal, auf einer Maschine, die der Agent nicht erreicht (\in{Abschnitt}[sec:hub-enforcement]).
 Ein Agent, der einen Fehler verbergen will, kann das Ende des Operation Log abschneiden,
 und keine Signatur verhindert das;
-ein Anker auf dem Hub macht das abgeschnittene Ende sichtbar (\in{Abschnitt}[sec:anchor-confirm]).
+ein Anker auf dem Hub macht sichtbar, wenn der Schnitt unter den letzten bestätigten Anker
+reicht (\in{Abschnitt}[sec:anchor-confirm]).
 Wird der Schlüssel eines Agenten gestohlen, müssen Menschen wissen, was er seither bewirkt hat;
 \type{activity} stellt es aus der Aufzeichnung und den Erklärungen zusammen,
 ohne etwas zu ändern (\in{Abschnitt}[sec:threat-model]).
 Ein Schlüssel in einer Datei signiert für jeden Prozess des Benutzers,
 also auch für einen Agenten, der als sein Mensch auftreten will;
-ein Hardware-Schlüssel verlangt eine Berührung je Signatur und hält so die Handlungen der
-Stufe~3 bei einem anwesenden Menschen.
+ein Hardware-Schlüssel verlangt eine Berührung je Signatur und soll so die Handlungen der
+Stufe~3 bei einem anwesenden Menschen halten;
+erprobt ist das nur mit einem nachgebildeten Hardware-Token (ADR-020).
 In einem Kurs kann ein Agent der Studierenden ein Repository laufend beschädigen,
 oder ein gestohlener Schlüssel übernimmt es;
 die Lehrperson friert es als Owner des Namespace ein und hält damit jedes Schreiben an,
@@ -454,8 +456,8 @@ $O(k\,p\,l)$ Mustervergleiche für $k$ Policies, $p$ berührte Pfade und $l$ Zei
 Ausschlussdatei (Abschnitt 5.4) \stopxcell
 \stopxrow
 \startxrow
-\startxcell Challenge und Antwort: Der Klon signiert Adresse des Hubs und Nonce mit dem Typ
-\type{challenge} in der Kopfzeile, der Hub prüft zuerst die Adresse und dann die Nonce;
+\startxcell Challenge und Antwort: Der Klon signiert Adresse des Hubs, Nonce und Schlüssel mit
+dem Typ \type{challenge} in der Kopfzeile, der Hub prüft zuerst die Adresse und dann die Nonce;
 Frische durch die Nonce, Bindung an den Hub durch die Adresse; Kosten fest, zwei Anfragen und
 eine Signatur je Befehl \stopxcell
 \startxcell \type{Challenge::answer}, \type{SignedChallenge::check}
@@ -796,8 +798,10 @@ vergleichen Sie, was Sie sehen, mit dem Zielzustand von ADR-004.
 
 Die Übungen der Phase 5 stützen sich auf \in{Kapitel}[chap:phase5];
 die Verfahren stehen in \in{Tabelle}[tab:algorithms].
-Für die Übungen mit einem Hub genügen zwei Repositories, die über den Transport im Speicher
+Für die Übungen der DUA genügen zwei Repositories, die über den Transport im Speicher
 verbunden sind, wie in den Tests des Kerns.
+Diesen Transport erreicht nur Code in Rust; die Übungen der AISE rufen die Befehlszeile gegen
+einen Hub auf und brauchen deshalb einen laufenden \type{stemma-hub} (ADR-022).
 
 \startitemize[n]
 \item (DUA) Die Antwort auf einen Fetch sendet $R(W) \setminus R(H)$
@@ -811,9 +815,9 @@ Wie viele sind es im schlimmsten Fall, und warum sendet ein solcher Lauf nie zu 
 \item (DUA) Beweisen Sie durch Induktion über den Strom, dass jeder Anfang, der mit einem Commit
 endet, ein vollständiger Stand ist (\in{Abschnitt}[sec:fetch-answer]).
 Angenommen, ein Sender schreibt einen Commit vor einem seiner Eltern.
-Was hält das Journal eines abgebrochenen Fetch dann fest,
-und welche Zusage eines \type{have} ist beim nächsten Versuch falsch
-(\in{Abschnitt}[sec:fetch-resume])?
+Welche Prüfung des Empfängers bemerkt das, bevor das Journal den Commit festhält?
+Welche Zusage eines \type{have} wäre beim nächsten Versuch falsch, wenn der Empfänger
+der Ordnung vertraute (\in{Abschnitt}[sec:fetch-resume])?
 \item (DUA) Die Prüfung der Verbindung überspringt einen Teilbaum,
 den ein Elternteil am selben Pfad mit derselben ID hat.
 Zeigen Sie, dass das richtig ist, wenn die Eltern vollständig sind,
@@ -836,16 +840,18 @@ und welche Rolle dabei die Zeile \type{after} spielt.
 Leiten Sie $O(k \log k)$ her und geben Sie eine Folge von Erklärungen an, die $O(k^2)$ erreicht.
 Vergleichen Sie die Faltung mit einer replizierten Zustandsmaschine
 \cite[schneider1990state]: Was übernimmt der Hub, was dort ein Protokoll für die Einigung leistet?
-\item (DUA) Zeigen Sie, dass die Kombination der Policies kommutativ, assoziativ und idempotent
-ist und dass eine weitere Policy keine Grösse lockert (\in{Abschnitt}[sec:namespaces]).
+\item (DUA) Zeigen Sie, dass die Kombination der Policies in Stufen, Freigaben und Schranken
+kommutativ, assoziativ und idempotent ist und dass eine weitere Policy keine Grösse lockert
+(\in{Abschnitt}[sec:namespaces]).
+Welche Angabe einer Eskalation kann trotzdem von der Reihenfolge abhängen?
 Eine Namespace-Policy soll in Repositories mit \type{src/}, \type{tests/} und \type{docs/}
 nur den Pfad \type{tests/} auf Stufe~3 heben.
 Erklären Sie, warum eine Policy mit der einen Zeile für \type{tests/} das nicht leistet,
 und schreiben Sie eine, die es leistet.
 Was geschieht mit einem Verzeichnis, das ein Repository später neu anlegt?
-\item (DUA) Die Anmeldung signiert Adresse und Nonce mit dem Typ \type{challenge}
+\item (DUA) Die Anmeldung signiert Adresse, Nonce und Schlüssel mit dem Typ \type{challenge}
 (\in{Abschnitt}[sec:hub-auth]).
-Beschreiben Sie für jeden der drei Teile den Angriff, der ohne ihn gelänge.
+Beschreiben Sie für jeden der vier Teile den Angriff, der ohne ihn gelänge.
 Warum prüft der Klon die Adresse, bevor er signiert, und nicht erst der Hub?
 Schätzen Sie ab, nach wie vielen Challenges sich eine Nonce von 16 zufälligen Bytes
 mit nennenswerter Wahrscheinlichkeit wiederholt, und was eine Wiederholung einem Angreifer nützt.
@@ -1198,7 +1204,7 @@ etwa die Befehlsreferenz und die ADRs.
 Zwei Aufgaben dürfen dieselbe Datei an verschiedenen Stellen ändern, wenn ihre Reihenfolge
 feststeht.
 So entstand dieser Abschnitt neben den Abbildungen für \in{Kapitel}[chap:phase5]:
-Die Abbildungen gehen zuerst auf \type{main}, und der Text folgt ihnen.
+Die eine Aufgabe zeichnet, die andere schreibt, und keine ändert die Zeilen der anderen.
 
 Eine Grenze nennt die Phase ausdrücklich.
 Der Hardware-Schlüssel ist nur mit dem nachgebildeten Hardware-Token \type{sk-dummy}
