@@ -1413,3 +1413,121 @@ fn value_after(json: &str, key: &str) -> String {
         .take_while(|c| c.is_ascii_alphanumeric() || *c == ':')
         .collect()
 }
+
+// The purge of the hub from a clone, `purge BLOB --remote` (STEMMA-389).
+
+/// The ID of the blob with `text`, as `purge` takes it.
+fn blob_of(text: &str) -> String {
+    stemma_core::object::Blob::new(text).id().to_string()
+}
+
+#[test]
+fn purge_remote_shows_its_plan_then_purges_the_hub_first_and_the_clone_after_it() {
+    let Some(world) = World::new() else { return };
+    let copy = &world.copy;
+    let secret = blob_of("hello\n");
+    let old = world.hub.branch("main").unwrap();
+
+    // The plan sends nothing and writes nothing.
+    let plan = run(
+        copy,
+        &["purge", &secret, "--remote", "origin", "--actor", ACTOR],
+    );
+    assert_eq!(plan.code, 0, "{}", plan.stderr);
+    assert!(
+        plan.stdout.starts_with(&format!(
+            "Would purge blob {secret} on `origin` first and then in this clone; nothing is sent \
+             or written\n"
+        )),
+        "{}",
+        plan.stdout
+    );
+    assert!(
+        plan.stdout.contains(&format!("    heads/main  {old} -> ")),
+        "{}",
+        plan.stdout
+    );
+    assert!(
+        plan.stdout
+            .contains("Run it with --apply --reason TEXT --key KEY_FILE"),
+        "{}",
+        plan.stdout
+    );
+    assert_eq!(world.hub.entries(), 1);
+    // `--apply` without the reason and the key is an error of the arguments.
+    let usage = run(
+        copy,
+        &[
+            "purge", &secret, "--remote", "origin", "--apply", "--actor", ACTOR,
+        ],
+    );
+    assert_eq!(usage.code, 2, "{}", usage.stderr);
+    assert!(usage.stderr.contains("--reason"), "{}", usage.stderr);
+    // An agent is refused before anything is sent.
+    let agent = run(
+        copy,
+        &[
+            "purge",
+            &secret,
+            "--remote",
+            "origin",
+            "--apply",
+            "--reason",
+            "a key was committed",
+            "--key",
+            &world.key,
+            "--actor",
+            "agent bot model=m session=s sponsor=daniel",
+        ],
+    );
+    assert_eq!(agent.code, 1, "{}", agent.stderr);
+    assert!(
+        agent.stderr.contains("an agent may not purge"),
+        "{}",
+        agent.stderr
+    );
+    assert_eq!(world.hub.entries(), 1);
+
+    let purged = run(
+        copy,
+        &[
+            "purge",
+            &secret,
+            "--remote",
+            "origin",
+            "--apply",
+            "--reason",
+            "a key was committed",
+            "--key",
+            &world.key,
+            "--actor",
+            ACTOR,
+        ],
+    );
+
+    assert_eq!(purged.code, 0, "{}", purged.stderr);
+    assert!(
+        purged.stdout.starts_with(&format!(
+            "Purged blob {secret} on `origin` as record entry 2, with the purge statement b3:"
+        )),
+        "{}",
+        purged.stdout
+    );
+    assert!(
+        purged.stdout.contains("Purged this clone of blob"),
+        "{}",
+        purged.stdout
+    );
+    assert!(purged.stdout.contains("replace it"), "{}", purged.stdout);
+    // The hub and the clone hold the same rewritten `main`.
+    let new = world.hub.branch("main").unwrap();
+    assert_ne!(new, old);
+    assert_eq!(branch_commit(copy, "main"), new);
+    assert_eq!(world.hub.entries(), 2);
+    // The blob is gone, so the same call refuses and changes nothing.
+    let again = run(
+        copy,
+        &["purge", &secret, "--remote", "origin", "--actor", ACTOR],
+    );
+    assert_eq!(again.code, 1, "{}", again.stderr);
+}

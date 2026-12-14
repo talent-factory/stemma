@@ -141,8 +141,8 @@ pub use namespace::{KeepNamespaceError, KeptNamespaceReadError, NamespaceError};
 pub use pin::PinError;
 pub use pull::PullError;
 pub use purge::{
-    Aborted, ApplyPurgeError, JournalError, PurgeError, PurgeFailure, PurgePlan, PurgeStep, Purged,
-    TagPolicy,
+    Aborted, ApplyPurgeError, HubBranch, JournalError, LeftOut, PurgeError, PurgeFailure,
+    PurgePlan, PurgeStep, Purged, RemotePurge, RemotePurgeError, RemotePurged, TagPolicy,
 };
 pub use push::{
     AnchorFailure, PushError, PushTarget, Pushed, RemoteMerge, RemoteMergeError, Uploaded,
@@ -291,7 +291,8 @@ const FORMAT_VERSION: u32 = 26;
 /// else a key or a signature stands (STEMMA-293, ADR-020). A program that knows only version 24
 /// refuses such a key as damage, so the repository rises with its next entry or purge. Version 26
 /// adds the line `purge` of the entry `fetch` (STEMMA-386, ADR-011), the old and the new tip of a
-/// purge of `main` that a fetch recognized on the hub. A program that knows only version 25
+/// purge of `main` that a fetch recognized on the hub, which the entry `push` of `purge --remote`
+/// names as well (STEMMA-389). A program that knows only version 25
 /// refuses the line as damage, so the repository rises with its next entry or purge. A bare
 /// repository writes no entry, so it keeps the version it was made with, until a purge.
 const READ_VERSIONS: [u32; 25] = [

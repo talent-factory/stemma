@@ -9,8 +9,8 @@ the author on 2026-10-22). The hash that a stub keeps came with the hash chain o
 and what a local purge does with remote references and statements was decided on 2026-12-11
 (STEMMA-378, see "A purge reaches the hub first"). The rules of the hub (STEMMA-384), the fetch
 that recognizes the purge (STEMMA-386), and what the local purge does with remote references,
-statements, pull requests, and the bound of a retired key (STEMMA-388) are built; the commands
-`purge --remote` and `purge --follow` are not. The decisions marked
+statements, pull requests, and the bound of a retired key (STEMMA-388) are built, and so is the
+command `purge --remote` (STEMMA-389); `purge --follow` is not. The decisions marked
 *(confirmed)* were agreed with the author on 2026-10-21 (STEMMA-26), and the author confirmed the
 whole ADR on the same day, including the steps, the journal, the lock, resume, and abort. The
 slices are listed at the end. The open items at the end are questions for the slices and for
@@ -211,7 +211,8 @@ Facts that bound the design:
   alone (ADR-007). The purge of a clone stays a local operation without a network unless the
   person names a remote (next item), and an anchor that a hub confirmed stays valid (ADR-026).
 - **A purge reaches the hub first, and every clone purges itself** *(decided 2026-12-11,
-  STEMMA-378; the local purge built in STEMMA-388, the two commands not built)*. The rules of
+  STEMMA-378; the local purge built in STEMMA-388, `purge --remote` in STEMMA-389, and
+  `purge --follow` not built)*. The rules of
   the hub and the order of the requests are in ADR-025
   ("The purge from a clone"). What holds for the purge of a clone:
   - **The command** is `stemma purge BLOB --remote <name>` with a reason and a key. Without
@@ -220,6 +221,19 @@ Facts that bound the design:
     part fails after the receipt, `stemma purge BLOB --apply` does it later, and no journal of its
     own is needed: the rewrite of a history without one blob has one result, so the local purge
     makes the same commits as the ones that the hub holds.
+  - **Built in STEMMA-389** (`Repository::plan_remote_purge` and `Repository::purge_remote` in
+    `repository/purge/remote.rs`, the options `--remote`, `--reason`, and `--key`). The plan of
+    the local purge runs with the remote references of the named remote as roots that it may
+    rewrite (`plan_blob_for`): the refusal of a remote reference holds for the other remotes
+    only, and the rewritten commits of the named remote are the moves of the hub. They are
+    written into the store before the upload and named by nothing until the receipt. An open
+    pull request whose head it rewrites is named and does not refuse the plan of the remote, as
+    decided above; the local purge after the receipt refuses it unless the purge voided it. ADR-025
+    lists an open conflict among the refusals; the local plan has none, as it rewrites a commit
+    with a conflict like any other (STEMMA-195), so no conflict ends the command. The local
+    purge after the receipt is `apply_purge_with` with the same decision about tags; it plans
+    again under its lock, and its failure is part of the result and not an error of the command
+    (exit code 3 on the command line), as the hub holds the purge.
   - **Another clone follows by a purge of its own**, which a person starts. `fetch` recognizes the
     purge and the clone is guarded until then (ADR-025). The person runs `stemma purge BLOB
     --apply` with the blob ID from the owner, or `stemma purge --follow <name>`, which derives the
@@ -558,7 +572,8 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       statements about removed commits, and that a branch that reaches a removed commit must be
       moved or deleted with the purge is decided in STEMMA-378 (see the decision above and
       ADR-025, "The purge from a clone"); every clone keeps the old objects until it purges itself.
-      The implementation follows in slices of its own.
+      The implementation follows in slices of its own; the command that purges the hub from a
+      clone is built in STEMMA-389.
 - [x] Which open pull requests stop the local purge that follows a purge of the hub (found in the
       review of STEMMA-378). Decided by the author on 2026-12-11: one whose branch forked from a
       removed commit is void, and an opening that came with the same entry `fetch` as the old

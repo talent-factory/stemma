@@ -175,9 +175,10 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   writes no entry, so it keeps the version it was made with until a purge, although it may hold
   such a key; only its hub reads it.
   Version 26 changes no file either: an entry `fetch` names a purge of `main` that it recognized
-  on the hub, with the old and the new tip (ADR-011, ADR-025, STEMMA-386), and a program that
-  knows only version 25 would refuse the line as damage, so it refuses the repository instead. A
-  repository rises to 26 with its next entry or purge.
+  on the hub, with the old and the new tip (ADR-011, ADR-025, STEMMA-386), and so does the entry
+  `push` of `purge --remote` that made one (STEMMA-389, before a release of version 26), and a
+  program that knows only version 25 would refuse the line as damage, so it refuses the
+  repository instead. A repository rises to 26 with its next entry or purge.
   Version 19 adds the file `log-id` and the directory `anchors/` (ADR-026, see "The layout in
   Phase 5"). `init` and `clone` write the ID; a repository of version 18 or before rises to 19
   when it gets its ID or keeps a confirmation, and with its next entry or purge, as every

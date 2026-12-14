@@ -348,6 +348,35 @@ impl Repository {
         })
     }
 
+    /// Submits `statement`, signed already, to the hub of `remote` through `transport` and
+    /// returns the answer, as [`submit_visibility`](Self::submit_visibility) does: the
+    /// authorizer is asked for `submit`, the list of references gives the keys of the hub, and
+    /// nothing is written into the clone. `purge --remote` submits its purge statement so
+    /// (STEMMA-389).
+    ///
+    /// # Errors
+    ///
+    /// As [`submit_visibility`](Self::submit_visibility), with [`SubmitError::List`] for the
+    /// list of references.
+    pub(super) fn submit_signed(
+        &self,
+        remote: &RemoteName,
+        statement: &Statement,
+        transport: &mut dyn Transport,
+        actor: &Actor,
+        authorizer: &dyn Authorizer,
+    ) -> Result<Outcome, SubmitError> {
+        authorize_submit(remote, actor, authorizer)?;
+        let config = self.config_of(remote)?;
+        config.pinned_key().map_err(SubmitError::HubKey)?;
+        let list = read_ref_list(transport).map_err(|error| SubmitError::List(Box::new(error)))?;
+        let keys = config.hub_keys(&list).map_err(SubmitError::HubKey)?;
+        submit_one(statement, transport, &keys).map_err(|error| match error {
+            SubmitError::Refused(_) => error,
+            other => SubmitError::Sent(Box::new(other)),
+        })
+    }
+
     /// The configuration of the remote `remote`.
     fn config_of(&self, remote: &RemoteName) -> Result<RemoteConfig, SubmitError> {
         self.remote(remote)
@@ -383,6 +412,16 @@ fn read_all_held(
         }
     }
     Ok((held, keys))
+}
+
+/// Asks the authorizer for `submit` to the remote `remote`, as every submission does; `purge
+/// --remote` asks before it sends anything (STEMMA-389).
+pub(super) fn authorize_submit(
+    remote: &RemoteName,
+    actor: &Actor,
+    authorizer: &dyn Authorizer,
+) -> Result<(), SubmitError> {
+    authorize(SUBMIT, remote, actor, authorizer)
 }
 
 /// Asks the authorizer for `operation` with the target `remote <name>`.

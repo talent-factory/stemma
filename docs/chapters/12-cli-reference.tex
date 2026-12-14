@@ -581,6 +581,13 @@ solange der Eintrag fehlt, geht auch \hbox{\type{purge --abort}}
 (Ausnahmen siehe \type{purge}). \stopxcell
 \stopxrow
 \startxrow
+\startxcell[width=0.26\textwidth] \dontleavehmode\hbox{\type{purge --remote}} \stopxcell
+\startxcell[width=0.35\textwidth] Der Hub hält den Purge oder hält ihn vielleicht, und der Klon
+ist ihm nicht gefolgt. \stopxcell
+\startxcell Wo der Ausgang offen ist, \hbox{\type{fetch}}; danach, sobald ein ausgelassener
+Branch oder ein offener Pull Request erledigt ist, \hbox{\type{purge BLOB --apply}}. \stopxcell
+\stopxrow
+\startxrow
 \startxcell[width=0.26\textwidth] \type{purge} \stopxcell
 \startxcell[width=0.35\textwidth] Das Journal lässt sich nicht lesen. \stopxcell
 \startxcell Das Journal von Hand reparieren; bis dahin schreibt kein Befehl. \stopxcell
@@ -2712,6 +2719,8 @@ sie nennt nur die Ausgabe von \type{fetch}.
 Einen Purge von \type{main} auf dem Hub, den der Fetch erkannt hat, zeigt der Befehl als letzte
 Zeile \type{purge of main} mit alter und neuer Spitze und dem Owner
 (\in{Abschnitt}[sec:fetch-purge]).
+Dieselbe Zeile zeigt er für den Eintrag \type{push} von \type{purge --remote}, nach der Zeile
+\type{receipt}.
 
 \starttyping
 7  2023-11-14T22:35:00Z  human daniel  fetch
@@ -2890,8 +2899,8 @@ Hash des Eintrags der Aufzeichnung auf dem Hub; leer, wenn der Eintrag keine Rem
 nennt. \type{receipt} kam ebenso dazu: beim Eintrag \type{push} die Quittung des Hubs, ein Objekt
 mit \type{number} und \type{hash}, sonst \type{null}.
 \type{purges} kam ebenso dazu: die Purges von \type{main} auf dem Hub, die ein Eintrag
-\type{fetch} erkannt hat, je ein Objekt mit \type{old}, \type{new} und \type{owner}; leer bei
-jedem anderen Eintrag.
+\type{fetch} erkannt oder der Eintrag \type{push} von \type{purge --remote} gemacht hat, je ein
+Objekt mit \type{old}, \type{new} und \type{owner}; leer bei jedem anderen Eintrag.
 Ein Wert, den es nicht gibt, ist \type{null}.
 HEAD ist \type{branch:<name>} oder \type{commit:<id>}.
 
@@ -4104,9 +4113,12 @@ zeigt der Befehl nur, was der Purge täte, und schreibt nichts, auch keinen Snap
 Mit \type{--apply} wird der Purge gemacht; er lässt sich nicht zurücksetzen.
 \type{--resume} beendet einen Purge, der abbrach, und \type{--abort} nimmt einen zurück,
 solange sein Eintrag nicht geschrieben ist.
+Mit \type{--remote} purgt der Befehl zuerst \type{main} des Hubs und danach den Klon.
 
 \starttyping
 stemma purge BLOB [--apply] [--move-tags] [-C VERZEICHNIS] --actor AKTEUR
+stemma purge BLOB --remote NAME [--apply --reason TEXT --key SCHLÜSSELDATEI]
+             [--move-tags] [-C VERZEICHNIS] --actor AKTEUR
 stemma purge --resume [-C VERZEICHNIS] --actor AKTEUR
 stemma purge --abort [-C VERZEICHNIS] --actor AKTEUR
 \stoptyping
@@ -4125,6 +4137,14 @@ am Ende wieder auf den Commit, den der Purge übrig lässt. Ohne die Option lehn
 den Purge ab (siehe die Fehler). Die Option gilt für den Plan und für \type{--apply}.
 \item {\bf \type{--resume}:} Beendet einen Purge, der abbrach, aus seinem Journal.
 \item {\bf \type{--abort}:} Nimmt einen Purge zurück, der vor seinem Eintrag abbrach.
+\item {\bf \type{--remote} NAME:} Purgt zuerst den Hub dieses Remote und danach den Klon
+(siehe unten).
+\item {\bf \type{--reason} TEXT:} Die Begründung des Purge auf dem Hub, eine Zeile von 1 bis
+1024 Bytes ohne Steuerzeichen und ohne Leerzeichen an den Enden.
+Jeder Leser des Repositorys sieht sie mit der Purge-Erklärung.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Die Schlüsseldatei des Owners für
+\type{ssh-keygen -Y sign}. Sie signiert die Purge-Erklärung, das Ref-Update, den Anker und die
+Anmeldung eines Remote, das eine verlangt.
 \item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories:
 das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktuelle.
 \item {\bf \type{--actor} AKTEUR:} Wer den Befehl ausführt. Es muss ein Mensch sein.
@@ -4134,6 +4154,9 @@ das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktu
 ein Fehler der Argumente. \type{--move-tags} geht weder mit \type{--resume} noch mit
 \type{--abort}: Das Journal eines Purge nennt die Tags, die er bewegt, und \type{--resume}
 braucht die Option nicht noch einmal.
+\type{--remote} geht weder mit \type{--resume} noch mit \type{--abort}.
+\type{--reason} und \type{--key} gehen nur mit \type{--remote}, und mit \type{--remote} und
+\type{--apply} sind beide nötig; sonst ist es ein Fehler der Argumente (Exit-Code 2).
 
 {\bf Nur ein Mensch.} Ein Purge entfernt Verlauf, der sich nicht zurückholen lässt.
 Deshalb lehnt der Befehl einen Agenten ab, bevor er den Verlauf liest, gleich was die Rollen
@@ -4283,7 +4306,7 @@ erst \type{--abort}, dann den Tag löschen, dann den Purge neu planen.
 Ebenso endet er, wenn eine Remote-Referenz auf einen Commit zeigt, den der Purge umschreiben
 würde: Sie sagt, was ein Hub hält, und der Purge bewegt und entfernt sie nicht.
 Die Meldung nennt jede solche Referenz und die Wege: zuerst den Hub purgen
-(\type{stemma purge BLOB --remote <name>}, noch nicht gebaut), nach dem Purge auf dem Hub
+(\type{stemma purge BLOB --remote <name>}), nach dem Purge auf dem Hub
 \type{stemma fetch <name>}, das die Remote-Referenzen auf die neue Geschichte bringt, einen
 Branch oder Tag des Hubs, der den Blob in eigenen Commits hält, dort bewegen oder löschen, und
 für ein Remote, das nicht gepurgt wird, \type{stemma remote remove <name>}.
@@ -4340,6 +4363,96 @@ nicht schreiben. Eine geschlossene Pipe ist hier kein Fehler: Das Log nennt den 
 Purge, und ein Zurücknehmen lässt das Repository wie vor dem Purge.
 \stopitemize
 
+{\bf Purge des Hubs mit \type{--remote}.} Ein Geheimnis, das gepusht wurde, liegt auch auf dem
+Hub. \type{purge BLOB --remote NAME} entfernt es zuerst dort und danach im Klon
+(ADR-014, ADR-025, \in{Abschnitt}[sec:hub-purge]).
+Ohne \type{--apply} zeigt der Befehl den Plan nach den Remote-Referenzen, die der letzte Fetch
+oder Push hinterliess, und sendet und schreibt nichts.
+Mit \type{--apply} geht er so vor:
+
+\startitemize[n]
+\item Bevor er etwas sendet, lehnt er einen Agenten ab, fragt die Berechtigung für \type{purge},
+sucht den Blob, prüft die Begründung, fragt die Berechtigung für \type{push} und \type{submit}
+und prüft den festgehaltenen Schlüssel des Hubs.
+\item Er holt mit einem Fetch den Stand des Hubs; der Fetch schreibt seinen Eintrag wie sonst.
+\item Er plant den lokalen Purge. Die Remote-Referenzen dieses Remote dürfen dabei auf Commits
+zeigen, die er umschreibt; ihre neuen Commits sind die Bewegungen des Hubs.
+Jede Ablehnung des Plans beendet den Befehl, bevor er etwas vom Purge sendet: ein Tag ohne
+\type{--move-tags}, eine Remote-Referenz eines anderen Remote.
+Die Meldung nennt dann den Eintrag des Fetch.
+Einen offenen Pull Request, dessen Kopf er umschreibt, nennt er nur; den Purge des Hubs hält er
+nicht auf.
+\type{main} des Hubs muss den Blob enthalten, denn eine Purge-Erklärung bewegt nur \type{main}.
+\item Er schreibt die neuen Commits in den Speicher und prüft ihre Geschichte gegen die Sperre
+eines Purge, dem der Klon nicht gefolgt ist.
+Dann signiert er die Purge-Erklärung mit alter Spitze, neuer Spitze und Begründung, lädt hoch,
+was dem Hub fehlt, und reicht die Erklärung ein.
+\item Das Ref-Update bewegt \type{main} mit der Erklärung als Beleg, setzt jeden anderen
+Branch des Hubs, den der Purge umschreibt, auf seine neue Fassung und löscht jeden solchen Tag,
+denn ein Tag bewegt sich auf einem Hub nie.
+\item Nach der Quittung schreibt er den Eintrag \type{push} mit der Zeile \type{purge} und
+sendet den Anker.
+\item Zuletzt läuft der lokale Purge wie mit \type{--apply} allein. Er macht dieselben Commits,
+die der Hub hält.
+\stopitemize
+
+Ein Branch, der den Blob nur in eigenen Commits hält, erreicht keinen entfernten Commit, und
+für ihn gilt die Lease auch im Purge. Hält ein anderer Akteur sie, lehnt der Hub den Branch mit
+\type{leased} ab; der Befehl sendet dasselbe Update dann einmal ohne ihn und nennt ihn mit dem
+Inhaber und dem Ende der Lease. Das Geheimnis bleibt auf dem Hub in diesem Branch, bis er dort
+bewegt oder gelöscht ist. Der Plan ohne \type{--apply} kennt die Lease nicht und markiert einen
+solchen Branch. Jede andere Ablehnung des Hubs beendet den Befehl, ebenso ein veraltetes Update
+(\type{Stale}): Die Erklärung ist an die alte Spitze gebunden, und der Befehl wiederholt nichts
+von selbst.
+
+\starttyping
+Would purge blob b3:c9a9… on `origin` first and then in this clone; nothing is sent
+or written
+By the remote references of the last fetch; the purge fetches and plans again
+On the hub:
+    heads/main  b3:86d6… -> b3:6f67…
+In this clone:
+    rewrite b3:86d6… -> b3:6f67…
+    …
+Run it with --apply --reason TEXT --key KEY_FILE; a purge cannot be undone, and the
+secret has to be replaced in any case
+Purged blob b3:c9a9… on `origin` as record entry 2, with the purge statement b3:1cbc…
+    heads/main  86d6c6d5e027 -> 6f67e080a0f8
+Recorded as entry 8 of the operation log
+Purged this clone of blob b3:c9a9… as entry 9 of the operation log
+    rewrite b3:86d6… -> b3:6f67…
+    …
+A secret that reached a hub counts as compromised: replace it. Every other clone keeps
+it until it purges itself
+\stoptyping
+
+Die ersten Zeilen sind der Plan, die übrigen das Ergebnis von \type{--apply}; die langen Zeilen
+sind hier umbrochen. Unter \type{On the hub} steht je eine Zeile für \type{main}, für jeden
+anderen Branch mit dem Zusatz \type{(holds the blob in commits of its own: moves only if the
+lease allows it)}, wenn er den Blob nur in eigenen Commits hält, und \type{tags/NAME  deleted}
+für jeden Tag. Ein ausgelassener Branch steht im Ergebnis auf einer Zeile \type{Left out}, ein
+offener Pull Request im Plan und im Ergebnis auf einer Zeile \type{Pull request N is open}.
+Hat der Fetch einen Purge eines anderen Owners gefunden, nennt die erste Zeile des Ergebnisses
+ihn, wie \type{fetch} es tut.
+Die letzte Zeile erinnert daran, dass ein Geheimnis, das auf einem Hub lag, in jedem Fall
+ersetzt werden muss: Jeder andere Klon hält es, bis er sich selbst purgt.
+
+Die Exit-Codes von \type{--remote}: Code 1 für jede Ablehnung vor der Quittung, auch der
+Erklärung (etwa \type{not-owner}) oder des Ref-Updates und ein veraltetes Update; dann hat sich
+weder eine Referenz des Hubs noch ein lokaler Branch bewegt, und die Remote-Referenzen stehen,
+wo der Fetch sie hinterliess. Code 3, sobald der Hub den Purge hält oder vielleicht hält und der
+Klon ihm nicht gefolgt ist: Der Klon konnte die Quittung nicht aufzeichnen, es ist nicht bekannt,
+ob der Hub das Update hält, oder der lokale Purge scheiterte oder wartet, etwa auf einen
+ausgelassenen Branch oder einen offenen Pull Request auf ihm.
+Die Meldung nennt den Eintrag der Aufzeichnung und den Weg: \type{stemma fetch NAME}, wo der
+Ausgang offen ist, und \type{stemma purge BLOB --apply}, sobald der Grund behoben ist; hat der
+lokale Purge ein Journal hinterlassen, nennt sie \type{--resume}.
+Code 3 hat dann Vorrang vor 5 und 6, denn der Hub hält den Purge schon.
+Bis dahin sperrt der Klon wie nach einem Fetch, der den Purge erkannt hat
+(\in{Abschnitt}[sec:fetch-purge]).
+Vor der Quittung ist ein Schaden Exit-Code 5 und eine Sperre oder ein beschäftigter Hub
+Exit-Code 6; der Fetch des zweiten Schritts behält die Codes von \type{fetch}.
+
 {\bf Grenzen.} Der Plan ohne \type{--apply} geht vom heutigen Stand aus; der Purge sichert
 das Verzeichnis zuerst und plant unter der Sperre neu.
 Eine Datei, deren Blob entfernt wird, verlässt den Baum und ist danach nicht mehr verfolgt;
@@ -4366,6 +4479,11 @@ stemma purge b3:f60c95fed6cd1b78815519f28fd2983db284b4e836ecefb2c9f22f1a68518e55
     --apply --actor "human daniel"
 stemma purge b3:f60c95fed6cd1b78815519f28fd2983db284b4e836ecefb2c9f22f1a68518e55 \
     --apply --move-tags --actor "human daniel"
+stemma purge b3:f60c95fed6cd1b78815519f28fd2983db284b4e836ecefb2c9f22f1a68518e55 \
+    --remote origin --actor "human daniel"
+stemma purge b3:f60c95fed6cd1b78815519f28fd2983db284b4e836ecefb2c9f22f1a68518e55 \
+    --remote origin --apply --reason "a key of the payment provider was committed" \
+    --key ~/.ssh/id_ed25519 --actor "human daniel"
 stemma purge --resume -C projekt --actor "human daniel"
 stemma purge --abort --actor "human daniel"
 \stoptyping
