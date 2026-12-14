@@ -27,7 +27,9 @@
 //! purge itself is one local purge per blob, in the order of the blob IDs (ADR-014). After the
 //! first one that rewrites a tip of the old history, the entries `fetch` that recorded the purges
 //! are stubs, so a purge that stops halfway is finished with `stemma purge BLOB --apply` for the
-//! blobs that are left, which the error names.
+//! blobs that are left, which the error names, after `stemma purge --resume` where the failed
+//! purge left its journal. Until then the guard of STEMMA-387 no longer knows these blobs: the
+//! stubs ended it (ADR-014, open items).
 //!
 //! The level of this code is 2 by ADR-004 (proposed in STEMMA-390).
 
@@ -45,6 +47,7 @@ use super::{
 use crate::object::{BlobId, CommitId, FileMode, ObjectId, TreeId};
 use crate::oplog::{Entry, ReceivedPurge};
 use crate::remote::RemoteName;
+use crate::repository::SnapshotError;
 use crate::store::{FsObjectStore, ObjectStore};
 use crate::{Actor, Authorizer};
 
@@ -56,10 +59,11 @@ pub struct FollowPurgeCheck {
     pub old: CommitId,
     /// The rewrite of the tip without the derived blobs.
     pub rewritten: CommitId,
-    /// The new tip of the purge, where the clone holds the old tip and the new tip: the rewrite
-    /// must be the rewrite of the new tip, which is the new tip itself unless a later purge
-    /// rewrote it. `None` where the clone does not hold the old tip. Either way the rewrite must
-    /// be a commit of the new history.
+    /// The new tip of the purge, where the tip is the old tip of the purge and the clone holds
+    /// the new tip: the rewrite must be the rewrite of the new tip, which is the new tip itself
+    /// unless a later purge rewrote it. `None` where the tip is the commit of the remote reference
+    /// `main` before the fetch, or the clone does not hold the new tip. Either way the rewrite
+    /// must be a commit of the new history.
     pub expected: Option<CommitId>,
 }
 
@@ -87,8 +91,10 @@ impl FollowPurgePlan {
         &self.purges
     }
 
-    /// The checks of the rewrite, one for each tip of the old history that the clone holds.
-    /// Empty if the clone holds nothing of the old history that the new history lacks.
+    /// The checks of the rewrite of the tips of the old history that the clone holds: one for each
+    /// tip, and a second one for a tip that is the old tip of one purge and was also checked
+    /// against the new history alone. Empty if the clone holds nothing of the old history that the
+    /// new history lacks.
     pub fn checks(&self) -> &[FollowPurgeCheck] {
         &self.checks
     }
@@ -153,10 +159,19 @@ pub enum FollowPurgeError {
 }
 
 impl FollowPurgeError {
-    /// Whether something was written: a purge is made, or the failed one wrote its journal.
+    /// Whether something was written: a purge is made, the failed one wrote its journal, or its
+    /// snapshot moved a pointer before it failed.
     pub fn made(&self) -> bool {
         match self {
-            Self::Apply { purged, error, .. } => !purged.is_empty() || error.made(),
+            Self::Apply { purged, error, .. } => {
+                !purged.is_empty()
+                    || error.made()
+                    || matches!(
+                        &**error,
+                        ApplyPurgeError::Snapshot(SnapshotError::Update(update))
+                            if update.pointer_moved()
+                    )
+            }
             Self::NoPurge { .. } | Self::Mismatch(_) | Self::Plan(_) => false,
         }
     }
@@ -205,11 +220,22 @@ impl fmt::Display for FollowPurgeError {
                     write!(f, "purged the blobs {}, then: ", done.join(", "))?;
                 }
                 let left: Vec<String> = left.iter().map(ToString::to_string).collect();
-                write!(
-                    f,
-                    "{error}; still to purge, each with `stemma purge BLOB --apply`: {}",
-                    left.join(", ")
-                )
+                if error.pending() {
+                    // `purge BLOB --apply` is refused while the journal stays, and `--resume`
+                    // may finish the purge of the first of the blobs.
+                    write!(
+                        f,
+                        "{error}; then still to purge, each with `stemma purge BLOB --apply`, \
+                         those of these blobs that the clone still holds: {}",
+                        left.join(", ")
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{error}; still to purge, each with `stemma purge BLOB --apply`: {}",
+                        left.join(", ")
+                    )
+                }
             }
         }
     }
@@ -279,14 +305,21 @@ impl Repository {
         let history = |error| FollowPurgeError::Plan(PurgeError::History(error));
         let old = reached_from_all(objects, cuts.iter().flat_map(|cut| cut.old_tips()))
             .map_err(history)?;
-        // The new history is that of the last fetch that recorded a purge: its tips are the tip
-        // of `main` on the hub today, as far as the clone knows it. The new tip of an earlier
-        // purge may be the old tip of a later one, and its history still names the later blob.
-        let last = cuts.last().expect("the cuts are not empty").number;
+        // The new history is that of the last fetch that recorded a purge: the new tips of its
+        // purges and the remote reference `main` after it. The new tip of an earlier purge may be
+        // the old tip of a later one, and its history still names the later blob. The fetch
+        // stored the new tips of the last purge that it recorded, so a missing one is damage:
+        // without it, too much would count as removed. The new tip of an earlier purge of the
+        // same fetch may be absent, as the later purge removed it before the fetch.
+        let newest = cuts.last().expect("the cuts are not empty");
+        for tip in newest.new_tips() {
+            read_any_commit(objects, tip)
+                .map_err(|error| FollowPurgeError::Plan(PurgeError::Read(error)))?;
+        }
         let kept = reached_from_all(
             objects,
             cuts.iter()
-                .filter(|cut| cut.number == last)
+                .filter(|cut| cut.number == newest.number)
                 .flat_map(|cut| cut.new_tips()),
         )
         .map_err(history)?;

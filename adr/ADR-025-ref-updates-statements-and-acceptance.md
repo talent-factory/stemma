@@ -1296,10 +1296,11 @@ revocation on `main` takes the effect from the statements of a key.
       A local purge of another blob than the one of the hub, or of one of two purges that the
       same fetch recorded, lifts the guard while the clone still holds removed commits
       (found in the review of STEMMA-387). The local purge after a purge on the hub (STEMMA-388)
-      left it open. `purge --follow` (STEMMA-390) keeps the line with the stub: it derives every
-      blob of the recorded purges before its first local purge and purges them all, and if it
-      stops halfway its error names the blobs that are left. The gap stays for a person who
-      purges one blob by hand.
+      left it open. `purge --follow` (STEMMA-390) narrows it but does not close it: it derives
+      every blob of the recorded purges before its first local purge and purges them all, and if
+      it stops halfway its error names the blobs that are left; until a person purges them, the
+      guard no longer knows them. The gap also stays for a person who purges one blob by hand.
+      Purging all derived blobs in one local purge would close it for `purge --follow`.
 - [ ] A pull request that only the clone closed, without submitting the closing. When the purge
       replaced the entry `fetch` of its opening, the next fetch names the opening after the closing,
       and the fold would read the pull request as open again (STEMMA-378).

@@ -4,9 +4,11 @@
 //! that never held the old tip; a history that the owner rewrote in another way is refused.
 
 use super::*;
+use crate::failure::{Classify, FailureKind};
 use crate::object::{Blob, BlobId};
 use crate::repository::purge::rewrite_into;
-use crate::repository::{FollowPurgeCheck, FollowPurgeError, PurgeError, TagPolicy};
+use crate::repository::{FollowPurgeCheck, FollowPurgeError, PurgeError, SnapshotError, TagPolicy};
+use crate::{Actor, Decision};
 
 impl Purging {
     /// Purges `main` of the hub from `old` to its rewrite without `blobs`, which is written into
@@ -359,4 +361,162 @@ fn a_clone_without_the_old_tip_refuses_a_history_that_was_rewritten_in_another_w
     );
     assert_eq!(main_of(&other), Some(merged));
     assert!(holds(&other, secret_a()));
+}
+
+/// Allows everything but the second request to purge `blob`: the first comes from the plan, the
+/// second from the purge of the blob itself, after the purges of the blobs before it.
+struct RefuseSecondPurgeOf {
+    blob: String,
+    asked: std::cell::Cell<u32>,
+}
+
+impl Authorizer for RefuseSecondPurgeOf {
+    fn authorize(&self, _actor: &Actor, operation: &OperationName, target: &str) -> Decision {
+        if operation.as_str() != "purge" || target != self.blob {
+            return Decision::Allow;
+        }
+        self.asked.set(self.asked.get() + 1);
+        if self.asked.get() >= 2 {
+            Decision::Deny
+        } else {
+            Decision::Allow
+        }
+    }
+}
+
+#[test]
+fn a_follow_that_stops_halfway_names_the_blobs_that_are_left() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    let first = p.purge_blobs(merged, &[secret_a()], &[]);
+    let second = p.purge_blobs(first, &[secret_lib()], &[]);
+    p.fetch_from_hub(&clone);
+    let mut blobs = [secret_a(), secret_lib()];
+    blobs.sort();
+    let authorizer = RefuseSecondPurgeOf {
+        blob: blobs[1].to_string(),
+        asked: std::cell::Cell::new(0),
+    };
+
+    let error = clone
+        .apply_follow(&origin(), &human("daniel"), &authorizer, TagPolicy::Refuse)
+        .unwrap_err();
+
+    let FollowPurgeError::Apply {
+        purged,
+        left,
+        error: cause,
+    } = &error
+    else {
+        panic!("the purge of the second blob fails: {error:?}");
+    };
+    assert_eq!(purged.len(), 1);
+    assert_eq!(purged[0].plan().blob(), blobs[0]);
+    assert_eq!(left, &[blobs[1]], "the failed blob is left");
+    assert!(!cause.pending(), "a refusal leaves no journal");
+    assert!(error.made(), "the first purge is made");
+    let message = error.to_string();
+    assert!(message.contains("still to purge"), "{message}");
+    assert!(message.contains(&blobs[1].to_string()), "{message}");
+    assert!(!holds(&clone, blobs[0]));
+    assert!(holds(&clone, blobs[1]));
+    // The first purge made stubs of the entries `fetch`: a second call finds nothing, and the
+    // error was the only place that named the blob that is left.
+    assert!(matches!(
+        plan(&clone, "daniel"),
+        Err(FollowPurgeError::NoPurge { .. })
+    ));
+
+    clone
+        .apply_purge_with(
+            blobs[1].object_id(),
+            &human("daniel"),
+            &AllowAll,
+            TagPolicy::Refuse,
+        )
+        .unwrap();
+
+    assert_eq!(main_of(&clone), Some(second), "the same commits as the hub");
+    assert!(!holds(&clone, secret_a()));
+    assert!(!holds(&clone, secret_lib()));
+}
+
+/// Tags `commit` in `clone` as `name`.
+fn tag(clone: &Repository, name: &str, commit: CommitId) {
+    use crate::refs::{FsRefStore, RefStore};
+    FsRefStore::new(clone.metadata_dir())
+        .create_tag(
+            &crate::refs::BranchName::try_new(name).unwrap(),
+            commit,
+            clone.objects(),
+            &crate::allowed::Allowed::granted(),
+        )
+        .unwrap();
+}
+
+fn tag_of(clone: &Repository, name: &str) -> Option<CommitId> {
+    clone
+        .refs()
+        .tag(&crate::refs::BranchName::try_new(name).unwrap())
+        .unwrap()
+}
+
+#[test]
+fn a_tag_on_the_old_history_refuses_the_follow_unless_it_may_move() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    let new = p.purge_blobs(merged, &[secret_a()], &[]);
+    p.fetch_from_hub(&clone);
+    tag(&clone, "v1", merged);
+    let entries = clone.oplog().entries().unwrap().len();
+
+    let refused = follow(&clone, "daniel").unwrap_err();
+
+    assert!(
+        matches!(
+            &refused,
+            FollowPurgeError::Plan(PurgeError::TaggedCommit { .. })
+        ),
+        "{refused:?}"
+    );
+    assert!(!refused.made());
+    assert_eq!(main_of(&clone), Some(merged), "nothing is written");
+    assert_eq!(clone.oplog().entries().unwrap().len(), entries);
+    assert!(holds(&clone, secret_a()));
+
+    clone
+        .apply_follow(&origin(), &human("daniel"), &AllowAll, TagPolicy::Move)
+        .unwrap();
+
+    assert_eq!(main_of(&clone), Some(new));
+    assert_eq!(
+        tag_of(&clone, "v1"),
+        Some(new),
+        "the tag moves to the rewrite"
+    );
+    assert!(!holds(&clone, secret_a()));
+}
+
+#[test]
+fn a_missing_new_tip_is_damage_and_not_another_rewrite() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let clone = p.m.f.clone.clone();
+    let new = p.purge_blobs(merged, &[secret_a()], &[]);
+    p.fetch_from_hub(&clone);
+    std::fs::remove_file(clone.objects().object_path(&new.object_id())).unwrap();
+
+    let error = plan(&clone, "daniel").unwrap_err();
+
+    assert!(
+        matches!(
+            &error,
+            FollowPurgeError::Plan(PurgeError::Read(SnapshotError::Missing { id, .. }))
+                if *id == new.object_id()
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.kind(), FailureKind::Damaged);
 }

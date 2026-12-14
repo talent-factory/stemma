@@ -2094,7 +2094,9 @@ Ohne \type{--apply} zeigt der Befehl den Plan, und nur ein Mensch darf ihn ausf√
 \startitemize
 \item Bricht \type{purge --follow} nach dem ersten Blob ab, sind die Eintr√§ge \type{fetch} meist
 schon Stubs, und ein zweiter Aufruf findet keinen Purge mehr.
-Die Meldung nennt die Blobs, die bleiben; \type{stemma purge BLOB --apply} purgt jeden davon.
+Die Meldung nennt die Blobs, die bleiben; \type{stemma purge BLOB --apply} purgt jeden davon,
+nach \type{stemma purge --resume}, wenn der gescheiterte Purge sein Journal hinterliess.
+Bis dahin kennt die Sperre diese Blobs nicht mehr, denn die Stubs haben sie beendet (ADR-025).
 \item Wie jeder lokale Purge macht \type{purge --follow} jeden Eintrag zum Stub, der einen
 umgeschriebenen Commit nennt, auch einen Eintrag \type{fetch} eines anderen Remotes mit einem
 Purge seines Hubs.

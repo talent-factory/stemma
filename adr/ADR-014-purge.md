@@ -226,8 +226,9 @@ Facts that bound the design:
     purge and the clone is guarded until then (ADR-025). The person runs `stemma purge BLOB
     --apply` with the blob ID from the owner, or `stemma purge --follow <name>`, which derives the
     blobs from the old and the new history. It purges only if the rewrite of the old tip without
-    these blobs gives exactly the new tip that the record entry of the purge names; `main` of the
-    hub may have moved on since. Otherwise the command refuses, and a new clone is the way out.
+    these blobs gives the new tip that the record entry of the purge names, or, for an earlier
+    purge that a later one rewrote, the rewrite of that new tip; `main` of the hub may have moved
+    on since. Otherwise the command refuses, and a new clone is the way out.
     A clone whose last fetch lies before the old tip does not hold it; for it the rewrite of the
     tip that it held must be a commit of the new history (next item). The rule that only a human
     purges holds for both. The purge statement does not name the
@@ -256,7 +257,11 @@ Facts that bound the design:
     the rewrite of the blobs one after another is the same as that of all at once. Its first
     purge that rewrites a tip of the old history makes the entries `fetch` stubs, so a second call
     finds nothing; an error halfway (`FollowPurgeError::Apply`) names the purges that are made and
-    the blobs that are left for `stemma purge BLOB --apply`. Like any local purge, it makes a stub
+    the blobs that are left for `stemma purge BLOB --apply`, after `stemma purge --resume` where
+    the failed purge left its journal. Until they are purged, the guard no longer knows them
+    (ADR-025, open items). The new tips of the last purge that the fetches recorded must be in
+    the store, as its fetch stored them; a missing one is damage, not a mismatch (found in the
+    second review of STEMMA-390). Like any local purge, it makes a stub
     of every entry that names a commit it rewrites, also an entry `fetch` of another remote that
     recorded a purge of its own hub; that purge is then no longer recorded, and the guard of it
     ends (ADR-025, open items). Rejected: refusing a clone without

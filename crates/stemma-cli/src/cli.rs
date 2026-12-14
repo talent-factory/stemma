@@ -2732,8 +2732,9 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 /// Follows the purges of `main` on the hub of `remote` (ADR-014), or shows what that would do.
-/// Without `apply` it writes nothing, and a closed pipe is not a failure; with it, each derived
-/// blob is purged in turn.
+/// Without `apply` it writes nothing; with it, each derived blob is purged in turn. A closed pipe
+/// is not a failure. If the purge stops halfway, the purges that are made are printed before the
+/// error, with their warnings and the paths of the secret.
 fn follow_purge(
     repository: &Repository,
     remote: &stemma_core::remote::RemoteName,
@@ -2753,9 +2754,22 @@ fn follow_purge(
             Err(error) => Err(CliError::PurgeOutput(error)),
         };
     }
-    let followed = repository
-        .apply_follow(remote, actor, &AllowAll, tags)
-        .map_err(CliError::FollowPurge)?;
+    let followed = match repository.apply_follow(remote, actor, &AllowAll, tags) {
+        Ok(followed) => followed,
+        Err(error) => {
+            if let FollowPurgeError::Apply { purged, .. } = &error {
+                let mut text = String::new();
+                for purged in purged {
+                    warn_scratch_left(purged);
+                    text.push_str(&purged_text("Purged", purged).1);
+                }
+                // An output that cannot be written is dropped: the error that follows names the
+                // purges that are made, and its exit code says that something was written.
+                let _ = out.write_all(text.as_bytes());
+            }
+            return Err(CliError::FollowPurge(error));
+        }
+    };
     let plan = followed.plan();
     let made = if plan.blobs().is_empty() {
         nothing_to_follow(plan)
@@ -2788,7 +2802,8 @@ fn nothing_to_follow(plan: &FollowPurgePlan) -> String {
 }
 
 /// What `purge --follow` would do: a first line, one line for each purge of the hub, for each
-/// check of the rewrite, and for each blob, and a last line that says how to make it.
+/// check of the rewrite, and for each blob, and a last line that says how to make it. A clone
+/// that holds none of the blobs gets the one line of [`nothing_to_follow`].
 fn follow_text(plan: &FollowPurgePlan, move_tags: bool) -> String {
     if plan.blobs().is_empty() {
         return format!("{}\n", nothing_to_follow(plan));

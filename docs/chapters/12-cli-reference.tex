@@ -4305,8 +4305,11 @@ Geschichte anders umgeschrieben als ein Purge, die Meldung nennt die Spitze und 
 und der Ausweg ist ein neuer Klon. In beiden Fällen ist nichts geschrieben. Die Fehler des Plans
 jedes Blobs gelten wie unten. Scheitert der Purge eines Blobs, nennt die Meldung die Blobs, die
 schon gepurgt sind, und die, die bleiben; diese purgt \type{stemma purge BLOB --apply}, denn der
-erste Purge hat die Einträge \type{fetch} meist schon durch Stubs ersetzt. Ist dabei schon ein
-Purge gemacht oder ein Journal geschrieben, endet der Befehl mit Exit-Code 3.
+erste Purge hat die Einträge \type{fetch} meist schon durch Stubs ersetzt.
+Hinterliess der gescheiterte Purge sein Journal, kommt zuerst \type{stemma purge --resume}.
+Die Ausgabe der gemachten Purges steht vor der Meldung, mit ihren Pfaden und Warnungen.
+Ist dabei schon ein Purge gemacht, ein Journal geschrieben oder ein Zeiger bewegt, endet der
+Befehl mit Exit-Code 3.
 
 {\bf Fehler.} Die Ursache bestimmt den Code: Ein Schaden (Log, Referenz oder Objekt) endet mit
 Exit-Code 5, eine gehaltene Sperre mit Exit-Code 6, jeder andere Grund mit Exit-Code 1.
