@@ -1135,8 +1135,9 @@ Dabei bleibt es, und die Meldung nennt die Wege.
 Ein \type{fetch} nach dem Purge auf dem Hub bringt die Remote-Referenzen auf die neue Geschichte
 (\in{Abschnitt}[sec:follow-purge]).
 Für ein Remote, das nicht gepurgt wird, entfernt \type{remote remove} seine Remote-Referenzen.
-Den Hub und danach den Klon purgt \type{purge BLOB --remote NAME}
-(\in{Abschnitt}[sec:purge-remote]).
+Den Hub und danach den Klon purgt \type{purge BLOB --remote NAME --apply}
+(\in{Abschnitt}[sec:purge-remote]); anders als ein lokaler Purge allein bewegt er die
+Remote-Referenzen dieses Remote auf die neuen Commits des Hubs.
 \stopinfobox
 
 Ein veraltetes Ref-Update beantwortet der Hub mit dem Stand jeder betroffenen Referenz.
@@ -3274,13 +3275,13 @@ Die Befehle unter \type{stemma namespace} tragen die Anfragen dieses Abschnitts 
 kein Repository; sie schreiben keine Konfiguration und keinen Eintrag eines Logs
 (\in{Kapitel}[chap:cli]).
 Jede Erklärung signiert der Schlüssel von \type{--key}, mit dem sich der Befehl auch anmeldet.
-Der Ablauf eines Kurses \type{course-2026} auf \type{https://hub.example} sieht so aus:
+Der Ablauf eines Kurses \type{course} auf \type{https://hub.example} sieht so aus:
 
 \startitemize[n]
 \item Die Lehrperson reserviert den Namen für ihr Konto, und der Hub antwortet mit der ID des
 Namespace.
 \item Sie gründet den Namespace mit dem ersten Push des Namespace-Repositorys an
-\type{https://hub.example/course-2026/namespace}.
+\type{https://hub.example/course/namespace}.
 Dessen Gründungs-Commit hält das Register mit dem Schlüssel der Reservierung als Owner, die
 \type{.stemma-policy} und die Namespace-Policy (\in{Abschnitt}[sec:namespaces]).
 \item Sie gibt jedem Konto der Studierenden das Recht \type{create}.
@@ -3289,23 +3290,23 @@ hinzu und pusht wie in \in{Abschnitt}[sec:push-command]; ohne \type{--public} is
 \item Während der Prüfung friert die Lehrperson ein Repository mit einem Grund ein und hebt das
 Einfrieren danach mit \type{unfreeze} auf.
 \item Am Ende liest sie den Stand des Namespace und die Liste der Owner-Overrides.
-\item Für das nächste Jahr benennt sie den Kurs in \type{course-2027} um und gibt den alten
-Namen frei; eine Studentin macht ihr Repository in ihrem Klon mit
-\type{stemma remote visibility} öffentlich, solange der Kurs nicht \quotation{nur privat}
-verlangt.
+\item Eine Studentin macht ihr Repository in ihrem Klon mit \type{stemma remote visibility}
+öffentlich, solange der Kurs nicht \quotation{nur privat} verlangt.
+\item Nach dem Kurs benennt die Lehrperson den Namespace in \type{course-archive} um und gibt
+den alten Namen für den nächsten Kurs frei.
 \stopitemize
 
 \starttyping
-stemma namespace reserve https://hub.example course-2026 --account daniel --key KEY
-stemma namespace grant https://hub.example course-2026 student-1 create --key KEY
-stemma namespace create https://hub.example course-2026 exercise-1 --key KEY
-stemma namespace freeze https://hub.example course-2026 exercise-1 \
+stemma namespace reserve https://hub.example course --account daniel --key KEY
+stemma namespace grant https://hub.example course student-1 create --key KEY
+stemma namespace create https://hub.example course exercise-1 --key KEY
+stemma namespace freeze https://hub.example course exercise-1 \
     --reason "the exam runs until 12:00" --key KEY
-stemma namespace overrides https://hub.example course-2026 --key KEY
-stemma namespace show https://hub.example course-2026 --key KEY
-stemma namespace rename https://hub.example course-2026 course-2027 --key KEY
-stemma namespace release https://hub.example course-2027 course-2026 --key KEY
+stemma namespace overrides https://hub.example course --key KEY
+stemma namespace show https://hub.example course --key KEY
 stemma remote visibility origin public --key KEY --actor "human mia"
+stemma namespace rename https://hub.example course course-archive --key KEY
+stemma namespace release https://hub.example course-archive course --key KEY
 \stoptyping
 
 Eine Erklärung eines Owners folgt immer auf die letzte, die er gesehen hat.

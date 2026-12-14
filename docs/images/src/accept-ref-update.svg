@@ -70,8 +70,8 @@
 <text x="372" y="545" font-size="11" fill="#0F172A">Schritt 3, bevor er selbst urteilt.</text>
 
 <rect x="60" y="504" width="290" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
-<rect x="60" y="504" width="8" height="40" fill="#2F7D32"/>
-<text x="80" y="521" font-size="12.5" font-weight="bold" fill="#2F7D32">9  Referenzen bewegen</text>
+<rect x="60" y="504" width="8" height="40" fill="#64748B"/>
+<text x="80" y="521" font-size="12.5" font-weight="bold" fill="#0F172A">9  Referenzen bewegen</text>
 <text x="96" y="537" font-size="11" fill="#64748B">Löschungen zuerst; Eintrag als Quittung</text>
 
 <!-- Return path: the next call completes the entry in step 3 -->

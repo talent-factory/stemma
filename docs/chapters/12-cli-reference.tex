@@ -5527,11 +5527,11 @@ als Owner hält, zeigt, dass die Reservierung diesem Konto gehört, und schliess
 der Namespace keinen Owner, der die Liste lesen darf.
 
 \starttyping
-$ stemma namespace reserve https://hub.example course-2026 --account daniel \
+$ stemma namespace reserve https://hub.example course --account daniel \
     --key ~/.ssh/id_ed25519
-Reserved the namespace course-2026 (a1b2...) on https://hub.example
+Reserved the namespace course (a1b2...) on https://hub.example
 for the account daniel
-Push its namespace repository to https://hub.example/course-2026/namespace to found it.
+Push its namespace repository to https://hub.example/course/namespace to found it.
 The commit of the first push holds:
   .stemma-actors/register   the register, with the key of the reservation as an owner
   .stemma-policy            the policy of the namespace repository
@@ -5544,16 +5544,16 @@ Ein minimaler Gründungs-Commit des Namespace-Repositorys entsteht in einem neue
 Policies schreibt der Mensch von Hand.
 
 \starttyping
-$ stemma init -C course-2026-namespace --owner-key ~/.ssh/id_ed25519.pub \
+$ stemma init -C course-namespace --owner-key ~/.ssh/id_ed25519.pub \
     --actor "human daniel"
-$ cd course-2026-namespace
+$ cd course-namespace
 $ printf 'stemma-policy 1\n' > .stemma-policy
 $ printf 'stemma-policy 2\ndemand-namespace-owners\nlevel 0 docs/\n' \
     > .stemma-namespace-policy
 $ stemma track .stemma-actors/register .stemma-policy .stemma-namespace-policy \
     --actor "human daniel"
-$ stemma commit -m "Found the namespace course-2026" --actor "human daniel"
-$ stemma remote add origin https://hub.example/course-2026/namespace --sign-in \
+$ stemma commit -m "Found the namespace course" --actor "human daniel"
+$ stemma remote add origin https://hub.example/course/namespace --sign-in \
     --key ~/.ssh/id_ed25519 --actor "human daniel"
 $ stemma push origin main --key ~/.ssh/id_ed25519 --actor "human daniel"
 \stoptyping
@@ -5607,10 +5607,10 @@ Sichtbarkeit erhält dieselbe ID.
 Bricht die Verbindung ab, sagt ein neuer Aufruf oder \type{namespace list} den Stand.
 
 \starttyping
-$ stemma namespace create https://hub.example course-2026 exercise-1 \
+$ stemma namespace create https://hub.example course exercise-1 \
     --key ~/.ssh/id_ed25519
-Created the private repository course-2026/exercise-1 (0f3c...)
-Its address is https://hub.example/course-2026/exercise-1; add it with `stemma remote add`.
+Created the private repository course/exercise-1 (0f3c...)
+Its address is https://hub.example/course/exercise-1; add it with `stemma remote add`.
 \stoptyping
 
 \section{namespace list}
@@ -5669,7 +5669,7 @@ Exit-Code 2 und 6: wie bei \type{namespace create}.
 Immer sicher.
 
 \starttyping
-$ stemma namespace list https://hub.example course-2026
+$ stemma namespace list https://hub.example course
 exercise-1 0f3c... private
 exercise-2 8a1e... public frozen: the exam runs until 12:00
 \stoptyping
@@ -5706,7 +5706,7 @@ Wie bei \type{namespace list}.
 Immer sicher.
 
 \starttyping
-$ stemma namespace overrides https://hub.example course-2026 --key ~/.ssh/id_ed25519
+$ stemma namespace overrides https://hub.example course --key ~/.ssh/id_ed25519
 exercise-1 #4: human daniel takes main from agent a1: the student is ill
 \stoptyping
 
@@ -5750,8 +5750,8 @@ Exit-Code 2 und 6: wie bei \type{namespace create}.
 Immer sicher.
 
 \starttyping
-$ stemma namespace show https://hub.example course-2026 --key ~/.ssh/id_ed25519
-namespace course-2026 (a1b2...) on https://hub.example
+$ stemma namespace show https://hub.example course --key ~/.ssh/id_ed25519
+namespace course (a1b2...) on https://hub.example
 signed by the hub key SHA256:Hk2...
 reserved by the account daniel; 3 statements; private only: off
 grant student-1 create
@@ -5833,9 +5833,9 @@ nichts; das gilt für \type{grant}, \type{withdraw}, \type{restore}, \type{freez
 \type{unfreeze} und \type{private-only}.
 
 \starttyping
-$ stemma namespace grant https://hub.example course-2026 student-1 create \
+$ stemma namespace grant https://hub.example course student-1 create \
     --key ~/.ssh/id_ed25519
-Granted the right create in course-2026 to the account student-1
+Granted the right create in course to the account student-1
 Held by https://hub.example as statement 2
 \stoptyping
 
@@ -5868,10 +5868,10 @@ Namen nicht mehr in der Liste, und \type{rename} erhält unter dem alten Namen
 \type{namespace-renamed} mit dem neuen.
 
 \starttyping
-$ stemma namespace rename-repository https://hub.example course-2026 exercise-1 task-1 \
+$ stemma namespace rename-repository https://hub.example course exercise-1 task-1 \
     --key ~/.ssh/id_ed25519
-Renamed course-2026/exercise-1 (0f3c...) to task-1; its address is now
-https://hub.example/course-2026/task-1, and the old name answers with the new one
+Renamed course/exercise-1 (0f3c...) to task-1; its address is now
+https://hub.example/course/task-1, and the old name answers with the new one
 Held by https://hub.example as statement 5
 \stoptyping
 
@@ -5910,9 +5910,9 @@ Ein zweiter Aufruf nach Erfolg endet mit Exit-Code 1, weil die Faltung den Namen
 freigegeben kennt; \type{namespace show} nennt ihn mit \type{released}.
 
 \starttyping
-$ stemma namespace release https://hub.example course-2027 course-2026 \
+$ stemma namespace release https://hub.example course-archive course \
     --key ~/.ssh/id_ed25519
-Released the old name course-2026 of the namespace course-2027; it no longer
+Released the old name course of the namespace course-archive; it no longer
 answers with the new name and is free at once
 Held by https://hub.example as statement 8
 \stoptyping
@@ -5947,9 +5947,9 @@ Repositories das gelöschte nicht mehr nennt.
 Ein Einfrieren bleibt über das Löschen und Wiederherstellen hinweg bestehen.
 
 \starttyping
-$ stemma namespace delete https://hub.example course-2026 exercise-2 \
+$ stemma namespace delete https://hub.example course exercise-2 \
     --key ~/.ssh/id_ed25519
-Deleted course-2026/exercise-2 (8a1e...)
+Deleted course/exercise-2 (8a1e...)
 Held by https://hub.example as statement 6
 \stoptyping
 
@@ -5977,9 +5977,9 @@ ein Grund, der die Regel bricht, ist ein Aufruffehler (Exit-Code 2), bevor sich 
 anmeldet.
 
 \starttyping
-$ stemma namespace freeze https://hub.example course-2026 exercise-1 \
+$ stemma namespace freeze https://hub.example course exercise-1 \
     --reason "the exam runs until 12:00" --key ~/.ssh/id_ed25519
-Froze course-2026/exercise-1 (0f3c...): the exam runs until 12:00
+Froze course/exercise-1 (0f3c...): the exam runs until 12:00
 Held by https://hub.example as statement 3
 \stoptyping
 
@@ -5998,9 +5998,9 @@ Die Argumente, Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie 
 \type{namespace grant}.
 
 \starttyping
-$ stemma namespace private-only https://hub.example course-2026 on \
+$ stemma namespace private-only https://hub.example course on \
     --key ~/.ssh/id_ed25519
-Set private only in course-2026 to on
+Set private only in course to on
 Held by https://hub.example as statement 7
 \stoptyping
 
