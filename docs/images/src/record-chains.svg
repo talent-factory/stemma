@@ -63,8 +63,9 @@
   <text x="20" y="264">tags/v0.2.0</text>
 </g>
 
-<!-- heads/main: 97 continues an earlier entry, 98 names 97 -->
-<line x1="260" y1="180" x2="196" y2="180" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-slate)"/>
+<!-- heads/main: 97 continues an entry before 96, 98 names 97 -->
+<line x1="260" y1="180" x2="110" y2="180" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-slate)"/>
+<text x="210" y="172" font-size="10.5" text-anchor="middle" fill="#64748B">Eintrag vor 96</text>
 <line x1="370" y1="180" x2="274" y2="180" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
 <circle cx="266" cy="180" r="6" fill="#2F7D32"/>
 <circle cx="376" cy="180" r="6" fill="#2F7D32"/>
@@ -84,7 +85,7 @@
 
 <!-- Legend -->
 <line x1="20" y1="296" x2="52" y2="296" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-<text x="62" y="300" font-size="11" fill="#0F172A">Jeder Eintrag nennt den Hash des Eintrags davor und die nächste Nummer.</text>
+<text x="62" y="300" font-size="11" fill="#0F172A">Jeder Eintrag trägt die nächste Nummer und nennt den Hash des Eintrags davor.</text>
 <line x1="20" y1="316" x2="52" y2="316" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
 <text x="62" y="320" font-size="11" fill="#0F172A">Je Referenz nennt <tspan font-family="Courier, monospace">previous</tspan> den letzten Eintrag ihres Namens, <tspan font-family="Courier, monospace">-</tspan> für einen neuen Namen.</text>
 <text x="20" y="344" font-size="11" fill="#64748B">Die Kette von <tspan font-family="Courier, monospace">heads/feat</tspan> überlebt das Löschen in Eintrag 99: Eintrag 100 nennt 99 als <tspan font-family="Courier, monospace">previous</tspan>.</text>

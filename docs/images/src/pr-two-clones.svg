@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 528" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 544" font-family="Helvetica, Arial, sans-serif">
 <title>Ein Pull Request über zwei Klone: Eröffnung in Klon a, Freigabe in Klon b, Merge über den Hub</title>
 <defs>
   <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker>
 </defs>
-<rect x="0" y="0" width="720" height="528" fill="#FFFFFF"/>
+<rect x="0" y="0" width="720" height="544" fill="#FFFFFF"/>
 <text x="120" y="22" font-size="13" font-weight="bold" text-anchor="middle" fill="#0F172A">Klon <tspan font-family="Courier, monospace">a</tspan> (Daniel)</text>
 <text x="360" y="22" font-size="13" font-weight="bold" text-anchor="middle" fill="#0F172A">Hub</text>
 <text x="600" y="22" font-size="13" font-weight="bold" text-anchor="middle" fill="#0F172A">Klon <tspan font-family="Courier, monospace">b</tspan> (Ana)</text>
@@ -85,8 +85,9 @@
   <line x1="450" y1="426" x2="498" y2="426" marker-end="url(#arrow)"/>
 </g>
 
-<text x="20" y="474" font-size="11" fill="#64748B">Die Befehle tragen <tspan font-family="Courier, monospace">--remote origin</tspan> oder finden das Remote über die Repository-ID der Eröffnung.</text>
-<text x="20" y="490" font-size="11" fill="#64748B"><tspan font-family="Courier, monospace">4ab85376</tspan> sind die ersten Stellen des Hashes der Eröffnung: der Name des Pull Requests in beiden Klonen.</text>
-<text x="20" y="506" font-size="11" fill="#64748B">Der Hub antwortet auf jede Erklärung mit seinen Zeilen; der Prüflauf kann in jedem Klon laufen.</text>
-<text x="20" y="522" font-size="11" fill="#64748B">Jeder <tspan font-family="Courier, monospace">fetch</tspan> stellt alle Anfragen eines Fetch; gezeigt sind die, auf die es hier ankommt.</text>
+<text x="20" y="474" font-size="11" fill="#64748B">Vor Schritt 1 hat Daniel <tspan font-family="Courier, monospace">feat</tspan> mit <tspan font-family="Courier, monospace">push origin feat</tspan> auf den Hub gebracht.</text>
+<text x="20" y="490" font-size="11" fill="#64748B">Die Befehle tragen <tspan font-family="Courier, monospace">--remote origin</tspan> oder finden das Remote über die Repository-ID der Eröffnung.</text>
+<text x="20" y="506" font-size="11" fill="#64748B"><tspan font-family="Courier, monospace">4ab85376</tspan> sind die ersten Stellen des Hashes der Eröffnung: der Name des Pull Requests in beiden Klonen.</text>
+<text x="20" y="522" font-size="11" fill="#64748B">Der Hub antwortet auf jede Erklärung mit seinen Zeilen; der Prüflauf kann in jedem Klon laufen.</text>
+<text x="20" y="538" font-size="11" fill="#64748B">Jeder <tspan font-family="Courier, monospace">fetch</tspan> stellt alle Anfragen eines Fetch; gezeigt sind die, auf die es hier ankommt.</text>
 </svg>

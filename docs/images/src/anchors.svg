@@ -45,17 +45,19 @@
 </g>
 <g font-size="11" fill="#64748B">
   <text x="28" y="265">Ref-Update</text>
-  <text x="138" y="265">Quittung</text>
+  <text x="138" y="265">Ref-Update</text>
+  <text x="138" y="290">Quittung des Klons</text>
   <text x="248" y="265">Ref-Update</text>
 </g>
 <g stroke="#64748B" stroke-width="1.5">
   <line x1="130" y1="252" x2="111" y2="252" marker-end="url(#arrow-slate)"/>
   <line x1="240" y1="252" x2="221" y2="252" marker-end="url(#arrow-slate)"/>
 </g>
-<rect x="420" y="222" width="200" height="60" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="420" y="222" width="200" height="76" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
 <text x="430" y="241" font-size="12" font-weight="bold" fill="#0F172A">Anker des Logs <tspan font-family="Courier, monospace">0f1e…</tspan></text>
 <text x="430" y="258" font-size="11" font-family="Courier, monospace" fill="#0F172A">tip 42 b3:4242…</text>
-<text x="430" y="274" font-size="11" fill="#64748B"><tspan font-family="Courier, monospace">confirmed</tspan>, Aufzeichnung 98</text>
+<text x="430" y="274" font-size="11" fill="#64748B">Zustand <tspan font-family="Courier, monospace">confirmed</tspan></text>
+<text x="430" y="290" font-size="11" fill="#64748B">Aufzeichnung 98</text>
 
 <!-- The log names the receipt: an anchor of the record that the clone keeps -->
 <line x1="270" y1="78" x2="182" y2="228" stroke="#6B46C1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 854" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 898" font-family="Helvetica, Arial, sans-serif">
   <title>Welcher Befehl der Phasen 4 und 5 berührt welche Zone und den Hub</title>
-  <rect x="0" y="0" width="820" height="854" fill="#FFFFFF"/>
+  <rect x="0" y="0" width="820" height="898" fill="#FFFFFF"/>
 
   <!-- Zone headers as in commands.svg; the hub is no zone and is drawn in the secondary colour -->
   <g font-size="12" font-weight="bold" text-anchor="middle">
@@ -16,7 +16,7 @@
   </g>
   <text x="20" y="43" font-size="12" font-weight="bold" fill="#0F172A">Befehl</text>
   <line x1="20" y1="62" x2="810" y2="62" stroke="#0F172A" stroke-width="2"/>
-  <line x1="730" y1="14" x2="730" y2="810" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="730" y1="14" x2="730" y2="854" stroke="#E2E8F0" stroke-width="1"/>
 
   <!-- Row separators -->
   <g stroke="#64748B" stroke-width="1">
@@ -37,6 +37,7 @@
     <line x1="20" y1="722" x2="810" y2="722"/>
     <line x1="20" y1="766" x2="810" y2="766"/>
     <line x1="20" y1="810" x2="810" y2="810"/>
+    <line x1="20" y1="854" x2="810" y2="854"/>
   </g>
 
   <!-- Commands -->
@@ -47,17 +48,18 @@
     <text x="20" y="213" font-family="Courier, monospace" font-size="15" font-weight="bold">check</text>
     <text x="20" y="257" font-family="Courier, monospace" font-size="15" font-weight="bold">lease</text>
     <text x="20" y="301" font-family="Courier, monospace" font-size="15" font-weight="bold">op anchor</text>
-    <text x="20" y="345" font-family="Courier, monospace" font-size="15" font-weight="bold">remote add</text>
-    <text x="20" y="389" font-family="Courier, monospace" font-size="15" font-weight="bold">remote remove</text>
-    <text x="20" y="433" font-family="Courier, monospace" font-size="15" font-weight="bold">remote pin</text>
-    <text x="20" y="477" font-family="Courier, monospace" font-size="15" font-weight="bold">remote verify</text>
-    <text x="20" y="521" font-family="Courier, monospace" font-size="15" font-weight="bold">remote visibility</text>
-    <text x="20" y="565" font-family="Courier, monospace" font-size="15" font-weight="bold">clone</text>
-    <text x="20" y="609" font-family="Courier, monospace" font-size="15" font-weight="bold">fetch</text>
-    <text x="20" y="653" font-family="Courier, monospace" font-size="15" font-weight="bold">push</text>
-    <text x="20" y="697" font-family="Courier, monospace" font-size="15" font-weight="bold">purge --remote</text>
-    <text x="20" y="741" font-family="Courier, monospace" font-size="15" font-weight="bold">activity</text>
-    <text x="20" y="785" font-family="Courier, monospace" font-size="15" font-weight="bold">account, namespace</text>
+    <text x="20" y="345" font-family="Courier, monospace" font-size="15" font-weight="bold">op verify --hub</text>
+    <text x="20" y="389" font-family="Courier, monospace" font-size="15" font-weight="bold">remote add</text>
+    <text x="20" y="433" font-family="Courier, monospace" font-size="15" font-weight="bold">remote remove</text>
+    <text x="20" y="477" font-family="Courier, monospace" font-size="15" font-weight="bold">remote pin</text>
+    <text x="20" y="521" font-family="Courier, monospace" font-size="15" font-weight="bold">remote verify</text>
+    <text x="20" y="565" font-family="Courier, monospace" font-size="15" font-weight="bold">remote visibility</text>
+    <text x="20" y="609" font-family="Courier, monospace" font-size="15" font-weight="bold">clone</text>
+    <text x="20" y="653" font-family="Courier, monospace" font-size="15" font-weight="bold">fetch</text>
+    <text x="20" y="697" font-family="Courier, monospace" font-size="15" font-weight="bold">push</text>
+    <text x="20" y="741" font-family="Courier, monospace" font-size="15" font-weight="bold">purge --remote</text>
+    <text x="20" y="785" font-family="Courier, monospace" font-size="15" font-weight="bold">activity</text>
+    <text x="20" y="829" font-family="Courier, monospace" font-size="15" font-weight="bold">account, namespace</text>
   </g>
   <g fill="#0F172A" font-size="12">
     <text x="20" y="97">macht ein offenes Repository durchsetzend</text>
@@ -66,17 +68,18 @@
     <text x="20" y="229">hält das Ergebnis eines Prüflaufs fest</text>
     <text x="20" y="273">nimmt, gibt zurück oder übernimmt eine Lease</text>
     <text x="20" y="317">sendet den Anker der Spitze an den Hub</text>
-    <text x="20" y="361">hält Adresse und Schlüssel des Hubs fest</text>
-    <text x="20" y="405">entfernt ein Remote und seine Remote-Referenzen</text>
-    <text x="20" y="449">hält einen neuen Schlüssel des Hubs fest</text>
-    <text x="20" y="493">prüft die Aufzeichnung gegen die Quittungen</text>
-    <text x="20" y="537">macht das Repository öffentlich oder privat</text>
-    <text x="20" y="581">legt einen Klon mit Remote und <tspan font-family="Courier, monospace">main</tspan> an</text>
-    <text x="20" y="625">holt den Stand des Hubs in die Remote-Referenzen</text>
-    <text x="20" y="669">bringt Branches und Tags auf den Hub</text>
-    <text x="20" y="713">purgt erst <tspan font-family="Courier, monospace">main</tspan> des Hubs, dann den Klon</text>
-    <text x="20" y="757">listet, was ein Schlüssel auf dem Hub getan hat</text>
-    <text x="20" y="801">verwalten Konten und Namespaces auf dem Hub</text>
+    <text x="20" y="361">prüft das Log auch gegen die Anker des Hubs</text>
+    <text x="20" y="405">hält Adresse und Schlüssel des Hubs fest</text>
+    <text x="20" y="449">entfernt ein Remote und seine Remote-Referenzen</text>
+    <text x="20" y="493">hält einen neuen Schlüssel des Hubs fest</text>
+    <text x="20" y="537">prüft die Aufzeichnung gegen die Quittungen</text>
+    <text x="20" y="581">macht das Repository öffentlich oder privat</text>
+    <text x="20" y="625">legt einen Klon mit Remote und <tspan font-family="Courier, monospace">main</tspan> an</text>
+    <text x="20" y="669">holt den Stand des Hubs in die Remote-Referenzen</text>
+    <text x="20" y="713">bringt Branches und Tags auf den Hub</text>
+    <text x="20" y="757">purgt erst <tspan font-family="Courier, monospace">main</tspan> des Hubs, dann den Klon</text>
+    <text x="20" y="801">listet, was ein Schlüssel auf dem Hub getan hat</text>
+    <text x="20" y="845">verwalten Konten und Namespaces auf dem Hub</text>
   </g>
 
   <!-- enforce -->
@@ -121,91 +124,98 @@
   <circle cx="680" cy="304" r="8" fill="none" stroke="#6B46C1" stroke-width="2"/>
   <circle cx="780" cy="304" r="9" fill="#64748B"/>
 
-  <!-- remote add -->
+  <!-- op verify with hub -->
   <text x="380" y="353" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="480" y="353" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="580" y="353" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <circle cx="680" cy="348" r="9" fill="#6B46C1"/>
+  <circle cx="680" cy="348" r="8" fill="none" stroke="#6B46C1" stroke-width="2"/>
   <circle cx="780" cy="348" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
 
-  <!-- remote remove -->
+  <!-- remote add -->
   <text x="380" y="397" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="480" y="397" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <circle cx="580" cy="392" r="9" fill="#2F7D32"/>
+  <text x="580" y="397" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <circle cx="680" cy="392" r="9" fill="#6B46C1"/>
-  <text x="780" y="397" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <circle cx="780" cy="392" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
 
-  <!-- remote pin -->
+  <!-- remote remove -->
   <text x="380" y="441" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="480" y="441" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <text x="580" y="441" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <circle cx="580" cy="436" r="9" fill="#2F7D32"/>
   <circle cx="680" cy="436" r="9" fill="#6B46C1"/>
-  <circle cx="780" cy="436" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
+  <text x="780" y="441" font-size="14" fill="#64748B" text-anchor="middle">–</text>
 
-  <!-- remote verify -->
+  <!-- remote pin -->
   <text x="380" y="485" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="480" y="485" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="580" y="485" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <circle cx="680" cy="480" r="8" fill="none" stroke="#6B46C1" stroke-width="2"/>
+  <circle cx="680" cy="480" r="9" fill="#6B46C1"/>
   <circle cx="780" cy="480" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
 
-  <!-- remote visibility -->
+  <!-- remote verify -->
   <text x="380" y="529" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="480" y="529" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="580" y="529" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <text x="680" y="529" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <circle cx="780" cy="524" r="9" fill="#64748B"/>
+  <circle cx="680" cy="524" r="8" fill="none" stroke="#6B46C1" stroke-width="2"/>
+  <circle cx="780" cy="524" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
+
+  <!-- remote visibility -->
+  <text x="380" y="573" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <text x="480" y="573" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <text x="580" y="573" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <text x="680" y="573" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <circle cx="780" cy="568" r="9" fill="#64748B"/>
 
   <!-- clone -->
-  <circle cx="380" cy="568" r="9" fill="#2B6CB0"/>
-  <circle cx="480" cy="568" r="9" fill="#B45309"/>
-  <circle cx="580" cy="568" r="9" fill="#2F7D32"/>
-  <circle cx="680" cy="568" r="9" fill="#6B46C1"/>
-  <circle cx="780" cy="568" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
-
-  <!-- fetch -->
-  <text x="380" y="617" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <text x="480" y="617" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <circle cx="380" cy="612" r="9" fill="#2B6CB0"/>
+  <circle cx="480" cy="612" r="9" fill="#B45309"/>
   <circle cx="580" cy="612" r="9" fill="#2F7D32"/>
   <circle cx="680" cy="612" r="9" fill="#6B46C1"/>
   <circle cx="780" cy="612" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
 
-  <!-- push -->
+  <!-- fetch -->
   <text x="380" y="661" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="480" y="661" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <circle cx="580" cy="656" r="9" fill="#2F7D32"/>
   <circle cx="680" cy="656" r="9" fill="#6B46C1"/>
-  <circle cx="780" cy="656" r="9" fill="#64748B"/>
+  <circle cx="780" cy="656" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
 
-  <!-- purge with remote -->
-  <circle cx="380" cy="700" r="8" fill="none" stroke="#2B6CB0" stroke-width="2"/>
-  <circle cx="480" cy="700" r="9" fill="#B45309"/>
+  <!-- push -->
+  <text x="380" y="705" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <text x="480" y="705" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <circle cx="580" cy="700" r="9" fill="#2F7D32"/>
   <circle cx="680" cy="700" r="9" fill="#6B46C1"/>
   <circle cx="780" cy="700" r="9" fill="#64748B"/>
 
-  <!-- activity -->
-  <text x="380" y="749" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <text x="480" y="749" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <text x="580" y="749" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <text x="680" y="749" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <circle cx="780" cy="744" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
+  <!-- purge with remote -->
+  <circle cx="380" cy="744" r="8" fill="none" stroke="#2B6CB0" stroke-width="2"/>
+  <circle cx="480" cy="744" r="9" fill="#B45309"/>
+  <circle cx="580" cy="744" r="9" fill="#2F7D32"/>
+  <circle cx="680" cy="744" r="9" fill="#6B46C1"/>
+  <circle cx="780" cy="744" r="9" fill="#64748B"/>
 
-  <!-- account, namespace -->
+  <!-- activity -->
   <text x="380" y="793" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="480" y="793" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="580" y="793" font-size="14" fill="#64748B" text-anchor="middle">–</text>
   <text x="680" y="793" font-size="14" fill="#64748B" text-anchor="middle">–</text>
-  <circle cx="780" cy="788" r="9" fill="#64748B"/>
+  <circle cx="780" cy="788" r="8" fill="none" stroke="#64748B" stroke-width="2"/>
+
+  <!-- account, namespace -->
+  <text x="380" y="837" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <text x="480" y="837" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <text x="580" y="837" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <text x="680" y="837" font-size="14" fill="#64748B" text-anchor="middle">–</text>
+  <circle cx="780" cy="832" r="9" fill="#64748B"/>
 
   <!-- Legend -->
   <g fill="#0F172A" font-size="12">
-    <circle cx="28" cy="833" r="8" fill="#0F172A"/>
-    <text x="44" y="837">ändert</text>
-    <circle cx="116" cy="833" r="7" fill="none" stroke="#0F172A" stroke-width="2"/>
-    <text x="132" y="837">liest nur</text>
-    <text x="228" y="837" font-size="14" fill="#64748B">–</text>
-    <text x="244" y="837">unberührt</text>
-    <text x="340" y="837">Remote-Referenzen zählen zu den Zeigern; die Zeile zeigt den Höchstfall.</text>
+    <circle cx="28" cy="877" r="8" fill="#0F172A"/>
+    <text x="44" y="881">ändert</text>
+    <circle cx="116" cy="877" r="7" fill="none" stroke="#0F172A" stroke-width="2"/>
+    <text x="132" y="881">liest nur</text>
+    <text x="228" y="881" font-size="14" fill="#64748B">–</text>
+    <text x="244" y="881">unberührt</text>
+    <text x="340" y="881">Remote-Referenzen zählen zu den Zeigern; die Zeile zeigt den Höchstfall.</text>
   </g>
 </svg>
