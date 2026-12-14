@@ -7,7 +7,7 @@
 <rect x="0" y="0" width="730" height="535" fill="#FFFFFF"/>
 <text x="20" y="22" font-size="13" font-weight="bold" fill="#0F172A">Klon</text>
 <text x="330" y="22" font-size="13" font-weight="bold" fill="#0F172A">Hub</text>
-<text x="590" y="22" font-size="13" font-weight="bold" fill="#6B46C1">Log des Klons</text>
+<text x="590" y="22" font-size="13" font-weight="bold" fill="#6B46C1">Neue Einträge</text>
 <line x1="20" y1="32" x2="710" y2="32" stroke="#E2E8F0" stroke-width="1"/>
 
 <!-- Panel 1: after fetch -->
@@ -76,8 +76,7 @@
   <rect x="502" y="198" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="528" y="212">feat</text>
   <line x1="528" y1="218" x2="528" y2="229" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
 </g>
-<text x="590" y="214" font-size="12" font-family="Courier, monospace" fill="#6B46C1">fetch</text>
-<text x="590" y="232" font-size="12" font-family="Courier, monospace" fill="#6B46C1">push</text>
+<text x="590" y="214" font-size="12" font-family="Courier, monospace" fill="#6B46C1">push</text>
 <text x="590" y="258" font-size="11" fill="#64748B">Der Hub legt <tspan font-family="Courier, monospace">feat</tspan></text>
 <text x="590" y="273" font-size="11" fill="#64748B">an; erst die Quittung</text>
 <text x="590" y="288" font-size="11" fill="#64748B">bringt <tspan font-family="Courier, monospace">o/feat</tspan>.</text>
@@ -116,6 +115,8 @@
   <line x1="98" y1="402" x2="98" y2="391" stroke="#64748B" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arrow-slate)"/>
   <rect x="246" y="368" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="272" y="382" fill="#2F7D32">main</text>
   <line x1="246" y1="378" x2="237" y2="378" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="246" y="416" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="272" y="430" fill="#2F7D32">o/feat</text>
+  <line x1="246" y1="426" x2="237" y2="426" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
   <rect x="192" y="450" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="218" y="464" fill="#2F7D32">feat</text>
   <line x1="218" y1="450" x2="218" y2="439" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
   <rect x="442" y="334" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" fill="#FFFFFF"/><text x="468" y="348" fill="#64748B">main</text>
