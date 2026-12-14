@@ -1915,13 +1915,18 @@ Ein mit \type{--resume} beendeter Purge nennt keine Pfade, denn das Journal häl
 \startwarnbox
 {\bf Ein Geheimnis, das schon gepusht ist.}
 Der Purge im Klon erreicht den Hub nicht, und jeder andere Klon behält die alten Objekte.
-Ein gepushtes Geheimnis gilt deshalb als bekannt und wird ersetzt, was auch immer ein Purge tut.
-Auf dem Hub gibt es einen eigenen Weg zurück: Ein menschlicher Owner reicht eine signierte
-Purge-Erklärung mit alter Spitze, neuer Spitze und Begründung ein und bewegt \type{main} mit
-einem Ref-Update, das sie als Beleg nennt.
+Ein gepushtes Geheimnis gilt deshalb als bekannt und wird ersetzt, was auch immer ein Purge tut:
+zuerst den Schlüssel oder das Passwort beim Anbieter widerrufen und ein neues ausstellen, dann
+den Verlauf bereinigen.
+Den Hub erreicht \type{stemma purge BLOB --remote origin --apply} mit einer Begründung und dem
+Schlüssel eines menschlichen Owners.
+Der Befehl reicht eine signierte Purge-Erklärung mit alter Spitze, neuer Spitze und Begründung
+ein, bewegt \type{main} mit einem Ref-Update, das sie als Beleg nennt, und purgt danach den Klon
+mit denselben Commits (\in{Abschnitt}[sec:purge-remote], ADR-014, ADR-025).
 Der Hub wendet dann kein Gate an, und das Entfernen unerreichbarer Objekte nimmt die alte
-Geschichte aus seinem Speicher (\in{Abschnitt}[sec:hub-purge], ADR-014, ADR-025).
-Wie ein Klon einem so umgeschriebenen \type{main} folgt, ist noch offen.
+Geschichte aus seinem Speicher (\in{Abschnitt}[sec:hub-purge]).
+Jeder andere Klon erfährt beim nächsten Fetch davon und purgt sich selbst
+(\in{Abschnitt}[sec:follow-purge]); bis dahin hält er das Geheimnis.
 \stopwarnbox
 
 Damit ist die Sitzung zu Ende.

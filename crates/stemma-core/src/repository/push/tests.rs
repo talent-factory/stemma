@@ -592,6 +592,15 @@ impl Transport for After<'_> {
         self.wire.anchor(request)
     }
 
+    // The submission of the purge statement of `purge --remote` (STEMMA-389).
+
+    fn submit_statement(
+        &mut self,
+        request: &mut dyn io::Read,
+    ) -> Result<Answer<'_>, TransportError> {
+        self.wire.submit_statement(request)
+    }
+
     // The reading requests of a fetch (STEMMA-325).
 
     fn statements(&mut self, request: &mut dyn io::Read) -> Result<Answer<'_>, TransportError> {

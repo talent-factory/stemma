@@ -258,7 +258,8 @@ pub fn text(entry: &Entry, outcome: Outcome, pending: bool) -> String {
     if let Some(receipt) = change.receipt() {
         let _ = writeln!(out, "    receipt {}  {}", receipt.number, receipt.hash);
     }
-    // A purge of `main` on the hub that the entry `fetch` recognized (STEMMA-386).
+    // A purge of `main` on the hub that the entry `fetch` recognized (STEMMA-386), or that the
+    // entry `push` of `purge --remote` made (STEMMA-389).
     for purge in change.purges() {
         let _ = writeln!(
             out,

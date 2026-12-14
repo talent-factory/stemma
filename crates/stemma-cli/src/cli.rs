@@ -92,6 +92,7 @@ mod namespace;
 // The commands of the anchors (STEMMA-313).
 mod anchors;
 mod network;
+mod purge_remote;
 mod push;
 mod review;
 // The statements of a pull request on a hub (STEMMA-312).
@@ -565,7 +566,11 @@ struct PurgeArgs {
     /// Follow the purges of `main` on the hub of this remote that a fetch recorded: derive the
     /// blobs from the old and the new history, and purge them only if the rewrite gives the new
     /// history
-    #[arg(long, value_name = "NAME", conflicts_with_all = ["resume", "abort"])]
+    #[arg(
+        long,
+        value_name = "NAME",
+        conflicts_with_all = ["resume", "abort", "remote"]
+    )]
     follow: Option<stemma_core::remote::RemoteName>,
 
     /// Purge: rewrite the history, replace the entries by stubs, and delete the objects; a purge
@@ -585,6 +590,28 @@ struct PurgeArgs {
     /// Undo a purge that stopped before its entry was written
     #[arg(long)]
     abort: bool,
+
+    /// Purge the hub of this remote first and then this clone: `main` of the hub moves to its
+    /// rewritten tip with a signed purge statement, the other references of the hub that hold
+    /// the blob move or are deleted, and the local purge follows the receipt
+    #[arg(
+        long,
+        value_name = "REMOTE",
+        value_parser = network::parse_remote_name,
+        conflicts_with_all = ["resume", "abort"]
+    )]
+    remote: Option<stemma_core::remote::RemoteName>,
+
+    /// The reason of a purge of the hub, which every reader of the repository sees; one line.
+    /// Required with `--remote` and `--apply`
+    #[arg(long, value_name = "TEXT", requires = "remote")]
+    reason: Option<String>,
+
+    /// The key file of the owner who purges the hub, for `ssh-keygen -Y sign`: it signs the
+    /// purge statement, the ref update, the anchor, and the sign-in. Required with `--remote`
+    /// and `--apply`
+    #[arg(long, value_name = "KEY_FILE", requires = "remote")]
+    key: Option<PathBuf>,
 
     /// A directory of the repository: the one that contains `.stemma`, or one below it
     #[arg(
@@ -2678,8 +2705,35 @@ fn merge_result_text(
 /// the history, replaces the entries by stubs, and deletes the objects; `--resume` finishes a
 /// purge that stopped, and `--abort` undoes one that stopped before its entry was written.
 fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    // A usage error comes first, as for the errors of the parser: a purge of the hub needs the
+    // reason and the key of the owner (STEMMA-389).
+    if args.remote.is_some() && args.apply && (args.reason.is_none() || args.key.is_none()) {
+        Cli::command()
+            .bin_name("stemma")
+            .find_subcommand_mut("purge")
+            .expect("the purge command exists")
+            .error(
+                ErrorKind::MissingRequiredArgument,
+                "`--remote` with `--apply` needs `--reason <TEXT>` and `--key <KEY_FILE>`",
+            )
+            .exit()
+    }
     let actor = actor(args.actor)?;
     let repository = open(&args.repository)?;
+    if let Some(remote) = args.remote {
+        let blob = args
+            .blob
+            .expect("the parser requires the blob without --resume or --abort");
+        let remote_args = purge_remote::RemoteArgs {
+            blob,
+            remote,
+            apply: args.apply,
+            move_tags: args.move_tags,
+            reason: args.reason.as_deref(),
+            key: args.key.as_deref(),
+        };
+        return purge_remote::purge_remote(&repository, &actor, remote_args, out);
+    }
     let (made, text) = if args.resume {
         let purged = repository
             .resume_purge(&actor, &AllowAll)

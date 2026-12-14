@@ -1185,3 +1185,5 @@ mod fetch;
 mod guard;
 // A clone that follows a purge of the hub with `purge --follow` (STEMMA-390).
 mod follow;
+// The purge of the hub from a clone, `purge BLOB --remote` (STEMMA-389).
+mod remote;

@@ -495,12 +495,13 @@ fn an_agent_may_not_follow_a_purge() {
 }
 
 #[test]
-fn follow_takes_no_blob_and_no_resume() {
+fn follow_takes_no_blob_no_resume_and_no_remote() {
     let dir = with_secret();
     for args in [
         vec!["purge", &secret(), "--follow", "origin"],
         vec!["purge", "--follow", "origin", "--resume"],
         vec!["purge", "--follow", "origin", "--abort"],
+        vec!["purge", "--follow", "origin", "--remote", "origin"],
     ] {
         let mut args = args.clone();
         args.extend(["--actor", ACTOR]);

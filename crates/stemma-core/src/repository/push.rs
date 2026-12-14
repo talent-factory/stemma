@@ -53,8 +53,8 @@ use super::fetch::{self, FetchError};
 use super::{now, Repository, UnfollowedError, UpdateError};
 use crate::object::CommitId;
 use crate::oplog::{
-    largest_entry_len, Change, Entry, Moved, OpLogError, OperationName, Receipt, MAX_ENTRY_LEN,
-    PUSH,
+    largest_entry_len, Change, Entry, Moved, OpLogError, OperationName, Receipt, ReceivedPurge,
+    MAX_ENTRY_LEN, PUSH,
 };
 use crate::protocol::anchor::HeldAnchor;
 use crate::protocol::record::{
@@ -228,6 +228,57 @@ impl Repository {
     ) -> Result<Option<Pushed>, PushError> {
         let allowed = authorize_push(remote, actor, authorizer)?;
         let config = self.pinned_remote(remote)?;
+        let moves = self.moves_of(remote, targets)?;
+        if moves.is_empty() {
+            return Ok(None);
+        }
+        // A clone that has not followed a purge of its hub pushes no removed commit (ADR-025).
+        // The hub refuses a branch or a tag that reaches a former tip of `main` as well, but not
+        // one that forked inside the older history, nor does it name the way on.
+        let tips: Vec<CommitId> = moves.iter().filter_map(Move::new_commit).collect();
+        self.refuse_unfollowed(&tips)
+            .map_err(PushError::Unfollowed)?;
+        self.require_entry_fits(remote, &moves, None, actor)?;
+        let mut uploaded = Uploaded::default();
+        let receipt = self.send_update(
+            remote,
+            &config,
+            hub,
+            moves,
+            transport,
+            signer,
+            piece,
+            &mut uploaded,
+        )?;
+        let accepted = Accepted { receipt, uploaded };
+        let unrecorded = |source: PushError| PushError::Unrecorded {
+            receipt: Box::new(accepted.receipt.clone()),
+            source: Box::new(source),
+        };
+        let lock = self
+            .refs_store()
+            .lock_writer(&allowed)
+            .map_err(|error| unrecorded(PushError::Refs(error)))?;
+        let (entry, _) = self
+            .record_push(&lock, remote, &config, &accepted.receipt, None, None, actor)
+            .map_err(unrecorded)?;
+        drop(lock);
+        let anchor = self.send_anchor(remote, hub, transport, signer);
+        Ok(Some(Pushed {
+            entry,
+            receipt: accepted.receipt,
+            uploaded: accepted.uploaded,
+            anchor,
+        }))
+    }
+
+    /// Step 2 of a push: the move of each target from the state of its remote reference. A
+    /// target whose remote reference has its new value already is left out.
+    pub(super) fn moves_of(
+        &self,
+        remote: &RemoteName,
+        targets: &[PushTarget],
+    ) -> Result<Vec<Move>, PushError> {
         let mut moves = Vec::new();
         let mut names = BTreeSet::new();
         for target in targets {
@@ -254,47 +305,7 @@ impl Repository {
             })?;
             moves.push(moved);
         }
-        if moves.is_empty() {
-            return Ok(None);
-        }
-        // A clone that has not followed a purge of its hub pushes no removed commit (ADR-025).
-        // The hub refuses a branch or a tag that reaches a former tip of `main` as well, but not
-        // one that forked inside the older history, nor does it name the way on.
-        let tips: Vec<CommitId> = moves.iter().filter_map(Move::new_commit).collect();
-        self.refuse_unfollowed(&tips)
-            .map_err(PushError::Unfollowed)?;
-        self.require_entry_fits(remote, &moves, actor)?;
-        let mut uploaded = Uploaded::default();
-        let receipt = self.send_update(
-            remote,
-            &config,
-            hub,
-            moves,
-            transport,
-            signer,
-            piece,
-            &mut uploaded,
-        )?;
-        let accepted = Accepted { receipt, uploaded };
-        let unrecorded = |source: PushError| PushError::Unrecorded {
-            receipt: Box::new(accepted.receipt.clone()),
-            source: Box::new(source),
-        };
-        let lock = self
-            .refs_store()
-            .lock_writer(&allowed)
-            .map_err(|error| unrecorded(PushError::Refs(error)))?;
-        let (entry, _) = self
-            .record_push(&lock, remote, &config, &accepted.receipt, None, actor)
-            .map_err(unrecorded)?;
-        drop(lock);
-        let anchor = self.send_anchor(remote, hub, transport, signer);
-        Ok(Some(Pushed {
-            entry,
-            receipt: accepted.receipt,
-            uploaded: accepted.uploaded,
-            anchor,
-        }))
+        Ok(moves)
     }
 
     /// The configuration of `remote`, which must hold a pinned key of the hub.
@@ -323,10 +334,40 @@ impl Repository {
         piece: u64,
         uploaded: &mut Uploaded,
     ) -> Result<RecordEntry, PushError> {
-        let pinned = config.pinned_key().map_err(PushError::HubKey)?.clone();
+        self.upload_moves(remote, &moves, transport, piece, uploaded)?;
+        self.sign_and_send(config, hub, moves, transport, signer, piece, uploaded)
+    }
+
+    /// The first upload of step 3 of a push: what the new commits of `moves` reach and the
+    /// remote references of `remote` do not. What it carried is added to `uploaded`.
+    pub(super) fn upload_moves(
+        &self,
+        remote: &RemoteName,
+        moves: &[Move],
+        transport: &mut dyn Transport,
+        piece: u64,
+        uploaded: &mut Uploaded,
+    ) -> Result<(), PushError> {
         let tips: BTreeSet<CommitId> = moves.iter().filter_map(Move::new_commit).collect();
         let had = self.remote_commits(remote)?;
-        self.upload(&tips, &had, transport, piece, uploaded)?;
+        self.upload(&tips, &had, transport, piece, uploaded)
+    }
+
+    /// Step 4 of a push after the first upload: signs and sends the update, uploads once more
+    /// after a refusal for want of objects, and checks the receipt. Nothing moves in the clone.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sign_and_send(
+        &self,
+        config: &RemoteConfig,
+        hub: &HubAddress,
+        moves: Vec<Move>,
+        transport: &mut dyn Transport,
+        signer: &dyn Signer,
+        piece: u64,
+        uploaded: &mut Uploaded,
+    ) -> Result<RecordEntry, PushError> {
+        let pinned = config.pinned_key().map_err(PushError::HubKey)?.clone();
+        let tips: BTreeSet<CommitId> = moves.iter().filter_map(Move::new_commit).collect();
         let key = signer
             .public_key()
             .map_err(|error| PushError::Sign(SealError::Sign(error)))?;
@@ -415,12 +456,14 @@ impl Repository {
         Ok(())
     }
 
-    /// Refuses moves whose entry `push` could not be written ([`MAX_ENTRY_LEN`]), before
-    /// anything is sent: the hub would accept the update, and the clone could not record it.
-    fn require_entry_fits(
+    /// Refuses moves whose entry `push` could not be written ([`MAX_ENTRY_LEN`]), with the line
+    /// `purge` of `purge --remote` if there is one, before anything is sent: the hub would accept
+    /// the update, and the clone could not record it.
+    pub(super) fn require_entry_fits(
         &self,
         remote: &RemoteName,
         moves: &[Move],
+        purge: Option<&ReceivedPurge>,
         actor: &Actor,
     ) -> Result<(), PushError> {
         // The largest values: a receipt with the most digits, and a record hash in its one form.
@@ -446,9 +489,17 @@ impl Repository {
             number: u64::MAX,
             hash,
         };
-        let change = Change::try_new_push(now(), actor.clone(), Vec::new(), remotes, receipt)
-            .and_then(|change| change.in_worktree(self.worktree.clone(), None))
-            .map_err(|error| PushError::Update(UpdateError::Log(OpLogError::Entry(error))))?;
+        let purges = purge.cloned().into_iter().collect();
+        let change = Change::try_new_push_with_purges(
+            now(),
+            actor.clone(),
+            Vec::new(),
+            remotes,
+            receipt,
+            purges,
+        )
+        .and_then(|change| change.in_worktree(self.worktree.clone(), None))
+        .map_err(|error| PushError::Update(UpdateError::Log(OpLogError::Entry(error))))?;
         let size = largest_entry_len(change);
         if size as u64 > MAX_ENTRY_LEN {
             return Err(PushError::TooLarge {
@@ -465,7 +516,9 @@ impl Repository {
     /// remote reference that is no longer in the state that the update was signed against is
     /// left as it is: a fetch moved it to a later state of the hub. A branch that no longer has
     /// its value is left as well: another writer moved it. Returns the entry, `None` if nothing
-    /// had to move, and whether `branch` moved.
+    /// had to move, and whether `branch` moved. `purge` is the purge of `main` that the update
+    /// made (`purge --remote`, STEMMA-389), which the entry names in its line `purge`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn record_push(
         &self,
         lock: &WriteLock,
@@ -473,6 +526,7 @@ impl Repository {
         config: &RemoteConfig,
         receipt: &RecordEntry,
         branch: Option<(BranchName, Option<CommitId>, CommitId)>,
+        purge: Option<ReceivedPurge>,
         actor: &Actor,
     ) -> Result<(Option<Entry>, bool), PushError> {
         if self.remote(remote).map_err(PushError::Remote)?.as_ref() != Some(config) {
@@ -524,8 +578,15 @@ impl Repository {
                     .map(|(name, old, new)| (name.clone(), Moved::from_to(*old, *new)))
                     .collect();
                 let receipt = Receipt { number, hash };
-                let change = Change::try_new_push(now(), actor.clone(), branches, remotes, receipt)
-                    .map_err(OpLogError::Entry)?;
+                let change = Change::try_new_push_with_purges(
+                    now(),
+                    actor.clone(),
+                    branches,
+                    remotes,
+                    receipt,
+                    purge.clone().into_iter().collect(),
+                )
+                .map_err(OpLogError::Entry)?;
                 self.append(lock, &change)
             })
             .map_err(PushError::Refs)?;

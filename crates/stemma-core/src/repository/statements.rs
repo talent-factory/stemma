@@ -561,7 +561,8 @@ impl RecordedCut {
     }
 }
 
-/// The purges that the entries `fetch` of the log recorded, in their order. A stub names none.
+/// The purges that the entries `fetch` of the log recorded, and the entries `push` of `purge
+/// --remote` (STEMMA-389), in their order. A stub names none.
 pub(super) fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
     let main = BranchName::try_new("main").expect("`main` is a branch name");
     let mut cuts = Vec::new();

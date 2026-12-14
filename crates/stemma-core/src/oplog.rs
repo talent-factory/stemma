@@ -812,8 +812,9 @@ impl fmt::Display for EntryError {
                  other entry names a receipt",
             ),
             Self::Received => f.write_str(
-                "only an entry `fetch` names received statements, merges, and purges, each \
-                 statement and the merge of each pull request once",
+                "only an entry `fetch` names received statements and merges, each statement and \
+                 the merge of each pull request once, and only an entry `fetch` or `push` names \
+                 purges",
             ),
             Self::BadReason => write!(
                 f,
@@ -1048,6 +1049,36 @@ impl Change {
         )
     }
 
+    /// Builds the entry `push` as [`try_new_push`](Self::try_new_push) does, with the purge of
+    /// `main` on the hub that the push made (`purge --remote`, STEMMA-389): the line `purge` with
+    /// the old and the new tip and the owner, as the entry `fetch` names a purge that it
+    /// recognized (STEMMA-386).
+    ///
+    /// # Errors
+    ///
+    /// As [`try_new_push`](Self::try_new_push).
+    pub fn try_new_push_with_purges(
+        time: i64,
+        actor: Actor,
+        branches: Vec<(BranchName, Moved<CommitId>)>,
+        remotes: Vec<(RemoteRefName, Moved<RemoteRef>)>,
+        receipt: Receipt,
+        purges: Vec<ReceivedPurge>,
+    ) -> Result<Self, EntryError> {
+        Self::build(
+            time,
+            actor,
+            OperationName::try_new(PUSH).expect("`push` is a valid operation name"),
+            Pointers {
+                branches,
+                remotes,
+                receipt: Some(receipt),
+                purges,
+                ..Pointers::default()
+            },
+        )
+    }
+
     /// Builds a change with any of the pointers: the one place that checks the rules of a change.
     pub(crate) fn build(
         time: i64,
@@ -1081,11 +1112,15 @@ impl Change {
         {
             return Err(EntryError::ReservedOperation);
         }
-        // The received statements, merges, and purges belong to the entry `fetch` alone, each
-        // statement and merge once (STEMMA-325, STEMMA-386); they count as a change of it, as a
-        // closing on the hub moves no reference.
+        // The received statements and merges belong to the entry `fetch` alone, each statement
+        // and merge once (STEMMA-325); they count as a change of it, as a closing on the hub
+        // moves no reference. A purge of `main` on the hub is named by the entry `fetch` that
+        // recognized it (STEMMA-386) and by the entry `push` of `purge --remote` that made it
+        // (STEMMA-389).
         let fetched = !received.is_empty() || !merges.is_empty() || !purges.is_empty();
-        if fetched && operation.as_str() != FETCH {
+        if (!received.is_empty() || !merges.is_empty()) && operation.as_str() != FETCH
+            || !purges.is_empty() && operation.as_str() != FETCH && !push
+        {
             return Err(EntryError::Received);
         }
         let statements: HashSet<StatementHash> = received.iter().map(|one| one.hash).collect();
@@ -1216,7 +1251,8 @@ impl Change {
     }
 
     /// The purges of `main` on the hub that the entry `fetch` recognized in the record, in its
-    /// order; none for every other change (STEMMA-386). Their tips are not among
+    /// order (STEMMA-386), or the purge that the entry `push` of `purge --remote` made
+    /// (STEMMA-389); none for every other change. Their tips are not among
     /// [`commits`](Self::commits).
     pub fn purges(&self) -> &[ReceivedPurge] {
         &self.purges
@@ -3407,6 +3443,10 @@ impl Entry {
                     });
                 }
                 ["purge", old, new, kind, id] => {
+                    // The line `receipt` of an entry `push` comes after its purges.
+                    if receipt.is_some() {
+                        return Err(malformed(number, EntryMalformed::PointerOutOfOrder));
+                    }
                     let tip = |text: &str| {
                         parse_commit_value(text, number)?
                             .ok_or_else(|| malformed(number, EntryMalformed::BadReceived))
@@ -11361,6 +11401,61 @@ mod tests {
             },
         );
         assert!(matches!(other, Err(EntryError::Received)));
+    }
+
+    #[test]
+    fn an_entry_push_names_the_purge_that_it_made_before_its_receipt() {
+        // `purge --remote` (STEMMA-389): the entry `push` names the purge as an entry `fetch`
+        // names one that it recognized.
+        let receipt = Receipt {
+            number: 7,
+            hash: format!("b3:{}", "1".repeat(64)).parse().unwrap(),
+        };
+        let remotes = vec![(
+            origin_ref("main"),
+            Moved::from_to(Some(origin_value(C)), Some(origin_value(A))),
+        )];
+        let change = Change::try_new_push_with_purges(
+            TIME,
+            human(),
+            vec![],
+            remotes,
+            receipt,
+            vec![purge_line(C, A)],
+        )
+        .unwrap();
+        let entry = Entry::linked(3, Chain::Start, Record::Change(change)).unwrap();
+        let text = String::from_utf8(entry.encode()).unwrap();
+        assert!(
+            text.ends_with(&format!(
+                "purge {C} {A} human daniel\nreceipt 7 {}\n",
+                receipt.hash
+            )),
+            "{text}"
+        );
+        let read = Entry::parse(text.as_bytes()).unwrap();
+        assert_eq!(read, entry);
+        assert_eq!(read.change().unwrap().purges(), [purge_line(C, A)]);
+        // The line comes before the receipt.
+        let moved = text.replace(&format!("purge {C} {A} human daniel\n"), "")
+            + &format!("purge {C} {A} human daniel\n");
+        assert!(Entry::parse(moved.as_bytes()).is_err(), "{moved}");
+        // A received statement still belongs to the entry `fetch` alone.
+        let statement = Change::build(
+            TIME,
+            human(),
+            OperationName::try_new(PUSH).unwrap(),
+            Pointers {
+                remotes: vec![(
+                    origin_ref("main"),
+                    Moved::from_to(None, Some(origin_value(A))),
+                )],
+                receipt: Some(receipt),
+                received: vec![received(0x52, "ana")],
+                ..Pointers::default()
+            },
+        );
+        assert!(matches!(statement, Err(EntryError::Received)));
     }
 
     #[test]

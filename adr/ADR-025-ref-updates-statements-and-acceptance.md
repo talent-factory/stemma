@@ -18,8 +18,8 @@ built"), and the fetch that brings the statements of a hub into a clone (STEMMA-
 statements on a hub as built"). The side of a clone in a purge of `main` was decided on 2026-12-11
 (STEMMA-378, see "The purge from a clone"); its rules on the hub are built (STEMMA-384, see
 "The purge from a clone"), and so are the fetch that recognizes the purge (STEMMA-386) and the
-guard of a clone that has not followed it (STEMMA-387), and `purge --follow` (STEMMA-390);
-`purge --remote` is not. The reason `frozen`
+guard of a clone that has not followed it (STEMMA-387), and the commands `purge --remote`
+(STEMMA-389) and `purge --follow` (STEMMA-390). The reason `frozen`
 of a ref update and of a statement came with the requests of a namespace (ADR-030, STEMMA-360,
 see "A frozen repository"), and the statement that sets the visibility of a repository with its
 rule and its command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as
@@ -1027,6 +1027,7 @@ What this slice found, and what "The purge from a clone" answers:
 - No command signs a purge. The push of the core carries the hash of a statement as the evidence
   of a move (`PushTarget::evidence`, STEMMA-309), but no command submits a purge statement or names
   one. The entry `push` of a clone records a move of `main` that is no fast-forward like any other.
+  Answered and built in STEMMA-389: `purge --remote`, whose entry `push` names the purge.
 - A clone that fetches after a purge receives a `main` that is no descendant of its remote
   reference. The fetch moves the remote reference, as it checks no fast-forward, and says nothing
   of the purge; the local `main` still holds the old history. The statements of the clone about
@@ -1038,8 +1039,8 @@ What this slice found, and what "The purge from a clone" answers:
 
 Decided by the author on 2026-12-11 (STEMMA-378). The rules of the hub are built (STEMMA-384), and
 so is the fetch that recognizes a purge with the local fold (STEMMA-386), the guard of the clone
-(STEMMA-387), the local purge after a purge on the hub (STEMMA-388), and `purge --follow`
-(STEMMA-390); `purge --remote` is not.
+(STEMMA-387), the local purge after a purge on the hub (STEMMA-388), the command
+`purge --remote` (STEMMA-389, "The command as built" below), and `purge --follow` (STEMMA-390).
 ADR-014 ("A purge reaches the hub first") holds what a local purge does with remote references
 and statements.
 
@@ -1068,6 +1069,37 @@ and statements.
   of another actor does not stop the owner. Otherwise an agent could hold up the removal of a
   secret for as long as its lease runs (60 minutes by default, 24 hours at most). Any other
   branch moves by its ordinary rule.
+- **The command as built (STEMMA-389).** `Repository::purge_remote` takes the steps above in
+  this order: the refusal of an agent, the authorizer for `purge`, the blob, the reason, the
+  authorizer for `push` and `submit`, and the pinned key, all before the fetch; the fetch, which
+  writes its entry; the plan, whose refusals end the command with the number of that entry
+  (`Planned`); the rewritten commits into the store, and then the guard of a purge that the clone
+  has not followed, which walks their history; the statement, signed; the upload; the submission;
+  the ref update; the entry `push`; the anchor; the local purge. The upload comes before the
+  submission, so the hub holds no statement whose new tip it lacks. A refusal of the statement
+  (`Outcome::Refused`) ends the command with no reference of the hub and no local branch moved.
+  An open pull request whose head the plan rewrites does not end it: the plan of the remote names
+  it (`RemotePurge::open_pulls`), as decided above, and the local purge refuses it after the
+  receipt unless the purge voided it. `main` of the hub must hold the blob (`NotOnMain`): a purge
+  statement moves `main` only, and a branch or a tag that alone holds it is moved or deleted with
+  `push`. The ref update moves `main` with the evidence, sets every other branch of the remote
+  whose commit the plan rewrites to its rewritten commit, and deletes every such tag. The clone
+  cannot tell the write owner of a branch of the hub, which only the record gives, so it does
+  not judge the lease itself: a branch that the hub refuses with `leased` and that reaches no
+  removed commit is left out, and the same update without it is sent once more, with the same
+  statement, which no update has used yet. The result names each one with the holder and the
+  end of the lease from the refusal. Any other refusal, and `Stale`, ends the command. After the
+  receipt the entry `push` names the purge in the line `purge` (ADR-011), so the clone is
+  guarded and folds as after a fetch until the local purge makes a stub of the entry. Then
+  `apply_purge_with` runs; a left-out branch (`RemoteReference`) or an open pull request whose
+  head it rewrites and that the purge did not void (`OpenPullRequest`) holds it back, which is
+  part of the result and not an error of the core. The command line ends with exit code 3 then,
+  which has precedence over 5 and 6 once the hub holds the purge, and `stemma purge BLOB
+  --apply` finishes the purge of the clone once the branch is moved or the pull request is
+  closed; a journal that the local purge left names `--resume` instead. Without `--apply`,
+  `plan_remote_purge` plans by the remote references as they are and sends nothing; it marks
+  each branch that holds the blob only in commits of its own, as its move depends on a lease
+  that only the hub knows.
 - **A branch that holds the blob only in commits of its own** reaches no removed commit, such as the
   branch that brought the secret to `main`, as a merge keeps one parent. The command takes it into
   the update if the ordinary rule allows the move, so if the owner is its write owner or its lease
