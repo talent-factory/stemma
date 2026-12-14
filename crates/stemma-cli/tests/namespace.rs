@@ -265,10 +265,10 @@ fn seal(statement: NamespaceStatement, number: u64, hub_key: &str) -> HeldNamesp
     HeldNamespaceStatement::seal(statement, lines, &SshKeygen::new(hub_key)).unwrap()
 }
 
-/// The held reservation of `course-2026` on `hub`, signed by `key`.
+/// The held reservation of `course` on `hub`, signed by `key`.
 fn reservation(hub: &HubAddress, key: &str) -> HeldNamespaceStatement {
     let body = NamespaceBody::Reservation {
-        name: name("course-2026"),
+        name: name("course"),
         account: name("daniel"),
         time: 1_764_000_000,
     };
@@ -314,7 +314,7 @@ fn list_without_a_key_asks_the_namespace_without_a_token() {
     let hub = Hub::start(|_| vec![always(message(listed().encode()))]);
     let result = run(
         Dir::new().path(),
-        &["namespace", "list", &hub.address, "course-2026"],
+        &["namespace", "list", &hub.address, "course"],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert_eq!(
@@ -329,7 +329,7 @@ fn list_without_a_key_asks_the_namespace_without_a_token() {
         hub.paths(),
         [(
             "GET".to_owned(),
-            "/course-2026/api/repositories".to_owned(),
+            "/course/api/repositories".to_owned(),
             false
         )]
     );
@@ -340,13 +340,13 @@ fn list_prints_one_json_object() {
     let hub = Hub::start(|_| vec![always(message(listed().encode()))]);
     let result = run(
         Dir::new().path(),
-        &["namespace", "list", &hub.address, "course-2026", "--json"],
+        &["namespace", "list", &hub.address, "course", "--json"],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert_eq!(
         result.stdout,
         format!(
-            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\"private_only\":null,\
+            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course\",\"private_only\":null,\
              \"private_only_read\":\"skipped\",\"repositories\":[{{\"name\":\"exercise-1\",\"id\":\"{}\",\"visibility\":\"private\",\
              \"acts_as_private\":false,\"frozen\":null}},{{\"name\":\"exercise-2\",\"id\":\"{}\",\
              \"visibility\":\"public\",\"acts_as_private\":null,\
@@ -363,7 +363,7 @@ fn a_hidden_or_renamed_namespace_ends_with_1_and_says_so() {
     let hub = Hub::start(|_| vec![always(refused("404 Not Found", ErrorMessage::NotReadable))]);
     let result = run(
         Dir::new().path(),
-        &["namespace", "list", &hub.address, "course-2026"],
+        &["namespace", "list", &hub.address, "course"],
     );
     assert_eq!(result.code, 1, "{}", result.stderr);
     assert!(
@@ -377,18 +377,18 @@ fn a_hidden_or_renamed_namespace_ends_with_1_and_says_so() {
     let hub = Hub::start(|_| {
         vec![always(refused(
             "404 Not Found",
-            ErrorMessage::NamespaceRenamed(name("course-2027")),
+            ErrorMessage::NamespaceRenamed(name("course-archive")),
         ))]
     });
     let result = run(
         Dir::new().path(),
-        &["namespace", "overrides", &hub.address, "course-2026"],
+        &["namespace", "overrides", &hub.address, "course"],
     );
     assert_eq!(result.code, 1, "{}", result.stderr);
     assert!(
         result
             .stderr
-            .contains("the namespace is now called course-2027"),
+            .contains("the namespace is now called course-archive"),
         "{}",
         result.stderr
     );
@@ -400,7 +400,7 @@ fn a_busy_hub_ends_with_6() {
     let hub = Hub::start(|_| vec![always(("503 Service Unavailable", "", Vec::new()))]);
     let result = run(
         Dir::new().path(),
-        &["namespace", "list", &hub.address, "course-2026"],
+        &["namespace", "list", &hub.address, "course"],
     );
     assert_eq!(result.code, 6, "{}", result.stderr);
     assert!(
@@ -415,7 +415,7 @@ fn overrides_of_an_empty_list_say_so_without_a_second_request() {
     let hub = Hub::start(|_| vec![always(message(Vec::new()))]);
     let result = run(
         Dir::new().path(),
-        &["namespace", "overrides", &hub.address, "course-2026"],
+        &["namespace", "overrides", &hub.address, "course"],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
@@ -424,7 +424,7 @@ fn overrides_of_an_empty_list_say_so_without_a_second_request() {
         result.stdout
     );
     assert_eq!(hub.received().len(), 1);
-    assert_eq!(hub.received()[0].path, "/course-2026/api/overrides");
+    assert_eq!(hub.received()[0].path, "/course/api/overrides");
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn grant_signs_in_reads_the_list_and_submits_after_its_last_statement() {
             "namespace",
             "grant",
             &hub.address,
-            "course-2026",
+            "course",
             "student-1",
             "create",
             "--key",
@@ -454,7 +454,7 @@ fn grant_signs_in_reads_the_list_and_submits_after_its_last_statement() {
     assert_eq!(
         result.stdout,
         format!(
-            "Granted the right create in course-2026 to the account student-1\n\
+            "Granted the right create in course to the account student-1\n\
              Held by {} as statement 2\n",
             hub.address
         )
@@ -467,10 +467,10 @@ fn grant_signs_in_reads_the_list_and_submits_after_its_last_statement() {
     assert_eq!(
         paths,
         [
-            "POST /course-2026/api/challenge false",
-            "POST /course-2026/api/token false",
-            "GET /course-2026/api/statements true",
-            "POST /course-2026/api/statements true",
+            "POST /course/api/challenge false",
+            "POST /course/api/token false",
+            "GET /course/api/statements true",
+            "POST /course/api/statements true",
         ]
     );
     let submitted = NamespaceStatement::parse(&hub.received()[3].body).unwrap();
@@ -502,7 +502,7 @@ fn a_stale_statement_ends_with_6_and_a_refusal_with_1() {
             "namespace".to_owned(),
             "private-only".to_owned(),
             hub.address.clone(),
-            "course-2026".to_owned(),
+            "course".to_owned(),
             "on".to_owned(),
             "--key".to_owned(),
             keys.owner.clone(),
@@ -581,7 +581,7 @@ fn freeze_finds_the_repository_by_its_name_and_names_the_reason() {
             "namespace",
             "freeze",
             &hub.address,
-            "course-2026",
+            "course",
             "exercise-1",
             "--reason",
             "the exam begins",
@@ -594,7 +594,7 @@ fn freeze_finds_the_repository_by_its_name_and_names_the_reason() {
     assert_eq!(
         result.stdout,
         format!(
-            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\
+            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course\",\
              \"statement\":\"repository-freeze\",\"number\":2,\"repository\":\"{}\",\
              \"name\":null,\"reason\":\"the exam begins\"}}\n",
             hub.address,
@@ -624,7 +624,7 @@ fn a_repository_that_the_list_does_not_name_sends_no_statement() {
             "namespace",
             "delete",
             &hub.address,
-            "course-2026",
+            "course",
             "exercise-9",
             "--key",
             &keys.owner,
@@ -669,7 +669,7 @@ fn a_second_grant_of_the_same_right_is_not_sent() {
             "namespace",
             "grant",
             &hub.address,
-            "course-2026",
+            "course",
             "student-1",
             "read",
             "--key",
@@ -700,7 +700,7 @@ fn create_sends_a_private_repository_unless_public_is_asked() {
             "namespace",
             "create",
             &hub.address,
-            "course-2026",
+            "course",
             "exercise-3",
             "--key",
             &keys.owner,
@@ -709,8 +709,8 @@ fn create_sends_a_private_repository_unless_public_is_asked() {
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
         result.stdout.starts_with(&format!(
-            "Created the private repository course-2026/exercise-3 ({})\n\
-             Its address is {}/course-2026/exercise-3; add it with `stemma remote add`.\n",
+            "Created the private repository course/exercise-3 ({})\n\
+             Its address is {}/course/exercise-3; add it with `stemma remote add`.\n",
             repository_id(0x07),
             hub.address
         )),
@@ -718,7 +718,7 @@ fn create_sends_a_private_repository_unless_public_is_asked() {
         result.stdout
     );
     let received = hub.received();
-    assert_eq!(received[2].path, "/course-2026/api/repositories");
+    assert_eq!(received[2].path, "/course/api/repositories");
     assert!(received[2].bearer);
     assert_eq!(
         received[2].body,
@@ -742,7 +742,7 @@ fn create_sends_a_private_repository_unless_public_is_asked() {
             "namespace",
             "create",
             &hub.address,
-            "course-2026",
+            "course",
             "exercise-3",
             "--public",
             "--key",
@@ -772,7 +772,7 @@ fn reserve_signs_in_at_the_hub_and_sends_the_reservation() {
             "namespace",
             "reserve",
             &hub.address,
-            "course-2026",
+            "course",
             "--account",
             "daniel",
             "--key",
@@ -782,7 +782,7 @@ fn reserve_signs_in_at_the_hub_and_sends_the_reservation() {
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
         result.stdout.starts_with(&format!(
-            "Reserved the namespace course-2026 ({}) on {} for the account daniel\n",
+            "Reserved the namespace course ({}) on {} for the account daniel\n",
             id(),
             hub.address
         )),
@@ -817,7 +817,7 @@ fn show_prints_the_state_by_the_fold() {
             "namespace",
             "show",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
         ],
@@ -825,7 +825,7 @@ fn show_prints_the_state_by_the_fold() {
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
         result.stdout.starts_with(&format!(
-            "namespace course-2026 ({}) on {}\nsigned by the hub key SHA256:",
+            "namespace course ({}) on {}\nsigned by the hub key SHA256:",
             id(),
             hub.address
         )),
@@ -969,15 +969,15 @@ fn each_act_of_an_owner_sends_the_act_of_its_command() {
                 account: name("student-1"),
                 right: Right::Read,
             },
-            "Withdrew the right read in course-2026 from the account student-1\n",
+            "Withdrew the right read in course from the account student-1\n",
         ),
         (
-            &["rename", "course-2027"],
+            &["rename", "course-archive"],
             false,
             Act::NamespaceRename {
-                name: name("course-2027"),
+                name: name("course-archive"),
             },
-            "Renamed the namespace course-2026 to course-2027; its address is now ",
+            "Renamed the namespace course to course-archive; its address is now ",
         ),
         (
             &["rename-repository", "exercise-1", "task-1"],
@@ -986,7 +986,7 @@ fn each_act_of_an_owner_sends_the_act_of_its_command() {
                 repository: repository_id(0x01),
                 name: name("task-1"),
             },
-            "Renamed course-2026/exercise-1 (",
+            "Renamed course/exercise-1 (",
         ),
         (
             &["delete", "exercise-2"],
@@ -994,7 +994,7 @@ fn each_act_of_an_owner_sends_the_act_of_its_command() {
             Act::Deletion {
                 repository: repository_id(0x02),
             },
-            "Deleted course-2026/exercise-2 (",
+            "Deleted course/exercise-2 (",
         ),
         (
             &["unfreeze", "exercise-1"],
@@ -1002,7 +1002,7 @@ fn each_act_of_an_owner_sends_the_act_of_its_command() {
             Act::Lifting {
                 repository: repository_id(0x01),
             },
-            "Lifted the freeze of course-2026/exercise-1 (",
+            "Lifted the freeze of course/exercise-1 (",
         ),
         (
             &["restore", &restored],
@@ -1024,7 +1024,7 @@ fn each_act_of_an_owner_sends_the_act_of_its_command() {
             steps.push(accept(5, hub_key));
             steps
         });
-        let mut args = vec!["namespace", words[0], hub.address.as_str(), "course-2026"];
+        let mut args = vec!["namespace", words[0], hub.address.as_str(), "course"];
         args.extend_from_slice(&words[1..]);
         args.extend_from_slice(&["--key", &keys.owner]);
         let result = run(keys.dir.path(), &args);
@@ -1067,7 +1067,7 @@ fn show_prints_grants_and_repositories_and_one_json_object() {
             "namespace",
             "show",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
         ],
@@ -1098,7 +1098,7 @@ fn show_prints_grants_and_repositories_and_one_json_object() {
             "namespace",
             "show",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
             "--json",
@@ -1107,7 +1107,7 @@ fn show_prints_grants_and_repositories_and_one_json_object() {
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
         result.stdout.contains(&format!(
-            "\"namespace\":\"course-2026\",\"id\":\"{}\",\"names\":[\"course-2026\"],\
+            "\"namespace\":\"course\",\"id\":\"{}\",\"names\":[\"course\"],\
              \"released\":[],\"account\":\"daniel\",\"statements\":4,\"private_only\":false,\
              \"grants\":[{{\"account\":\"student-1\",\"rights\":[\"read\"]}}],\
              \"repositories\":[{{\"id\":\"{}\",\"names\":[],\"released\":[],\
@@ -1132,7 +1132,7 @@ fn a_failure_before_the_statement_is_sent_says_so_and_one_after_it_does_not() {
                 "namespace",
                 "private-only",
                 &hub.address,
-                "course-2026",
+                "course",
                 "on",
                 "--key",
                 &keys.owner,
@@ -1202,7 +1202,7 @@ fn a_failed_reservation_says_how_to_learn_its_state() {
                 "namespace",
                 "reserve",
                 &hub.address,
-                "course-2026",
+                "course",
                 "--account",
                 "daniel",
                 "--key",
@@ -1240,7 +1240,7 @@ fn a_failed_reservation_says_how_to_learn_its_state() {
         let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
         steps.push(always(refused(
             "403 Forbidden",
-            ErrorMessage::NamespaceRefused(Refused::NameTaken(name("course-2026"))),
+            ErrorMessage::NamespaceRefused(Refused::NameTaken(name("course"))),
         )));
         steps
     });
@@ -1262,7 +1262,7 @@ fn create_says_that_the_hub_may_have_created_after_a_lost_answer_and_sends_publi
             "namespace",
             "create",
             hub.address.as_str(),
-            "course-2026",
+            "course",
             "exercise-3",
             "--key",
             keys.owner.as_str(),
@@ -1299,7 +1299,7 @@ fn create_says_that_the_hub_may_have_created_after_a_lost_answer_and_sends_publi
     assert!(
         result
             .stdout
-            .starts_with("Created the public repository course-2026/exercise-3 ("),
+            .starts_with("Created the public repository course/exercise-3 ("),
         "{}",
         result.stdout
     );
@@ -1321,7 +1321,7 @@ fn a_401_is_said_by_where_it_comes() {
                 "namespace",
                 "grant",
                 &hub.address,
-                "course-2026",
+                "course",
                 "student-1",
                 "read",
                 "--key",
@@ -1380,7 +1380,7 @@ fn a_401_is_said_by_where_it_comes() {
     let hub = Hub::start(|_| vec![always(unauthorized())]);
     let result = run(
         Dir::new().path(),
-        &["namespace", "list", &hub.address, "course-2026"],
+        &["namespace", "list", &hub.address, "course"],
     );
     assert_eq!(result.code, 1, "{}", result.stderr);
     assert!(
@@ -1397,7 +1397,7 @@ fn a_namespace_renamed_before_an_act_sends_nothing_and_names_the_new_name() {
         let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
         steps.push(always(refused(
             "404 Not Found",
-            ErrorMessage::NamespaceRenamed(name("course-2027")),
+            ErrorMessage::NamespaceRenamed(name("course-archive")),
         )));
         steps
     });
@@ -1407,7 +1407,7 @@ fn a_namespace_renamed_before_an_act_sends_nothing_and_names_the_new_name() {
             "namespace",
             "grant",
             &hub.address,
-            "course-2026",
+            "course",
             "student-1",
             "read",
             "--key",
@@ -1418,7 +1418,7 @@ fn a_namespace_renamed_before_an_act_sends_nothing_and_names_the_new_name() {
     assert!(
         result
             .stderr
-            .contains("the namespace is now called course-2027"),
+            .contains("the namespace is now called course-archive"),
         "{}",
         result.stderr
     );
@@ -1447,8 +1447,8 @@ fn a_rename_names_the_new_name_in_json() {
             "namespace",
             "rename",
             &hub.address,
-            "course-2026",
-            "course-2027",
+            "course",
+            "course-archive",
             "--key",
             &keys.owner,
             "--json",
@@ -1458,9 +1458,9 @@ fn a_rename_names_the_new_name_in_json() {
     assert_eq!(
         result.stdout,
         format!(
-            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\
+            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course\",\
              \"statement\":\"namespace-rename\",\"number\":2,\"repository\":null,\
-             \"name\":\"course-2027\",\"reason\":null}}\n",
+             \"name\":\"course-archive\",\"reason\":null}}\n",
             hub.address
         )
     );
@@ -1472,7 +1472,7 @@ fn a_sign_in_answered_with_the_new_name_says_it() {
     let hub = Hub::start(|_| {
         vec![always(refused(
             "404 Not Found",
-            ErrorMessage::NamespaceRenamed(name("course-2027")),
+            ErrorMessage::NamespaceRenamed(name("course-archive")),
         ))]
     });
     let result = run(
@@ -1481,7 +1481,7 @@ fn a_sign_in_answered_with_the_new_name_says_it() {
             "namespace",
             "show",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
         ],
@@ -1490,7 +1490,7 @@ fn a_sign_in_answered_with_the_new_name_says_it() {
     assert!(
         result
             .stderr
-            .contains("the namespace is now called course-2027; call it by the new name"),
+            .contains("the namespace is now called course-archive; call it by the new name"),
         "{}",
         result.stderr
     );
@@ -1503,13 +1503,13 @@ fn a_sign_in_answered_with_the_new_name_says_it() {
 
 // The release of an old name (ADR-030, decision 20, STEMMA-364).
 
-/// The list of a namespace that was reserved as `course-2026` and renamed to `course-2027`.
+/// The list of a namespace that was reserved as `course` and renamed to `course-archive`.
 fn renamed_course(hub: &HubAddress, keys: &Keys) -> Vec<u8> {
     let body = NamespaceBody::Act {
         namespace: id(),
         after: 1,
         act: Act::NamespaceRename {
-            name: name("course-2027"),
+            name: name("course-archive"),
         },
     };
     let statement =
@@ -1535,8 +1535,8 @@ fn release_frees_an_old_name_of_the_namespace() {
             "namespace",
             "release",
             &hub.address,
-            "course-2027",
-            "course-2026",
+            "course-archive",
+            "course",
             "--key",
             &keys.owner,
         ],
@@ -1545,7 +1545,7 @@ fn release_frees_an_old_name_of_the_namespace() {
     assert_eq!(
         result.stdout,
         format!(
-            "Released the old name course-2026 of the namespace course-2027; it no longer \
+            "Released the old name course of the namespace course-archive; it no longer \
              answers with the new name and is free at once\n\
              Held by {} as statement 3\n",
             hub.address
@@ -1561,7 +1561,7 @@ fn release_frees_an_old_name_of_the_namespace() {
             2,
             &Act::NameRelease {
                 repository: None,
-                name: name("course-2026"),
+                name: name("course"),
             }
         )
     );
@@ -1584,7 +1584,7 @@ fn release_with_repository_frees_an_old_name_of_that_repository() {
             "namespace",
             "release",
             &hub.address,
-            "course-2026",
+            "course",
             "exercise-0",
             "--repository",
             "exercise-1",
@@ -1597,7 +1597,7 @@ fn release_with_repository_frees_an_old_name_of_that_repository() {
     assert_eq!(
         result.stdout,
         format!(
-            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course-2026\",\
+            "{{\"schema\":1,\"hub\":\"{}\",\"namespace\":\"course\",\
              \"statement\":\"name-release\",\"number\":2,\"repository\":\"{}\",\
              \"name\":\"exercise-0\",\"reason\":null}}\n",
             hub.address,
@@ -1632,8 +1632,8 @@ fn a_release_of_the_current_name_is_not_sent_and_a_refusal_ends_with_1() {
             "namespace",
             "release",
             &hub.address,
-            "course-2027",
-            "course-2027",
+            "course-archive",
+            "course-archive",
             "--key",
             &keys.owner,
         ],
@@ -1663,7 +1663,7 @@ fn a_release_of_the_current_name_is_not_sent_and_a_refusal_ends_with_1() {
             "namespace",
             "release",
             &hub.address,
-            "course-2026",
+            "course",
             "exercise-1",
             "--repository",
             "exercise-1",
@@ -1684,7 +1684,7 @@ fn a_release_of_the_current_name_is_not_sent_and_a_refusal_ends_with_1() {
             "namespace",
             "release",
             "https://hub.example",
-            "course-2026",
+            "course",
             "Course",
             "--key",
             &keys.owner,
@@ -1702,7 +1702,7 @@ fn show_names_the_released_old_names() {
             after: 2,
             act: Act::NameRelease {
                 repository: None,
-                name: name("course-2026"),
+                name: name("course"),
             },
         };
         let statement =
@@ -1719,21 +1719,21 @@ fn show_names_the_released_old_names() {
             "namespace",
             "show",
             &hub.address,
-            "course-2027",
+            "course-archive",
             "--key",
             &keys.owner,
         ],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
-        result.stdout.contains("\nreleased course-2026\n"),
+        result.stdout.contains("\nreleased course\n"),
         "{}",
         result.stdout
     );
 }
 
 // The visibility of a repository (ADR-030, decision 22, STEMMA-364). The scripted hub serves the
-// repository `course-2026/exercise-1` of a clone in place of a namespace.
+// repository `course/exercise-1` of a clone in place of a namespace.
 
 /// The repository of the remote of these tests.
 fn visible() -> RepositoryId {
@@ -1785,7 +1785,7 @@ fn clone_with_remote(keys: &Keys, steps: impl FnOnce(&HubAddress) -> Vec<Step>) 
         all
     });
     let clone = common::repository();
-    let address = format!("{}/course-2026/exercise-1", hub.address);
+    let address = format!("{}/course/exercise-1", hub.address);
     let added = run(
         clone.path(),
         &[
@@ -1857,11 +1857,11 @@ fn remote_visibility_signs_in_and_submits_after_the_last_visibility_statement() 
     assert_eq!(
         paths,
         [
-            "POST /course-2026/exercise-1/challenge false",
-            "POST /course-2026/exercise-1/token false",
-            "GET /course-2026/exercise-1/refs true",
-            "POST /course-2026/exercise-1/statements/range true",
-            "POST /course-2026/exercise-1/statements true",
+            "POST /course/exercise-1/challenge false",
+            "POST /course/exercise-1/token false",
+            "GET /course/exercise-1/refs true",
+            "POST /course/exercise-1/statements/range true",
+            "POST /course/exercise-1/statements true",
         ]
     );
 }
@@ -2023,7 +2023,7 @@ fn list_says_that_a_public_repository_acts_as_private_for_an_owner() {
         "namespace",
         "list",
         &hub.address,
-        "course-2026",
+        "course",
         "--key",
         &keys.owner,
     ];
@@ -2095,7 +2095,7 @@ fn list_as_owner_names_private_only_in_json_and_asks_nothing_more_without_a_publ
             "namespace",
             "list",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
             "--json",
@@ -2139,7 +2139,7 @@ fn list_as_owner_names_private_only_in_json_and_asks_nothing_more_without_a_publ
             "namespace",
             "list",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
         ],
@@ -2159,7 +2159,7 @@ fn list_as_owner_names_private_only_in_json_and_asks_nothing_more_without_a_publ
             "namespace",
             "list",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
         ],
@@ -2195,7 +2195,7 @@ fn list_as_owner_names_private_only_in_json_and_asks_nothing_more_without_a_publ
             "namespace",
             "list",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
             "--json",
@@ -2219,7 +2219,7 @@ fn show_names_released_names_of_the_namespace_and_a_repository_in_json() {
         let acts = [
             Act::NameRelease {
                 repository: None,
-                name: name("course-2026"),
+                name: name("course"),
             },
             Act::NameRelease {
                 repository: Some(repository_id(0x01)),
@@ -2248,7 +2248,7 @@ fn show_names_released_names_of_the_namespace_and_a_repository_in_json() {
         "namespace",
         "show",
         &hub.address,
-        "course-2027",
+        "course-archive",
         "--key",
         &keys.owner,
     ];
@@ -2267,9 +2267,9 @@ fn show_names_released_names_of_the_namespace_and_a_repository_in_json() {
     let result = run(keys.dir.path(), &json);
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert!(
-        result.stdout.contains(
-            "\"names\":[\"course-2026\",\"course-2027\"],\"released\":[\"course-2026\"],"
-        ),
+        result
+            .stdout
+            .contains("\"names\":[\"course\",\"course-archive\"],\"released\":[\"course\"],"),
         "{}",
         result.stdout
     );
@@ -2302,7 +2302,7 @@ fn list_says_when_private_only_stays_unknown_to_a_signed_in_sender() {
             "namespace",
             "list",
             &hub.address,
-            "course-2026",
+            "course",
             "--key",
             &keys.owner,
         ],

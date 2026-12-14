@@ -44,10 +44,10 @@ fn teacher() -> Identity {
     Identity::human("daniel").unwrap()
 }
 
-/// The reservation of `course-2026` by the account `daniel`.
+/// The reservation of `course` by the account `daniel`.
 fn reservation() -> NamespaceStatement {
     let body = NamespaceBody::Reservation {
-        name: name("course-2026"),
+        name: name("course"),
         account: name("daniel"),
         time: 1_764_000_000,
     };
@@ -81,7 +81,7 @@ fn example_act(kind: NamespaceKind) -> Act {
             name: name("exercise-1"),
         },
         NamespaceKind::NamespaceRename => Act::NamespaceRename {
-            name: name("course-2027"),
+            name: name("course-archive"),
         },
         NamespaceKind::Deletion => Act::Deletion {
             repository: repository(0x01),
@@ -176,7 +176,7 @@ fn refused(error: ParseError) -> NamespaceProblem {
 
 #[test]
 fn the_name_rule_takes_lowercase_letters_digits_and_inner_hyphens() {
-    for text in ["a", "0", "course-2026", "a-b-c", "a--b", &"x".repeat(64)] {
+    for text in ["a", "0", "course", "a-b-c", "a--b", &"x".repeat(64)] {
         assert_eq!(name(text).as_str(), text);
     }
     assert_eq!(Name::try_new(""), Err(NameProblem::Empty));
@@ -281,7 +281,7 @@ fn each_statement_has_this_text_and_reads_back() {
         ),
         (
             NamespaceKind::NamespaceRename,
-            "name course-2027\n".to_owned(),
+            "name course-archive\n".to_owned(),
         ),
         (NamespaceKind::Deletion, format!("repository {repo}\n")),
         (NamespaceKind::Restoration, format!("repository {repo}\n")),
@@ -313,7 +313,7 @@ fn each_statement_has_this_text_and_reads_back() {
         text,
         format!(
             "stemma-protocol 1\nnamespace-statement namespace-reservation\n\
-             hub https://hub.example\nname course-2026\naccount daniel\ntime 1764000000\n\
+             hub https://hub.example\nname course\naccount daniel\ntime 1764000000\n\
              key {}\n\
              signature {}\n",
             account_key().public(),
@@ -416,7 +416,7 @@ fn the_reader_refuses_values_out_of_rule() {
         })
     ));
     let rename = String::from_utf8(example(NamespaceKind::NamespaceRename).encode()).unwrap();
-    let changed = rename.replace("name course-2027", "name refs");
+    let changed = rename.replace("name course-archive", "name refs");
     assert_eq!(
         refused(NamespaceStatement::parse(changed.as_bytes()).unwrap_err()),
         NamespaceProblem::Reserved
@@ -593,7 +593,7 @@ fn the_fold_follows_the_order_of_the_hub() {
             name: name("exercise-one"),
         },
         Act::NamespaceRename {
-            name: name("course-2027"),
+            name: name("course-archive"),
         },
         Act::Freeze {
             repository: repository(1),
@@ -613,8 +613,8 @@ fn the_fold_follows_the_order_of_the_hub() {
     let state = fold(&address(), &held_list).unwrap();
     assert_eq!(state.id(), namespace());
     assert_eq!(state.hub(), &address());
-    assert_eq!(state.name(), &name("course-2027"));
-    assert_eq!(state.names(), [name("course-2026"), name("course-2027")]);
+    assert_eq!(state.name(), &name("course-archive"));
+    assert_eq!(state.names(), [name("course"), name("course-archive")]);
     assert_eq!(state.account(), &name("daniel"));
     assert_eq!(state.last(), 14);
     assert!(state.is_granted(&name("student-1"), Right::Create));
@@ -854,7 +854,7 @@ fn an_old_name_stays_taken_in_its_own_name_space() {
                 name: name("exercise-one"),
             },
             Act::NamespaceRename {
-                name: name("course-2027"),
+                name: name("course-archive"),
             },
         ]),
     )
@@ -875,7 +875,7 @@ fn an_old_name_stays_taken_in_its_own_name_space() {
             Ok(())
         );
     }
-    for taken in ["course-2026", "course-2027"] {
+    for taken in ["course", "course-archive"] {
         assert_eq!(
             state.admit(&act(after, Act::NamespaceRename { name: name(taken) })),
             Err(NamespaceRefusal::NameTaken(name(taken)))
@@ -899,7 +899,7 @@ fn a_reservation_carries_the_time_of_the_client() {
         NamespaceProblem::Time
     );
     let later = NamespaceBody::Reservation {
-        name: name("course-2026"),
+        name: name("course"),
         account: name("daniel"),
         time: 1_764_000_060,
     };
@@ -1036,7 +1036,7 @@ fn a_repository_id_or_a_reserved_name_is_refused_by_the_reader() {
         NamespaceProblem::Reserved
     );
     let reserve = String::from_utf8(reservation().encode()).unwrap();
-    let changed = reserve.replace("name course-2026", "name namespace");
+    let changed = reserve.replace("name course", "name namespace");
     assert_eq!(
         refused(NamespaceStatement::parse(changed.as_bytes()).unwrap_err()),
         NamespaceProblem::Reserved
@@ -1293,9 +1293,9 @@ fn release(repository: Option<RepositoryId>, text: &str) -> Act {
 
 #[test]
 fn a_release_of_the_namespace_names_the_old_name_alone_and_reads_back() {
-    let statement = act(1, release(None, "course-2026"));
+    let statement = act(1, release(None, "course"));
     let text = String::from_utf8(statement.encode()).unwrap();
-    assert!(text.contains("\nafter 1\nname course-2026\nkey "), "{text}");
+    assert!(text.contains("\nafter 1\nname course\nkey "), "{text}");
     assert!(!text.contains("\nrepository "), "{text}");
     assert_eq!(NamespaceStatement::parse(text.as_bytes()), Ok(statement));
     assert_eq!(release(None, "a").repository(), None);
@@ -1322,12 +1322,12 @@ fn a_released_old_name_of_the_namespace_is_free_at_once() {
     let mut state = fold(
         &address(),
         &list(vec![Act::NamespaceRename {
-            name: name("course-2027"),
+            name: name("course-archive"),
         }]),
     )
     .unwrap();
     // The current name and a name that the namespace never had are no old names.
-    for text in ["course-2027", "course-2028"] {
+    for text in ["course-archive", "course-next"] {
         assert_eq!(
             state.admit(&act(2, release(None, text))),
             Err(NamespaceRefusal::NotOldName(name(text))),
@@ -1337,28 +1337,28 @@ fn a_released_old_name_of_the_namespace_is_free_at_once() {
     let back = act(
         2,
         Act::NamespaceRename {
-            name: name("course-2026"),
+            name: name("course"),
         },
     );
     assert_eq!(
         state.admit(&back),
-        Err(NamespaceRefusal::NameTaken(name("course-2026")))
+        Err(NamespaceRefusal::NameTaken(name("course")))
     );
-    let freed = act(2, release(None, "course-2026"));
+    let freed = act(2, release(None, "course"));
     assert_eq!(state.admit(&freed), Ok(()));
     state.apply(&held(freed, 3)).unwrap();
-    assert_eq!(state.released(), [name("course-2026")]);
-    assert_eq!(state.names(), [name("course-2026"), name("course-2027")]);
-    assert_eq!(state.name(), &name("course-2027"));
+    assert_eq!(state.released(), [name("course")]);
+    assert_eq!(state.names(), [name("course"), name("course-archive")]);
+    assert_eq!(state.name(), &name("course-archive"));
     // A second release changes nothing, and the name can be taken again at once.
     assert_eq!(
-        state.admit(&act(3, release(None, "course-2026"))),
+        state.admit(&act(3, release(None, "course"))),
         Err(NamespaceRefusal::Redundant)
     );
     let back = act(
         3,
         Act::NamespaceRename {
-            name: name("course-2026"),
+            name: name("course"),
         },
     );
     assert_eq!(state.admit(&back), Ok(()));
@@ -1366,10 +1366,13 @@ fn a_released_old_name_of_the_namespace_is_free_at_once() {
     // A rename that gives the name again takes it off the released names.
     assert!(state.released().is_empty());
     assert_eq!(
-        state.admit(&act(4, release(None, "course-2026"))),
-        Err(NamespaceRefusal::NotOldName(name("course-2026")))
+        state.admit(&act(4, release(None, "course"))),
+        Err(NamespaceRefusal::NotOldName(name("course")))
     );
-    assert_eq!(state.admit(&act(4, release(None, "course-2027"))), Ok(()));
+    assert_eq!(
+        state.admit(&act(4, release(None, "course-archive"))),
+        Ok(())
+    );
 }
 
 #[test]

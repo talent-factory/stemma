@@ -2280,7 +2280,7 @@ fn a_reader_stays_failed_after_a_failure_of_the_carrier() {
 /// The new name of the example `error-renamed`.
 fn example_new_name() -> RepositoryPath {
     RepositoryPath::new(
-        namespace::Name::try_new("course-2026").unwrap(),
+        namespace::Name::try_new("course").unwrap(),
         namespace::Name::try_new("exercise-2").unwrap(),
     )
 }
@@ -2290,17 +2290,17 @@ fn the_error_of_a_renamed_repository_names_the_new_name() {
     let renamed = ErrorMessage::Renamed(example_new_name());
     assert_eq!(
         renamed.encode(),
-        b"stemma-protocol 1\nerror renamed\nname course-2026/exercise-2\n"
+        b"stemma-protocol 1\nerror renamed\nname course/exercise-2\n"
     );
     assert_eq!(ErrorMessage::parse(&renamed.encode()).unwrap(), renamed);
     assert_eq!(
         renamed.to_string(),
-        "the repository was renamed on the hub; its new name is course-2026/exercise-2"
+        "the repository was renamed on the hub; its new name is course/exercise-2"
     );
     let ErrorMessage::Renamed(path) = renamed else {
         unreachable!()
     };
-    assert_eq!(path.namespace().as_str(), "course-2026");
+    assert_eq!(path.namespace().as_str(), "course");
     assert_eq!(path.repository().as_str(), "exercise-2");
 }
 
@@ -2349,13 +2349,13 @@ fn the_error_of_a_renamed_repository_refuses_a_malformed_name() {
 
 #[test]
 fn the_error_of_a_renamed_namespace_names_the_new_name() {
-    let error = ErrorMessage::NamespaceRenamed(namespace::Name::try_new("course-2027").unwrap());
-    let text = b"stemma-protocol 1\nerror namespace-renamed\nname course-2027\n";
+    let error = ErrorMessage::NamespaceRenamed(namespace::Name::try_new("course-archive").unwrap());
+    let text = b"stemma-protocol 1\nerror namespace-renamed\nname course-archive\n";
     assert_eq!(error.encode(), text);
     assert_eq!(ErrorMessage::parse(text), Ok(error.clone()));
     assert_eq!(
         error.to_string(),
-        "the namespace was renamed on the hub; its new name is course-2027"
+        "the namespace was renamed on the hub; its new name is course-archive"
     );
 }
 

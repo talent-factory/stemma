@@ -41,7 +41,7 @@ fn name(text: &str) -> Name {
 
 fn reservation() -> NamespaceStatement {
     let body = NamespaceBody::Reservation {
-        name: name("course-2026"),
+        name: name("course"),
         account: name("daniel"),
         time: 1_764_000_000,
     };
@@ -189,7 +189,7 @@ impl NamespaceSide for Hub {
 
 /// The name under which the tests ask for the namespace.
 fn course() -> Name {
-    name("course-2026")
+    name("course")
 }
 
 fn grant_act() -> Act {
@@ -439,7 +439,7 @@ fn the_requests_of_a_reader_return_what_the_hub_answers() {
 fn a_refusal_of_the_hub_is_reported_with_its_message() {
     for refusing in [
         ErrorMessage::NotReadable,
-        ErrorMessage::NamespaceRenamed(name("course-2027")),
+        ErrorMessage::NamespaceRenamed(name("course-archive")),
         ErrorMessage::NamespaceRefused(Refused::NotCreator),
     ] {
         let hub_side = Hub {
@@ -468,7 +468,7 @@ fn a_refusal_of_the_hub_is_reported_with_its_message() {
 #[test]
 fn the_list_of_another_namespace_is_refused_and_no_act_is_sent() {
     let mut transport = MemoryTransport::namespace(Hub::reserved());
-    let error = namespace_state(&mut transport, &hub(), &name("course-2027")).unwrap_err();
+    let error = namespace_state(&mut transport, &hub(), &name("course-archive")).unwrap_err();
     assert!(
         matches!(&error, NamespaceError::OtherNamespace(held) if *held == course()),
         "{error:?}"
@@ -476,7 +476,7 @@ fn the_list_of_another_namespace_is_refused_and_no_act_is_sent() {
     let error = act_on_namespace(
         &mut transport,
         &hub(),
-        &name("course-2027"),
+        &name("course-archive"),
         grant_act(),
         &owner(),
     )
