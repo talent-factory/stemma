@@ -775,30 +775,47 @@ pub fn statements_of_open_pulls(
     register: &Register,
     store: &dyn ObjectStore,
 ) -> Vec<HeldStatement> {
-    statements_of_open_pulls_in(held, record, register, store, None)
+    selection_of_fetch(held, record, register, store, None).statements
 }
 
-/// [`statements_of_open_pulls`] with `live`, what the references of the hub reach, which a fetch
+/// What a fetch takes from the hub (STEMMA-400): the held statements that it brings into the set
+/// of the clone ([`statements_of_open_pulls`]) and the merges of the record, in its order
+/// (ADR-025, STEMMA-325). A merge is an entry that moved `main` with the opening of a pull
+/// request as its evidence, which the fold of the hub counts; a fetch names those that end a pull
+/// request which the clone holds open. Both come from one judgement of the void statements, so a
+/// failure of the store voids the same statements for both, and an opening that a purge voided
+/// is neither selected nor names a merge.
+pub(crate) struct Selection {
+    /// The selected held statements, in the order of their numbers.
+    pub(crate) statements: Vec<HeldStatement>,
+    /// The merges of the record, in its order.
+    pub(crate) merges: Vec<Merge>,
+}
+
+/// The [`Selection`] of a fetch, with `live`, what the references of the hub reach, which a fetch
 /// knows from its list once every listed commit is complete in the store of the clone
 /// (STEMMA-386, decided by the author on 2026-12-12). A commit that the store lacks and that no
 /// listed reference reaches then counts as removed, as on a hub after the removal of
 /// unreachable objects; so a clone that purged itself, or never held the old tip, does not get
-/// the void statements back.
-pub(crate) fn statements_of_open_pulls_in(
+/// the void statements back. The arguments are otherwise those of [`statements_of_open_pulls`].
+pub(crate) fn selection_of_fetch(
     held: &[HeldStatement],
     record: &[RecordEntry],
     register: &Register,
     store: &dyn ObjectStore,
     live: Option<&HashSet<CommitId>>,
-) -> Vec<HeldStatement> {
+) -> Selection {
+    // The void statements are judged once, for the statements and the merges alike.
     let void = voided_or_all(held, record, store, live);
-    let evidence = evidence_of(held, record, &Actors::new(register, store), &void);
+    let (placed, merges, _) = placed_in_order(held, record, &Actors::new(register, store), &void);
+    let evidence = evidence::fold(&placed, &merges);
     let open: Vec<_> = evidence
         .pulls
         .iter()
         .filter(|pull| pull.is_open())
         .collect();
-    held.iter()
+    let statements = held
+        .iter()
         .filter(|held| !void.contains(&held.hash()))
         .filter(|held| match held.statement().body() {
             Body::Opening(_) => open.iter().any(|pull| pull.id() == held.hash()),
@@ -809,23 +826,8 @@ pub(crate) fn statements_of_open_pulls_in(
             Body::Override(_) | Body::Purge(_) => false,
         })
         .cloned()
-        .collect()
-}
-
-/// The merges of the record, in its order (ADR-025, STEMMA-325): every entry that moved `main`
-/// with the opening of a pull request as its evidence, which the fold of the hub counts. A fetch
-/// names those that end a pull request which the clone holds open. The arguments are those of
-/// [`statements_of_open_pulls_in`], and an opening that a purge voided names no merge, as there.
-pub(crate) fn merges_of_record(
-    held: &[HeldStatement],
-    record: &[RecordEntry],
-    register: &Register,
-    store: &dyn ObjectStore,
-    live: Option<&HashSet<CommitId>>,
-) -> Vec<Merge> {
-    let void = voided_or_all(held, record, store, live);
-    let (_, merges, _) = placed_in_order(held, record, &Actors::new(register, store), &void);
-    merges
+        .collect();
+    Selection { statements, merges }
 }
 
 /// The operation that the authorizer is asked for a statement, and its target. `None` for a kind

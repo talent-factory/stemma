@@ -50,9 +50,11 @@
 //! later fetch knows from the remote reference that the purge was recorded, and never names the
 //! old tip again; a new clone, which had no remote reference, names none. The selection reads
 //! the store of the clone with what the listed references reach as the references of the hub
-//! ([`statements_of_open_pulls_in`](super::accept::statements_of_open_pulls_in)): a commit
-//! that the clone lacks and that no listed reference reaches counts as removed, so a clone that
-//! purged itself, or never held the old tip, does not get the void statements back.
+//! ([`selection_of_fetch`](super::accept::selection_of_fetch)): a commit that the clone lacks
+//! and that no listed reference reaches counts as removed, so a clone that purged itself, or
+//! never held the old tip, does not get the void statements back. The selection judges the void
+//! statements once and takes the merges of the record from the same judgement (STEMMA-400), so
+//! a failure of the store cannot void an opening for the statements and keep its merge.
 //!
 //! A fetch that stops before step 6 leaves the journal, and the next fetch resumes from it. A
 //! fetch whose remote references have their values already, and that receives no statement, no
@@ -76,9 +78,7 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::accept::{
-    cuts, merges_of_record, reached_from_all, statements_of_open_pulls_in, ReceivedError,
-};
+use super::accept::{cuts, reached_from_all, selection_of_fetch, ReceivedError};
 use super::submit::{signed_by_hub, MAX_HELD_LIST};
 use super::{now, InitError, InitOptions, KeepNamespaceError, Repository, UpdateError};
 use crate::object::CommitId;
@@ -543,12 +543,13 @@ impl Repository {
                     .map_err(|error| failed(FetchStatementsError::History(error)))?,
             )
         };
-        let selected =
-            statements_of_open_pulls_in(&held, &record, &register, self.objects(), live.as_ref());
-        let merges = merges_of_record(&held, &record, &register, self.objects(), live.as_ref());
+        // One selection judges the void statements once, for the statements and the merges
+        // (STEMMA-400).
+        let selection =
+            selection_of_fetch(&held, &record, &register, self.objects(), live.as_ref());
         Ok(FromHub {
-            selected,
-            merges,
+            selected: selection.statements,
+            merges: selection.merges,
             purges,
             numbers,
         })
@@ -702,7 +703,7 @@ struct ToName {
 /// What a fetch read from the hub for the entry `fetch` (STEMMA-325).
 #[derive(Default)]
 struct FromHub {
-    /// What [`statements_of_open_pulls_in`] selected, in the order of the hub.
+    /// What [`selection_of_fetch`] selected, in the order of the hub.
     selected: Vec<HeldStatement>,
     /// The merges of the record, in its order.
     merges: Vec<crate::evidence::Merge>,
