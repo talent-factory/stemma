@@ -1,10 +1,12 @@
 # The key type `sk-ssh-ed25519@openssh.com` with `ssh-key` 0.7.0 and `ssh-keygen -Y sign`
 
-Research note for STEMMA-286. ADR-020 ("A key on a hardware token") decided that the register
+Research note for STEMMA-286, extended for STEMMA-377.
+ADR-020 ("A key on a hardware token") decided that the register
 accepts keys of the type `sk-ssh-ed25519@openssh.com` and that the verifier of the core demands
 the flag "user present" on every signature of such a key. That decision rested on a reading of the
-source of `ssh-key` 0.6.7; nothing was run. This note records what was run on 2026-12-10, against
-`ssh-key` 0.7.0, and what is still not verified. It decides nothing.
+source of `ssh-key` 0.6.7; nothing was run. This note records what was run on 2026-12-10
+(and, with a real token, on 2026-12-15) against `ssh-key` 0.7.0, and what is still not
+verified. It decides nothing.
 
 ## Result in short
 
@@ -158,8 +160,10 @@ Observations, not decisions:
 
 ## Run with a real YubiKey
 
-Added for STEMMA-377. Run on 2026-12-15, with the commands of the section "Commands" and
-without `SSH_SK_PROVIDER`.
+Added for STEMMA-377. Run on 2026-12-15, with the key generation, `-Y sign` and `-Y verify`
+commands of the section "Commands", without `SSH_SK_PROVIDER` and with standard error captured
+to a file instead of passed through. The `allowed_signers` line with
+`no-touch-required` was not repeated.
 
 - Token: Yubico YubiKey (OTP+FIDO+CCID, USB), firmware 5.8.0 (`fwversion` `0x50800`), FIDO 2.1,
   no client PIN set (`fido2-token -I`).
@@ -167,7 +171,7 @@ without `SSH_SK_PROVIDER`.
   support through `libfido2`. The checks of the signatures ran with a scratch crate on `ssh-key`
   0.7.0 that prints the algorithm, the flags and the counter and checks the valid signature,
   another namespace and another message. The flipped flag and the changed counter were not
-  repeated; they do not depend on the token.
+  repeated, because they test `ssh-key` and not the token.
 - The message was piped to standard input and the signature read from standard output, as in
   `SshKeygen::sign`; standard error went to a file, as there. The `stemma` binary was not called.
 - The keys were non-resident and lived in a `mktemp` directory outside the repository, so no
@@ -188,7 +192,8 @@ What this shows:
 - A key made with `no-touch-required` signs without a touch and its signature carries the flags
   `0x00`: the token honours the request. The check of the core refuses such a signature, and the
   register cannot tell the key apart by its public key.
-- The counter increases from signature to signature (10, then 11), which `sk-dummy` does not do.
+- The counter is not a constant, as it is with `sk-dummy`: the key without a touch signed first
+  (10), the key with a touch second (11). Both keys were made on the same token.
 - `ssh-keygen -Y verify` accepts both signatures, so it is still no reference for the flag.
 
 ## Not verified
@@ -198,5 +203,4 @@ What this shows:
 - A run through the `stemma` binary (`register add-key`, a signed push) with the token. The
   automated tests still use `sk-dummy`.
 - Other tokens and firmware versions.
-- A key in `ssh-agent` (the `Signer` with a `.pub` file) and the flag "user verified" (a PIN).
 - The Windows tree; it is not affected, because no feature changes.

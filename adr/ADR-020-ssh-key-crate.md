@@ -7,9 +7,9 @@ Ed25519, is decided in STEMMA-224 and recorded in ADR-003; the research note
 `docs/research/signing-schemes.md` (STEMMA-223) collects the facts for that decision and the
 crates it surveyed.
 A second key type, the Ed25519 key on a hardware token, was decided for phase 5 on 2026-11-24
-(STEMMA-275) and is implemented (STEMMA-293, see "A key on a hardware token"); the signing path was
-tried by hand with a real YubiKey on 2026-12-15 (STEMMA-377), the automated tests still use
-`sk-dummy`.
+(STEMMA-275) and is implemented (STEMMA-293, see "A key on a hardware token"); `ssh-keygen -Y sign`, called
+as the `Signer` calls it, was run by hand with a real YubiKey on 2026-12-15 (STEMMA-377); the
+automated tests do not use a real token, they use `sk-dummy`.
 The crate was raised from 0.6 to 0.7 on 2026-12-08 (STEMMA-337, see "Migration to 0.7"); the
 change is level 3 as well.
 
@@ -145,10 +145,10 @@ Run again on 2026-12-15 with a real YubiKey (firmware 5.8.0, no PIN) and the Ope
 (STEMMA-377, same note): `ssh-keygen -Y sign` with the arguments and pipes of the `Signer` signs
 with such a key and `ssh-key` 0.7.0 verifies the result. A key that asks for presence makes the
 token wait for a touch and prints the request on standard error, which `SshKeygen::sign`
-captures; this is why Stemma writes its own request first. A key made with `no-touch-required`
+captures (in the run it went to a file); this is why Stemma writes its own request first. A key made with `no-touch-required`
 signs without a touch, and its signature carries the flags `0x00`, so the refusal above applies
-to a real token as well. The counter increases. Not verified: a PIN (user verified), a key in
-`ssh-agent`, and a run through the `stemma` binary.
+to a real token as well. The counter is not a constant. Not verified: a PIN (user verified), a key in
+`ssh-agent`, a run through the `stemma` binary, and other tokens and firmware versions.
 
 How it is built (STEMMA-293):
 
@@ -226,10 +226,12 @@ reopen the decisions on the anchor and on the ref update).
       Done on 2026-12-10 with the software authenticator `sk-dummy` (STEMMA-286, see "A key on a
       hardware token"). `register add-key` and `enforce --owner-key` take such a key since
       STEMMA-293.
-- [x] The same run with a real hardware token: that it signs through the `Signer`, asks for a
-      touch, and gives the flags `0x00` for a key with `no-touch-required`. The YubiKey was not at
-      hand on 2026-12-10; done on 2026-12-15 (STEMMA-377), recorded in
-      `docs/research/stemma-286-sk-ed25519.md`.
+- [x] The same run with a real hardware token: that `ssh-keygen -Y sign`, with the arguments and
+      pipes of the `Signer`, signs, asks for a touch, and gives the flags `0x00` for a key with
+      `no-touch-required`. The YubiKey was not at hand on 2026-12-10; done on 2026-12-15
+      (STEMMA-377), recorded in `docs/research/stemma-286-sk-ed25519.md`.
+- [ ] A real token through the `stemma` binary (`register add-key`, a signed push), with a PIN
+      (user verified), with a key in `ssh-agent`, and with other tokens and firmware versions.
 
 ## Consequences
 

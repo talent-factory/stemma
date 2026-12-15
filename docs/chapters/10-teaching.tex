@@ -67,8 +67,8 @@ Ein Schlüssel in einer Datei signiert für jeden Prozess des Benutzers,
 also auch für einen Agenten, der als sein Mensch auftreten will;
 ein Hardware-Schlüssel verlangt eine Berührung je Signatur und soll so die Handlungen der
 Stufe~3 bei einem anwesenden Menschen halten;
-erprobt ist das in den Tests mit einem nachgebildeten Hardware-Token
-und von Hand mit einem echten (ADR-020).
+erprobt ist in den Tests nur mit einem nachgebildeten Hardware-Token,
+von Hand mit einem echten nur, dass es eine Berührung verlangt (ADR-020).
 In einem Kurs kann ein Agent der Studierenden ein Repository laufend beschädigen,
 oder ein gestohlener Schlüssel übernimmt es;
 die Lehrperson friert es als Owner des Namespace ein und hält damit jedes Schreiben an,
@@ -1213,7 +1213,7 @@ aus den Tests von OpenSSH.
 Ein Lauf mit einem echten Hardware-Token braucht einen Menschen, der es berührt;
 er geschah von Hand mit einem YubiKey (ADR-020), und eine PIN, ein Schlüssel im \type{ssh-agent}
 und ein Lauf über das Programm \type{stemma} bleiben offen.
-\in{Kapitel}[chap:phase5] wiederholt das im Umfang, bei den Grenzen und in den offenen Fragen,
+\in{Kapitel}[chap:phase5] wiederholt das bei den Grenzen und in den offenen Fragen,
 damit kein Leser den Typ des Schlüssels für eine erprobte Eigenschaft hält.
 Wie in Phase~4 gibt der Agent das Urteil über das, was er nicht prüfen konnte, an den Menschen
 zurück.
