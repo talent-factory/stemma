@@ -30,8 +30,9 @@ source of `ssh-key` 0.6.7; nothing was run. This note records what was run on 20
 - The `ssh-keygen` of macOS (`/usr/bin`, OpenSSH 10.5p1 with LibreSSL) has no built-in FIDO
   support; it needs `SSH_SK_PROVIDER` or the OpenSSH of Homebrew. The provider that macOS ships
   (`/usr/lib/ssh-keychain.dylib`) does not make keys of this type.
-- **Not verified: a real hardware token.** The YubiKey was not at hand. All signatures of a key
-  of this type were made by `sk-dummy`, the software authenticator of the OpenSSH test suite.
+- **Not verified on 2026-12-10: a real hardware token.** The YubiKey was not at hand, and all
+  signatures of that run were made by `sk-dummy`, the software authenticator of the OpenSSH test
+  suite. The run with a real token followed on 2026-12-15; see "Run with a real YubiKey".
 
 ## Setup
 
@@ -155,11 +156,47 @@ Observations, not decisions:
   from `ssh-keygen` and would reach the caller as `SignError::Failed` (read from the code, not
   run).
 
+## Run with a real YubiKey
+
+Added for STEMMA-377. Run on 2026-12-15, with the commands of the section "Commands" and
+without `SSH_SK_PROVIDER`.
+
+- Token: Yubico YubiKey (OTP+FIDO+CCID, USB), firmware 5.8.0 (`fwversion` `0x50800`), FIDO 2.1,
+  no client PIN set (`fido2-token -I`).
+- Software: OpenSSH 10.6p2 of Homebrew (`/opt/homebrew/bin/ssh-keygen`) with its built-in
+  support through `libfido2`. The checks of the signatures ran with a scratch crate on `ssh-key`
+  0.7.0 that prints the algorithm, the flags and the counter and checks the valid signature,
+  another namespace and another message. The flipped flag and the changed counter were not
+  repeated; they do not depend on the token.
+- The message was piped to standard input and the signature read from standard output, as in
+  `SshKeygen::sign`; standard error went to a file, as there. The `stemma` binary was not called.
+- The keys were non-resident and lived in a `mktemp` directory outside the repository, so no
+  credential stays on the token.
+
+| Key | Enrolment | `ssh-keygen -Y sign` | Standard error | Flags | Counter | `ssh-key` 0.7.0 | `-Y verify` |
+|---|---|---|---|---|---|---|---|
+| default (touch) | touch asked | exit 0 after the touch | `Confirm user presence for key ...` | `0x01` | 11 | valid; other namespace and other message refused | good |
+| `no-touch-required` | touch asked | exit 0, no touch | none besides `Signing data on standard input` | `0x00` | 10 | valid; other namespace and other message refused | good |
+
+What this shows:
+
+- A YubiKey signs through `ssh-keygen -Y sign` with the arguments and the pipes of the `Signer`,
+  and `ssh-key` 0.7.0 verifies the result, as it did for `sk-dummy`.
+- For a key that asks for presence the request to touch the token goes to standard error, which
+  `SshKeygen::sign` captures. This confirms the reading of the source above; it is why Stemma
+  writes its own request before it calls `ssh-keygen`.
+- A key made with `no-touch-required` signs without a touch and its signature carries the flags
+  `0x00`: the token honours the request. The check of the core refuses such a signature, and the
+  register cannot tell the key apart by its public key.
+- The counter increases from signature to signature (10, then 11), which `sk-dummy` does not do.
+- `ssh-keygen -Y verify` accepts both signatures, so it is still no reference for the flag.
+
 ## Not verified
 
-- A real hardware token: that it signs through `ssh-keygen -Y sign` with the pipes of the
-  `Signer`, that it asks for a touch, and that a key with `no-touch-required` yields the flags
-  `0x00`, that is, that the token honours the request not to demand a touch. The commands above
-  are ready for that run; it needs the YubiKey, whose model and firmware go into this note.
+- A key in `ssh-agent` (the `Signer` with a `.pub` file) and the flag "user verified" (a PIN);
+  the token of the run has no PIN.
+- A run through the `stemma` binary (`register add-key`, a signed push) with the token. The
+  automated tests still use `sk-dummy`.
+- Other tokens and firmware versions.
 - A key in `ssh-agent` (the `Signer` with a `.pub` file) and the flag "user verified" (a PIN).
 - The Windows tree; it is not affected, because no feature changes.

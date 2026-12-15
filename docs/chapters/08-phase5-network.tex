@@ -23,10 +23,9 @@ Operationen des Kerns wie lokal (ADR-025).
 \item Der Schlüssel auf einem Hardware-Token als zweiter Schlüsseltyp des Registers (ADR-020).
 \stopitemize
 
-Der Umfang ist im Kern und an der Kommandozeile umgesetzt, bis auf drei Teile:
+Der Umfang ist im Kern und an der Kommandozeile umgesetzt, bis auf zwei Teile:
 ein Befehl, der den Purge von \type{main} auf einem Hub signiert und sendet,
-der Owner-Override auf dem Hub, den ein Hub noch ablehnt und kein Befehl einreicht,
-und die Erprobung des Hardware-Schlüssels mit einem echten Token.
+und der Owner-Override auf dem Hub, den ein Hub noch ablehnt und kein Befehl einreicht.
 Die Befehle sind \type{remote}, \type{clone}, \type{fetch} und \type{push}, \type{pr merge} über
 den Hub, \type{pr submit}, \type{op anchor}, \type{op verify --hub}, \type{activity},
 \type{namespace} und \type{account} (\in{Kapitel}[chap:cli]).
@@ -3726,8 +3725,11 @@ Gegen den benutzten Schlüssel stellt Phase 5 einen zweiten Schlüsseltyp und ei
 Das Register nimmt neben Ed25519 den Hardware-Schlüssel an.
 Sein Typ \type{sk-ssh-ed25519@openssh.com} ist für Schlüssel auf einem Hardware-Token bestimmt.
 Das Signieren über \type{ssh-keygen} und die Prüfung sind mit einem nachgebildeten Token in
-Software erprobt (\type{sk-dummy} aus den Tests von OpenSSH),
-mit einem echten Hardware-Token noch nicht (ADR-020).
+Software erprobt (\type{sk-dummy} aus den Tests von OpenSSH)
+und von Hand mit einem echten YubiKey (ADR-020):
+Er signiert über \type{ssh-keygen}, verlangt eine Berührung,
+und ein Schlüssel mit \type{no-touch-required} liefert eine Signatur ohne das Merkmal.
+Die automatischen Tests verwenden weiter \type{sk-dummy}.
 Der Kern verlangt bei jeder Signatur eines solchen Schlüssels das Merkmal
 \quotation{Benutzer anwesend}, ohne Ausnahme nach Typ des Beweises.
 Die Anmeldung am Hub und der Anker brauchen es also ebenso wie eine Freigabe, und ein Hub prüft
@@ -3832,8 +3834,10 @@ jeder \type{pr merge} (ADR-025).
 nach einer ganzen Zeile abgeschnittene Liste erkennt (ADR-023).
 \item Der Owner-Override auf dem Hub: Erklärung und Regel sind entschieden,
 die annehmende Operation lehnt ihn noch ab (ADR-025).
-\item Der Hardware-Schlüssel ist nur mit einem nachgebildeten Token erprobt, nicht mit echter
-Hardware (ADR-020).
+\item Der Hardware-Schlüssel ist von Hand mit einem echten YubiKey erprobt, die Tests laufen mit
+einem nachgebildeten Token.
+Offen bleiben eine PIN (Merkmal \quotation{Benutzer geprüft}), ein Schlüssel im \type{ssh-agent}
+und ein Lauf über das Programm \type{stemma} (ADR-020).
 \item Purge auf dem Hub: Die Regel der Annahme ist gebaut (\in{Abschnitt}[sec:hub-purge]).
 Ein anderer Klon erkennt den Purge beim \type{fetch}, und seine Erklärungen über entfernte
 Commits zählen nicht mehr (\in{Abschnitt}[sec:fetch-purge]).
