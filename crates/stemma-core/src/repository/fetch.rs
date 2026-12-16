@@ -35,12 +35,13 @@
 //! repository of the remote and carry the signature of the key of the hub at its time, and the
 //! record must hold its chains and the signatures of the keys of the hub; a part of an entry at
 //! the end of an answer is damage. Nothing moves otherwise. The selection
-//! ([`statements_of_open_pulls`](crate::repository::statements_of_open_pulls)) gives the
-//! statements of the open pull requests and every closing. Under the lock of step 6 those that
-//! no entry names yet go into the set, and so do those whose file is missing or damaged; the
-//! entry `fetch` names the new ones after its remote references, with the merges of the record
-//! that end a pull request which the clone holds open (ADR-011, "The statements of the entry
-//! `fetch`").
+//! ([`selection_of_fetch`](super::accept::selection_of_fetch), the variant of
+//! [`statements_of_open_pulls`](crate::repository::statements_of_open_pulls) that reports a
+//! failure of the store) gives the statements of the open pull requests and every closing.
+//! Under the lock of step 6 those that no entry names yet go into the set, and so do those whose
+//! file is missing or damaged; the entry `fetch` names the new ones after its remote references,
+//! with the merges of the record that end a pull request which the clone holds open (ADR-011,
+//! "The statements of the entry `fetch`").
 //!
 //! The fetch recognizes a purge of `main` on the hub (STEMMA-386, ADR-025): an entry of the
 //! record that moved `main` with a held purge statement as its evidence. Under the lock it names,
@@ -53,8 +54,9 @@
 //! ([`selection_of_fetch`](super::accept::selection_of_fetch)): a commit that the clone lacks
 //! and that no listed reference reaches counts as removed, so a clone that purged itself, or
 //! never held the old tip, does not get the void statements back. The selection judges the void
-//! statements once and takes the merges of the record from the same judgement (STEMMA-400), so
-//! a failure of the store cannot void an opening for the statements and keep its merge.
+//! statements once and takes the merges of the record from the same judgement (STEMMA-400). A
+//! failure of the store in that judgement fails the fetch before anything moves (STEMMA-405),
+//! as a failure of the walk of what the listed references reach does.
 //!
 //! A fetch that stops before step 6 leaves the journal, and the next fetch resumes from it. A
 //! fetch whose remote references have their values already, and that receives no statement, no
@@ -546,9 +548,11 @@ impl Repository {
             )
         };
         // One selection judges the void statements once, for the statements and the merges
-        // (STEMMA-400).
+        // (STEMMA-400). A store that fails there fails the fetch, as the walk above does, and
+        // nothing moves (STEMMA-405).
         let selection =
-            selection_of_fetch(&held, &record, &register, self.objects(), live.as_ref());
+            selection_of_fetch(&held, &record, &register, self.objects(), live.as_ref())
+                .map_err(|error| failed(FetchStatementsError::History(error)))?;
         Ok(FromHub {
             selected: selection.statements,
             merges: selection.merges,
@@ -926,8 +930,10 @@ pub enum FetchStatementsError {
     Register(ModeError),
     /// The set of statements cannot be read or written.
     Set(SetError),
-    /// The history that the listed references reach cannot be read from the store of this clone,
-    /// after every listed commit passed the check (STEMMA-386).
+    /// The history that the purges of the hub are judged by cannot be read from the store of this
+    /// clone, after every listed commit passed the check: the history that the listed references
+    /// reach (STEMMA-386), or the one that judges the void statements of the selection
+    /// (STEMMA-405).
     History(crate::history::HistoryError),
 }
 
@@ -965,7 +971,7 @@ impl fmt::Display for FetchStatementsError {
             Self::Set(error) => write!(f, "the received statements cannot be kept: {error}"),
             Self::History(error) => write!(
                 f,
-                "the history of the references of the hub cannot be read for its purges: {error}"
+                "the history cannot be read to judge the purges of the hub: {error}"
             ),
         }
     }
