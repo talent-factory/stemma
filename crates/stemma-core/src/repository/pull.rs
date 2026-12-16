@@ -43,7 +43,7 @@ use crate::repository::statements::{proof_of, EvidenceError};
 use crate::repository::LeaseError;
 use crate::signature::Signer;
 use crate::statements::SetError;
-use crate::store::StoreError;
+use crate::store::{ObjectStore, StoreError};
 use crate::{Actor, Authorizer};
 
 impl Repository {
@@ -525,12 +525,14 @@ impl Repository {
     /// A writer is the author of such a commit, and the actor of the entry of the log that first
     /// brought such a commit under a branch, a tag, or the working copy, whichever it was and
     /// directly or through a descendant of the commit. A later move to a commit
-    /// that a branch reached before, such as a branch that a reviewer makes at the tip to look at
-    /// it, wrote nothing and does not count. The author is a claim of whoever made the commit, and
-    /// `update_branch` does not compare it with the actor; the actor of the entry is the one that
-    /// the authorizer let in (in open mode that is a claim as well, ADR-003). So a commit under a
-    /// foreign author name still counts the actor that put it on a branch (ADR-004 rule 4,
-    /// STEMMA-255).
+    /// that a branch or a remote reference reached before, such as a branch that a reviewer makes
+    /// at the tip to look at it, or at a commit that a `fetch` brought, wrote nothing and does not
+    /// count. A remote reference reaches commits but makes no writer: the entry that moves one
+    /// (`fetch`, or the restore of one) takes what the hub holds and writes nothing (STEMMA-412).
+    /// The author is a claim of whoever made the commit, and `update_branch` does not compare it
+    /// with the actor; the actor of the entry is the one that the authorizer let in (in open mode
+    /// that is a claim as well, ADR-003). So a commit under a foreign author name still counts
+    /// the actor that put it on a branch (ADR-004 rule 4, STEMMA-255).
     pub(super) fn pull_authors(&self, head: &CommitId) -> Result<Vec<Actor>, PullError> {
         let store = self.objects();
         let own = history::ancestors(store, *head, Parents::All, None)?;
@@ -553,13 +555,20 @@ impl Repository {
             .map(|(id, _)| *id)
             .filter(|id| !known.contains(id))
             .collect();
-        // The entries are in order. A commit is reached once a branch, a tag, or the working copy
-        // moved to it or to a descendant; the entry that does so first is the one that brought it.
+        // The entries are in order. A commit is reached once a branch, a tag, the working copy, or
+        // a remote reference moved to it or to a descendant; the entry that does so first through
+        // a branch, a tag, or the working copy is the one that brought it. A remote reference only
+        // reaches: the commits of a `fetch` were written by someone else (STEMMA-412).
         let mut reached: HashSet<CommitId> = HashSet::new();
         for entry in self.oplog().entries().map_err(PullError::Log)? {
             let Some(change) = entry.change() else {
                 continue;
             };
+            for moved in change.remotes().iter().map(|(_, moved)| moved) {
+                if let Some(new) = moved.after() {
+                    reach(store, &mut reached, &brought, new.commit)?;
+                }
+            }
             let moved = change
                 .branches()
                 .iter()
@@ -567,27 +576,8 @@ impl Repository {
                 .chain(change.tags().iter().map(|(_, moved)| moved))
                 .chain(change.working_copy());
             for new in moved.filter_map(|moved| moved.after()) {
-                // The walk goes down from `new` and stops at a commit that was reached before, so
-                // every commit is read once over the whole log. A commit that the store does not
-                // hold any more (a purge removed it, ADR-014) reaches only itself; any other
-                // failure of the walk refuses the approval.
-                let mut first = false;
-                let mut stack = vec![(*new, None)];
-                while let Some((id, child)) = stack.pop() {
-                    if reached.contains(&id) {
-                        continue;
-                    }
-                    reached.insert(id);
-                    first |= brought.contains(&id);
-                    match history::read_commit(store, id, child) {
-                        Ok(commit) => {
-                            stack.extend(commit.parents().iter().map(|&parent| (parent, Some(id))));
-                        }
-                        Err(HistoryError::Missing { .. }) => {}
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                if first && !authors.contains(change.actor()) {
+                if reach(store, &mut reached, &brought, *new)? && !authors.contains(change.actor())
+                {
                     authors.push(change.actor().clone());
                 }
             }
@@ -619,6 +609,35 @@ impl Repository {
                 target: target.to_owned(),
             })
     }
+}
+
+/// Marks as reached every commit that `tip` reaches and that was not reached before, and tells
+/// whether one of them is in `brought`. The walk goes down from `tip` and stops at a commit that
+/// was reached before, so every commit is read once over the whole log. A commit that the store
+/// does not hold any more (a purge removed it, ADR-014) reaches only itself; any other failure of
+/// the walk refuses the approval.
+fn reach(
+    store: &dyn ObjectStore,
+    reached: &mut HashSet<CommitId>,
+    brought: &HashSet<CommitId>,
+    tip: CommitId,
+) -> Result<bool, PullError> {
+    let mut first = false;
+    let mut stack = vec![(tip, None)];
+    while let Some((id, child)) = stack.pop() {
+        if !reached.insert(id) {
+            continue;
+        }
+        first |= brought.contains(&id);
+        match history::read_commit(store, id, child) {
+            Ok(commit) => {
+                stack.extend(commit.parents().iter().map(|&parent| (parent, Some(id))));
+            }
+            Err(HistoryError::Missing { .. }) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(first)
 }
 
 /// Makes the statement of `actor` for `body`: signed with `signer` where the repository has a

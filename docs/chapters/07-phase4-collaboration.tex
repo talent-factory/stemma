@@ -377,9 +377,13 @@ eines Commits, den der Pull Request mitbringt (das sind die Commits, die der Kop
 \type{main} nicht).
 Als Schreiber eines solchen Commits zählt auch der Akteur des Eintrags im Log, der den Commit
 als erster unter irgendeinen Branch, ein Tag oder die Working Copy gebracht hat; ein späterer
-Branch auf demselben Commit, etwa zum Ansehen, zählt nicht: Das Feld \type{author} ist eine Angabe
-dessen, der den Commit gemacht hat, und nichts vergleicht es mit dem Akteur; der Akteur des
-Eintrags ist der, den der Autorisierer zugelassen hat.
+Branch auf demselben Commit, etwa zum Ansehen, zählt nicht.
+Das gilt auch für einen Commit, den zuvor eine Remote-Referenz erreicht hat:
+Was ein \type{fetch} holt, hat ein anderer geschrieben,
+und wer in einem zweiten Klon einen Branch darauf setzt, um es zu prüfen, wird nicht zum Schreiber.
+Das Feld \type{author} ist eine Angabe dessen, der den Commit gemacht hat,
+und nichts vergleicht es mit dem Akteur; der Akteur des Eintrags ist der,
+den der Autorisierer zugelassen hat.
 Wer einen Commit unter fremdem Namen auf den Branch bringt, kann ihn deshalb nicht freigeben.
 Die Regel gilt für die Identität, also gelten Modell und Session eines Agenten nicht als anderer
 Reviewer.
