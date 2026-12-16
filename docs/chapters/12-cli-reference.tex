@@ -346,6 +346,8 @@ und bei den Befehlen \type{commit}, \type{switch}, \type{merge}, \type{rebase}, 
 den Eintrag des
 Snapshots, den sie vor dem Scheitern machten; die Meldung nennt ihn, und ein erneuter
 Aufruf ist unbedenklich.
+Ein \type{clone}, dessen Anlegen scheiterte, kann ausserdem leere Verzeichnisse
+zurücklassen (siehe dort).
 Anders bei \type{pr open}, \type{pr close}, \type{pr approve} und \type{check record} für einen
 Hub: Scheitert nur die Übermittlung, steht ihr Eintrag und gilt.
 Man wiederholt dann nicht den Befehl, sondern ruft \type{pr submit} auf.
@@ -426,7 +428,8 @@ Nach einem unterbrochenen \type{purge --apply}, dessen Journal schon besteht, mu
 \type{purge --resume} oder \type{purge --abort} kommen, nach \type{push} zuerst \type{fetch}.
 Stand bei \type{pr open}, \type{pr close} oder \type{pr approve} der Eintrag schon, folgt
 \type{pr submit}; zu \type{lease override} siehe dort.
-Nach \type{clone} lehnt ein zweiter Aufruf das Verzeichnis ab, das der erste anlegte (siehe dort).
+Nach \type{clone} lehnt ein zweiter Aufruf das Verzeichnis ab, das der erste anlegte, sobald
+darin ein Repository oder ein unfertiges liegt; ein leeres nimmt er an (siehe dort).
 Bleibt bei \type{register} die Datei \type{register.tmp} liegen, löscht man sie zuerst.
 Ein zweites \type{namespace reserve} kann den Namen als vergeben melden (siehe dort).
 \stopitemize
@@ -664,7 +667,7 @@ oder die Ausgabe liess sich nicht schreiben. \stopxcell
 \startxrow
 \startxcell[width=0.26\textwidth] \type{clone} \stopxcell
 \startxcell[width=0.35\textwidth] Das Repository ist angelegt,
-aber der Fetch oder der Branch \type{main} kam nicht zu Ende,
+aber das Sichern seines Verzeichnisses, der Fetch oder der Branch \type{main} kam nicht zu Ende,
 oder die Ausgabe liess sich nicht schreiben. \stopxcell
 \startxcell Das Verzeichnis nicht löschen; dort \type{fetch} aufrufen,
 und wenn nötig \type{switch -c main remotes/origin/heads/main}.
@@ -4964,18 +4967,35 @@ Commits, eine Zeile mit dem Fingerabdruck wie bei \type{remote add} und eine Zei
 \type{repository}, \type{fingerprint}, \type{expected}, \type{references}, \type{commits} und
 \type{branch} (\type{main} oder \type{null}).
 
-{\bf Fehler.} Exit-Code 1, ohne dass ein Verzeichnis entsteht: ein unerwarteter Schlüssel und
-die Fehler des Hubs wie bei \type{remote add}; ebenso ein Ziel, das es gibt und das kein leeres
-Verzeichnis ist, denn der Klon mischte sich mit dem, was dort liegt. Das prüft der Befehl, bevor er
-den Hub fragt. Exit-Code 6 wie bei \type{remote add}. Exit-Code 3: Das Repository ist
-angelegt, aber das Sichern seines Verzeichnisses, der Fetch oder der Branch \type{main} kam
-nicht zu Ende, oder die Ausgabe liess sich nicht schreiben. Das Verzeichnis bleibt;
-ein \type{fetch} dort setzt fort, und die Meldung nennt den Aufruf \type{switch}, der
-\type{main} anlegt. Fehlt die Konfiguration des Remote, etwa weil schon das Sichern scheiterte,
-sagt die Meldung, dass das Verzeichnis zu löschen und der Klon zu wiederholen ist.
+{\bf Fehler.}
+
+\startitemize
+\item {\bf Exit-Code 1 ohne Verzeichnis:} ein unerwarteter Schlüssel und die Fehler des Hubs
+wie bei \type{remote add}; ebenso ein Ziel, das es gibt und das kein leeres Verzeichnis ist,
+denn der Klon mischte sich mit dem, was dort liegt. Das prüft der Befehl, bevor er den Hub fragt.
+\item {\bf Exit-Code 1 beim Anlegen:} Das Anlegen des Repositorys scheitert, etwa am
+Dateisystem. Der Befehl entfernt das unfertige Repository; liess es sich nicht entfernen, nennt
+die Meldung es. Das Zielverzeichnis und die fehlenden Elternverzeichnisse bleiben stehen,
+soweit er sie schon angelegt hatte, ohne ein Repository darin.
+\item {\bf Exit-Code 5:} Beim Anlegen meldet das Log oder der Objektspeicher des neuen
+Repositorys einen Schaden. Zurück bleibt dasselbe wie beim Scheitern des Anlegens mit
+Exit-Code 1.
+\item {\bf Exit-Code 6:} Der Hub ist beschäftigt (503), begrenzt die Anfragen (429) oder
+scheitert als Gateway (502), oder die Anmeldung scheitert, wie bei \type{remote add};
+ein späterer Aufruf kann gelingen.
+\item {\bf Exit-Code 3:} Das Repository ist angelegt, aber das Sichern seines Verzeichnisses,
+der Fetch oder der Branch \type{main} kam nicht zu Ende, oder die Ausgabe liess sich nicht
+schreiben. Das Verzeichnis bleibt; ein \type{fetch} dort setzt fort, und die Meldung nennt den
+Aufruf \type{switch}, der \type{main} anlegt.
+Fehlt die Konfiguration des Remote, etwa weil schon das Sichern scheiterte, sagt die Meldung,
+dass das Verzeichnis zu löschen und der Klon zu wiederholen ist.
+\stopitemize
 
 {\bf Wiederholen.} Nach Exit-Code 1 und 6 ist kein Repository angelegt, und der Aufruf lässt
-sich wiederholen. Nennt die Meldung ein unfertiges Verzeichnis, das sich nicht entfernen liess,
+sich wiederholen; ein leeres Zielverzeichnis, das stehen blieb, nimmt er an.
+Nach Exit-Code 5 ist ebenfalls keines angelegt, doch wie bei jedem Code 5 wiederholt ein Skript
+den Aufruf nicht: Eine Person prüft zuerst den Datenträger.
+Nennt die Meldung ein unfertiges Verzeichnis, das sich nicht entfernen liess,
 löscht man es zuerst, denn solange es dort liegt, lehnt ein zweiter Aufruf das Verzeichnis ab.
 Nach einem Erfolg, nach Exit-Code 3 und nach einem Absturz, der das Verzeichnis
 zurückliess, lehnt ein zweiter Aufruf das Verzeichnis ab (Exit-Code 1).
