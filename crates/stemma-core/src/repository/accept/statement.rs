@@ -800,9 +800,10 @@ pub(crate) struct Selection {
 ///
 /// # Errors
 ///
-/// The error of [`voided_by_purges`]: the store fails, or a commit that a listed reference
-/// reaches is absent. Unlike [`statements_of_open_pulls`], which voids every statement before a
-/// purge then, the fetch reports it, and nothing moves (STEMMA-405).
+/// The error of [`voided_by_purges`]: the store fails, a parent of a commit that the store holds
+/// is missing, or a commit that a listed reference reaches is absent. Unlike
+/// [`statements_of_open_pulls`], which voids every statement before a purge then, the fetch
+/// reports it, and nothing moves (STEMMA-405).
 pub(crate) fn selection_of_fetch(
     held: &[HeldStatement],
     record: &[RecordEntry],

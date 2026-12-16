@@ -37,11 +37,11 @@
 //! the end of an answer is damage. Nothing moves otherwise. The selection
 //! ([`selection_of_fetch`](super::accept::selection_of_fetch), the variant of
 //! [`statements_of_open_pulls`](crate::repository::statements_of_open_pulls) that reports a
-//! failure of the store) gives the statements of the open pull requests and every closing. Under the lock of step 6 those that
-//! no entry names yet go into the set, and so do those whose file is missing or damaged; the
-//! entry `fetch` names the new ones after its remote references, with the merges of the record
-//! that end a pull request which the clone holds open (ADR-011, "The statements of the entry
-//! `fetch`").
+//! failure of the store) gives the statements of the open pull requests and every closing.
+//! Under the lock of step 6 those that no entry names yet go into the set, and so do those whose
+//! file is missing or damaged; the entry `fetch` names the new ones after its remote references,
+//! with the merges of the record that end a pull request which the clone holds open (ADR-011,
+//! "The statements of the entry `fetch`").
 //!
 //! The fetch recognizes a purge of `main` on the hub (STEMMA-386, ADR-025): an entry of the
 //! record that moved `main` with a held purge statement as its evidence. Under the lock it names,

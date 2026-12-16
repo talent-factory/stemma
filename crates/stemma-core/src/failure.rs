@@ -874,7 +874,9 @@ impl Classify for crate::repository::FetchError {
                         source: crate::protocol::record::StandingError::Unreadable(error),
                         ..
                     }) => fetched_register_kind(error),
-                    // The history of the listed references, read from this clone (STEMMA-386).
+                    // The history that judges the purges of the hub, read from this clone: what
+                    // the listed references reach (STEMMA-386) and what judges the void
+                    // statements of the selection (STEMMA-405).
                     E::History(error) => error.kind(),
                     E::Held(_)
                     | E::Record(_)

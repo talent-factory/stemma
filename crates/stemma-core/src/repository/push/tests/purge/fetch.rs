@@ -543,7 +543,7 @@ fn a_fetch_whose_store_fails_while_it_judges_the_void_statements_moves_nothing()
         name: BranchName::try_new(name).unwrap(),
     };
     let refs = |clone: &Repository| {
-        ["main", "fork"].map(|name| clone.refs().remote_ref(&remotes(name)).unwrap())
+        ["main", "feature", "fork"].map(|name| clone.refs().remote_ref(&remotes(name)).unwrap())
     };
     // The walk of what the listed references reach fails with the same variant; it reads the
     // clone whole here, so only the judgement of the void statements can fail the fetch.
