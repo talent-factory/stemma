@@ -3300,8 +3300,10 @@ Die Sichtbarkeit ist eine Einstellung des Repositorys auf dem Hub
 (\in{Abschnitt}[sec:hub-auth]).
 Ändern darf sie nur ein menschlicher Owner des Registers an der Spitze von \type{main}, kein
 Agent, innerhalb eines Namespace und ausserhalb.
-Eine Ausnahme ist das Namespace-Repository: Es ist nie öffentlich, und den Wechsel zu öffentlich
-lehnt der Hub ab, wer ihn auch signiert (ADR-027).
+Eine Ausnahme ist das Namespace-Repository: Es ist nie öffentlich, und der Wechsel zu
+öffentlich wird abgelehnt, wer ihn auch signiert (ADR-027).
+Der Client lehnt ihn ab, bevor er etwas sendet; die Prüfung des Hubs und ihr Grund stehen noch
+aus.
 Sein Register nennt die Owner des Namespace mit ihren Schlüsseln, in einem Kurs die der
 Lehrpersonen, und eine einzige falsche Erklärung zeigte sie allen.
 Ein Klon braucht das Namespace-Repository für das Gate nicht, denn die Liste der Referenzen

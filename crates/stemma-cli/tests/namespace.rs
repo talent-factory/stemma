@@ -2050,20 +2050,33 @@ fn remote_visibility_ends_with_6_for_a_gateway_that_fails_before_the_statement_i
 #[test]
 fn remote_visibility_refuses_to_make_a_namespace_repository_public_before_the_sign_in() {
     let Some(keys) = keys() else { return };
-    let (clone, hub) = clone_with_remote_at(&keys, "course/namespace", |_| Vec::new());
-    let result = run(
-        clone.path(),
-        &[
-            "remote",
-            "visibility",
-            "origin",
-            "public",
-            "--key",
-            &keys.owner,
-            "--actor",
-            common::ACTOR,
-        ],
-    );
+    let refs = refs_of(&keys);
+    let hub_key = keys.hub.clone();
+    // The hub would answer a sign-in and a submission, so that a request after the list of
+    // references of `remote add` would be recorded.
+    let (clone, hub) = clone_with_remote_at(&keys, "course/namespace", |hub| {
+        let mut steps = sign_in(hub).into_iter().collect::<Vec<_>>();
+        steps.push(always(message(refs)));
+        steps.push(always(message(Vec::new())));
+        steps.push(hold(1, hub_key));
+        steps
+    });
+    let visibility = |visibility: &str| {
+        run(
+            clone.path(),
+            &[
+                "remote",
+                "visibility",
+                "origin",
+                visibility,
+                "--key",
+                &keys.owner,
+                "--actor",
+                common::ACTOR,
+            ],
+        )
+    };
+    let result = visibility("public");
     assert_eq!(result.code, 1, "{}", result.stderr);
     assert!(
         result.stderr.contains("never public (ADR-027)")
@@ -2074,6 +2087,15 @@ fn remote_visibility_refuses_to_make_a_namespace_repository_public_before_the_si
     assert!(result.stdout.is_empty(), "{}", result.stdout);
     // The hub saw the list of references of `remote add` and nothing after it.
     assert_eq!(hub.paths().len(), 1, "{:?}", hub.paths());
+    // A change to private is the hub's to answer.
+    let result = visibility("private");
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        hub.paths()
+            .last()
+            .map(|(method, path, _)| format!("{method} {path}")),
+        Some("POST /course/namespace/statements".to_owned())
+    );
 }
 
 #[test]

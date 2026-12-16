@@ -458,8 +458,10 @@ the hub answers them in its own repository.
   which no other repository can have. `Repository::submit_visibility` refuses a change to public
   of such a remote with `SubmitError::NamespaceRepository` before anything is sent, and
   `stemma remote visibility` refuses it before the sign-in, with exit code 1. A change to private
-  goes to the hub as before. The hub refuses a change to public of a namespace repository on its
-  own, so that a client of another making cannot bypass the rule; that check belongs to the hub.
+  goes to the hub as before. The check on the hub side is not built: `CurrentVisibility` names
+  no namespace repository, and `StatementRefusal` has no reason for it, so the accepting
+  operation of the core still takes such a statement from a client of another making. The
+  reason of `statement-refused` and the check come with the ticket of the hub (see "Open items").
 
 ## Consequences
 
@@ -484,6 +486,10 @@ the hub answers them in its own repository.
 - [x] Whether an owner may make the namespace repository itself public with a statement
       `visibility` (ADR-030, decision 22). No: a namespace repository is never public
       (2026-12-16, STEMMA-410, see "A namespace repository holds the rules").
+- [ ] The refusal by the hub of a change to public of a namespace repository: the reason of
+      `statement-refused`, and how the hub tells the accepting operation that the repository is
+      a namespace repository (for example a field of `CurrentVisibility`). The client refuses it
+      already (STEMMA-410); the hub has a ticket of its own.
 - [ ] A list of refused attempts per namespace (trigger: a course asks for it).
 - [ ] The settings of a hub (who may create a namespace, the bounds, the grace periods) and its
       file formats belong to stemma-hub.
