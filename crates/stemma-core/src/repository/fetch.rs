@@ -35,8 +35,9 @@
 //! repository of the remote and carry the signature of the key of the hub at its time, and the
 //! record must hold its chains and the signatures of the keys of the hub; a part of an entry at
 //! the end of an answer is damage. Nothing moves otherwise. The selection
-//! ([`statements_of_open_pulls`](crate::repository::statements_of_open_pulls)) gives the
-//! statements of the open pull requests and every closing. Under the lock of step 6 those that
+//! ([`selection_of_fetch`](super::accept::selection_of_fetch), the variant of
+//! [`statements_of_open_pulls`](crate::repository::statements_of_open_pulls) that reports a
+//! failure of the store) gives the statements of the open pull requests and every closing. Under the lock of step 6 those that
 //! no entry names yet go into the set, and so do those whose file is missing or damaged; the
 //! entry `fetch` names the new ones after its remote references, with the merges of the record
 //! that end a pull request which the clone holds open (ADR-011, "The statements of the entry

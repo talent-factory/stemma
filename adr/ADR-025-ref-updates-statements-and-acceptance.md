@@ -1001,13 +1001,13 @@ no longer count.
   before its remote references or its log move (since STEMMA-405; before, it left out every
   statement that lies before a purge and names a commit, and reported success);
   `statements_of_open_pulls`, which has no way to report the error, still leaves them out.
-  Since STEMMA-386 the history of the present tip of `main`, its last value in the record, counts
-  as kept for every purge, on the hub and in a clone: no purge removed a commit that it reaches,
-  as a rewritten commit has a new ID. Without it, a second purge that removed the new tip of the first left the kept history
-  of the first empty once that tip was gone, and a statement about any commit of the kept
-  history counted as removed. A statement that the hub accepted after the purge was judged
-  by the new history and keeps counting. A pull request whose opening is left out is unknown, so
-  its branch can be opened again, and its merge in the record is skipped.
+  Since STEMMA-386 the history of the present tip of `main`, its last value in the record, counts as
+  kept for every purge, on the hub and in a clone: no purge removed a commit that it reaches, as a
+  rewritten commit has a new ID. Without it, a second purge that removed the new tip of the first
+  left the kept history of the first empty once that tip was gone, and a statement about any commit
+  of the kept history counted as removed. A statement that the hub accepted after the purge was
+  judged by the new history and keeps counting. A pull request whose opening is left out is unknown,
+  so its branch can be opened again, and its merge in the record is skipped.
 - **Registers that the purge removed.** The lines of a held statement and of a record entry
   name the register commit of their time, which may be a removed tip. On the hub such a commit
   is no damage: the actor of the identity is the identity alone, where the register at the tip
