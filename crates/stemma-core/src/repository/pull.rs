@@ -558,17 +558,14 @@ impl Repository {
         // The entries are in order. A commit is reached once a branch, a tag, the working copy, or
         // a remote reference moved to it or to a descendant; the entry that does so first through
         // a branch, a tag, or the working copy is the one that brought it. A remote reference only
-        // reaches: the commits of a `fetch` were written by someone else (STEMMA-412).
+        // reaches: the commits of a `fetch` were written by someone else (STEMMA-412). Within one
+        // entry the local references come first, so the entry `push`, which moves a remote
+        // reference and the local `main` of a merge together, still counts its actor.
         let mut reached: HashSet<CommitId> = HashSet::new();
         for entry in self.oplog().entries().map_err(PullError::Log)? {
             let Some(change) = entry.change() else {
                 continue;
             };
-            for moved in change.remotes().iter().map(|(_, moved)| moved) {
-                if let Some(new) = moved.after() {
-                    reach(store, &mut reached, &brought, new.commit)?;
-                }
-            }
             let moved = change
                 .branches()
                 .iter()
@@ -579,6 +576,11 @@ impl Repository {
                 if reach(store, &mut reached, &brought, *new)? && !authors.contains(change.actor())
                 {
                     authors.push(change.actor().clone());
+                }
+            }
+            for moved in change.remotes().iter().map(|(_, moved)| moved) {
+                if let Some(new) = moved.after() {
+                    reach(store, &mut reached, &brought, new.commit)?;
                 }
             }
         }

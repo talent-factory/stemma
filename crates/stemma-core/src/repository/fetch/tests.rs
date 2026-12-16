@@ -1090,8 +1090,8 @@ fn a_case_variant_of_a_directory_that_stays_is_in_the_way() {
 }
 
 /// A reviewer who fetches a branch of the hub and makes a local branch at it, to look at the pull
-/// request, wrote none of its commits; the first commit of her own on that branch she did write
-/// (STEMMA-412).
+/// request, wrote none of its commits. A commit that she puts on that branch she did write, even
+/// under a foreign author name and after a fetch brought the same commit back (STEMMA-412).
 #[test]
 fn a_branch_at_a_fetched_commit_makes_its_maker_no_writer_of_it() {
     let dir = TempDir::new();
@@ -1118,14 +1118,15 @@ fn a_branch_at_a_fetched_commit_makes_its_maker_no_writer_of_it() {
         .unwrap();
     assert_eq!(repository.pull_authors(&feature).unwrap(), vec![daniel()]);
 
-    // A commit that Ana puts on top of the fetched ones is hers.
+    // A commit that Ana puts on top of the fetched ones is hers, although it names Daniel as its
+    // author: only the entry of her branch can count her.
     let objects = repository.objects();
     let tree = objects.get_commit(&feature).unwrap().unwrap().tree();
     let commit = Commit::try_new(
         tree,
         vec![feature],
         ChangeId::generate().unwrap(),
-        ana.clone(),
+        daniel(),
         2,
         "more",
     )
@@ -1135,5 +1136,17 @@ fn a_branch_at_a_fetched_commit_makes_its_maker_no_writer_of_it() {
     repository
         .update_branch(&operation, &feat, Some(feature), more, &ana, &AllowAll)
         .unwrap();
-    assert_eq!(repository.pull_authors(&more).unwrap(), vec![ana, daniel()]);
+    assert_eq!(
+        repository.pull_authors(&more).unwrap(),
+        vec![daniel(), ana.clone()]
+    );
+
+    // A fetch that brings the same commit later reaches it again and takes nothing away.
+    hub.repository.objects().put_commit(&commit).unwrap();
+    hub.set("heads/feat", more);
+    let fetched = repository
+        .fetch(&origin(), &mut hub.transport(), &ana, &AllowAll)
+        .unwrap();
+    assert!(fetched.entry.is_some());
+    assert_eq!(repository.pull_authors(&more).unwrap(), vec![daniel(), ana]);
 }

@@ -379,8 +379,10 @@ Als Schreiber eines solchen Commits zählt auch der Akteur des Eintrags im Log, 
 als erster unter irgendeinen Branch, ein Tag oder die Working Copy gebracht hat; ein späterer
 Branch auf demselben Commit, etwa zum Ansehen, zählt nicht.
 Das gilt auch für einen Commit, den zuvor eine Remote-Referenz erreicht hat:
-Was ein \type{fetch} holt, hat ein anderer geschrieben,
+Was ein \type{fetch} holt, hat dieser Klon nicht geschrieben,
 und wer in einem zweiten Klon einen Branch darauf setzt, um es zu prüfen, wird nicht zum Schreiber.
+Wer einen Commit in einem anderen Klon geschrieben und gepusht hat,
+den zählt der Hub, der den Push als Bewegung eines Branch führt.
 Das Feld \type{author} ist eine Angabe dessen, der den Commit gemacht hat,
 und nichts vergleicht es mit dem Akteur; der Akteur des Eintrags ist der,
 den der Autorisierer zugelassen hat.
