@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 730 535" font-family="Helvetica, Arial, sans-serif">
+<title>Zeiger im Klon und auf dem Hub nach fetch, push und einem Merge über den Hub</title>
+<defs>
+  <marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker>
+  <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2F7D32"/></marker>
+</defs>
+<rect x="0" y="0" width="730" height="535" fill="#FFFFFF"/>
+<text x="20" y="22" font-size="13" font-weight="bold" fill="#0F172A">Klon</text>
+<text x="330" y="22" font-size="13" font-weight="bold" fill="#0F172A">Hub</text>
+<text x="590" y="22" font-size="13" font-weight="bold" fill="#6B46C1">Neue Einträge</text>
+<line x1="20" y1="32" x2="710" y2="32" stroke="#E2E8F0" stroke-width="1"/>
+
+<!-- Panel 1: after fetch -->
+<text x="20" y="52" font-size="12.5" font-weight="bold" fill="#0F172A">Nach <tspan font-family="Courier, monospace">fetch origin</tspan></text>
+<g font-family="Courier, monospace" font-size="12" font-weight="bold" text-anchor="middle" fill="#0F172A">
+  <rect x="20" y="94" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="38" y="110">A</text>
+  <rect x="80" y="94" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="98" y="110">B</text>
+  <rect x="140" y="94" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="158" y="110">C</text>
+  <rect x="330" y="94" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="348" y="110">A</text>
+  <rect x="390" y="94" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="408" y="110">B</text>
+  <rect x="450" y="94" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="468" y="110" fill="#64748B">C</text>
+</g>
+<g stroke="#64748B" stroke-width="1.5">
+  <line x1="80" y1="106" x2="57" y2="106" marker-end="url(#arrow-slate)"/>
+  <line x1="140" y1="106" x2="117" y2="106" marker-end="url(#arrow-slate)"/>
+  <line x1="390" y1="106" x2="367" y2="106" marker-end="url(#arrow-slate)"/>
+  <line x1="450" y1="106" x2="427" y2="106" marker-end="url(#arrow-slate)"/>
+</g>
+<g font-family="Courier, monospace" font-size="11" font-weight="bold" text-anchor="middle">
+  <rect x="72" y="62" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" fill="#FFFFFF"/><text x="98" y="76" fill="#64748B">o/main</text>
+  <line x1="98" y1="82" x2="98" y2="93" stroke="#64748B" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arrow-slate)"/>
+  <rect x="132" y="62" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="158" y="76" fill="#2F7D32">o/main</text>
+  <line x1="158" y1="82" x2="158" y2="93" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="72" y="130" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="98" y="144" fill="#2F7D32">main</text>
+  <line x1="98" y1="130" x2="98" y2="119" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="442" y="62" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="468" y="76" fill="#64748B">main</text>
+  <line x1="468" y1="82" x2="468" y2="93" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+</g>
+<text x="590" y="78" font-size="12" font-family="Courier, monospace" fill="#6B46C1">fetch</text>
+<text x="590" y="112" font-size="11" fill="#64748B">Nur <tspan font-family="Courier, monospace">o/main</tspan> bewegt</text>
+<text x="590" y="127" font-size="11" fill="#64748B">sich; <tspan font-family="Courier, monospace">main</tspan> bleibt</text>
+<text x="590" y="142" font-size="11" fill="#64748B">bei <tspan font-family="Courier, monospace">B</tspan>.</text>
+<line x1="20" y1="168" x2="710" y2="168" stroke="#E2E8F0" stroke-width="1"/>
+
+<!-- Panel 2: after push -->
+<text x="20" y="188" font-size="12.5" font-weight="bold" fill="#0F172A">Nach <tspan font-family="Courier, monospace">push origin feat</tspan></text>
+<g font-family="Courier, monospace" font-size="12" font-weight="bold" text-anchor="middle" fill="#0F172A">
+  <rect x="20" y="230" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="38" y="246">A</text>
+  <rect x="80" y="230" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="98" y="246">B</text>
+  <rect x="140" y="230" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="158" y="246">C</text>
+  <rect x="200" y="230" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="218" y="246">F</text>
+  <rect x="330" y="230" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="348" y="246">A</text>
+  <rect x="390" y="230" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="408" y="246">B</text>
+  <rect x="450" y="230" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="468" y="246" fill="#64748B">C</text>
+  <rect x="510" y="230" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="528" y="246" fill="#64748B">F</text>
+</g>
+<g stroke="#64748B" stroke-width="1.5">
+  <line x1="80" y1="242" x2="57" y2="242" marker-end="url(#arrow-slate)"/>
+  <line x1="140" y1="242" x2="117" y2="242" marker-end="url(#arrow-slate)"/>
+  <line x1="200" y1="242" x2="177" y2="242" marker-end="url(#arrow-slate)"/>
+  <line x1="390" y1="242" x2="367" y2="242" marker-end="url(#arrow-slate)"/>
+  <line x1="450" y1="242" x2="427" y2="242" marker-end="url(#arrow-slate)"/>
+  <line x1="510" y1="242" x2="487" y2="242" marker-end="url(#arrow-slate)"/>
+</g>
+<g font-family="Courier, monospace" font-size="11" font-weight="bold" text-anchor="middle" fill="#2F7D32">
+  <rect x="132" y="198" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="158" y="212">o/main</text>
+  <line x1="158" y1="218" x2="158" y2="229" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="192" y="198" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="218" y="212">o/feat</text>
+  <line x1="218" y1="218" x2="218" y2="229" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="72" y="266" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="98" y="280">main</text>
+  <line x1="98" y1="266" x2="98" y2="255" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="192" y="266" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="218" y="280">feat</text>
+  <line x1="218" y1="266" x2="218" y2="255" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="442" y="198" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="468" y="212" fill="#64748B">main</text>
+  <line x1="468" y1="218" x2="468" y2="229" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+  <rect x="502" y="198" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="528" y="212" fill="#64748B">feat</text>
+  <line x1="528" y1="218" x2="528" y2="229" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+</g>
+<text x="590" y="214" font-size="12" font-family="Courier, monospace" fill="#6B46C1">push</text>
+<text x="590" y="258" font-size="11" fill="#64748B">Der Hub legt <tspan font-family="Courier, monospace">feat</tspan></text>
+<text x="590" y="273" font-size="11" fill="#64748B">an; erst die Quittung</text>
+<text x="590" y="288" font-size="11" fill="#64748B">bringt <tspan font-family="Courier, monospace">o/feat</tspan>.</text>
+<line x1="20" y1="304" x2="710" y2="304" stroke="#E2E8F0" stroke-width="1"/>
+
+<!-- Panel 3: after a merge over the hub -->
+<text x="20" y="324" font-size="12.5" font-weight="bold" fill="#0F172A">Nach <tspan font-family="Courier, monospace">pr merge</tspan> über den Hub</text>
+<g font-family="Courier, monospace" font-size="12" font-weight="bold" text-anchor="middle" fill="#0F172A">
+  <rect x="20" y="366" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="38" y="382">A</text>
+  <rect x="80" y="366" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="98" y="382">B</text>
+  <rect x="140" y="366" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="158" y="382">C</text>
+  <rect x="200" y="366" width="36" height="24" rx="4" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="218" y="382">M</text>
+  <rect x="200" y="414" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="218" y="430">F</text>
+  <rect x="330" y="366" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="348" y="382">A</text>
+  <rect x="390" y="366" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="408" y="382">B</text>
+  <rect x="450" y="366" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="468" y="382" fill="#64748B">C</text>
+  <rect x="510" y="366" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="528" y="382" fill="#64748B">M</text>
+  <rect x="510" y="414" width="36" height="24" rx="4" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="528" y="430" fill="#64748B">F</text>
+</g>
+<g stroke="#64748B" stroke-width="1.5">
+  <line x1="80" y1="378" x2="57" y2="378" marker-end="url(#arrow-slate)"/>
+  <line x1="140" y1="378" x2="117" y2="378" marker-end="url(#arrow-slate)"/>
+  <line x1="200" y1="378" x2="177" y2="378" marker-end="url(#arrow-slate)"/>
+  <line x1="200" y1="426" x2="174" y2="392" marker-end="url(#arrow-slate)"/>
+  <line x1="390" y1="378" x2="367" y2="378" marker-end="url(#arrow-slate)"/>
+  <line x1="450" y1="378" x2="427" y2="378" marker-end="url(#arrow-slate)"/>
+  <line x1="510" y1="378" x2="487" y2="378" marker-end="url(#arrow-slate)"/>
+  <line x1="510" y1="426" x2="484" y2="392" marker-end="url(#arrow-slate)"/>
+</g>
+<g font-family="Courier, monospace" font-size="11" font-weight="bold" text-anchor="middle">
+  <rect x="132" y="334" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" fill="#FFFFFF"/><text x="158" y="348" fill="#64748B">o/main</text>
+  <line x1="158" y1="354" x2="158" y2="365" stroke="#64748B" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arrow-slate)"/>
+  <rect x="192" y="334" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="218" y="348" fill="#2F7D32">o/main</text>
+  <line x1="218" y1="354" x2="218" y2="365" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="72" y="402" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" fill="#FFFFFF"/><text x="98" y="416" fill="#64748B">main</text>
+  <line x1="98" y1="402" x2="98" y2="391" stroke="#64748B" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arrow-slate)"/>
+  <rect x="246" y="368" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="272" y="382" fill="#2F7D32">main</text>
+  <line x1="246" y1="378" x2="237" y2="378" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="246" y="416" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="272" y="430" fill="#2F7D32">o/feat</text>
+  <line x1="246" y1="426" x2="237" y2="426" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="192" y="450" width="52" height="20" rx="3" stroke="#2F7D32" stroke-width="1.5" fill="#FFFFFF"/><text x="218" y="464" fill="#2F7D32">feat</text>
+  <line x1="218" y1="450" x2="218" y2="439" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="442" y="334" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" fill="#FFFFFF"/><text x="468" y="348" fill="#64748B">main</text>
+  <line x1="468" y1="354" x2="468" y2="365" stroke="#64748B" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arrow-slate)"/>
+  <rect x="502" y="334" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="528" y="348" fill="#64748B">main</text>
+  <line x1="528" y1="354" x2="528" y2="365" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+  <rect x="502" y="450" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" fill="#FFFFFF"/><text x="528" y="464" fill="#64748B">feat</text>
+  <line x1="528" y1="450" x2="528" y2="439" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+</g>
+<text x="590" y="350" font-size="12" font-family="Courier, monospace" fill="#6B46C1">fetch</text>
+<text x="590" y="368" font-size="12" font-family="Courier, monospace" fill="#6B46C1">push</text>
+<text x="590" y="386" font-size="12" font-family="Courier, monospace" fill="#6B46C1">pr-merge</text>
+<text x="590" y="412" font-size="11" fill="#64748B">Der Hub rechnet <tspan font-family="Courier, monospace">M</tspan></text>
+<text x="590" y="427" font-size="11" fill="#64748B">auf <tspan font-family="Courier, monospace">T</tspan> = <tspan font-family="Courier, monospace">C</tspan> nach. Erst die</text>
+<text x="590" y="442" font-size="11" fill="#64748B">Quittung bewegt <tspan font-family="Courier, monospace">main</tspan></text>
+<text x="590" y="457" font-size="11" fill="#64748B">und <tspan font-family="Courier, monospace">o/main</tspan> im Klon.</text>
+<line x1="20" y1="482" x2="710" y2="482" stroke="#E2E8F0" stroke-width="1"/>
+
+<!-- Legend -->
+<rect x="20" y="492" width="52" height="20" rx="3" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" fill="#FFFFFF"/>
+<text x="46" y="506" font-size="11" font-family="Courier, monospace" font-weight="bold" text-anchor="middle" fill="#64748B">main</text>
+<text x="82" y="506" font-size="11" fill="#0F172A">Stand vor dem Befehl</text>
+<text x="230" y="506" font-size="11" fill="#0F172A"><tspan font-family="Courier, monospace">o/main</tspan>, <tspan font-family="Courier, monospace">o/feat</tspan>: die Remote-Referenzen <tspan font-family="Courier, monospace">remotes/origin/heads/main</tspan>, <tspan font-family="Courier, monospace">…/feat</tspan></text>
+<text x="20" y="526" font-size="11" fill="#0F172A"><tspan font-family="Courier, monospace">M</tspan> hat den einzigen Elternteil <tspan font-family="Courier, monospace">T</tspan> = <tspan font-family="Courier, monospace">C</tspan>, die Spitze von <tspan font-family="Courier, monospace">main</tspan> auf dem Hub; <tspan font-family="Courier, monospace">feat</tspan> bleibt bei <tspan font-family="Courier, monospace">F</tspan>.</text>
+</svg>

@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 690" font-family="Helvetica, Arial, sans-serif">
+<title>Ablauf eines Fetch zwischen Klon und Hub mit den Anfragen und den Absturzpunkten</title>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker>
+</defs>
+<rect x="0" y="0" width="640" height="690" fill="#FFFFFF"/>
+<text x="170" y="24" font-size="13" font-weight="bold" text-anchor="middle" fill="#0F172A">Klon</text>
+<text x="530" y="24" font-size="13" font-weight="bold" text-anchor="middle" fill="#0F172A">Hub</text>
+<line x1="20" y1="34" x2="620" y2="34" stroke="#E2E8F0" stroke-width="1"/>
+
+<!-- 1: list of references -->
+<rect x="20" y="44" width="300" height="46" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="44" width="8" height="46" fill="#64748B"/>
+<text x="40" y="63" font-size="12.5" font-weight="bold" fill="#0F172A">1  Liste der Referenzen lesen</text>
+<text x="56" y="81" font-size="11" fill="#64748B">Repository-ID und Schlüssel des Hubs prüfen</text>
+<rect x="440" y="44" width="180" height="46" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<text x="452" y="63" font-size="12" font-weight="bold" font-family="Courier, monospace" fill="#0F172A">GET refs</text>
+<text x="452" y="81" font-size="11" fill="#64748B">Branches, Tags, Schlüssel</text>
+<line x1="320" y1="60" x2="438" y2="60" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="440" y1="76" x2="322" y2="76" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="170" y1="90" x2="170" y2="112" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 2: want and have -->
+<rect x="20" y="114" width="300" height="46" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="114" width="8" height="46" fill="#64748B"/>
+<text x="40" y="133" font-size="12.5" font-weight="bold" fill="#0F172A">2  <tspan font-family="Courier, monospace">want</tspan> und <tspan font-family="Courier, monospace">have</tspan> senden</text>
+<text x="56" y="151" font-size="11" fill="#64748B">zuvor das Journal öffnen und sperren</text>
+<rect x="440" y="114" width="180" height="46" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<text x="452" y="133" font-size="12" font-weight="bold" font-family="Courier, monospace" fill="#0F172A">POST fetch</text>
+<text x="452" y="151" font-size="11" fill="#64748B">Strom, Vorfahren zuerst</text>
+<line x1="320" y1="130" x2="438" y2="130" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="440" y1="146" x2="322" y2="146" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="170" y1="160" x2="170" y2="182" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 3: groups of objects and the journal -->
+<rect x="20" y="184" width="300" height="60" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="184" width="8" height="60" fill="#64748B"/>
+<text x="40" y="203" font-size="12.5" font-weight="bold" fill="#0F172A">3  Objekte gruppenweise sichern</text>
+<text x="56" y="221" font-size="11" fill="#64748B">1024 Objekte oder 64 MiB je Gruppe</text>
+<text x="56" y="236" font-size="11" fill="#64748B">je vollständiger Commit: Zeile im Journal</text>
+<line x1="170" y1="244" x2="170" y2="342" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<line x1="20" y1="274" x2="330" y2="274" stroke="#B91C1C" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="344" y="270" font-size="12" font-weight="bold" fill="#B91C1C">Absturz im Strom</text>
+<text x="344" y="287" font-size="11" fill="#0F172A">Gesicherte Gruppen bleiben unbenannt liegen;</text>
+<text x="344" y="302" font-size="11" fill="#0F172A">verloren ist höchstens die letzte Gruppe.</text>
+<text x="344" y="317" font-size="11" fill="#0F172A"><tspan font-family="Courier, monospace">fetch-pending</tspan> nennt die Commits der gesicherten</text>
+<text x="344" y="332" font-size="11" fill="#0F172A">Gruppen; der nächste Fetch sendet sie als <tspan font-family="Courier, monospace">have</tspan>.</text>
+
+<!-- 4: statements and record -->
+<rect x="20" y="344" width="300" height="52" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="344" width="8" height="52" fill="#64748B"/>
+<text x="40" y="364" font-size="12.5" font-weight="bold" fill="#0F172A">4  Erklärungen und Aufzeichnung</text>
+<text x="56" y="383" font-size="11" fill="#64748B">lesen; Ketten und Signaturen prüfen</text>
+<rect x="440" y="344" width="180" height="52" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<text x="452" y="364" font-size="11.5" font-weight="bold" font-family="Courier, monospace" fill="#0F172A">POST statements/range</text>
+<text x="452" y="384" font-size="11.5" font-weight="bold" font-family="Courier, monospace" fill="#0F172A">POST record/range</text>
+<line x1="320" y1="362" x2="438" y2="362" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="440" y1="378" x2="322" y2="378" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="170" y1="396" x2="170" y2="418" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 5 to 7: under the lock of the references -->
+<rect x="20" y="420" width="300" height="46" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="420" width="8" height="46" fill="#64748B"/>
+<text x="40" y="439" font-size="12.5" font-weight="bold" fill="#0F172A">5  Erklärungen in die Menge legen</text>
+<text x="56" y="457" font-size="11" fill="#64748B">die ausgewählten, die noch kein Eintrag nennt</text>
+<line x1="170" y1="466" x2="170" y2="508" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<line x1="20" y1="488" x2="330" y2="488" stroke="#B91C1C" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="344" y="484" font-size="12" font-weight="bold" fill="#B91C1C">Absturz vor dem Eintrag</text>
+<text x="344" y="501" font-size="11" fill="#0F172A">Erklärungen in der Menge, die kein Eintrag</text>
+<text x="344" y="516" font-size="11" fill="#0F172A">nennt, zählen nicht; der nächste Fetch</text>
+<text x="344" y="531" font-size="11" fill="#0F172A">nennt sie.</text>
+
+<rect x="20" y="510" width="300" height="46" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="510" width="8" height="46" fill="#6B46C1"/>
+<text x="40" y="529" font-size="12.5" font-weight="bold" fill="#6B46C1">6  Eintrag <tspan font-family="Courier, monospace">fetch</tspan> schreiben</text>
+<text x="56" y="547" font-size="11" fill="#64748B">Remote-Referenzen, Erklärungen, Merges</text>
+<line x1="170" y1="556" x2="170" y2="578" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<rect x="20" y="580" width="300" height="46" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="580" width="8" height="46" fill="#2F7D32"/>
+<text x="40" y="599" font-size="12.5" font-weight="bold" fill="#2F7D32">7  Remote-Referenzen bewegen</text>
+<text x="56" y="617" font-size="11" fill="#64748B">danach das Journal entfernen</text>
+
+<path d="M326,420 H334 V626 H326" fill="none" stroke="#64748B" stroke-width="1.5"/>
+<text x="344" y="600" font-size="11" fill="#64748B">unter der Sperre</text>
+<text x="344" y="615" font-size="11" fill="#64748B">der Referenzen</text>
+
+<text x="20" y="658" font-size="11" fill="#64748B">Ein Klon ist derselbe Ablauf ohne <tspan font-family="Courier, monospace">have</tspan>. Fehlt dem Klon kein Objekt, entfällt <tspan font-family="Courier, monospace">POST fetch</tspan>.</text>
+<text x="20" y="674" font-size="11" fill="#64748B">Eine Ablehnung in Schritt 1 oder 4 bewegt keine Remote-Referenz und legt nichts in die Menge.</text>
+</svg>

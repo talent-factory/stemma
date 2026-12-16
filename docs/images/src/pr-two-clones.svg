@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 544" font-family="Helvetica, Arial, sans-serif">
+<title>Ein Pull Request über zwei Klone: Eröffnung in Klon a, Freigabe in Klon b, Merge über den Hub</title>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker>
+</defs>
+<rect x="0" y="0" width="720" height="544" fill="#FFFFFF"/>
+<text x="120" y="22" font-size="13" font-weight="bold" text-anchor="middle" fill="#0F172A">Klon <tspan font-family="Courier, monospace">a</tspan> (Daniel)</text>
+<text x="360" y="22" font-size="13" font-weight="bold" text-anchor="middle" fill="#0F172A">Hub</text>
+<text x="600" y="22" font-size="13" font-weight="bold" text-anchor="middle" fill="#0F172A">Klon <tspan font-family="Courier, monospace">b</tspan> (Ana)</text>
+<g stroke="#E2E8F0" stroke-width="1">
+  <line x1="120" y1="32" x2="120" y2="452"/>
+  <line x1="360" y1="32" x2="360" y2="452"/>
+  <line x1="600" y1="32" x2="600" y2="452"/>
+</g>
+
+<g stroke="#64748B" stroke-width="1" fill="#FFFFFF">
+  <rect x="20" y="44" width="200" height="46" rx="4"/>
+  <rect x="270" y="44" width="180" height="46" rx="4"/>
+  <rect x="500" y="114" width="200" height="46" rx="4"/>
+  <rect x="270" y="114" width="180" height="46" rx="4"/>
+  <rect x="500" y="184" width="200" height="46" rx="4"/>
+  <rect x="270" y="184" width="180" height="46" rx="4"/>
+  <rect x="500" y="254" width="200" height="46" rx="4"/>
+  <rect x="270" y="254" width="180" height="46" rx="4"/>
+  <rect x="20" y="324" width="200" height="46" rx="4"/>
+  <rect x="270" y="324" width="180" height="46" rx="4"/>
+  <rect x="500" y="394" width="200" height="46" rx="4"/>
+  <rect x="270" y="394" width="180" height="46" rx="4"/>
+</g>
+
+<!-- Commands in the clones: the command, then the entries of the log -->
+<g font-size="11.5" font-weight="bold" font-family="Courier, monospace" fill="#0F172A">
+  <text x="30" y="63" font-family="Helvetica, Arial, sans-serif">1</text>
+  <text x="44" y="63">pr open feat</text>
+  <text x="510" y="133" font-family="Helvetica, Arial, sans-serif">2</text>
+  <text x="524" y="133">fetch</text>
+  <text x="510" y="203" font-family="Helvetica, Arial, sans-serif">3</text>
+  <text x="524" y="203">pr approve 4ab85376</text>
+  <text x="510" y="273" font-family="Helvetica, Arial, sans-serif">4</text>
+  <text x="524" y="273">check record</text>
+  <text x="30" y="343" font-family="Helvetica, Arial, sans-serif">5</text>
+  <text x="44" y="343">pr merge 4ab85376</text>
+  <text x="510" y="413" font-family="Helvetica, Arial, sans-serif">6</text>
+  <text x="524" y="413">fetch</text>
+</g>
+<g font-size="11" font-family="Courier, monospace" fill="#6B46C1">
+  <text x="46" y="81">pr-open</text>
+  <text x="526" y="151">fetch</text>
+  <text x="526" y="221">pr-approve</text>
+  <text x="526" y="291">check</text>
+  <text x="46" y="361">fetch, push, pr-merge</text>
+  <text x="526" y="431">fetch</text>
+</g>
+
+<!-- Requests and what the hub holds -->
+<g font-size="11.5" font-weight="bold" font-family="Courier, monospace" fill="#0F172A">
+  <text x="282" y="63">POST statements</text>
+  <text x="282" y="133">POST fetch</text>
+  <text x="282" y="151">POST statements/range</text>
+  <text x="282" y="203">POST statements</text>
+  <text x="282" y="273">POST statements</text>
+  <text x="282" y="343">POST refs</text>
+  <text x="282" y="413">POST fetch</text>
+  <text x="282" y="431">POST record/range</text>
+</g>
+<g font-size="11" fill="#64748B">
+  <text x="282" y="81">hält die Eröffnung</text>
+  <text x="282" y="221">hält die Freigabe</text>
+  <text x="282" y="291">hält das Prüfergebnis</text>
+  <text x="282" y="361">Gate, <tspan font-family="Courier, monospace">main</tspan> nach <tspan font-family="Courier, monospace">M</tspan></text>
+</g>
+
+<g stroke="#64748B" stroke-width="1.5">
+  <line x1="220" y1="60" x2="268" y2="60" marker-end="url(#arrow)"/>
+  <line x1="270" y1="76" x2="222" y2="76" marker-end="url(#arrow)"/>
+  <line x1="500" y1="130" x2="452" y2="130" marker-end="url(#arrow)"/>
+  <line x1="450" y1="146" x2="498" y2="146" marker-end="url(#arrow)"/>
+  <line x1="500" y1="200" x2="452" y2="200" marker-end="url(#arrow)"/>
+  <line x1="450" y1="216" x2="498" y2="216" marker-end="url(#arrow)"/>
+  <line x1="500" y1="270" x2="452" y2="270" marker-end="url(#arrow)"/>
+  <line x1="450" y1="286" x2="498" y2="286" marker-end="url(#arrow)"/>
+  <line x1="220" y1="340" x2="268" y2="340" marker-end="url(#arrow)"/>
+  <line x1="270" y1="356" x2="222" y2="356" marker-end="url(#arrow)"/>
+  <line x1="500" y1="410" x2="452" y2="410" marker-end="url(#arrow)"/>
+  <line x1="450" y1="426" x2="498" y2="426" marker-end="url(#arrow)"/>
+</g>
+
+<text x="20" y="474" font-size="11" fill="#64748B">Vor Schritt 1 hat Daniel <tspan font-family="Courier, monospace">feat</tspan> mit <tspan font-family="Courier, monospace">push origin feat</tspan> auf den Hub gebracht.</text>
+<text x="20" y="490" font-size="11" fill="#64748B">Die Befehle tragen <tspan font-family="Courier, monospace">--remote origin</tspan> oder finden das Remote über die Repository-ID der Eröffnung.</text>
+<text x="20" y="506" font-size="11" fill="#64748B"><tspan font-family="Courier, monospace">4ab85376</tspan> sind die ersten Stellen des Hashes der Eröffnung: der Name des Pull Requests in beiden Klonen.</text>
+<text x="20" y="522" font-size="11" fill="#64748B">Der Hub antwortet auf jede Erklärung mit seinen Zeilen; der Prüflauf kann in jedem Klon laufen.</text>
+<text x="20" y="538" font-size="11" fill="#64748B">Jeder <tspan font-family="Courier, monospace">fetch</tspan> stellt alle Anfragen eines Fetch; gezeigt sind die, auf die es hier ankommt.</text>
+</svg>

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 372" font-family="Helvetica, Arial, sans-serif">
+<title>Anker in beide Richtungen: das Operation Log des Klons und die Aufzeichnung des Hubs binden einander</title>
+<defs>
+  <marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker>
+  <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#6B46C1"/></marker>
+</defs>
+<rect x="0" y="0" width="640" height="372" fill="#FFFFFF"/>
+
+<!-- The clone: operation log and the kept confirmation -->
+<text x="20" y="22" font-size="13" font-weight="bold" fill="#6B46C1">Klon: Operation Log</text>
+<g stroke="#6B46C1" stroke-width="1.5" fill="#FFFFFF">
+  <rect x="20" y="34" width="90" height="44" rx="4"/>
+  <rect x="130" y="34" width="90" height="44" rx="4"/>
+  <rect x="240" y="34" width="90" height="44" rx="4"/>
+</g>
+<g font-size="12" font-weight="bold" fill="#0F172A">
+  <text x="28" y="52">Eintrag 40</text>
+  <text x="138" y="52">Eintrag 41</text>
+  <text x="248" y="52">Eintrag 42</text>
+</g>
+<g font-size="11" font-family="Courier, monospace" fill="#6B46C1">
+  <text x="28" y="69">commit</text>
+  <text x="138" y="69">pr-open</text>
+  <text x="248" y="69">push</text>
+</g>
+<g stroke="#6B46C1" stroke-width="1.5">
+  <line x1="130" y1="56" x2="111" y2="56" marker-end="url(#arrow-purple)"/>
+  <line x1="240" y1="56" x2="221" y2="56" marker-end="url(#arrow-purple)"/>
+</g>
+<rect x="420" y="30" width="200" height="52" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<text x="430" y="49" font-size="12" font-weight="bold" font-family="Courier, monospace" fill="#0F172A">anchors/origin</text>
+<text x="430" y="68" font-size="11" fill="#64748B">die Bestätigung des Hubs</text>
+
+<!-- The hub: record and anchors of the log -->
+<text x="20" y="218" font-size="13" font-weight="bold" fill="#0F172A">Hub: Aufzeichnung</text>
+<g stroke="#64748B" stroke-width="1" fill="#FFFFFF">
+  <rect x="20" y="230" width="90" height="44" rx="4"/>
+  <rect x="130" y="230" width="90" height="44" rx="4"/>
+  <rect x="240" y="230" width="90" height="44" rx="4"/>
+</g>
+<g font-size="12" font-weight="bold" fill="#0F172A">
+  <text x="28" y="248">Eintrag 97</text>
+  <text x="138" y="248">Eintrag 98</text>
+  <text x="248" y="248">Eintrag 99</text>
+</g>
+<g font-size="11" fill="#64748B">
+  <text x="28" y="265">Ref-Update</text>
+  <text x="138" y="265">Ref-Update</text>
+  <text x="138" y="290">Quittung des Klons</text>
+  <text x="248" y="265">Ref-Update</text>
+</g>
+<g stroke="#64748B" stroke-width="1.5">
+  <line x1="130" y1="252" x2="111" y2="252" marker-end="url(#arrow-slate)"/>
+  <line x1="240" y1="252" x2="221" y2="252" marker-end="url(#arrow-slate)"/>
+</g>
+<rect x="420" y="222" width="200" height="76" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<text x="430" y="241" font-size="12" font-weight="bold" fill="#0F172A">Anker des Logs <tspan font-family="Courier, monospace">0f1e…</tspan></text>
+<text x="430" y="258" font-size="11" font-family="Courier, monospace" fill="#0F172A">tip 42 b3:4242…</text>
+<text x="430" y="274" font-size="11" fill="#64748B">Zustand <tspan font-family="Courier, monospace">confirmed</tspan></text>
+<text x="430" y="290" font-size="11" fill="#64748B">Aufzeichnung 98</text>
+
+<!-- The log names the receipt: an anchor of the record that the clone keeps -->
+<line x1="270" y1="78" x2="182" y2="228" stroke="#6B46C1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+<text x="220" y="130" font-size="11" text-anchor="end" fill="#0F172A"><tspan font-family="Courier, monospace">push</tspan> nennt Nummer</text>
+<text x="220" y="145" font-size="11" text-anchor="end" fill="#0F172A">und Hash der Quittung</text>
+
+<!-- The hub keeps the anchor of the tip of the log -->
+<line x1="430" y1="222" x2="320" y2="80" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+<text x="408" y="170" font-size="11" fill="#0F172A">Anker: Nummer und</text>
+<text x="408" y="185" font-size="11" fill="#0F172A">Hash der Spitze 42</text>
+
+<!-- The confirmation goes back to the clone -->
+<line x1="580" y1="222" x2="580" y2="84" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+<text x="572" y="120" font-size="11" text-anchor="end" fill="#0F172A">Bestätigung</text>
+
+<text x="20" y="316" font-size="11" fill="#64748B">Kürzt jemand das Log vor Eintrag 42, zeigt es der Anker des Hubs (<tspan font-family="Courier, monospace">op verify --hub</tspan>).</text>
+<text x="20" y="332" font-size="11" fill="#64748B">Schreibt der Hub seine Aufzeichnung um, zeigt es die Quittung im Log (<tspan font-family="Courier, monospace">remote verify</tspan>).</text>
+<text x="20" y="348" font-size="11" fill="#64748B">Der Hub sieht keinen Eintrag des Logs; er hält nur Nummer und Hash der Spitze, signiert vom Akteur.</text>
+</svg>

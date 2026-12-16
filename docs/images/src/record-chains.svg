@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 370" font-family="Helvetica, Arial, sans-serif">
+<title>Die Aufzeichnung der Ref-Updates: die Kette des Repositorys und die Kette jedes Namens</title>
+<defs>
+  <marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker>
+  <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2F7D32"/></marker>
+</defs>
+<rect x="0" y="0" width="660" height="370" fill="#FFFFFF"/>
+<text x="20" y="22" font-size="13" font-weight="bold" fill="#0F172A">Kette des Repositorys</text>
+
+<!-- Columns of the entries down to the chains of the names -->
+<g stroke="#E2E8F0" stroke-width="1">
+  <line x1="156" y1="128" x2="156" y2="262"/>
+  <line x1="266" y1="128" x2="266" y2="262"/>
+  <line x1="376" y1="128" x2="376" y2="262"/>
+  <line x1="486" y1="128" x2="486" y2="262"/>
+  <line x1="596" y1="128" x2="596" y2="262"/>
+</g>
+
+<!-- Entries of the record -->
+<rect x="20" y="40" width="72" height="88" rx="4" stroke="#64748B" stroke-width="1" stroke-dasharray="4 3" fill="#FFFFFF"/>
+<text x="56" y="88" font-size="12" text-anchor="middle" fill="#64748B">…</text>
+<g stroke="#64748B" stroke-width="1" fill="#FFFFFF">
+  <rect x="110" y="40" width="92" height="88" rx="4"/>
+  <rect x="220" y="40" width="92" height="88" rx="4"/>
+  <rect x="330" y="40" width="92" height="88" rx="4"/>
+  <rect x="440" y="40" width="92" height="88" rx="4"/>
+  <rect x="550" y="40" width="92" height="88" rx="4"/>
+</g>
+<g font-size="12" font-weight="bold" fill="#0F172A">
+  <text x="118" y="58">Eintrag 96</text>
+  <text x="228" y="58">Eintrag 97</text>
+  <text x="338" y="58">Eintrag 98</text>
+  <text x="448" y="58">Eintrag 99</text>
+  <text x="558" y="58">Eintrag 100</text>
+</g>
+<g font-size="10.5" font-family="Courier, monospace">
+  <text x="118" y="76" fill="#2F7D32">heads/feat</text>
+  <text x="118" y="90" fill="#0F172A">- → F1</text>
+  <text x="228" y="76" fill="#2F7D32">heads/main</text>
+  <text x="228" y="90" fill="#0F172A">T → M1</text>
+  <text x="338" y="76" fill="#2F7D32">heads/main</text>
+  <text x="338" y="90" fill="#0F172A">M1 → M2</text>
+  <text x="338" y="106" fill="#2F7D32">tags/v0.2.0</text>
+  <text x="338" y="120" fill="#0F172A">- → M2</text>
+  <text x="448" y="76" fill="#2F7D32">heads/feat</text>
+  <text x="448" y="90" fill="#0F172A">F1 → -</text>
+  <text x="558" y="76" fill="#2F7D32">heads/feat</text>
+  <text x="558" y="90" fill="#0F172A">- → F2</text>
+</g>
+<g stroke="#64748B" stroke-width="1.5">
+  <line x1="110" y1="84" x2="93" y2="84" marker-end="url(#arrow-slate)"/>
+  <line x1="220" y1="84" x2="203" y2="84" marker-end="url(#arrow-slate)"/>
+  <line x1="330" y1="84" x2="313" y2="84" marker-end="url(#arrow-slate)"/>
+  <line x1="440" y1="84" x2="423" y2="84" marker-end="url(#arrow-slate)"/>
+  <line x1="550" y1="84" x2="533" y2="84" marker-end="url(#arrow-slate)"/>
+</g>
+
+<!-- Chains of the names -->
+<text x="20" y="152" font-size="13" font-weight="bold" fill="#0F172A">Ketten der Namen</text>
+<g font-size="11" font-family="Courier, monospace" font-weight="bold" fill="#2F7D32">
+  <text x="20" y="184">heads/main</text>
+  <text x="20" y="224">heads/feat</text>
+  <text x="20" y="264">tags/v0.2.0</text>
+</g>
+
+<!-- heads/main: 97 continues an entry before 96, 98 names 97 -->
+<line x1="260" y1="180" x2="110" y2="180" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-slate)"/>
+<text x="210" y="172" font-size="10.5" text-anchor="middle" fill="#64748B">Eintrag vor 96</text>
+<line x1="370" y1="180" x2="274" y2="180" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+<circle cx="266" cy="180" r="6" fill="#2F7D32"/>
+<circle cx="376" cy="180" r="6" fill="#2F7D32"/>
+
+<!-- heads/feat: created in 96, deleted in 99, created again in 100 -->
+<text x="134" y="224" font-size="12" font-family="Courier, monospace" fill="#0F172A">-</text>
+<line x1="480" y1="220" x2="164" y2="220" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+<line x1="590" y1="220" x2="494" y2="220" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+<circle cx="156" cy="220" r="6" fill="#2F7D32"/>
+<circle cx="486" cy="220" r="6" fill="#FFFFFF" stroke="#2F7D32" stroke-width="2"/>
+<circle cx="596" cy="220" r="6" fill="#2F7D32"/>
+<text x="486" y="240" font-size="10.5" text-anchor="middle" fill="#64748B">gelöscht</text>
+
+<!-- tags/v0.2.0: first entry of the name -->
+<text x="354" y="264" font-size="12" font-family="Courier, monospace" fill="#0F172A">-</text>
+<circle cx="376" cy="260" r="6" fill="#2F7D32"/>
+
+<!-- Legend -->
+<line x1="20" y1="296" x2="52" y2="296" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+<text x="62" y="300" font-size="11" fill="#0F172A">Jeder Eintrag trägt die nächste Nummer und nennt den Hash des Eintrags davor.</text>
+<line x1="20" y1="316" x2="52" y2="316" stroke="#2F7D32" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+<text x="62" y="320" font-size="11" fill="#0F172A">Je Referenz nennt <tspan font-family="Courier, monospace">previous</tspan> den letzten Eintrag ihres Namens, <tspan font-family="Courier, monospace">-</tspan> für einen neuen Namen.</text>
+<text x="20" y="344" font-size="11" fill="#64748B">Die Kette von <tspan font-family="Courier, monospace">heads/feat</tspan> überlebt das Löschen in Eintrag 99: Eintrag 100 nennt 99 als <tspan font-family="Courier, monospace">previous</tspan>.</text>
+<text x="20" y="360" font-size="11" fill="#64748B">Ein altes Ref-Update mit <tspan font-family="Courier, monospace">previous</tspan> 96 passt nicht mehr; ein Ref-Update zählt genau einmal.</text>
+</svg>

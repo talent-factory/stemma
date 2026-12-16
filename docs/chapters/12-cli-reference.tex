@@ -11,18 +11,27 @@ Die Übersicht (\in{Abbildung}[fig:commands]) zeigt auf einen Blick, welche Zone
 ein Befehl berührt: das Arbeitsverzeichnis, den Working-Copy-Commit,
 die Zeiger (Branch, HEAD und Tags) oder das Operation Log.
 Der Zeiger auf den Working-Copy-Commit gehört zur Zone des Working-Copy-Commits.
-Die Befehle der Zusammenarbeit (\type{enforce}, \type{register}, \type{pr}, \type{check} und
-\type{lease}) und die Befehle, die einen Hub fragen, fehlen in der Abbildung; ihre Abschnitte
-nennen, was sie bewegen.
+\in{Abbildung}[fig:commands-hub] tut dasselbe für die Befehle der Zusammenarbeit und des Hubs
+und zeigt in einer eigenen Spalte, ob ein Befehl den Hub nur liest oder dort etwas ändert.
+Der Hub ist keine Zone des Klons; die Remote-Referenzen gehören zur Zone der Zeiger.
 \in{Tabelle}[tab:zones] nennt für die Befehle, bei denen die Zeile mehr zeigt als eine feste
 Wirkung, was sich im Einzelfall bewegt.
 
-\startplacetable[title={Was ein Befehl in seiner Zone bewegt},reference=tab:zones]
-\startxtable[frame=off,option=stretch]
+\startplacetable[title={Was ein Befehl in seiner Zone bewegt},reference=tab:zones,
+    location=split]
+\startxtable[frame=off,split=yes,option=stretch]
+\startxtablehead
 \startxrow[topframe=on,bottomframe=on]
 \startxcell[width=0.26\textwidth] {\bf Befehl} \stopxcell
 \startxcell {\bf Wirkung auf die Zonen} \stopxcell
 \stopxrow
+\stopxtablehead
+\startxtablenext
+\startxrow[topframe=on,bottomframe=on]
+\startxcell[width=0.26\textwidth] {\bf Befehl} \stopxcell
+\startxcell {\bf Wirkung auf die Zonen} \stopxcell
+\stopxrow
+\stopxtablenext
 \startxrow
 \startxcell \type{op restore} \stopxcell
 \startxcell Es hängt vom Eintrag ab, welche Zeiger und Dateien sich bewegen; die Zeile zeigt den Höchstfall. \stopxcell
@@ -76,15 +85,39 @@ des Aufrufs. \stopxcell
 Worktrees, löscht dann sein Verzeichnis und sein Zustandsverzeichnis und nimmt dort HEAD und
 Working-Copy-Commit weg; die Zeile zeigt diesen Worktree. \stopxcell
 \stopxrow
-\startxrow[bottomframe=on]
+\startxrow
 \startxcell \type{worktree list} \stopxcell
 \startxcell Der Befehl liest nur und hat keine Zeile. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{pr} \stopxcell
+\startxcell Die Zeile zeigt \type{pr merge}: Er bewegt \type{main} und zieht den Worktree nach,
+der \type{main} ausgecheckt hat. \type{open}, \type{approve} und \type{close} schreiben eine
+Erklärung und einen Eintrag; den Hub erreichen alle nur über ein Remote. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{check}, \type{lease} \stopxcell
+\startxcell \type{check list} und \type{lease show} lesen nur; \type{check record} erreicht den
+Hub nur mit \type{--remote}. \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{remote list} \stopxcell
+\startxcell Der Befehl liest nur die Konfiguration und hat keine Zeile. \stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{purge --follow} \stopxcell
+\startxcell Der Befehl fragt keinen Hub und hat die Zeile von \type{purge --apply}. \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
 
 \startplacefigure[title={Welcher Befehl berührt welche Zone},reference=fig:commands,location=here]
 \externalfigure[images/commands.pdf][width=\textwidth]
+\stopplacefigure
+
+\startplacefigure[title={Welcher Befehl der Zusammenarbeit und des Hubs berührt welche Zone},
+    reference=fig:commands-hub,location=here]
+\externalfigure[images/commands-hub.pdf][width=\textwidth]
 \stopplacefigure
 
 \section{Aufruf und gemeinsame Regeln}
@@ -5507,11 +5540,11 @@ als Owner hält, zeigt, dass die Reservierung diesem Konto gehört, und schliess
 der Namespace keinen Owner, der die Liste lesen darf.
 
 \starttyping
-$ stemma namespace reserve https://hub.example course-2026 --account daniel \
+$ stemma namespace reserve https://hub.example course --account daniel \
     --key ~/.ssh/id_ed25519
-Reserved the namespace course-2026 (a1b2...) on https://hub.example
+Reserved the namespace course (a1b2...) on https://hub.example
 for the account daniel
-Push its namespace repository to https://hub.example/course-2026/namespace to found it.
+Push its namespace repository to https://hub.example/course/namespace to found it.
 The commit of the first push holds:
   .stemma-actors/register   the register, with the key of the reservation as an owner
   .stemma-policy            the policy of the namespace repository
@@ -5524,16 +5557,16 @@ Ein minimaler Gründungs-Commit des Namespace-Repositorys entsteht in einem neue
 Policies schreibt der Mensch von Hand.
 
 \starttyping
-$ stemma init -C course-2026-namespace --owner-key ~/.ssh/id_ed25519.pub \
+$ stemma init -C course-namespace --owner-key ~/.ssh/id_ed25519.pub \
     --actor "human daniel"
-$ cd course-2026-namespace
+$ cd course-namespace
 $ printf 'stemma-policy 1\n' > .stemma-policy
 $ printf 'stemma-policy 2\ndemand-namespace-owners\nlevel 0 docs/\n' \
     > .stemma-namespace-policy
 $ stemma track .stemma-actors/register .stemma-policy .stemma-namespace-policy \
     --actor "human daniel"
-$ stemma commit -m "Found the namespace course-2026" --actor "human daniel"
-$ stemma remote add origin https://hub.example/course-2026/namespace --sign-in \
+$ stemma commit -m "Found the namespace course" --actor "human daniel"
+$ stemma remote add origin https://hub.example/course/namespace --sign-in \
     --key ~/.ssh/id_ed25519 --actor "human daniel"
 $ stemma push origin main --key ~/.ssh/id_ed25519 --actor "human daniel"
 \stoptyping
@@ -5587,10 +5620,10 @@ Sichtbarkeit erhält dieselbe ID.
 Bricht die Verbindung ab, sagt ein neuer Aufruf oder \type{namespace list} den Stand.
 
 \starttyping
-$ stemma namespace create https://hub.example course-2026 exercise-1 \
+$ stemma namespace create https://hub.example course exercise-1 \
     --key ~/.ssh/id_ed25519
-Created the private repository course-2026/exercise-1 (0f3c...)
-Its address is https://hub.example/course-2026/exercise-1; add it with `stemma remote add`.
+Created the private repository course/exercise-1 (0f3c...)
+Its address is https://hub.example/course/exercise-1; add it with `stemma remote add`.
 \stoptyping
 
 \section{namespace list}
@@ -5649,7 +5682,7 @@ Exit-Code 2 und 6: wie bei \type{namespace create}.
 Immer sicher.
 
 \starttyping
-$ stemma namespace list https://hub.example course-2026
+$ stemma namespace list https://hub.example course
 exercise-1 0f3c... private
 exercise-2 8a1e... public frozen: the exam runs until 12:00
 \stoptyping
@@ -5686,7 +5719,7 @@ Wie bei \type{namespace list}.
 Immer sicher.
 
 \starttyping
-$ stemma namespace overrides https://hub.example course-2026 --key ~/.ssh/id_ed25519
+$ stemma namespace overrides https://hub.example course --key ~/.ssh/id_ed25519
 exercise-1 #4: human daniel takes main from agent a1: the student is ill
 \stoptyping
 
@@ -5730,8 +5763,8 @@ Exit-Code 2 und 6: wie bei \type{namespace create}.
 Immer sicher.
 
 \starttyping
-$ stemma namespace show https://hub.example course-2026 --key ~/.ssh/id_ed25519
-namespace course-2026 (a1b2...) on https://hub.example
+$ stemma namespace show https://hub.example course --key ~/.ssh/id_ed25519
+namespace course (a1b2...) on https://hub.example
 signed by the hub key SHA256:Hk2...
 reserved by the account daniel; 3 statements; private only: off
 grant student-1 create
@@ -5813,9 +5846,9 @@ nichts; das gilt für \type{grant}, \type{withdraw}, \type{restore}, \type{freez
 \type{unfreeze} und \type{private-only}.
 
 \starttyping
-$ stemma namespace grant https://hub.example course-2026 student-1 create \
+$ stemma namespace grant https://hub.example course student-1 create \
     --key ~/.ssh/id_ed25519
-Granted the right create in course-2026 to the account student-1
+Granted the right create in course to the account student-1
 Held by https://hub.example as statement 2
 \stoptyping
 
@@ -5848,10 +5881,10 @@ Namen nicht mehr in der Liste, und \type{rename} erhält unter dem alten Namen
 \type{namespace-renamed} mit dem neuen.
 
 \starttyping
-$ stemma namespace rename-repository https://hub.example course-2026 exercise-1 task-1 \
+$ stemma namespace rename-repository https://hub.example course exercise-1 task-1 \
     --key ~/.ssh/id_ed25519
-Renamed course-2026/exercise-1 (0f3c...) to task-1; its address is now
-https://hub.example/course-2026/task-1, and the old name answers with the new one
+Renamed course/exercise-1 (0f3c...) to task-1; its address is now
+https://hub.example/course/task-1, and the old name answers with the new one
 Held by https://hub.example as statement 5
 \stoptyping
 
@@ -5890,9 +5923,9 @@ Ein zweiter Aufruf nach Erfolg endet mit Exit-Code 1, weil die Faltung den Namen
 freigegeben kennt; \type{namespace show} nennt ihn mit \type{released}.
 
 \starttyping
-$ stemma namespace release https://hub.example course-2027 course-2026 \
+$ stemma namespace release https://hub.example course-archive course \
     --key ~/.ssh/id_ed25519
-Released the old name course-2026 of the namespace course-2027; it no longer
+Released the old name course of the namespace course-archive; it no longer
 answers with the new name and is free at once
 Held by https://hub.example as statement 8
 \stoptyping
@@ -5927,9 +5960,9 @@ Repositories das gelöschte nicht mehr nennt.
 Ein Einfrieren bleibt über das Löschen und Wiederherstellen hinweg bestehen.
 
 \starttyping
-$ stemma namespace delete https://hub.example course-2026 exercise-2 \
+$ stemma namespace delete https://hub.example course exercise-2 \
     --key ~/.ssh/id_ed25519
-Deleted course-2026/exercise-2 (8a1e...)
+Deleted course/exercise-2 (8a1e...)
 Held by https://hub.example as statement 6
 \stoptyping
 
@@ -5957,9 +5990,9 @@ ein Grund, der die Regel bricht, ist ein Aufruffehler (Exit-Code 2), bevor sich 
 anmeldet.
 
 \starttyping
-$ stemma namespace freeze https://hub.example course-2026 exercise-1 \
+$ stemma namespace freeze https://hub.example course exercise-1 \
     --reason "the exam runs until 12:00" --key ~/.ssh/id_ed25519
-Froze course-2026/exercise-1 (0f3c...): the exam runs until 12:00
+Froze course/exercise-1 (0f3c...): the exam runs until 12:00
 Held by https://hub.example as statement 3
 \stoptyping
 
@@ -5978,9 +6011,9 @@ Die Argumente, Vorbedingungen, Verhalten, JSON-Form, Fehler und Wiederholen wie 
 \type{namespace grant}.
 
 \starttyping
-$ stemma namespace private-only https://hub.example course-2026 on \
+$ stemma namespace private-only https://hub.example course on \
     --key ~/.ssh/id_ed25519
-Set private only in course-2026 to on
+Set private only in course to on
 Held by https://hub.example as statement 7
 \stoptyping
 

@@ -379,7 +379,7 @@ fn the_error_of_a_renamed_repository_is_a_404_whose_body_names_the_new_name() {
         let ErrorMessage::Renamed(path) = ErrorMessage::parse(&body).unwrap() else {
             panic!("{request}: not the error of a rename");
         };
-        assert_eq!(path.to_string(), "course-2026/exercise-2", "{request}");
+        assert_eq!(path.to_string(), "course/exercise-2", "{request}");
         assert_eq!(
             transport.last_status(),
             Some(&Status::NotFound),

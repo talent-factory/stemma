@@ -351,6 +351,14 @@ Erst jetzt ruft der Hub die annehmende Operation auf; sie prüft unter der Sperr
 zusammenhängen, und bewegt die Referenz mit Compare-and-Swap.
 \stopitemize
 
+\in{Abbildung}[fig:push-flow] zeigt die Anfragen eines Push mit den Schritten im Klon und die
+beiden Stellen, an denen ein Absturz etwas offen lässt.
+
+\startplacefigure[title={Push zwischen Klon und Hub mit Absturzpunkten},
+    reference=fig:push-flow,location=here]
+\externalfigure[images/push-flow.pdf][width=0.9\textwidth]
+\stopplacefigure
+
 Der Upload ist idempotent: Er kann wiederholt und an Commit-Grenzen in mehrere Anfragen geteilt
 werden.
 Ein abgelehnter Push hinterlässt unbenannte Objekte auf dem Hub, die er nie ausliefert.
@@ -538,6 +546,14 @@ Eine letzte Zeile ohne Zeilenende, die der Anfang einer Zeile ist, wie ein Fetch
 stammt von einem Prozess, der beim Schreiben endete; sie wird beim Öffnen abgeschnitten.
 Jeden anderen Inhalt, auch in einer letzten Zeile ohne Zeilenende, lehnt der Leser mit der
 Nummer der Zeile ab.
+
+\in{Abbildung}[fig:fetch-flow] zeigt den ganzen Fetch mit seinen Anfragen und was ein Absturz an
+jeder Stelle hinterlässt.
+
+\startplacefigure[title={Fetch zwischen Klon und Hub mit Absturzpunkten},
+    reference=fig:fetch-flow,location=here]
+\externalfigure[images/fetch-flow.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 \subsection{Nachrichten und Anfragen}
 
@@ -1115,6 +1131,14 @@ Certificate Transparency führt ein öffentliches Log, an das nur angehängt wir
 Baum aus Hashes statt einer Kette, und sein Betreiber beantwortet jede Aufnahme mit einer signierten
 Zusage \cite[laurie2013ct]; die Quittung des Hubs spielt eine ähnliche Rolle.
 
+\in{Abbildung}[fig:record-chains] zeigt beide Ketten an fünf Einträgen, mit einem Namen, der
+gelöscht und neu angelegt wird.
+
+\startplacefigure[title={Die Kette des Repositorys und die Ketten der Namen},
+    reference=fig:record-chains,location=here]
+\externalfigure[images/record-chains.pdf][width=\textwidth]
+\stopplacefigure
+
 \startinfobox
 {\bf Grenzfälle der Aufzeichnung.}
 Ein Ref-Update, das nichts bewegt (\type{old} gleich \type{new}), lehnt schon der Leser ab,
@@ -1195,7 +1219,9 @@ Dabei bleibt es, und die Meldung nennt die Wege.
 Ein \type{fetch} nach dem Purge auf dem Hub bringt die Remote-Referenzen auf die neue Geschichte
 (\in{Abschnitt}[sec:follow-purge]).
 Für ein Remote, das nicht gepurgt wird, entfernt \type{remote remove} seine Remote-Referenzen.
-Der Befehl, der zuerst den Hub purgt, fehlt noch (\in{Abschnitt}[sec:phase5-open]).
+Den Hub und danach den Klon purgt \type{purge BLOB --remote NAME --apply}
+(\in{Abschnitt}[sec:purge-remote]); anders als ein lokaler Purge allein bewegt er die
+Remote-Referenzen dieses Remote auf die neuen Commits des Hubs.
 \stopinfobox
 
 Ein veraltetes Ref-Update beantwortet der Hub mit dem Stand jeder betroffenen Referenz.
@@ -1345,6 +1371,14 @@ mit den übrigen Erklärungen des Pull Requests beim Remote mit diesem Repositor
 der Hub hält und mit welchen Zeilen; eine Erklärung, die nur der Klon hat, heisst
 \type{not on the hub}.
 \stopitemize
+
+\in{Abbildung}[fig:pr-two-clones] zeigt den Ablauf bis zum Merge über den Hub und zu dem
+\type{fetch}, mit dem auch Klon \type{b} den Merge erfährt.
+
+\startplacefigure[title={Ein Pull Request über zwei Klone},
+    reference=fig:pr-two-clones,location=here]
+\externalfigure[images/pr-two-clones.pdf][width=\textwidth]
+\stopplacefigure
 
 {\bf Offline.}
 Ist der Hub nicht erreichbar, bleibt der Eintrag, und die Erklärung zählt im Klon; der Befehl
@@ -1560,6 +1594,13 @@ Bewegte ein anderer Schreiber \type{main} auf dem Hub dazwischen, antwortet der 
 Zeile nennt den Versuch, in dem der Merge landete. Die Stufe kommt aus der Policy von \type{T};
 \type{--level} lehnt der Befehl ab. Weil der Hub die Erklärungen zählt, die er hält, müssen
 Eröffnung, Freigaben und Prüfergebnisse ihm übermittelt sein, etwa mit \type{pr submit}.
+\in{Abbildung}[fig:remote-pointers] zeigt, wohin \type{fetch}, \type{push} und ein Merge über den
+Hub die Zeiger im Klon und auf dem Hub bewegen.
+
+\startplacefigure[title={Zeiger im Klon und auf dem Hub nach fetch, push und einem Merge},
+    reference=fig:remote-pointers,location=here]
+\externalfigure[images/remote-pointers.pdf][width=\textwidth]
+\stopplacefigure
 
 \startinfobox
 {\bf Was der Befehl meldet.}
@@ -2347,6 +2388,13 @@ Jeder Aufruf vollendet den letzten Eintrag, bevor er einen neuen schreibt, also 
 letzte Eintrag unvollendet sein, und jede seiner Referenzen steht am alten oder am neuen Wert.
 Steht eine Referenz an keinem der beiden Werte, hat jemand sie an der Operation vorbei bewegt;
 der Aufruf meldet das und repariert nichts.
+\in{Abbildung}[fig:accept-ref-update] zeigt die Schritte, die Grenze der Ablehnungen und den Weg
+zurück nach einem Absturz.
+
+\startplacefigure[title={Die annehmende Operation mit Ablehnung und Absturzpunkt},
+    reference=fig:accept-ref-update,location=here]
+\externalfigure[images/accept-ref-update.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 Die erste Fassung liest bei jedem Aufruf die ganze Aufzeichnung unter der Sperre.
 Bei $k$ Einträgen kostet ein Ref-Update deshalb $O(k)$ Schritte und zwei Signaturprüfungen je
@@ -2524,9 +2572,14 @@ Die Aussage aus ADR-011 lautet genauer: Ein Hub sieht nie einen Eintrag des Logs
 Nummer und Hash der Spitze.
 Ein Push sendet den Anker nach der Quittung, als eigene Anfrage.
 Der Anker deckt so den Eintrag \type{push}, der die Quittung nennt, und Log und Aufzeichnung
-binden einander.
+binden einander (\in{Abbildung}[fig:anchors]).
 Ein Log gehört zu einem \type{.stemma} und trägt eine zufällige Log-ID, denn ein Akteur kann zwei
 Klone mit demselben Schlüssel haben, und mehrere Akteure schreiben in ein Log.
+
+\startplacefigure[title={Anker in beide Richtungen zwischen Operation Log und Aufzeichnung},
+    reference=fig:anchors,location=here]
+\externalfigure[images/anchors.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 Einen widersprechenden Anker, dieselbe Nummer mit anderem Hash oder eine kleinere Nummer, hält
 der Hub als solchen fest, mit der Signatur des Akteurs als Beleg.
@@ -2822,6 +2875,13 @@ Maximum nie unter sie fällt.
 Die Datei der Namespace-Policy heisst \type{.stemma-namespace-policy}, liegt in der Wurzel des
 Namespace-Repositorys und ist in jedem Repository immer Stufe 3; die \type{.stemma-policy} des
 Namespace-Repositorys regelt nur dieses selbst.
+\in{Abbildung}[fig:namespace] zeigt einen Namespace mit zwei Repositories und wie die beiden
+Policies für eine Änderung zu einem Urteil werden.
+
+\startplacefigure[title={Ein Namespace: Namespace-Repository, die beiden Policies und ihr Maximum},
+    reference=fig:namespace,location=here]
+\externalfigure[images/namespace.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 {\bf Das Maximum über eine Liste.}
 Der Kern kombiniert beliebig viele Policies desselben Formats, nicht genau zwei
@@ -3317,13 +3377,13 @@ Die Befehle unter \type{stemma namespace} tragen die Anfragen dieses Abschnitts 
 kein Repository; sie schreiben keine Konfiguration und keinen Eintrag eines Logs
 (\in{Kapitel}[chap:cli]).
 Jede Erklärung signiert der Schlüssel von \type{--key}, mit dem sich der Befehl auch anmeldet.
-Der Ablauf eines Kurses \type{course-2026} auf \type{https://hub.example} sieht so aus:
+Der Ablauf eines Kurses \type{course} auf \type{https://hub.example} sieht so aus:
 
 \startitemize[n]
 \item Die Lehrperson reserviert den Namen für ihr Konto, und der Hub antwortet mit der ID des
 Namespace.
 \item Sie gründet den Namespace mit dem ersten Push des Namespace-Repositorys an
-\type{https://hub.example/course-2026/namespace}.
+\type{https://hub.example/course/namespace}.
 Dessen Gründungs-Commit hält das Register mit dem Schlüssel der Reservierung als Owner, die
 \type{.stemma-policy} und die Namespace-Policy (\in{Abschnitt}[sec:namespaces]).
 \item Sie gibt jedem Konto der Studierenden das Recht \type{create}.
@@ -3332,23 +3392,23 @@ hinzu und pusht wie in \in{Abschnitt}[sec:push-command]; ohne \type{--public} is
 \item Während der Prüfung friert die Lehrperson ein Repository mit einem Grund ein und hebt das
 Einfrieren danach mit \type{unfreeze} auf.
 \item Am Ende liest sie den Stand des Namespace und die Liste der Owner-Overrides.
-\item Für das nächste Jahr benennt sie den Kurs in \type{course-2027} um und gibt den alten
-Namen frei; eine Studentin macht ihr Repository in ihrem Klon mit
-\type{stemma remote visibility} öffentlich, solange der Kurs nicht \quotation{nur privat}
-verlangt.
+\item Eine Studentin macht ihr Repository in ihrem Klon mit \type{stemma remote visibility}
+öffentlich, solange der Kurs nicht \quotation{nur privat} verlangt.
+\item Nach dem Kurs benennt die Lehrperson den Namespace in \type{course-archive} um und gibt
+den alten Namen für den nächsten Kurs frei.
 \stopitemize
 
 \starttyping
-stemma namespace reserve https://hub.example course-2026 --account daniel --key KEY
-stemma namespace grant https://hub.example course-2026 student-1 create --key KEY
-stemma namespace create https://hub.example course-2026 exercise-1 --key KEY
-stemma namespace freeze https://hub.example course-2026 exercise-1 \
+stemma namespace reserve https://hub.example course --account daniel --key KEY
+stemma namespace grant https://hub.example course student-1 create --key KEY
+stemma namespace create https://hub.example course exercise-1 --key KEY
+stemma namespace freeze https://hub.example course exercise-1 \
     --reason "the exam runs until 12:00" --key KEY
-stemma namespace overrides https://hub.example course-2026 --key KEY
-stemma namespace show https://hub.example course-2026 --key KEY
-stemma namespace rename https://hub.example course-2026 course-2027 --key KEY
-stemma namespace release https://hub.example course-2027 course-2026 --key KEY
+stemma namespace overrides https://hub.example course --key KEY
+stemma namespace show https://hub.example course --key KEY
 stemma remote visibility origin public --key KEY --actor "human mia"
+stemma namespace rename https://hub.example course course-archive --key KEY
+stemma namespace release https://hub.example course-archive course --key KEY
 \stoptyping
 
 Eine Erklärung eines Owners folgt immer auf die letzte, die er gesehen hat.
