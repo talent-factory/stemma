@@ -1211,9 +1211,10 @@ Remote-Referenzen zurück.
 Ein \type{fetch}, der während eines \type{remote remove} empfängt, liest die Konfiguration
 unter der Sperre noch einmal; ist sie weg oder anders, bewegt er nichts, und die Entfernung
 bleibt bestehen.
-Mit den beiden Einträgen steigt das Repository-Format auf Version 20 (ADR-009).
+Die beiden Einträge kamen mit Version 20 des Repository-Formats; ein Repository, das einen
+schreibt, steigt auf die aktuelle Version (ADR-009).
 
-\subsection[sec:fetch-command]{Fetch und Klon}
+\subsection[sec:fetch-command]{Fetch und Klon an der Kommandozeile}
 
 Ein Fetch bringt die Remote-Referenzen eines Remote auf den Stand seines Hubs, mit den Anfragen
 aus \in{Abschnitt}[sec:transfer].
@@ -1280,7 +1281,7 @@ Bricht der Fetch eines Klons ab, bleibt das neue Repository stehen, und der Befe
 Exit-Code 3 (\in{Abschnitt}[sec:workflow-clone-cut]).
 \stopinfobox
 
-\subsection[sec:push-command]{Push}
+\subsection[sec:push-command]{Push an der Kommandozeile}
 
 Ein Aufruf von \type{push} nennt eine oder mehrere Referenzen, und alle gehen unter einer
 Signatur in ein Ref-Update (ADR-023, ADR-025): \type{push origin feat tags/v0.5.0} legt den
@@ -1288,6 +1289,8 @@ Branch und den Tag an, ein zweiter \type{push origin feat} bewegt den Branch, un
 \type{--delete feat} löscht ihn.
 Ein blosser Name gilt, wenn ihn nur ein Branch oder nur ein Tag hat; sonst braucht er
 \type{heads/} oder \type{tags/}.
+Bei \type{--delete} entscheiden die Remote-Referenzen des Remote; einen Namen, den keine nennt,
+lässt der Push als schon gelöscht weg.
 Einen Branch ohne Vorlauf zu bewegen, etwa nach einem \type{rebase}, darf sein Schreibinhaber
 auf dem Hub (ADR-025); der Befehl braucht dafür keine eigene Option, und seine Ausgabe nennt
 die Bewegung mit \type{(no fast-forward)}, wie die Aufzeichnung sie festhält.
@@ -1337,9 +1340,8 @@ Standes sendet dann nichts (\in{Abschnitt}[sec:workflow-no-answer]).
 Ein Absturz nach der Quittung und vor dem Eintrag lässt denselben Zustand zurück.
 Scheitert nur der Anker, hat der Push trotzdem stattgefunden.
 
-Ob \type{push} die Referenzen des Hubs zuerst liest, um einen veralteten Stand früh zu melden,
-war offen (ADR-023).
-Der Befehl tut es nicht: Der Hub beantwortet ein veraltetes Ref-Update mit dem Stand jeder
+\type{push} liest die Referenzen des Hubs nicht vorher, um einen veralteten Stand früh zu melden
+(ADR-023): Der Hub beantwortet ein veraltetes Ref-Update mit dem Stand jeder
 betroffenen Referenz (409), also mit derselben Auskunft, und zwischen einem Lesen und dem
 Ref-Update kann ein anderer Schreiber die Referenz trotzdem bewegen.
 Das Lesen würde eine Anfrage kosten und vor nichts schützen.
@@ -1769,8 +1771,9 @@ Exit-Code 1 für \type{--level}, für ein lokales \type{main} mit Commits, die d
 für einen Purge des Hubs, dem der Klon nicht gefolgt ist, für eine Ablehnung des Gates im Klon
 mit dem Urteil (\in{Tabelle}[tab:gate-verdicts]) und für eine Ablehnung des Hubs (403) mit
 ihrem Grund.
-Exit-Code 6 für einen besetzten Hub (503), einen, der Anfragen begrenzt (429), und für ein
-\type{main}, das sich in jedem der acht Versuche bewegte.
+Exit-Code 6 für eine belegte Sperre, einen besetzten Hub (503), einen, der Anfragen begrenzt
+(429), ein Gateway, das vor dem Ref-Update scheitert (502), und ein \type{main}, das sich in
+jedem der acht Versuche bewegte.
 Exit-Code 3, wenn der Hub den Merge vielleicht oder sicher hält und der Klon ihn nicht
 aufgezeichnet hat; ein erneuter \type{pr merge} zeichnet ihn auf.
 \stopinfobox
@@ -4257,7 +4260,7 @@ alten Geschichte abzweigt, lehnt er nicht ab, darum prüft der Klon selbst.
 
 \startitemize
 \item Ein beschäftigter Hub (503) endet mit Exit-Code 6; die begrenzte Zahl von Wiederholungen,
-die ADR-023 dem Client gibt, fehlt dem Client, und ein Skript wiederholt selbst.
+die ADR-023 vorsieht, fehlt dem Client, und ein Skript wiederholt selbst.
 \item Dauert der Upload eines Push länger, als das Token gilt, meldet sich der Befehl nicht neu an
 und scheitert mit 401; das traf in der Messung den ersten Push eines Verlaufs von 1~GB (ADR-023).
 \item Antwortet ein Hub mit 413, bevor er den Upload ganz gelesen hat, und schliesst die
