@@ -3507,8 +3507,8 @@ und dem Schlüssel an; nur ein Owner tut das.
 Hardware-Token bestimmt (\in{Abschnitt}[sec:signatures]); \type{ssh-keygen -t ed25519-sk} legt
 einen an.
 Der Typ beweist das Hardware-Token nicht, denn ein Nachbau in Software erzeugt gleiche Schlüssel.
-Erprobt ist der Weg nur mit dem Nachbau \type{sk-dummy}, nicht mit einem echten Hardware-Token
-(ADR-020).
+Erprobt sind die Befehle mit dem Nachbau \type{sk-dummy} in den Tests;
+mit einem echten YubiKey lief von Hand nur \type{ssh-keygen}, kein Befehl von Stemma (ADR-020).
 Alle Befehle nehmen ihn ohne eigene Option, und die Datei nennt den Typ jedes Schlüssels als
 erstes Wort nach \type{key}; mit einem Hardware-Schlüssel hat sie die Version~3.
 Jede Signatur braucht eine Berührung des Hardware-Tokens.

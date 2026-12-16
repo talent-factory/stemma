@@ -915,7 +915,8 @@ hat, und ist für andere kein Nachweis.
 Ein Schlüssel, der mit \type{ssh-keygen -O no-touch-required} entstand, verlangt keine Berührung.
 Seinem öffentlichen Teil sieht man das nicht an, das Register nimmt ihn also auf.
 Eine Signatur ohne das Merkmal zählt nie, und mit \type{sk-dummy} trägt keine seiner Signaturen
-das Merkmal; mit einem echten Hardware-Token ist das nicht erprobt.
+das Merkmal; der erprobte YubiKey liefert für einen solchen Schlüssel ebenfalls Signaturen ohne
+das Merkmal (Lauf von Hand, ADR-020).
 Wer ein Repository mit einem solchen Schlüssel als einzigem Owner-Schlüssel in den durchsetzenden
 Modus führt, kann mit ihm dort nichts beweisen und muss zuerst einen anderen Schlüssel ins
 Register bringen; der Schritt in den Modus hat keinen Weg zurück.
@@ -944,8 +945,8 @@ Ist \type{STEMMA_REQUIRE_SSH_KEYGEN} gesetzt, wie in \type{just ci} und im CI-Wo
 schlägt ein solcher Test stattdessen fehl,
 damit ein Lauf ohne \type{ssh-keygen} nicht unbemerkt nichts prüft.
 Die Signaturen eines Hardware-Schlüssels stammen in den Tests aus einem Nachbau im Prozess und aus
-\type{sk-dummy}, dem nachgebildeten Hardware-Token von OpenSSH; mit einem echten ist der Weg noch
-nicht erprobt.
+\type{sk-dummy}, dem nachgebildeten Hardware-Token von OpenSSH;
+mit einem echten YubiKey lief von Hand nur \type{ssh-keygen}, kein Befehl von Stemma (ADR-020).
 
 \section[sec:policy-file]{Die Policy-Datei}
 

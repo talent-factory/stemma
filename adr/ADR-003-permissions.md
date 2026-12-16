@@ -65,7 +65,8 @@ Root and the kernel are outside the model: no local measure would count any more
 ### What phase 5 builds against a used key
 
 Both are implemented (the key type with STEMMA-293, the report with STEMMA-314). The key type was
-tried with a software authenticator and not with a real hardware token (ADR-020, STEMMA-286).
+tried with a software authenticator (STEMMA-286) and by hand with a real YubiKey (STEMMA-377); see
+ADR-020.
 
 - The register accepts the key type `sk-ssh-ed25519@openssh.com`, a key on a hardware token, and
   the verifier of the core demands the flag "user present" on every signature of such a key
