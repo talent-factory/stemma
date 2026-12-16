@@ -9,8 +9,9 @@ use std::collections::HashSet;
 use super::*;
 use crate::object::{Blob, BlobId, ObjectId, Tree, TreeId};
 use crate::oplog::ReceivedPurge;
+use crate::refs::RefKind;
 use crate::repository::accept::{reached_from_all, selection_of_fetch};
-use crate::repository::{Fetched, HubPurge, Restored};
+use crate::repository::{FetchStatementsError, Fetched, HubPurge, Restored};
 use crate::store::{sealed, RawObject, StoreError};
 use crate::testutil::DISK_MESSAGE;
 
@@ -437,7 +438,7 @@ impl ObjectStore for FailingAfter<'_> {
 }
 
 #[test]
-fn a_failing_store_voids_the_same_statements_for_the_selection_and_the_merges() {
+fn a_failing_store_fails_the_selection_of_a_fetch_and_voids_for_the_public_one() {
     let mut p = Purging::new();
     let head = p.m.head;
     let merged_pull = p.m.opening;
@@ -466,41 +467,98 @@ fn a_failing_store_voids_the_same_statements_for_the_selection_and_the_merges() 
     // What the references of the hub reach, as the fetch of a clone passes it after a purge.
     let live = reached_from_all(store, [head, side]).unwrap();
     // Whether the opening is selected and the merge named, where the store fails after `left`
-    // reads, and how many reads the selection took.
+    // reads, or `None` where the selection failed, and how many reads the selection took.
     let verdict = |left: usize, live: Option<&HashSet<CommitId>>| {
         let failing = FailingAfter {
             inner: store,
             left: Cell::new(left),
         };
         let selection = selection_of_fetch(&held, &entries, &register_of(), &failing, live);
-        let selected = selection
-            .statements
-            .iter()
-            .any(|one| one.hash() == opening.hash());
-        let merged = selection
-            .merges
-            .iter()
-            .any(|merge| merge.pull == merged_pull);
-        ((selected, merged), left - failing.left.get())
+        let verdict = selection.ok().map(|selection| {
+            let selected = selection
+                .statements
+                .iter()
+                .any(|one| one.hash() == opening.hash());
+            let merged = selection
+                .merges
+                .iter()
+                .any(|merge| merge.pull == merged_pull);
+            (selected, merged)
+        });
+        (verdict, left - failing.left.get())
     };
     for live in [None, Some(&live)] {
-        // A store that fails at once voids both, one that serves every read neither.
-        assert_eq!(verdict(0, live).0, (false, false));
+        // A store that fails at once fails the selection of a fetch (STEMMA-405), one that
+        // serves every read voids nothing.
+        assert_eq!(verdict(0, live).0, None);
         let (whole, reads) = verdict(usize::MAX, live);
         assert_eq!(
             whole,
-            (true, true),
+            Some((true, true)),
             "a store that serves every read voids nothing"
         );
-        // Wherever the store fails, the opening and the merge get one verdict.
+        // Wherever the store fails, the selection fails, or the opening and the merge get one
+        // verdict (STEMMA-400).
         for left in 0..=reads {
-            let ((selected, merged), _) = verdict(left, live);
-            assert_eq!(
-                selected,
-                merged,
-                "after {left} reads, live {}",
-                live.is_some()
-            );
+            if let (Some((selected, merged)), _) = verdict(left, live) {
+                assert_eq!(
+                    selected,
+                    merged,
+                    "after {left} reads, live {}",
+                    live.is_some()
+                );
+            }
         }
     }
+    // The public selection has no way to report the error, so a store that fails at once voids
+    // every statement before the purge that names a commit, the opening with them.
+    let failing = FailingAfter {
+        inner: store,
+        left: Cell::new(0),
+    };
+    let selected = statements_of_open_pulls(&held, &entries, &register_of(), &failing);
+    assert!(!selected.iter().any(|one| one.hash() == opening.hash()));
+}
+
+#[test]
+fn a_fetch_whose_store_fails_while_it_judges_the_void_statements_moves_nothing() {
+    let mut p = Purging::new();
+    // Mia opens a pull request of a branch that forks from the merge, and the purge deletes the
+    // branch: no listed reference and no reference of the clone reaches its head, which only the
+    // judgement of the void statements reads, for the opening that names it.
+    let (head, _) = p.fork_and_open();
+    p.purge_to_root(vec![p.move_to("heads/fork", None)]);
+    let clone = p.m.f.clone.clone();
+    // A local branch names the new tip, so the check of the fetch finds every listed commit
+    // complete without a read of the history below the own references.
+    p.m.f.set("base", p.root());
+    // The file of the head is damaged; the clone reads it nowhere else in the fetch.
+    let path = clone.objects().object_path(&head.object_id());
+    // Object files are read-only, so the damaged one replaces it.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"not an object").unwrap();
+    let remotes = |name: &str| RemoteRefName {
+        remote: origin(),
+        kind: RefKind::Branch,
+        name: BranchName::try_new(name).unwrap(),
+    };
+    let refs = |clone: &Repository| {
+        ["main", "fork"].map(|name| clone.refs().remote_ref(&remotes(name)).unwrap())
+    };
+    let before = refs(&clone);
+    let entries = clone.oplog().entries().unwrap();
+
+    let error = clone
+        .fetch(&origin(), &mut p.m.f.wire, &human("ana"), &AllowAll)
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, FetchError::Statements(inner)
+            if matches!(**inner, FetchStatementsError::History(_))),
+        "{error:?}"
+    );
+    assert!(error.entry().is_none());
+    // Neither the remote references nor the log moved (STEMMA-405).
+    assert_eq!(refs(&clone), before);
+    assert_eq!(clone.oplog().entries().unwrap(), entries);
 }

@@ -997,11 +997,13 @@ no longer count.
   store lacks is damage, and so is a branch or a tag whose own commit is missing. The store of a
   clone may lack any commit, so `statements_of_open_pulls` counts an absent commit as kept; the
   selection of a fetch passes what the listed references reach instead, by the same rule as the
-  hub (since STEMMA-386, "The purge from a clone"). Where that store fails, the selection leaves
-  out every statement that lies before a purge and names a commit. Since STEMMA-386 the history
-  of the present tip of `main`, its last value in the record, counts as kept for every purge, on
-  the hub and in a clone: no purge removed a commit that it reaches, as a rewritten commit has a
-  new ID. Without it, a second purge that removed the new tip of the first left the kept history
+  hub (since STEMMA-386, "The purge from a clone"). Where that store fails, the fetch fails
+  before its remote references or its log move (since STEMMA-405; before, it left out every
+  statement that lies before a purge and names a commit, and reported success);
+  `statements_of_open_pulls`, which has no way to report the error, still leaves them out.
+  Since STEMMA-386 the history of the present tip of `main`, its last value in the record, counts
+  as kept for every purge, on the hub and in a clone: no purge removed a commit that it reaches,
+  as a rewritten commit has a new ID. Without it, a second purge that removed the new tip of the first left the kept history
   of the first empty once that tip was gone, and a statement about any commit of the kept
   history counted as removed. A statement that the hub accepted after the purge was judged
   by the new history and keeps counting. A pull request whose opening is left out is unknown, so

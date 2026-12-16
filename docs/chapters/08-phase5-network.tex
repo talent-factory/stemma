@@ -2145,6 +2145,8 @@ Ein Commit, der ihm fehlt und den keine Referenz der Liste erreicht, gilt darum 
 auf dem Hub nach dem Entfernen unerreichbarer Objekte.
 Ein Klon, der sich selbst gepurgt hat oder die alte Spitze nie hatte, bekommt die ungültigen
 Erklärungen also nicht zurück.
+Versagt dabei der Speicher des Klons, scheitert der Fetch, bevor sich eine Remote-Referenz oder
+das Log bewegt.
 
 {\bf Der Klon bleibt gesperrt, bis er sich selbst gepurgt hat.}
 Der Fetch bewegt keinen lokalen Branch (ADR-008), und der Klon hält die alten Objekte weiter.

@@ -656,19 +656,17 @@ pub(crate) fn reaches_past(
     Ok(false)
 }
 
-/// [`voided_by_purges`] for the store of a clone, with what the listed references reach as
-/// `live` where the caller knows it (the selection of a fetch, STEMMA-386) and without it
-/// otherwise, where an absent commit counts as kept. A failure of the store, or a commit that a
-/// listed reference reaches and the store lacks, must not let a statement count, so every
-/// statement that lies before a purge and names a commit is void then; the selection has no way
-/// to report the error.
+/// [`voided_by_purges`] for the store of a clone, without what the references of the hub reach,
+/// so an absent commit counts as kept. A failure of the store must not let a statement count, so
+/// every statement that lies before a purge and names a commit is void then:
+/// [`statements_of_open_pulls`] has no way to report the error. The fetch reports it instead
+/// ([`selection_of_fetch`], STEMMA-405).
 fn voided_or_all(
     held: &[HeldStatement],
     entries: &[RecordEntry],
     store: &dyn ObjectStore,
-    live: Option<&HashSet<CommitId>>,
 ) -> HashSet<StatementHash> {
-    voided_by_purges(held, entries, store, live).unwrap_or_else(|_| {
+    voided_by_purges(held, entries, store, None).unwrap_or_else(|_| {
         let cuts = cuts(held, entries);
         held.iter()
             .filter(|one| !one.statement().body().commits().is_empty())
@@ -763,7 +761,8 @@ fn evidence_of(
 /// (ADR-030, decision 22): it is how a clone learns the visibility that the owners set. The rest
 /// is history that the clone does not need for a verdict. A statement that lies before the entry
 /// of a purge and names a commit that the purge removed is not selected; where the store of the
-/// clone fails, none that lies before a purge and names a commit is.
+/// clone fails, none that lies before a purge and names a commit is, as this selection has no way
+/// to report the error. The fetch of a clone fails instead (STEMMA-405).
 ///
 /// `held` and `record` are what the hub answered to the two reading requests from number 1 on,
 /// `register` is the one at the tip of `main`, and `store` the store of the clone; both name
@@ -775,16 +774,16 @@ pub fn statements_of_open_pulls(
     register: &Register,
     store: &dyn ObjectStore,
 ) -> Vec<HeldStatement> {
-    selection_of_fetch(held, record, register, store, None).statements
+    let void = voided_or_all(held, record, store);
+    select(held, record, register, store, &void).statements
 }
 
 /// What a fetch takes from the hub (STEMMA-400): the held statements that it brings into the set
 /// of the clone ([`statements_of_open_pulls`]) and the merges of the record, in its order
 /// (ADR-025, STEMMA-325). A merge is an entry that moved `main` with the opening of a pull
 /// request as its evidence, which the fold of the hub counts; a fetch names those that end a pull
-/// request which the clone holds open. Both come from one judgement of the void statements, so a
-/// failure of the store voids the same statements for both, and an opening that a purge voided
-/// is neither selected nor names a merge.
+/// request which the clone holds open. Both come from one judgement of the void statements, so
+/// an opening that a purge voided is neither selected nor names a merge.
 pub(crate) struct Selection {
     /// The selected held statements, in the order of their numbers.
     pub(crate) statements: Vec<HeldStatement>,
@@ -798,16 +797,33 @@ pub(crate) struct Selection {
 /// listed reference reaches then counts as removed, as on a hub after the removal of
 /// unreachable objects; so a clone that purged itself, or never held the old tip, does not get
 /// the void statements back. The arguments are otherwise those of [`statements_of_open_pulls`].
+///
+/// # Errors
+///
+/// The error of [`voided_by_purges`]: the store fails, or a commit that a listed reference
+/// reaches is absent. Unlike [`statements_of_open_pulls`], which voids every statement before a
+/// purge then, the fetch reports it, and nothing moves (STEMMA-405).
 pub(crate) fn selection_of_fetch(
     held: &[HeldStatement],
     record: &[RecordEntry],
     register: &Register,
     store: &dyn ObjectStore,
     live: Option<&HashSet<CommitId>>,
-) -> Selection {
+) -> Result<Selection, HistoryError> {
     // The void statements are judged once, for the statements and the merges alike.
-    let void = voided_or_all(held, record, store, live);
-    let (placed, merges, _) = placed_in_order(held, record, &Actors::new(register, store), &void);
+    let void = voided_by_purges(held, record, store, live)?;
+    Ok(select(held, record, register, store, &void))
+}
+
+/// The [`Selection`] of the held statements without those in `void`.
+fn select(
+    held: &[HeldStatement],
+    record: &[RecordEntry],
+    register: &Register,
+    store: &dyn ObjectStore,
+    void: &HashSet<StatementHash>,
+) -> Selection {
+    let (placed, merges, _) = placed_in_order(held, record, &Actors::new(register, store), void);
     let evidence = evidence::fold(&placed, &merges);
     let open: Vec<_> = evidence
         .pulls
