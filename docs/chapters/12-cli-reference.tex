@@ -4889,8 +4889,10 @@ gegen den festgehaltenen Schlüssel des Hubs.
 Im Klon schreibt er nichts: kein Eintrag, keine Konfiguration und keine Erklärung in der Menge;
 die gehaltene Erklärung kommt mit dem nächsten Fetch.
 Ein Namespace-Repository ist nie öffentlich (ADR-027).
-Endet die Adresse des Remote auf \type{/namespace}, dem reservierten Namen des
-Namespace-Repositorys, lehnt der Befehl \type{public} vor der Anmeldung ab und sendet nichts;
+Endet der Pfad der Adresse des Remote auf \type{/namespace}, dem reservierten Namen des
+Namespace-Repositorys, lehnt der Befehl \type{public} vor der Anmeldung ab und sendet nichts.
+Den Pfad liest er, wie ihn ein Hub auflösen kann: mit aufgelöster Prozent-Kodierung, ohne
+\type{.} und \type{..} und ohne Unterschied der Gross- und Kleinschreibung;
 \type{private} reicht er wie sonst ein.
 
 {\bf Textform.}

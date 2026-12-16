@@ -311,7 +311,8 @@ impl Repository {
     /// The errors of [`held_statements`](Self::held_statements) for the reading, with
     /// [`SubmitError::HubKey`] also for a configuration that pinned no key of the hub;
     /// [`SubmitError::NamespaceRepository`] for a change to public of the namespace repository
-    /// of a namespace, before anything is sent; [`SubmitError::Sign`] if the statement cannot be signed; for the submission
+    /// of a namespace, before anything is sent; [`SubmitError::Sign`] if the statement cannot be
+    /// signed; for the submission
     /// [`SubmitError::Refused`] for an error of the hub other than a refused statement, which
     /// says that the hub did not take it; and [`SubmitError::Sent`] with
     /// [`SubmitError::Transport`], [`SubmitError::Body`], [`SubmitError::TooLarge`],

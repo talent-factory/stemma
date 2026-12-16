@@ -404,19 +404,63 @@ impl RemoteAddress {
         &self.0
     }
 
-    /// Whether the address names the namespace repository of a namespace (ADR-027): its last
-    /// component after the host is the fixed name
+    /// Whether the address names the namespace repository of a namespace (ADR-027): the last
+    /// component of its path is the fixed name
     /// [`NAMESPACE_REPOSITORY`](crate::protocol::namespace::NAMESPACE_REPOSITORY). That name is
     /// reserved for namespaces and repositories alike, so no other repository has such an
-    /// address.
+    /// address. The path is read as a hub or a proxy in front of it may resolve it: each
+    /// component percent-decoded, `.` and empty components dropped, `..` taking the one before
+    /// it away, and the name compared without regard to case.
     pub fn names_namespace_repository(&self) -> bool {
         let rest = self
             .0
             .split_once("://")
             .map_or(self.0.as_str(), |(_, rest)| rest);
-        rest.rsplit_once('/')
-            .is_some_and(|(_, last)| last == crate::protocol::namespace::NAMESPACE_REPOSITORY)
+        let Some((_, path)) = rest.split_once('/') else {
+            return false;
+        };
+        let mut components: Vec<String> = Vec::new();
+        for component in path.split('/').map(percent_decoded) {
+            match component.as_str() {
+                "" | "." => {}
+                ".." => {
+                    components.pop();
+                }
+                _ => components.push(component),
+            }
+        }
+        components.last().is_some_and(|last| {
+            last.eq_ignore_ascii_case(crate::protocol::namespace::NAMESPACE_REPOSITORY)
+        })
     }
+}
+
+/// `component` with each `%` and two hexadecimal digits replaced by the byte they name; a `%`
+/// without two such digits stays as it is.
+fn percent_decoded(component: &str) -> String {
+    let bytes = component.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let byte = match bytes.get(at..at + 3) {
+            Some([b'%', high, low]) if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() => {
+                let digit = |byte: u8| (byte as char).to_digit(16).unwrap_or(0) as u8;
+                Some(digit(*high) << 4 | digit(*low))
+            }
+            _ => None,
+        };
+        match byte {
+            Some(byte) => {
+                decoded.push(byte);
+                at += 3;
+            }
+            None => {
+                decoded.push(bytes[at]);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 impl fmt::Display for RemoteAddress {
@@ -1057,6 +1101,11 @@ mod tests {
             "https://hub.example/course/namespace",
             "http://127.0.0.1:8080/course/namespace",
             "https://hub.example/prefix/course/namespace",
+            // As a hub or a proxy may resolve the path.
+            "https://hub.example/course/namespace/.",
+            "https://hub.example/course/namespace/x/..",
+            "https://hub.example/course/%6Eamespace",
+            "https://hub.example/course/Namespace",
         ] {
             let address = RemoteAddress::try_new(address).unwrap();
             assert!(address.names_namespace_repository(), "{address}");
@@ -1067,6 +1116,9 @@ mod tests {
             "https://hub.example/namespace/exercise-1",
             "https://hub.example/course/namespaces",
             "https://hub.example/course/my-namespace",
+            "https://hub.example/course/namespace/..",
+            "https://hub.example/course/%6Eamespace%",
+            "https://hub.example/course/namespace%2",
         ] {
             let address = RemoteAddress::try_new(address).unwrap();
             assert!(!address.names_namespace_repository(), "{address}");

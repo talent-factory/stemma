@@ -208,8 +208,8 @@ and a client of one would have to know the reasons of the other).
     one with `frozen <reason>`, and a key that the register does not hold with `key`. A
     repetition of the same text answers the held statement. The namespace repository is never
     public: a change to public of it is refused, whoever signs it (ADR-027, 2026-12-16,
-    STEMMA-410). The client refuses it before it sends anything; the reason with which the hub
-    refuses it is open (ADR-027, "Open items").
+    STEMMA-410). The client refuses it before it sends anything; the hub does not check it yet,
+    and its check and the reason of the refusal are open (ADR-027, "Open items").
     The namespace keeps only "private only" and cannot make a repository public (ADR-027,
     ADR-024). When "private only" is lifted, a repository whose own visibility is public is public
     again. The list of repositories (decision 11) names the own visibility, and its format does not

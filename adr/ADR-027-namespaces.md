@@ -60,7 +60,8 @@ below names, and the visibility statement of a repository (ADR-030, decision 22)
 to it: a change to public is refused, whoever signs it. *(Decided by the author on 2026-12-16,
 STEMMA-410.)* The reason: the register of the namespace repository names the owners of the
 namespace and their keys, in a course those of the teachers, and one wrong statement would show
-them to everyone.
+them to everyone. It names them always, not only where the namespace policy demands them in
+every register (see the limit for the owners under "Accounts, grants and reading").
 
 Rejected: a namespace repository for everything (entering thirty students as readers would be
 level 3 commits), an ordinary repository that carries the policy, a namespace that only the
@@ -455,7 +456,8 @@ the hub answers them in its own repository.
   own visibility.
 - **A namespace repository is never public** *(STEMMA-410)*. The client tells it by its address:
   the last component is the reserved name `namespace` (`RemoteAddress::names_namespace_repository`),
-  which no other repository can have. `Repository::submit_visibility` refuses a change to public
+  which no other repository can have. It reads the path as a hub or a proxy may resolve it:
+  percent-decoded, with `.` and `..` resolved, and without regard to case. `Repository::submit_visibility` refuses a change to public
   of such a remote with `SubmitError::NamespaceRepository` before anything is sent, and
   `stemma remote visibility` refuses it before the sign-in, with exit code 1. A change to private
   goes to the hub as before. The check on the hub side is not built: `CurrentVisibility` names

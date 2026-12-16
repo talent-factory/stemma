@@ -3306,6 +3306,7 @@ Der Client lehnt ihn ab, bevor er etwas sendet; die Prüfung des Hubs und ihr Gr
 aus.
 Sein Register nennt die Owner des Namespace mit ihren Schlüsseln, in einem Kurs die der
 Lehrpersonen, und eine einzige falsche Erklärung zeigte sie allen.
+Es nennt sie immer, nicht nur dort, wo die Namespace-Policy sie in jedem Register verlangt.
 Ein Klon braucht das Namespace-Repository für das Gate nicht, denn die Liste der Referenzen
 bringt die Namespace-Policy mit (\type{namespace-policy}).
 
@@ -3415,9 +3416,9 @@ Eine Umbenennung meldet der Befehl mit dem neuen Namen; Remotes, die den alten N
 ändert er nicht.
 \type{remote visibility} meldet sich immer an, auch bei einem Remote ohne Anmeldung, liest die
 Erklärungen des Hubs und signiert nach der letzten der Sichtbarkeit.
-Nennt die Adresse des Remotes ein Namespace-Repository, also endet sie auf \type{/namespace},
-lehnt der Befehl den Wechsel zu öffentlich schon vor der Anmeldung ab und sendet nichts
-(Exit-Code 1).
+Nennt die Adresse des Remotes ein Namespace-Repository, endet ihr Pfad also auf
+\type{/namespace}, lehnt der Befehl den Wechsel zu öffentlich schon vor der Anmeldung ab und
+sendet nichts (Exit-Code 1).
 Die gehaltene Antwort prüft der Befehl gegen den festgehaltenen Schlüssel des Hubs und die ID
 des Repositorys; im Klon schreibt er nichts, die Erklärung kommt mit dem nächsten Fetch.
 Hat ein anderer Owner die Sichtbarkeit dazwischen geändert, lehnt der Hub mit \type{previous} ab,
