@@ -23,12 +23,14 @@ Operationen des Kerns wie lokal (ADR-025).
 \item Der Schlüssel auf einem Hardware-Token als zweiter Schlüsseltyp des Registers (ADR-020).
 \stopitemize
 
-Der Umfang ist im Kern und an der Kommandozeile umgesetzt, bis auf zwei Teile:
-ein Befehl, der den Purge von \type{main} auf einem Hub signiert und sendet,
-und der Owner-Override auf dem Hub, den ein Hub noch ablehnt und kein Befehl einreicht.
+Der Umfang ist im Kern und an der Kommandozeile umgesetzt, bis auf den Owner-Override auf dem
+Hub, den ein Hub ablehnt und kein Befehl einreicht.
 Die Befehle sind \type{remote}, \type{clone}, \type{fetch} und \type{push}, \type{pr merge} über
-den Hub, \type{pr submit}, \type{op anchor}, \type{op verify --hub}, \type{activity},
-\type{namespace} und \type{account} (\in{Kapitel}[chap:cli]).
+den Hub, \type{pr submit}, \type{purge --remote} und \type{purge --follow}, \type{op anchor},
+\type{op verify --hub}, \type{activity}, \type{namespace} und \type{account}
+(\in{Kapitel}[chap:cli]).
+Wie sie in einer Sitzung zusammenspielen und wie man nach einem Fehler weiterkommt, zeigt
+\in{Abschnitt}[sec:phase5-workflows].
 Commits und Merges auf dem Hub für Agenten ohne Klon gehören zu Phase~6
 (\in{Kapitel}[chap:phase6]).
 Was sonst offen ist, sammelt \in{Abschnitt}[sec:phase5-open].
@@ -208,27 +210,8 @@ Fetch und Klon eines öffentlichen Repositorys kosten damit zwei Anfragen für d
 unabhängig von der Grösse des Verlaufs; zwei weitere lesen die Erklärungen und die Aufzeichnung
 des Hubs (\in{Abschnitt}[sec:fetch-statements]).
 
-Im Kern sind das \type{Repository::fetch} und \type{Repository::clone_remote},
-die über die Schnittstelle des Transports sprechen; die Befehle beschreibt
-\in{Abschnitt}[sec:network-commands].
-Der Autorisierer wird nach \type{fetch} mit dem Ziel \type{remote <Name>} gefragt.
-Nennt die Liste eine andere Repository-ID als die Konfiguration des Remote, liegt unter der
-Adresse ein anderes Repository: Der Fetch meldet es, empfängt nichts und bewegt nichts.
-Er verlangt jeden Commit der Liste, der kein \type{have} ist; kennt er alle, entfällt die
-Fetch-Anfrage, und er liest nur noch die Erklärungen und die Aufzeichnung.
-Erst wenn jeder Commit der Liste die Prüfung der Verbindung bestanden hat, schreibt er unter der
-Sperre der Referenzen einen Eintrag \type{fetch} und bewegt danach die Remote-Referenzen.
-Hat seit dem Beginn ein Purge einen Eintrag geschrieben oder lag beim Beginn das Journal eines
-Purge vor, prüft er unter der Sperre noch einmal, denn der Purge oder sein Abbruch kann ein
-Objekt entfernt haben, das die erste Prüfung sah.
-Ein Klon liest zuerst die Liste, sodass ein Fehler dort nichts anlegt.
-Dann legt er das Repository an, schreibt die Konfiguration des Remote mit der Adresse und der
-ID aus der Liste und holt mit derselben Liste, also mit denselben zwei Anfragen.
-Der Kern legt keinen lokalen Branch an; welcher Branch welcher Remote-Referenz folgt, entscheidet
-der Befehl \type{clone} (\in{Abschnitt}[sec:network-commands]).
-Den Schlüssel des Hubs aus der Liste hält der Klon fest, bevor er etwas anlegt
-(\in{Abschnitt}[sec:hub-key-pin]), und eine Anmeldung macht der Aufrufer vorher auf dem
-Transport.
+Was der Klon dabei prüft, festhält und bewegt, beschreibt der Abschnitt des Befehls
+(\in{Abschnitt}[sec:fetch-command]).
 
 Ein \type{want} ist an eine Referenz gebunden: Der Hub liefert nur, was von einer Referenz eines
 Repositorys aus erreichbar ist, das der Anfragende lesen darf.
@@ -381,39 +364,8 @@ Der Klon lädt sie dann noch einmal hoch und sendet das Ref-Update erneut.
 Eine zu kurze Frist kostet also einen zweiten Upload und nie Daten.
 Ist die Remote-Referenz des Klons veraltet, scheitert das Compare-and-Swap (\type{Stale}), und der
 Klon holt zuerst den neuen Stand.
-
-Im Kern ist das \type{Repository::push}; den Befehl \type{push} beschreibt
-\in{Abschnitt}[sec:push-command].
-Für jede Referenz nimmt der Klon \type{previous} und den alten Commit aus der Remote-Referenz
-desselben Namens, also aus dem letzten Stand des Hubs, den er gesehen hat.
-Eine Referenz, deren Remote-Referenz den neuen Commit schon nennt, lässt er weg, und ein Push,
-der nichts bewegt, sendet nichts.
-Mehr Referenzen, als ein Eintrag \type{push} des Logs fasst, lehnt er ab, bevor er etwas sendet,
-denn er könnte die Quittung nicht festhalten.
-Den Upload teilt er an Commit-Grenzen in Stücke von etwa 64~MiB, jedes ein eigener Strom, und ein
-Objekt geht über alle Stücke nur einmal.
-Scheitert die Anfrage eines Stücks an der Verbindung, sendet er dieses Stück erneut,
-in höchstens drei Versuchen; innerhalb eines Durchgangs sendet er ein bestätigtes Stück nicht
-wieder.
-Ein Fehler, den keine Wiederholung behebt, beendet den Push sofort.
-Ohne neue Objekte entfällt der Upload.
-
-Die Quittung muss das gesendete Update Byte für Byte enthalten und mit dem festgehaltenen
-Schlüssel des Hubs signiert sein (\in{Abschnitt}[sec:anchor-confirm]); sonst bewegt sich im Klon
-nichts.
-Ob der Hub das Update angenommen hat, ist dann offen, wie nach einem Ref-Update ohne Antwort;
-ein \type{fetch} zeigt es.
-Lehnt der Hub ab, weil die Objekte eines neuen Commits nicht zusammenhängen (422), lädt der Klon
-einmal neu hoch, diesmal alles, was die neuen Commits erreichen, und sendet dasselbe Update
-noch einmal.
-Bei \type{Stale} bewegt er nichts und nennt den Stand jeder veralteten Referenz auf dem Hub.
-Erst nach der Quittung schreibt er unter der Sperre einen Eintrag \type{push} mit den
-Remote-Referenzen und der Nummer und dem Hash der Quittung, und erst dann bewegen sie sich, auf
-den neuen Commit und den Hash der Quittung als ihren Eintrag der Aufzeichnung.
-Danach sendet er den Anker der neuen Spitze des Log; scheitert das, hat der Push trotzdem
-stattgefunden.
-Der Eintrag \type{push} kam mit Version 21 des Repository-Formats; ein Repository, das ihn
-schreibt, steigt auf die aktuelle Version (ADR-009).
+Wie der Klon das Ref-Update baut, die Quittung prüft und seine Remote-Referenzen bewegt,
+beschreibt der Abschnitt des Befehls (\in{Abschnitt}[sec:push-command]).
 
 \subsection{Was der Empfänger prüft}
 
@@ -1223,21 +1175,18 @@ Den Hub und danach den Klon purgt \type{purge BLOB --remote NAME --apply}
 Remote-Referenzen dieses Remote auf die neuen Commits des Hubs.
 \stopinfobox
 
-Ein veraltetes Ref-Update beantwortet der Hub mit dem Stand jeder betroffenen Referenz.
-Der Klon meldet das und wiederholt nicht von selbst: Er müsste neu signieren, und zuerst
-entscheidet der Akteur, ob er seinen Branch neu aufspielt oder einen Merge macht.
+\section[sec:network-commands]{Remote, Klon, Fetch und Push an der Kommandozeile}
 
-\section[sec:network-commands]{Remote, Klon und Fetch an der Kommandozeile}
-
-Die Befehle \type{remote}, \type{clone} und \type{fetch} verbinden den HTTP-Client
+Die Befehle \type{remote}, \type{clone}, \type{fetch} und \type{push} verbinden den HTTP-Client
 (\in{Abschnitt}[sec:http-client]) mit den Operationen des Kerns.
 Sie entscheiden, was der Kern offen lässt: wie ein Remote ins Repository kommt und wieder geht,
-und welcher lokale Branch einer Remote-Referenz folgt.
+welcher lokale Branch einer Remote-Referenz folgt und welche Referenzen ein Push bewegt.
 Die Adresse eines Repositorys hat die Form \type{https://<Hub>/<Namespace>/<Repository>}
 (ADR-027); ohne Namespace und Repository lehnt der Parser sie ab.
 Synopsis, Optionen und Exit-Codes stehen in \in{Kapitel}[chap:cli].
 
-{\bf Remote hinzufügen und entfernen.}
+\subsection{Remote hinzufügen und entfernen}
+
 \type{remote add} ist der erste Kontakt mit dem Hub (\in{Abschnitt}[sec:hub-key-pin]).
 
 \startitemize[n]
@@ -1262,9 +1211,39 @@ Remote-Referenzen zurück.
 Ein \type{fetch}, der während eines \type{remote remove} empfängt, liest die Konfiguration
 unter der Sperre noch einmal; ist sie weg oder anders, bewegt er nichts, und die Entfernung
 bleibt bestehen.
-Mit den beiden Einträgen steigt das Repository-Format auf Version 20 (ADR-009).
+Die beiden Einträge kamen mit Version 20 des Repository-Formats; ein Repository, das einen
+schreibt, steigt auf die aktuelle Version (ADR-009).
 
-{\bf Welcher Branch folgt.}
+\subsection[sec:fetch-command]{Fetch und Klon an der Kommandozeile}
+
+Ein Fetch bringt die Remote-Referenzen eines Remote auf den Stand seines Hubs, mit den Anfragen
+aus \in{Abschnitt}[sec:transfer].
+Ein Klon ist ein neues Repository mit einem Remote und einem ersten Fetch.
+Keiner der beiden bewegt danach einen Branch, den der Akteur schon hat.
+
+\startitemize[n]
+\item Der Autorisierer wird nach \type{fetch} mit dem Ziel \type{remote <Name>} gefragt.
+\item Der Fetch liest die Liste der Referenzen.
+Nennt sie einen anderen Schlüssel des Hubs als den festgehaltenen oder eine andere Repository-ID
+als die Konfiguration des Remote, meldet er es, empfängt nichts und bewegt nichts.
+\item Er verlangt jeden Commit der Liste, der kein \type{have} ist; kennt er alle, entfällt die
+Fetch-Anfrage, und er liest nur noch die Erklärungen und die Aufzeichnung
+(\in{Abschnitt}[sec:fetch-statements]).
+\item Erst wenn jeder Commit der Liste die Prüfung der Verbindung bestanden hat, schreibt er unter
+der Sperre der Referenzen einen Eintrag \type{fetch} und bewegt danach die Remote-Referenzen.
+\stopitemize
+
+Hat seit dem Beginn ein Purge einen Eintrag geschrieben oder lag beim Beginn das Journal eines
+Purge vor, prüft der Fetch unter der Sperre noch einmal, denn der Purge oder sein Abbruch kann ein
+Objekt entfernt haben, das die erste Prüfung sah.
+Ein Klon liest zuerst die Liste und hält den Schlüssel des Hubs fest
+(\in{Abschnitt}[sec:hub-key-pin]), sodass ein Fehler dort nichts anlegt.
+Dann legt er das Repository an, schreibt die Konfiguration des Remote mit der Adresse und der
+ID aus der Liste und holt mit derselben Liste, also mit denselben zwei Anfragen.
+Eine Anmeldung macht der Befehl vorher auf dem Transport.
+Im Kern sind das \type{Repository::fetch} und \type{Repository::clone_remote}.
+
+Der Kern legt keinen lokalen Branch an.
 \type{clone} legt nach dem Fetch den Branch \type{main} auf \type{remotes/origin/heads/main} an
 und holt dessen Dateien ins Arbeitsverzeichnis, mit dem Mechanismus von \type{switch -c}.
 Hat der Hub kein \type{main}, bleibt der Branch ohne Commit, und die Ausgabe sagt es.
@@ -1275,46 +1254,14 @@ so entscheidet der Akteur, wann sich seine Arbeitskopie ändert, und jeder Schri
 eigenen Eintrag.
 Eine gespeicherte Zuordnung von Branch und Remote-Referenz, wie sie Git mit \type{upstream}
 kennt, gibt es nicht.
-
-{\bf Ablauf im laufenden Beispiel.}
-Das Repository aus \in{Kapitel}[chap:phase1] liegt auf einem Hub unter
-\type{https://hub.example/talent-factory/stemma}.
-Mia klont es und vergleicht den Fingerabdruck, den ihr Daniel über einen zweiten Kanal
-geschickt hat:
-
-\starttyping
-$ stemma clone --actor "human mia" --expect-key SHA256:6zzhw7QG... \
-    https://hub.example/talent-factory/stemma
-Cloned https://hub.example/talent-factory/stemma into `stemma`:
-  1 remote reference, 1 commit.
-The key of the hub has the expected fingerprint SHA256:6zzhw7QG...
-  and is pinned.
-The branch `main` starts at `remotes/origin/heads/main`.
-\stoptyping
-
-Im neuen Repository stehen danach vier Dinge: die Konfiguration \type{remotes/origin} mit dem
-festgehaltenen Schlüssel, die Remote-Referenz \type{remotes/origin/heads/main}, der Branch
-\type{main} auf demselben Commit und ein Working-Copy-Commit darauf.
-Das Log hat die Einträge \type{init}, \type{fetch} und \type{switch}.
-Kommt auf dem Hub ein Commit dazu, bewegt Mias nächster \type{fetch} nur die Remote-Referenz:
-
-\starttyping
-$ stemma fetch --actor "human mia"
-Fetched from `origin`: 1 remote reference, 1 commit received.
-  remotes/origin/heads/main  f5d52b9e7a81 -> e6d3b2bcdb12
-$ stemma rebase --actor "human mia" remotes/origin/heads/main
-\stoptyping
-
-Erst der \type{rebase} bewegt \type{main} und holt die Dateien; hat Mia keine eigenen Commits,
-spielt er keinen auf, und \type{main} steht danach auf dem Commit des Hubs.
-Ein zweiter \type{fetch} ohne Neues schreibt keinen Eintrag und meldet
-\type{Nothing new from `origin`.}
+Wie ein Klon und ein Fetch in einer Sitzung aussehen, zeigt
+\in{Abschnitt}[sec:workflow-first-push].
 
 \startinfobox
 {\bf Was der Befehl meldet.}
 Nennt der Hub einen anderen Schlüssel als den festgehaltenen, endet \type{fetch} mit Exit-Code 1
 und nennt beide Fingerabdrücke und den Aufruf \type{remote pin}, den ein Mensch nach dem
-Vergleich macht.
+Vergleich macht (\in{Abschnitt}[sec:workflow-hub-key]).
 Eine Umleitung (3xx) folgt der Client nie; die Meldung nennt die neue Adresse.
 Liefert der Hub das Repository nicht (404), sagt die Meldung, dass es fehlt oder nicht gelesen
 werden darf.
@@ -1330,6 +1277,94 @@ Ist der Hub beschäftigt (503), begrenzt er die Anfragen (429) oder scheitert er
 (502), endet der Befehl mit Exit-Code 6: Ein späterer Aufruf kann gelingen.
 In jedem dieser Fälle schreibt der Befehl keinen Eintrag und bewegt keine Remote-Referenz; was an
 Objekten schon ankam, bleibt für den nächsten Fetch.
+Bricht der Fetch eines Klons ab, bleibt das neue Repository stehen, und der Befehl endet mit
+Exit-Code 3 (\in{Abschnitt}[sec:workflow-clone-cut]).
+\stopinfobox
+
+\subsection[sec:push-command]{Push an der Kommandozeile}
+
+Ein Aufruf von \type{push} nennt eine oder mehrere Referenzen, und alle gehen unter einer
+Signatur in ein Ref-Update (ADR-023, ADR-025): \type{push origin feat tags/v0.5.0} legt den
+Branch und den Tag an, ein zweiter \type{push origin feat} bewegt den Branch, und
+\type{--delete feat} löscht ihn.
+Ein blosser Name gilt, wenn ihn nur ein Branch oder nur ein Tag hat; sonst braucht er
+\type{heads/} oder \type{tags/}.
+Bei \type{--delete} entscheiden die Remote-Referenzen des Remote; einen Namen, den keine nennt,
+lässt der Push als schon gelöscht weg.
+Einen Branch ohne Vorlauf zu bewegen, etwa nach einem \type{rebase}, darf sein Schreibinhaber
+auf dem Hub (ADR-025); der Befehl braucht dafür keine eigene Option, und seine Ausgabe nennt
+die Bewegung mit \type{(no fast-forward)}, wie die Aufzeichnung sie festhält.
+\type{main} bewegt sich nach dem ersten Push nur über \type{pr merge}
+(\in{Abschnitt}[sec:main-moves]) und über einen Purge (\in{Abschnitt}[sec:purge-remote]).
+
+\startitemize[n]
+\item Für jede Referenz nimmt der Klon den neuen Commit aus seinem Branch oder Tag, und
+\type{previous} und den alten Commit aus der Remote-Referenz desselben Namens, also aus dem
+letzten Stand des Hubs, den er gesehen hat.
+Eine Referenz, deren Remote-Referenz den neuen Commit schon nennt, lässt er weg, und ein Push,
+der nichts bewegt, sendet nichts.
+\item Mehr Referenzen, als ein Eintrag \type{push} des Logs fasst, lehnt er ab, bevor er etwas
+sendet, denn er könnte die Quittung nicht festhalten.
+\item Er lädt hoch, was dem Hub fehlt (\in{Abschnitt}[sec:transfer]), in Stücken von etwa
+64~MiB, an Commit-Grenzen geteilt; jedes Stück ist ein eigener Strom, und ein Objekt geht über
+alle Stücke nur einmal.
+Ohne neue Objekte entfällt der Upload.
+\item Er signiert das Ref-Update und sendet es.
+\item Die Quittung muss das gesendete Update Byte für Byte enthalten und mit dem festgehaltenen
+Schlüssel des Hubs signiert sein (\in{Abschnitt}[sec:anchor-confirm]).
+\item Erst nach der Quittung schreibt er unter der Sperre einen Eintrag \type{push} mit den
+Remote-Referenzen und der Nummer und dem Hash der Quittung, und erst dann bewegen sie sich, auf
+den neuen Commit und den Hash der Quittung als ihren Eintrag der Aufzeichnung.
+\item Zuletzt sendet er den Anker der neuen Spitze des Log (\in{Abschnitt}[sec:hub-anchor]).
+\stopitemize
+
+Scheitert die Anfrage eines Stücks an der Verbindung, sendet der Klon dieses Stück erneut,
+in höchstens drei Versuchen; innerhalb eines Durchgangs sendet er ein bestätigtes Stück nicht
+wieder.
+Ein Fehler, den keine Wiederholung behebt, beendet den Push sofort.
+Lehnt der Hub ab, weil die Objekte eines neuen Commits nicht zusammenhängen (422), lädt der Klon
+einmal neu hoch, diesmal alles, was die neuen Commits erreichen, und sendet dasselbe Update
+noch einmal.
+Bei \type{Stale} bewegt er nichts und nennt den Stand jeder veralteten Referenz auf dem Hub.
+Er wiederholt nicht von selbst: Er müsste neu signieren, und zuerst entscheidet der Akteur, ob
+er seinen Branch neu aufspielt oder einen Merge macht (\in{Abschnitt}[sec:workflow-no-answer]).
+Im Kern ist das \type{Repository::push}.
+Der Eintrag \type{push} kam mit Version 21 des Repository-Formats; ein Repository, das ihn
+schreibt, steigt auf die aktuelle Version (ADR-009).
+
+Nach dem Eintrag gilt: Jede Remote-Referenz, die der Push bewegt hat, nennt einen Commit und einen
+Eintrag der Aufzeichnung, die der Hub mit seiner Signatur bestätigt hat.
+Ohne gültige Quittung bewegt sich im Klon nichts, auch wenn der Hub das Update angenommen hat; ob
+er es angenommen hat, zeigt der nächste \type{fetch}, und ein zweiter \type{push} desselben
+Standes sendet dann nichts (\in{Abschnitt}[sec:workflow-no-answer]).
+Ein Absturz nach der Quittung und vor dem Eintrag lässt denselben Zustand zurück.
+Scheitert nur der Anker, hat der Push trotzdem stattgefunden.
+
+\type{push} liest die Referenzen des Hubs nicht vorher, um einen veralteten Stand früh zu melden
+(ADR-023): Der Hub beantwortet ein veraltetes Ref-Update mit dem Stand jeder
+betroffenen Referenz (409), also mit derselben Auskunft, und zwischen einem Lesen und dem
+Ref-Update kann ein anderer Schreiber die Referenz trotzdem bewegen.
+Das Lesen würde eine Anfrage kosten und vor nichts schützen.
+
+\startinfobox
+{\bf Was der Befehl meldet.}
+Exit-Code 1 für eine Ablehnung, bevor etwas gesendet ist, für einen Upload, der an der
+Verbindung scheitert, für eine Ablehnung des Hubs (403) mit ihrem vollen Grund je Referenz, etwa
+weil ein anderer Akteur die Schreibhoheit für den Branch hält, und für ein veraltetes Ref-Update
+(409) mit dem Hinweis auf \type{fetch}.
+Exit-Code 6 für eine belegte Sperre der Referenzen, einen besetzten Hub (503), einen, der
+Anfragen begrenzt (429), und ein Gateway, das scheitert (502), bevor das Ref-Update gesendet ist.
+Exit-Code 5 für einen Schaden im Klon vor der Quittung.
+Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
+aufgezeichnet hat, auch nach einem Schaden nach der Quittung und nach einem 502 ohne
+Fehlermeldung des Protokolls auf das Ref-Update; ein \type{fetch} klärt es.
+Scheitert nur der Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
+Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
+nicht, bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,
+prüft \type{op verify} das Log; hat der Hub den Schlüssel gesperrt, hilft nur sein Betreiber;
+sonst sendet der nächste Push den Anker seiner eigenen Spitze.
+Einen Purge von \type{main} sendet \type{push} nicht; das tut \type{purge --remote}
+(\in{Abschnitt}[sec:purge-remote]).
 \stopinfobox
 
 \section[sec:pr-two-clones]{Ein Pull Request über zwei Klone}
@@ -1340,7 +1375,8 @@ Erklärungen nennen das Repository des Hubs und gehen an ihn, und der Pull Reque
 Namen, der in beiden Klonen gilt (ADR-025).
 Synopsis, Ausgabe und Exit-Codes stehen in \in{Kapitel}[chap:cli].
 
-{\bf Der Name.}
+\subsection{Der Name}
+
 Die Nummer eines Pull Requests ist die Nummer seines Eintrags \type{pr-open} und gilt nur im
 eigenen Log; der zweite Klon hat für denselben Pull Request eine andere.
 Die Befehle nehmen deshalb auch die ersten Stellen des Hashes der Eröffnung, mindestens acht;
@@ -1350,7 +1386,8 @@ derselbe.
 Die laufende Nummer des Hubs wäre kürzer, gibt es aber erst, wenn der Hub die Eröffnung hält,
 und zwei Hubs zählen verschieden; sie bleibt eine Zeile des Hubs und kein Name.
 
-{\bf Der Ablauf.}
+\subsection{Der Ablauf}
+
 Daniel arbeitet im Klon \type{a}, Ana im Klon \type{b}; beide haben das Remote \type{origin}.
 
 \startitemize[n]
@@ -1379,7 +1416,8 @@ der Hub hält und mit welchen Zeilen; eine Erklärung, die nur der Klon hat, hei
 \externalfigure[images/pr-two-clones.pdf][width=\textwidth]
 \stopplacefigure
 
-{\bf Offline.}
+\subsection{Offline und später einreichen}
+
 Ist der Hub nicht erreichbar, bleibt der Eintrag, und die Erklärung zählt im Klon; der Befehl
 endet mit Exit-Code 3 und nennt \type{stemma pr submit}. Wer weiss, dass er offline ist, sagt es
 mit \type{--offline}, und der Befehl versucht es gar nicht.
@@ -1401,7 +1439,7 @@ und 3, wenn der Hub nicht erreichbar ist oder seine Antwort abbricht.
 bei einem besetzten mit 6.
 Wie \type{fetch} die Erklärungen anderer Klone in die Menge bringt, beschreibt
 \in{Abschnitt}[sec:fetch-statements], den Merge über den Hub
-\in{Abschnitt}[sec:push-command].
+\in{Abschnitt}[sec:main-moves].
 \stopinfobox
 
 \section[sec:fetch-statements]{Die Erklärungen anderer Klone mit dem Fetch}
@@ -1412,7 +1450,8 @@ Die Erklärungen eines anderen Klons hat kein eigener Eintrag gemacht.
 Ein Fetch holt sie deshalb vom Hub und nennt sie in seinem einen Eintrag \type{fetch}, zusammen
 mit den Merges, die der Hub aufgezeichnet hat (ADR-011, ADR-025).
 
-{\bf Der Ablauf.}
+\subsection{Der Ablauf}
+
 Die Schritte kommen zwischen dem Empfang der Objekte und der Bewegung der Remote-Referenzen
 (\in{Abschnitt}[sec:transfer]).
 
@@ -1444,7 +1483,8 @@ seinen Zeilen gab. Eine Zeile \type{merge} nennt die Eröffnung, den Kopf und di
 Eintrags der Aufzeichnung. Bewegt der Fetch keine Referenz, etwa nach einem Schliessen auf dem
 Hub, nennt der Eintrag nur diese Zeilen; bringt er nichts Neues, schreibt er keinen.
 
-{\bf Die Platzierung.}
+\subsection{Die Platzierung}
+
 Jede Erklärung und jeder Merge des Eintrags bekommt seine Nummer und seine Zeit, und als Akteur
 den, den das Register für die Identität nennt, sonst die Identität allein.
 Die Faltung sortiert stabil nach der Nummer, also gilt im Eintrag die Ordnung seiner Zeilen: eine
@@ -1455,7 +1495,8 @@ Ein Pull Request, den ein Fetch brachte, hat im Klon die Nummer dieses Eintrags 
 als Namen; eine Freigabe im Klon nennt diese Nummer wie die eines Eintrags \type{pr-open}.
 Eine Eröffnung zählt wie im Klon selbst nur mit einer Signatur, die das Register annimmt.
 
-{\bf Die Zeile \type{opening}.}
+\subsection{Die Zeile \type{opening}}
+
 Bringt ein Fetch mehrere Eröffnungen, teilen sie die Nummer seines Eintrags.
 Die Erklärung einer Freigabe und eines Schliessens nennt ihre Eröffnung, ein Merge aber hat keine
 Erklärung, und der Ersatz für ein verlorenes Schliessen kennt nur die Zeilen seines Eintrags.
@@ -1483,7 +1524,8 @@ Der Ersatz für ein Schliessen folgt der signierten Erklärung, nicht der Zeile,
 Reservierung des Merge-Gates unterscheidet die Pull Requests eines Fetch an ihrem Hash.
 Ein Eintrag eines älteren Formats ohne die Zeile wird gelesen wie bisher.
 
-{\bf Garantien.}
+\subsection{Garantien}
+
 Lehnt der Fetch eine Erklärung oder die Aufzeichnung ab, bricht eine Antwort mitten in einem
 Eintrag ab oder fehlt eine, bewegt sich keine Remote-Referenz und nichts kommt in die Menge; was
 an Objekten ankam, bleibt für den nächsten Fetch.
@@ -1515,107 +1557,6 @@ Ersetzt er einen Merge, den ein Fetch nannte, ersetzt er den Eintrag \type{fetch
 mit.
 Mit den Zeilen \type{statement} und \type{merge} steigt das Repository-Format auf Version 23,
 mit der Zeile \type{opening} auf Version 24 (ADR-009).
-\stopinfobox
-
-\section[sec:push-command]{Push und Merge über den Hub an der Kommandozeile}
-
-Der Befehl \type{push} bringt Branches und Tags auf den Hub, und \type{pr merge} landet einen
-Pull Request des Hubs auf dessen \type{main} (ADR-023, ADR-025).
-Beide verbinden den HTTP-Client mit \type{Repository::push} und
-\type{Repository::merge_gate_remote}; Synopsis, Ausgabe und Exit-Codes stehen in
-\in{Kapitel}[chap:cli].
-
-{\bf Was ein Push bewegt.}
-Ein Aufruf nennt eine oder mehrere Referenzen, und alle gehen unter einer Signatur in ein
-Ref-Update: \type{push origin feat tags/v0.5.0} legt den Branch und den Tag an, ein zweiter
-\type{push origin feat} bewegt den Branch, und \type{--delete feat} löscht ihn.
-Ein blosser Name gilt, wenn ihn nur ein Branch oder nur ein Tag hat; sonst braucht er
-\type{heads/} oder \type{tags/}.
-Der Wert kommt aus dem Klon, der alte Stand aus der Remote-Referenz.
-Einen Branch ohne Vorlauf zu bewegen, etwa nach einem \type{rebase}, darf sein Schreibinhaber
-auf dem Hub (ADR-025); der Befehl braucht dafür keine eigene Option, und seine Ausgabe nennt
-die Bewegung mit \type{(no fast-forward)}, wie die Aufzeichnung sie festhält.
-\type{main} bewegt sich nach dem ersten Push nur über \type{pr merge}.
-
-{\bf Kein Lesen vorher.}
-Ob \type{push} die Referenzen des Hubs zuerst liest, um einen veralteten Stand früh zu melden,
-war offen (ADR-023). Der Befehl tut es nicht: Der Hub beantwortet ein veraltetes
-Ref-Update mit dem Stand jeder betroffenen Referenz (409), also mit derselben Auskunft, und
-zwischen einem Lesen und dem Ref-Update kann ein anderer Schreiber die Referenz trotzdem
-bewegen. Das Lesen würde eine Anfrage kosten und vor nichts schützen.
-
-{\bf Ablauf im laufenden Beispiel.}
-Mia hat im Klon aus \in{Abschnitt}[sec:network-commands] den Branch \type{feat} mit drei
-Commits; der Tag \type{v0.5.0} steht auf \type{main}.
-
-\starttyping
-$ stemma push --actor "human mia" --key ~/.ssh/mia origin feat tags/v0.5.0
-Pushed to `origin` as record entry 12: 2 references, 3 commits uploaded.
-  heads/feat  new at 7c41e0a9d2b3
-  tags/v0.5.0  new at e6d3b2bcdb12
-\stoptyping
-
-Der Hub hat das Ref-Update als Eintrag 12 seiner Aufzeichnung angenommen. Im Klon stehen
-danach die Remote-Referenzen \type{remotes/origin/heads/feat} und
-\type{remotes/origin/tags/v0.5.0} auf den neuen Commits, mit dem Hash der Quittung als ihrem
-Eintrag der Aufzeichnung, und das Log hat einen Eintrag \type{push}. Ein zweiter Aufruf meldet
-\type{Nothing to push to `origin`} und sendet nichts.
-
-Macht Mia in einem zweiten Klon, der den Branch auf dem Hub nie sah, einen eigenen
-\type{feat}, lehnt der Hub den Push von dort als veraltet ab:
-
-\starttyping
-$ stemma push --actor "human mia" --key ~/.ssh/mia origin feat
-stemma: the ref update does not name the last record entry of heads/feat
-  (entry b3:52a6..., commit b3:7c41...); nothing moved, fetch first:
-  run `stemma fetch origin`, look at the remote references, and push
-  again what still holds
-\stoptyping
-
-Der Befehl endet mit Exit-Code 1; im Klon und auf dem Hub hat sich nichts bewegt. Eine
-Ablehnung des Hubs (403), etwa weil ein anderer Akteur die Schreibhoheit für den Branch hält,
-endet ebenso mit Exit-Code 1 und nennt den Grund je Referenz.
-
-{\bf Der Merge über den Hub.}
-Nennt die Eröffnung eines Pull Requests das Repository eines Hubs, führt \type{pr merge} ihn nie
-mit dem lokalen Gate allein zusammen, denn das lokale \type{main} bekäme einen Commit, den der Hub
-nicht hat. Der Befehl wählt das Remote mit diesem Repository, holt, beurteilt die Änderung auf der
-Spitze \type{T} des Hubs nach dessen Policy, baut \type{M} und sendet das Ref-Update mit der
-Eröffnung als Beleg. Erst die Quittung bewegt das lokale \type{main}:
-
-\starttyping
-$ stemma pr merge 4ab85376 --key ~/.ssh/daniel --actor "human daniel"
-Merged pull request 9 into main on `origin` as record entry 14: 91aa04c7e3b1 on top of e6d3b2bcdb12.
-\stoptyping
-
-Bewegte ein anderer Schreiber \type{main} auf dem Hub dazwischen, antwortet der Hub
-\type{Stale}; der Befehl holt dann erneut und versucht es, neu signiert, bis zu achtmal, und eine
-Zeile nennt den Versuch, in dem der Merge landete. Die Stufe kommt aus der Policy von \type{T};
-\type{--level} lehnt der Befehl ab. Weil der Hub die Erklärungen zählt, die er hält, müssen
-Eröffnung, Freigaben und Prüfergebnisse ihm übermittelt sein, etwa mit \type{pr submit}.
-\in{Abbildung}[fig:remote-pointers] zeigt, wohin \type{fetch}, \type{push} und ein Merge über den
-Hub die Zeiger im Klon und auf dem Hub bewegen.
-
-\startplacefigure[title={Zeiger im Klon und auf dem Hub nach fetch, push und einem Merge},
-    reference=fig:remote-pointers,location=here]
-\externalfigure[images/remote-pointers.pdf][width=\textwidth]
-\stopplacefigure
-
-\startinfobox
-{\bf Was der Befehl meldet.}
-Exit-Code 1 für eine Ablehnung, bevor etwas gesendet ist, für eine Ablehnung des Hubs (403) mit
-ihrem vollen Grund und für ein veraltetes Ref-Update (409) mit dem Hinweis auf
-\type{fetch}. Exit-Code 6 für einen besetzten Hub (503) oder einen, der Anfragen begrenzt (429),
-und für ein \type{main}, das sich in jedem Versuch eines Merges bewegte.
-Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
-aufgezeichnet hat, auch nach einem 502 ohne Fehlermeldung des Protokolls auf das Ref-Update;
-ein \type{fetch} klärt es, und nach einem Merge zeichnet ein erneuter \type{pr merge} ihn auf.
-Scheitert nur der Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
-Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
-nicht, bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,
-prüft \type{op verify} das Log; hat der Hub den Schlüssel gesperrt, hilft nur sein Betreiber;
-sonst sendet der nächste Push den Anker seiner eigenen Spitze.
-Einen Purge von \type{main} sendet \type{push} nicht (\in{Abschnitt}[sec:hub-purge]).
 \stopinfobox
 
 \section[sec:hub-enforcement]{Durchsetzung auf dem Hub}
@@ -1740,7 +1681,7 @@ Dieselbe Eröffnung nimmt er nicht zweimal an: Nach dem Ende eines Pull Requests
 nächste einen neuen Kopf oder andere Reviewer.
 Zählt ein Hardware-Token seine Signaturen mit, ergibt dieselbe Angabe, neu signiert, eine andere
 Eröffnung (ADR-025).
-Einen Owner-Override lehnt der Hub heute ab (\in{Abschnitt}[sec:phase5-open]).
+Einen Owner-Override lehnt der Hub ab (\in{Abschnitt}[sec:phase5-open]).
 Die Zeit einer gehaltenen Erklärung liegt nie vor der Zeit der letzten Erklärung oder des
 letzten Eintrags der Aufzeichnung; ein Hub, dessen Uhr zurückgesprungen ist, wartet.
 Eine Ablehnung nennt einen Grund, etwa \type{head} mit dem Stand des Branch auf dem Hub oder
@@ -1749,13 +1690,17 @@ Eine Ablehnung nennt einen Grund, etwa \type{head} mit dem Stand des Branch auf 
 
 \subsection[sec:main-moves]{Wie sich main bewegt}
 
+Nennt die Eröffnung eines Pull Requests das Repository eines Hubs, führt \type{pr merge} ihn nie
+mit dem lokalen Gate allein zusammen, denn das lokale \type{main} bekäme einen Commit, den der Hub
+nicht hat.
 Der Klon baut den Merge-Commit, und der Hub rechnet ihn nach.
 
 \startitemize[n]
-\item Das Gate läuft im Klon wie bisher und baut den Merge-Commit $M$ auf dem Stand $T$ von
-\type{main} auf dem Hub.
-\item Der Klon lädt die Objekte hoch und sendet ein Ref-Update von $T$ nach $M$, das den Pull
-Request nennt.
+\item \type{pr merge} wählt das Remote mit dem Repository der Eröffnung und holt.
+\item Das Gate läuft im Klon und baut den Merge-Commit $M$ auf dem Stand $T$ von \type{main} auf
+dem Hub, ohne etwas zu bewegen.
+\item Der Klon lädt die Objekte hoch und sendet ein Ref-Update von $T$ nach $M$, das den Hash der
+Eröffnung als Beleg nennt.
 \item Der Hub prüft: $M$ hat den einzigen Elternteil $T$, und sein Tree ist der saubere Merge des
 Kopfs auf $T$.
 \item Er berechnet die Risikostufe aus der Policy von $T$, aus den Pfaden der Änderung und aus
@@ -1765,36 +1710,36 @@ $T$.
 \item Er prüft die Schranken des Gates: die Pause bei roter Spitze, die Reservierung und das
 Fenster ungeprüfter Commits.
 \item Er schreibt den Eintrag der Aufzeichnung, bewegt \type{main} und antwortet mit der Quittung.
-\item Erst nach der Quittung bewegt der Klon sein eigenes \type{main}.
+\item Erst nach der Quittung bewegt ein Eintrag \type{push} das lokale \type{main} und seine
+Remote-Referenz auf $M$, danach folgt \type{pr-merge}.
 \stopitemize
 
 Das Ref-Update nennt keine Stufe, und nichts, was der Absender behauptet, geht in das Urteil ein.
+Die Stufe kommt aus der Policy von $T$; \type{--level} lehnt der Befehl ab.
 Ein $M$, das die Policy ändert, wird nach der alten Policy beurteilt.
+Neben der Policy von $T$ zählt im Klon die Namespace-Policy, die der \type{fetch} für dieses
+Remote festgehalten hat, denn der Hub urteilt nach seiner eigenen.
+Der Klon urteilt mit derselben Funktion wie das lokale Gate (\in{Abschnitt}[sec:main-verdict])
+und mit seinen eigenen Erklärungen.
+Weil der Hub erneut mit den Erklärungen urteilt, die er hält, müssen Eröffnung, Freigaben und
+Prüfergebnisse auch auf dem Hub liegen, etwa mit \type{pr submit}.
 Der Hub führt keinen Merge aus und erzeugt keinen Commit (ADR-015); er führt auch keinen fremden
 Code aus.
 Ein Prüfergebnis ist die Erklärung eines Akteurs aus dem Register, und niemand beweist den Lauf.
+Im Kern ist das \type{Repository::merge_gate_remote}.
 
-Eine Ablehnung hinterlässt nur unbenannte Objekte und nichts, was zurückzunehmen wäre.
-Hat sich \type{main} inzwischen bewegt, holt \type{pr merge} den neuen Stand, rechnet neu und
-signiert neu, eine begrenzte Zahl von Malen.
-Ein gewöhnlicher Push wiederholt dagegen nicht von selbst
-(\in{Abschnitt}[sec:ref-update]).
-Im Kern ist das \type{Repository::merge_gate_remote}: Ein Versuch holt den Stand, nimmt $T$ aus der
-Remote-Referenz von \type{main}, urteilt mit derselben Funktion wie das lokale Gate
-(\in{Abschnitt}[sec:main-verdict]) und schreibt $M$ mit dem einzigen Elternteil $T$, ohne etwas zu
-bewegen.
-Neben der Policy von $T$ zählt die Namespace-Policy, die der \type{fetch} für dieses Remote
-festgehalten hat, denn der Hub urteilt nach seiner eigenen.
-Das Ref-Update nennt den Hash der Eröffnung als Beleg und läuft durch Upload und Quittung des
-Push.
-Erst nach der Quittung bewegt ein Eintrag \type{push} das lokale \type{main} und seine
-Remote-Referenz auf $M$, danach folgt \type{pr-merge}.
 Das lokale \type{main} nennt so nie ein $M$, das der Hub nicht angenommen hat.
 Es bewegt sich nur, wenn es noch den Wert vom Beginn des Versuchs hat, und wie beim lokalen
 Gate auch dann, wenn ein anderer Worktree es ausgecheckt hat.
 Ein lokales \type{main} mit Commits, die der Hub nicht kennt, lehnt der Kern ab, bevor er etwas
 sendet.
-Nach \type{Stale} beginnt der nächste Versuch, höchstens achtmal.
+Eine Ablehnung hinterlässt nur unbenannte Objekte auf dem Hub und nichts, was zurückzunehmen
+wäre.
+Hat ein anderer Schreiber \type{main} auf dem Hub dazwischen bewegt, antwortet der Hub
+\type{Stale}; dann beginnt der nächste Versuch, der neu holt, neu rechnet und neu signiert,
+in höchstens acht Versuchen insgesamt, und eine Zeile der Ausgabe nennt den Versuch, in dem der
+Merge landete.
+Ein gewöhnlicher Push wiederholt dagegen nicht von selbst (\in{Abschnitt}[sec:push-command]).
 Starten $k$ Merges im selben Moment, landet der $i$-te im Versuch $i$; so gemessen mit vier
 Schreibern, und jede Wiederholung kostete 0,5 Sekunden am kurzen und 1,8 Sekunden am langen
 Verlauf.
@@ -1805,8 +1750,6 @@ die Antwort verlor, holt der Kern das lokale \type{main} mit einem Eintrag \type
 die Spitze des Hubs.
 Den Merge hält meist schon der Eintrag \type{fetch} dieses Versuchs fest, sonst schreibt der Kern
 \type{pr-merge}; einen Anker sendet er dann nicht.
-Der Klon urteilt mit seinen eigenen Erklärungen; Eröffnung, Freigaben und Ergebnisse müssen also
-auch auf dem Hub liegen.
 Ohne Verbindung bleiben Commits, Branches, das Eröffnen eines Pull Requests, Freigaben und
 Prüfungen möglich; nur die Bewegung des geteilten \type{main} wartet auf den Hub.
 
@@ -1814,6 +1757,26 @@ Der Zustand \quotation{offen, obwohl \type{main} die Änderung enthält}, den da
 reparieren muss (\in{Abschnitt}[sec:merge-gate]), entsteht auf dem Hub nicht.
 Der Zustand \type{merged} ist dort keine Erklärung: Er folgt aus dem Eintrag der Aufzeichnung,
 der den Pull Request nennt, und Bewegung und Merge sind ein Schritt unter einer Sperre.
+\in{Abbildung}[fig:remote-pointers] zeigt, wohin \type{fetch}, \type{push} und ein Merge über den
+Hub die Zeiger im Klon und auf dem Hub bewegen.
+
+\startplacefigure[title={Zeiger im Klon und auf dem Hub nach fetch, push und einem Merge},
+    reference=fig:remote-pointers,location=here]
+\externalfigure[images/remote-pointers.pdf][width=\textwidth]
+\stopplacefigure
+
+\startinfobox
+{\bf Was \type{pr merge} über einen Hub meldet.}
+Exit-Code 1 für \type{--level}, für ein lokales \type{main} mit Commits, die der Hub nicht hat,
+für einen Purge des Hubs, dem der Klon nicht gefolgt ist, für eine Ablehnung des Gates im Klon
+mit dem Urteil (\in{Tabelle}[tab:gate-verdicts]) und für eine Ablehnung des Hubs (403) mit
+ihrem Grund.
+Exit-Code 6 für eine belegte Sperre, einen besetzten Hub (503), einen, der Anfragen begrenzt
+(429), ein Gateway, das vor dem Ref-Update scheitert (502), und ein \type{main}, das sich in
+jedem der acht Versuche bewegte.
+Exit-Code 3, wenn der Hub den Merge vielleicht oder sicher hält und der Klon ihn nicht
+aufgezeichnet hat; ein erneuter \type{pr merge} zeichnet ihn auf.
+\stopinfobox
 
 \subsection[sec:hub-gate]{Das Gate auf dem Hub}
 
@@ -1848,9 +1811,9 @@ meldet einen Fehler statt eines Urteils: Eine Ablehnung sähe endgültig aus, ob
 Wiederholung den Speicher heil finden kann.
 Der Eintrag eines angenommenen Merges nennt den Commit der Policy von $T$, denn das Urteil beruht
 auf ihr; dass der Pull Request gemergt ist, folgt aus diesem Eintrag.
-Die erste Fassung rechnet alles unter der Sperre.
+Der Hub rechnet alles unter der Sperre.
 Der Tree-Merge und das Urteil sind reine Funktionen über unveränderliche Objekte, also können sie
-später vor die Sperre wandern, wenn die gemessene Haltezeit es verlangt.
+vor die Sperre wandern, wenn die gemessene Haltezeit es verlangt.
 Gemessen hält eine Bewegung von \type{main} den Hub 46~ms bei 17 Commits und 519~ms bei 1503
 Commits; davon sind 500~ms das Urteil und die Prüfung der Verbindung, die beide mit dem Verlauf
 wachsen.
@@ -1943,9 +1906,9 @@ Purge-Erklärung vor, mit alter Spitze, neuer Spitze und Begründung.
 Der Eintrag ist für alle Leser sichtbar, und Erklärungen über entfernte Commits zählen nicht
 mehr.
 
-Der Purge auf dem Hub ist gebaut.
-Er braucht keine neue Anfrage: Der Owner reicht die Purge-Erklärung ein wie jede andere
-Erklärung, und das Ref-Update nennt ihren Hash in der Zeile des Belegs von \type{main}.
+Der Purge auf dem Hub braucht keine neue Anfrage:
+Der Owner reicht die Purge-Erklärung ein wie jede andere Erklärung, und das Ref-Update nennt
+ihren Hash in der Zeile des Belegs von \type{main}.
 So hält der Hub die Begründung für alle Leser, bevor sich \type{main} bewegt.
 Eine eingereichte Erklärung, die kein Ref-Update nennt, bewegt nichts, denn sie ist an die alte
 Spitze gebunden.
@@ -2395,7 +2358,7 @@ zurück nach einem Absturz.
 \externalfigure[images/accept-ref-update.pdf][width=0.9\textwidth]
 \stopplacefigure
 
-Die erste Fassung liest bei jedem Aufruf die ganze Aufzeichnung unter der Sperre.
+Die Operation liest bei jedem Aufruf die ganze Aufzeichnung unter der Sperre.
 Bei $k$ Einträgen kostet ein Ref-Update deshalb $O(k)$ Schritte und zwei Signaturprüfungen je
 Eintrag.
 Der Auslöser dafür, den Stand der Ketten zwischen zwei Aufrufen zu halten, ist die gemessene
@@ -2531,7 +2494,7 @@ selbst, wie das Gate.
 Die beiden Eingänge heissen \type{accept_ref_update} und \type{accept_statement}.
 Vor der Sperre dürfen nur reine Berechnungen über unveränderliche Objekte laufen: Form und
 Signatur, der Tree-Merge, die Stufe.
-Die erste Fassung prüft vor der Sperre nur die Form und rechnet Tree-Merge und Stufe noch unter ihr
+Der Kern prüft vor der Sperre nur die Form und rechnet Tree-Merge und Stufe unter ihr
 (\in{Abschnitt}[sec:hub-gate]).
 Unter der Sperre steht, was von veränderlichem Zustand abhängt: \type{previous}, der Zusammenhang
 der Objekte, Register, Erklärungen, Schranken, der Eintrag und die Bewegung.
@@ -2543,7 +2506,7 @@ Der Upload läuft ohne Sperre.
 Signaturen verhindern nicht, dass jemand das Ende seines Operation Log abschneidet.
 Das findet nur ein Anker: Nummer und Hash eines Eintrags, aufbewahrt von jemandem, der die Kette
 nicht selbst schreibt (\in{Abschnitt}[sec:oplog-tip]).
-Bisher war das eine Kopie, die ein Mensch aufbewahrt.
+Ohne Hub ist das eine Kopie, die ein Mensch aufbewahrt.
 Mit dem Hub gibt es den Anker in beide Richtungen.
 
 Der Hub hat einen eigenen Ed25519-Schlüssel je Instanz.
@@ -2882,7 +2845,8 @@ Policies für eine Änderung zu einem Urteil werden.
 \externalfigure[images/namespace.pdf][width=0.9\textwidth]
 \stopplacefigure
 
-{\bf Das Maximum über eine Liste.}
+\subsection{Das Maximum über eine Liste}
+
 Der Kern kombiniert beliebig viele Policies desselben Formats, nicht genau zwei
 (im Code \type{Combined}).
 Für einen Pfad zählt die höchste Stufe, die eine der Policies ihm gibt, für eine Stufe die
@@ -2910,14 +2874,16 @@ Soll sie nur einzelne Pfade anheben, nennt sie die übrigen mit ihrer niedrigere
 \type{level 0 docs/}; eine Zeile für alle Pfade gibt es nicht, weil sie die Policy-Dateien senken
 würde.
 
-{\bf Die Zeilen des Hubs.}
+\subsection{Die Namespace-Policy in der Aufzeichnung}
+
 Der Eintrag der Aufzeichnung nennt in seinen Zeilen \type{policy} die Commits der Policies, auf
 denen das Urteil beruht: den Commit $T$ und den Commit des Namespace-Repositorys, dessen
 Namespace-Policy galt.
 Der Hub liest sie im Augenblick des Ref-Updates; eine Anhebung wirkt also sofort auch auf offene
 Pull Requests.
 
-{\bf Im Klon.}
+\subsection{Die Namespace-Policy im Klon}
+
 Die Liste der Referenzen nennt die Namespace-Policy mit einer Zeile \type{namespace-policy}:
 den Commit und die Policy in ihrer kanonischen Form, hexadezimal in einer Zeile, damit eine
 abgeschnittene Antwort nie einen Teil von ihr trägt.
@@ -2935,7 +2901,8 @@ Namespace-Policy (\in{Abschnitt}[sec:policy-file]).
 Durchgesetzt wird die Namespace-Policy aber vom Hub allein: Der Klon prüft die Policy, die er
 zuletzt geholt hat, und kann ihre Herkunft aus seinen eigenen Objekten nicht nachrechnen.
 
-{\bf Wer das Namespace-Repository liest.}
+\subsection{Wer das Namespace-Repository liest}
+
 Prüfen kann die Herkunft nur, wer auch das Namespace-Repository lesen darf.
 Das sind die Akteure seines Registers, die Owner des Namespace, die Konten mit dem Recht
 \type{read} und jeder Schlüssel, den das Register eines Repositorys des Namespace als aktiv führt;
@@ -2971,7 +2938,8 @@ So stellt ein Kurs sicher, dass die Lehrperson in jedem Repository Owner ist und
 Owner-Override geben darf.
 \type{op verify} kommt ohne Hub zum selben Ergebnis, weil die Rolle im Register steht.
 
-{\bf Der Gründungs-Commit.}
+\subsection{Der Gründungs-Commit}
+
 Die Namespace-Policy ist Pflicht; für eine fehlende Datei gibt es keine Policy als Vorgabe, denn
 sonst entstünde ein Namespace ohne die Regeln, die seine Owner setzen wollten.
 Der Commit des ersten Push in ein Namespace-Repository enthält deshalb drei Dateien:
@@ -2994,7 +2962,8 @@ ein Namespace-Repository ist (im Code \type{with_namespace_repository}).
 So hinterlässt kein angenommenes Ref-Update einen Namespace, dessen Regeln sich nicht bestimmen
 lassen.
 
-{\bf Regeln, die sich nicht bestimmen lassen.}
+\subsection{Regeln, die sich nicht bestimmen lassen}
+
 Lässt sich die Namespace-Policy trotzdem nicht lesen, etwa bei einem Namespace, den ein Hub vor
 dieser Regel gegründet hat, unterscheidet der Kern zwei Fälle (im Code
 \type{NamespaceError::is_failure}).
@@ -3865,8 +3834,8 @@ Ein Klon ist deshalb nie die Autorität über einen geteilten Branch und nimmt n
 Zwei Klone lesen voneinander; geschrieben wird auf einen Hub.
 Der Transport von Objekten und Erklärungen zwischen Klonen bleibt möglich, weil Objekte über
 ihren Hash adressiert sind und Erklärungen ohne Hub gültig sind.
-Gebaut wird er nicht; der Auslöser wäre ein Austausch ohne erreichbaren Hub, etwa in einem
-Schulnetz ohne Internet.
+Einen solchen Transport gibt es nicht; der Auslöser wäre ein Austausch ohne erreichbaren Hub,
+etwa in einem Schulnetz ohne Internet.
 Auch dann wäre der andere Klon nur ein Bote: Nichts von ihm zählt, bevor der Hub es hat.
 
 Im offenen Modus arbeitet man allein; das Teilen beginnt mit dem Register.
@@ -3876,11 +3845,422 @@ Adresse und seinem Schlüssel, und ein neues Repository auf einem Hub entsteht j
 sauberen Klon.
 Geht ein Hub verloren, geht die Aufzeichnung verloren und kein Objekt.
 
+\section[sec:phase5-workflows]{Die Abläufe der Phase im Zusammenhang}
+
+Dieser Abschnitt setzt die Befehle der Phase zu einer Sitzung zusammen, wie
+\in{Abschnitt}[sec:phase4-workflows] es für die Zusammenarbeit in einem Klon tut.
+Daniel hat das Repository \type{notizen} wie in \in{Kapitel}[chap:phase1] angelegt, es mit
+\type{enforce} in den durchsetzenden Modus genommen und Ana mit \type{register add-human} als
+Mitglied eingetragen.
+Eine Policy gibt den Textdateien die Stufe~0 (\type{level 0 *.txt}).
+Auf dem Hub hat der Betreiber das private Repository \type{talent-factory/notizen} mit Daniels
+öffentlichem Schlüssel als Ersteller angelegt.
+
+Die Ausgaben stammen aus einem echten Lauf in frischen Verzeichnissen gegen einen Hub auf der
+Loopback-Adresse.
+Die Adresse steht als \type{https://hub.example}, die IDs und Fingerabdrücke sind gekürzt,
+lange Zeilen sind umbrochen, und \type{…} auf einer eigenen Zeile steht für ausgelassene Zeilen.
+Die Fehler der Verbindung in \in{Abschnitt}[sec:workflow-no-answer] und
+\in{Abschnitt}[sec:workflow-clone-cut] sind eingespritzt: Ein Proxy vor dem Hub verwirft die
+Antwort auf ein Ref-Update oder bricht einen Objektstrom ab.
+Der Text nennt die Nummern der Einträge im Operation Log und der Aufzeichnung des Hubs.
+
+\subsection[sec:workflow-first-push]{Vom ersten Push bis zum Pull Request}
+
+{\bf Die Lage.}
+Daniels Repository liegt nur auf seiner Maschine.
+Es soll auf den Hub, Ana soll einen Klon bekommen, und eine Änderung soll über einen Pull Request
+nach \type{main}.
+
+{\bf Die Befehle.}
+Daniel fügt das Remote hinzu und vergleicht dabei den Fingerabdruck, den ihm der Betreiber über
+einen zweiten Kanal genannt hat; dann pusht er \type{main}:
+
+\starttyping
+$ stemma remote add --sign-in --key ../keys/daniel \
+>     --expect-key SHA256:jDwj…EttWg \
+>     origin https://hub.example/talent-factory/notizen
+Added the remote `origin` at https://hub.example/talent-factory/notizen.
+The key of the hub has the expected fingerprint SHA256:jDwj…EttWg
+  and is pinned.
+$ stemma push --key ../keys/daniel origin main
+Pushed to `origin` as record entry 1: 1 reference, 5 commits uploaded.
+  heads/main  new at a2744b569903
+\stoptyping
+
+\type{remote add} schreibt den Eintrag \type{remote-add} und die Konfiguration mit dem
+festgehaltenen Schlüssel; das Arbeitsverzeichnis, der Working-Copy-Commit und die Branches
+bleiben, wie sie sind.
+Der erste Push setzt \type{main} auf dem Hub ohne Gate: Der Hub prüft, dass das Register des
+hochgeladenen Commits Daniels Schlüssel als Owner führt und dass sich die Policy verwenden lässt
+(\in{Abschnitt}[sec:accept-ref-update]).
+Er schreibt Eintrag 1 seiner Aufzeichnung.
+Im Klon schreibt der Push danach einen Eintrag \type{push}, der die Quittung nennt, bewegt die
+Remote-Referenz \type{remotes/origin/heads/main} auf den Commit \quotation{Policy angelegt} und
+sendet den Anker seines Log.
+
+Ana klont mit ihrem Schlüssel, denn das Repository ist privat, und ihr Register-Eintrag gibt ihr
+das Recht zu lesen:
+
+\starttyping
+$ stemma clone --sign-in --key keys/ana --expect-key SHA256:jDwj…EttWg \
+>     https://hub.example/talent-factory/notizen notizen-ana
+Cloned https://hub.example/talent-factory/notizen into `notizen-ana`:
+  1 remote reference, 5 commits.
+The key of the hub has the expected fingerprint SHA256:jDwj…EttWg
+  and is pinned.
+The branch `main` starts at `remotes/origin/heads/main`.
+\stoptyping
+
+Anas Log hat danach drei Einträge: \type{init}, \type{fetch} mit der Remote-Referenz und
+\type{switch}, das den Branch \type{main} anlegt und den Working-Copy-Commit darauf setzt.
+Ihr Arbeitsverzeichnis enthält die Dateien von \type{main}.
+
+Daniel arbeitet auf einem Branch.
+Der Pull Request verlangt die Lease des Branch, also nimmt er sie, bevor er ihn eröffnet:
+
+\starttyping
+$ stemma switch -c feat
+Switched to a new branch feat as entry 14
+To undo it: stemma op restore 14
+$ echo "Einkaufen: Brot, Milch" > liste.txt
+$ stemma track liste.txt
+tracked liste.txt
+$ stemma commit -m "Einkaufsliste"
+Committed b3:e0cd…87ff on feat
+$ stemma push --key ../keys/daniel origin feat
+Pushed to `origin` as record entry 2: 1 reference, 1 commit uploaded.
+  heads/feat  new at e0cdd3ba1a7f
+$ stemma lease take feat
+Took the lease of feat for 60 minutes.
+$ stemma pr open --key ../keys/daniel --reviewer "human ana" \
+>     --remote origin feat
+Opened pull request 19 (45aa3c576b84) for branch feat.
+Submitted to `origin`:
+  pr-opening 45aa3c576b84: held as 1 (record 2, human daniel)
+\stoptyping
+
+Der Push von \type{feat} legt den Branch auf dem Hub an und macht Daniel dort zu seinem
+Schreibinhaber, denn er hat den letzten Eintrag zu diesem Namen geschrieben
+(\in{Abschnitt}[sec:hub-purge]).
+\type{pr open} schreibt die Eröffnung als signierte Erklärung mit der Repository-ID des Remote
+und den Eintrag \type{pr-open} (Eintrag 19 in Daniels Log); danach reicht es die Erklärung ein.
+Der Hub hält sie als seine erste Erklärung, nach Eintrag 2 seiner Aufzeichnung.
+Der Pull Request heisst in jedem Klon \type{45aa3c576b84}, nach dem Hash der Eröffnung; die
+Nummer 19 gilt nur in Daniels Log.
+
+Ana holt den Branch und die Eröffnung:
+
+\starttyping
+$ stemma fetch --key ../keys/ana
+Fetched from `origin`: 1 remote reference, 1 commit received.
+  remotes/origin/heads/feat  new at e0cdd3ba1a7f
+  1 statement and 0 merges of pull requests
+\stoptyping
+
+Der Eintrag \type{fetch} bewegt die Remote-Referenz \type{remotes/origin/heads/feat} und nennt die
+Eröffnung in einer Zeile \type{statement}; damit zählt sie in Anas Klon, unter der Nummer dieses
+Eintrags (\in{Abschnitt}[sec:fetch-statements]).
+Anas Branches und ihr Arbeitsverzeichnis bleiben, wie sie sind.
+
+\subsection[sec:workflow-hub-key]{Ein neuer Schlüssel des Hubs}
+
+{\bf Die Lage.}
+Der Betreiber wechselt den Schlüssel des Hubs (\type{rotate-key} in stemma-hub).
+Der Hub führt den alten Schlüssel danach als früheren Schlüssel für die Einträge 1 und 2 der
+Aufzeichnung, und er gibt den neuen Fingerabdruck über einen zweiten Kanal bekannt.
+
+{\bf Die Befehle.}
+Anas nächster \type{fetch} findet einen anderen Schlüssel als den festgehaltenen:
+
+\starttyping
+$ stemma fetch --key ../keys/ana
+stemma: the hub names the key SHA256:uNUW…F7Mo, but the key
+  SHA256:jDwj…EttWg is pinned; compare the fingerprint on a second
+  channel and pin the key again; nothing was fetched; then run
+  `stemma remote pin origin --expect-key SHA256:uNUW…F7Mo`
+$ stemma remote pin --key ../keys/ana --expect-key SHA256:uNUW…F7Mo origin
+Pinned the key SHA256:uNUW…F7Mo for the hub of the remote `origin`.
+$ stemma fetch --key ../keys/ana
+Nothing new from `origin`.
+$ stemma op verify --hub origin --key ../keys/ana
+Checked 6 entries of the operation log: the hash chain holds.
+The actor register is valid, and 0 proofs of log entries hold against it.
+Checked 1 signed statements: each is valid, and every entry that names
+  one agrees with it, and the signatures hold against the actor register.
+The hub of `origin` holds no confirmed anchor of this log.
+anchor 6:b3:b75d…dfcd4
+\stoptyping
+
+Der erste \type{fetch} endet mit Exit-Code 1 und bewegt nichts.
+Der Klon folgt dem Wechsel nicht von selbst, auch wenn die Liste den alten Schlüssel als
+früheren nennt (\in{Abschnitt}[sec:hub-key-pin]).
+Ana vergleicht den Fingerabdruck aus der Meldung mit dem, den der Betreiber genannt hat, und erst
+dann hält \type{remote pin} den neuen fest, mit einem Eintrag \type{remote-pin}, der beide
+Schlüssel nennt.
+\type{op verify} prüft die Eröffnung in Anas Klon gegen das Register; die Signatur des Hubs auf
+einer gehaltenen Erklärung prüft der Fetch, für die Zeit vor dem Wechsel über die Liste der
+früheren Schlüssel.
+Unter den sechs Einträgen von Anas Log ist neben \type{remote-pin} der Wechsel auf einen Branch
+\type{feat}, den Ana für die Freigabe angelegt hat.
+Einen Anker von Anas Log hält der Hub noch nicht, denn Ana hat noch nicht gepusht; ihr nächster
+Push oder \type{op anchor} sendet ihn.
+Daniel hält den neuen Schlüssel in seinem Klon auf dieselbe Weise fest.
+
+\subsection[sec:workflow-no-answer]{Ein Push ohne Antwort}
+
+{\bf Die Lage.}
+Daniel ergänzt die Liste und pusht \type{feat} noch einmal.
+Der Hub nimmt das Ref-Update an, aber seine Antwort erreicht den Klon nicht.
+
+{\bf Die Befehle.}
+\starttyping
+$ stemma commit -m "Eier ergänzt"
+Committed b3:d972…fbe4 on feat
+$ stemma push --key ../keys/daniel origin feat
+stemma: the transport failed: timeout: per read; whether the hub accepted
+  the push is not known, a fetch says it; run `stemma fetch origin`
+\stoptyping
+
+Der Befehl endet nach der Frist für ein Lesen (60 Sekunden) mit Exit-Code 3.
+Er hat keinen Eintrag geschrieben, und die Remote-Referenz von \type{feat} steht am alten Commit,
+denn ohne Quittung bewegt sich im Klon nichts (\in{Abschnitt}[sec:push-command]).
+Auf dem Hub steht Eintrag 3 der Aufzeichnung, der \type{feat} auf den neuen Commit bewegt hat.
+Wer den Push jetzt einfach wiederholt, sendet ein Ref-Update, das noch Eintrag 2 als
+\type{previous} nennt, und der Hub lehnt es als veraltet ab:
+
+\starttyping
+$ stemma push --key ../keys/daniel origin feat
+stemma: the ref update does not name the last record entry of heads/feat
+  (entry b3:2d8e…70fe, commit b3:d972…fbe4); nothing moved, fetch first:
+  run `stemma fetch origin`, look at the remote references, and push
+  again what still holds
+\stoptyping
+
+Die Ablehnung endet mit Exit-Code 1 und nennt schon die Antwort: Der Hub steht bei dem Commit,
+den Daniel pushen wollte.
+Der \type{fetch}, den beide Meldungen verlangen, bringt die Remote-Referenz dorthin, und ein
+weiterer Push hat nichts mehr zu tun:
+
+\starttyping
+$ stemma fetch --key ../keys/daniel
+Fetched from `origin`: 1 remote reference, 0 commits received.
+  remotes/origin/heads/feat  e0cdd3ba1a7f -> d97235edc373
+$ stemma push --key ../keys/daniel origin feat
+Nothing to push to `origin`: its remote references have these values
+  already, and those to delete are gone.
+\stoptyping
+
+Der Eintrag \type{fetch} nennt die bewegte Remote-Referenz; einen Eintrag \type{push} gibt es
+für diesen Push nicht, und die Quittung hält der Klon nicht.
+Das Operation Log sagt also nur, dass Daniel den Stand des Hubs gesehen hat, und die Aufzeichnung
+des Hubs, dass sein Schlüssel ihn geschrieben hat.
+Den fehlenden Anker sendet der nächste Push oder \type{op anchor}.
+
+\subsection[sec:workflow-clone-cut]{Ein abgebrochener Klon}
+
+{\bf Die Lage.}
+Ana klont das Repository ein zweites Mal, und die Verbindung bricht mitten im Objektstrom ab.
+
+{\bf Die Befehle.}
+\starttyping
+$ stemma clone --sign-in --key keys/ana --expect-key SHA256:uNUW…F7Mo \
+>     https://hub.example/talent-factory/notizen notizen-zwei
+stemma: the clone in `notizen-zwei` was made, but its fetch did not finish:
+  cannot read the object stream: Peer disconnected; a fetch there goes on
+\stoptyping
+
+Der Befehl endet mit Exit-Code 3.
+Das Repository \type{notizen-zwei} ist angelegt, mit dem Remote und dem festgehaltenen
+Schlüssel, aber ohne Remote-Referenz, und der Branch \type{main} hat noch keinen Commit.
+Das Journal \type{.stemma/fetch-pending} hält die Commits, die ganz ankamen
+(\in{Abschnitt}[sec:fetch-resume]).
+Ein zweites \type{clone} in dasselbe Verzeichnis lehnt ab, weil es nicht leer ist; weiter geht es
+im Klon selbst:
+
+\starttyping
+$ stemma fetch --key ../keys/ana
+Fetched from `origin`: 2 remote references, 7 commits received.
+  remotes/origin/heads/feat  new at d97235edc373
+  remotes/origin/heads/main  new at a2744b569903
+  1 statement and 0 merges of pull requests
+$ stemma switch -c main remotes/origin/heads/main
+Switched to a new branch main as entry 3
+To undo it: stemma op restore 3
+\stoptyping
+
+Der \type{fetch} sendet die festgehaltenen Commits als \type{have} und schreibt den Eintrag, den
+der Klon nicht mehr schreiben konnte.
+Den Branch \type{main} legt ein Klon erst nach dem Fetch an, also legt ihn Ana mit
+\type{switch -c} an der Remote-Referenz an; \type{rebase} lehnt einen Branch ohne Commit ab.
+Danach steht ihr Klon, wie ihn ein ungestörtes \type{clone} hinterlassen hätte.
+
+\subsection[sec:workflow-stolen-key]{Ein gestohlener Schlüssel}
+
+{\bf Die Lage.}
+Daniel muss annehmen, dass ein Prozess auf seiner Maschine seinen Schlüssel benutzt hat
+(\in{Abschnitt}[sec:threat-model]).
+Er will wissen, was der Schlüssel auf dem Hub getan hat, und verhindern, dass er weiter zählt.
+
+{\bf Die Befehle.}
+\type{activity} stellt aus der Aufzeichnung und den Erklärungen des Hubs zusammen, was der
+Schlüssel getan hat; jeder Leser des Repositorys kann den Bericht machen:
+
+\starttyping
+$ stemma activity --remote origin --key ../keys/daniel ../keys/daniel.pub
+The key SHA256:gexi…Jlxo in the record entries from 1 on of `origin`;
+  the last entry of the record is 3.
+Record entries that the key signed:
+  1 at 1797418827 by human daniel: heads/main - -> a2744b569903
+  2 at 1797418844 by human daniel: heads/feat - -> e0cdd3ba1a7f
+  3 at 1797419121 by human daniel: heads/feat e0cdd3ba1a7f -> d97235edc373
+Statements that the key signed:
+  pr-opening 45aa3c576b84: held as 1 at 1797418855 (record 2, human daniel)
+Moves of `main` that rested on them:
+  none
+Nothing was changed; a revert or a purge is for the humans to decide.
+\stoptyping
+
+Der Bericht schreibt nichts, weder im Klon noch auf dem Hub.
+Hier hat der Schlüssel nur getan, was Daniel selbst getan hat.
+Findet Daniel einen fremden Eintrag, sind die nächsten Schritte Sache der Menschen.
+Daniels Schlüssel ist der eines Owners, und mit ihm kann der Dieb das Register selbst ändern.
+Darum sperrt zuerst der Betreiber den Schlüssel auf dem ganzen Hub, und ein Owner des Namespace
+friert das Repository mit \type{namespace freeze} ein (\in{Abschnitt}[sec:namespace-requests]);
+danach bringen die Owner das Register in Ordnung.
+Für den Schlüssel eines Mitglieds wie Ana genügt der Weg über das Register: Ein Owner widerruft
+ihn mit \type{register revoke} und bringt das Register über einen Pull Request nach
+\type{main}.
+Ab dem Eintrag der Aufzeichnung, der \type{main} auf den Widerruf bewegt, zählt der Schlüssel
+nicht mehr, und seine Freigaben verfallen (\in{Abschnitt}[sec:hub-gate]).
+Was der Schlüssel nach \type{main} gebracht hat, nimmt in beiden Fällen ein Revert oder ein Purge
+zurück.
+
+\subsection[sec:workflow-purge]{Ein Geheimnis vom Hub und aus jedem Klon entfernen}
+
+{\bf Die Lage.}
+In einem zweiten Repository der Sitzung, \type{talent-factory/geheim}, hat Daniel die Datei
+\type{zugang.txt} mit einem Zugangsschlüssel im ersten Commit gepusht.
+Ana hat es geklont und arbeitet auf einem eigenen Branch \type{notiz}.
+Der Schlüssel muss ersetzt werden, denn er lag auf dem Hub; Daniel entfernt ihn trotzdem aus dem
+Verlauf, damit er nicht in jeden späteren Klon gelangt.
+
+{\bf Die Befehle.}
+Die ID des Blobs findet Daniel wie in \in{Abschnitt}[sec:purge] mit \type{grep -rl} im
+Objektspeicher.
+Ohne \type{--apply} zeigt \type{purge --remote} den Plan für den Hub und den Klon:
+
+\starttyping
+$ stemma purge b3:a8ae…2dce --remote origin
+Would purge blob b3:a8ae…2dce on `origin` first and then in this clone;
+  nothing is sent or written
+By the remote references of the last fetch; the purge fetches and plans again
+On the hub:
+    heads/main  b3:25b3…8763 -> b3:19d5…d0ae
+In this clone:
+    rewrite b3:c1fc…c2ec -> b3:e0fa…cee2
+    …
+    branch main  b3:25b3…8763 -> b3:19d5…d0ae
+    stub entries 2-7, 9
+    …
+    delete blob b3:a8ae…2dce
+Run it with --apply --reason TEXT --key KEY_FILE; a purge cannot be undone,
+  and the secret has to be replaced in any case
+$ stemma purge b3:a8ae…2dce --remote origin --apply \
+>     --reason "Zugangsschlüssel aus Versehen gepusht" --key ../keys/daniel
+Purged blob b3:a8ae…2dce on `origin` as record entry 2, with the purge
+  statement b3:0447…f8ea
+    heads/main  25b361ba74d3 -> 19d528f883f9
+Recorded as entry 10 of the operation log
+Purged this clone of blob b3:a8ae…2dce as entry 11 of the operation log
+    …
+The secret was at these paths; a file that is still there is untracked
+  now, but `track .` saves it again, so name it in `.stemmaignore` or
+  remove it:
+    path zugang.txt
+A secret that reached a hub counts as compromised: replace it. Every other
+  clone keeps it until it purges itself
+\stoptyping
+
+Auf dem Hub steht danach die Purge-Erklärung mit der Begründung, und Eintrag 2 der Aufzeichnung
+hat \type{main} mit ihr als Beleg auf die umgeschriebene Spitze bewegt, ohne Gate
+(\in{Abschnitt}[sec:hub-purge]).
+In Daniels Klon nennt Eintrag 10 (\type{push}) die Remote-Referenz und den Purge, und Eintrag 11
+ist der lokale Purge: Er schreibt die Commits um, die der Hub schon hält, setzt \type{main} und
+den Working-Copy-Commit auf die neuen Commits, macht die Einträge mit den alten Commits zu Stubs
+und löscht die alten Objekte (\in{Abschnitt}[sec:purge-remote]).
+Die Datei \type{zugang.txt} bleibt im Arbeitsverzeichnis, jetzt unverfolgt.
+
+Ana erfährt den Purge mit ihrem nächsten \type{fetch}.
+Ihr Branch \type{notiz} zweigt von der alten Geschichte ab, also lehnt der Klon jeden Befehl
+ab, der ihn mit einem anderen Branch zusammenführt, neu aufspielt oder sendet (\type{merge},
+\type{rebase}, \type{pr merge}, \type{push}); ein \type{commit} auf ihm bleibt möglich
+(\in{Abschnitt}[sec:fetch-purge]):
+
+\starttyping
+$ stemma fetch --key ../keys/ana
+Fetched from `origin`: 1 remote reference, 3 commits received.
+  remotes/origin/heads/main  25b361ba74d3 -> 19d528f883f9
+  `main` was purged on `origin` by human daniel: 25b361ba74d3 -> 19d528f883f9
+    reason: Zugangsschlüssel aus Versehen gepusht
+  This clone still holds the removed commits until it is purged as well;
+  statements about them no longer count, and merge, rebase, pr merge and
+  push refuse to bring them along.
+$ stemma push --key ../keys/ana origin notiz
+stemma: commit b3:6bd5…dbc3 reaches commits that the purge of `main` on the
+  hub by human daniel removed (b3:25b3…8763 to b3:19d5…d0ae), and this
+  clone has not followed the purge: a person purges it first, with
+  `stemma purge --follow <name> --apply` for the remote of the hub, or with
+  `stemma purge BLOB --apply` and the blob ID from the owner; nothing was
+  pushed
+\stoptyping
+
+Der Eintrag \type{fetch} bewegt die Remote-Referenz und nennt den Purge in einer Zeile
+\type{purge}; Anas Branches, ihr Working-Copy-Commit und ihr Arbeitsverzeichnis bleiben auf der
+alten Geschichte.
+Der \type{push} endet mit Exit-Code 1 und sendet nichts.
+Ein \type{rebase} von \type{notiz} auf die neue Spitze lehnt ebenfalls ab, mit der Meldung, dass
+die beiden keinen gemeinsamen Commit haben, denn der Purge hat jedem umgeschriebenen Commit eine
+neue ID gegeben.
+Die ID des Blobs kennt Ana nicht; \type{purge --follow} leitet sie aus der alten und der neuen
+Geschichte ab (\in{Abschnitt}[sec:follow-purge]):
+
+\starttyping
+$ stemma purge --follow origin
+Would follow the purges of `main` on origin; nothing is written
+    purge b3:25b3…8763 -> b3:19d5…d0ae by human daniel
+    rewrite b3:25b3…8763 -> b3:19d5…d0ae (the new tip of the purge)
+    blob b3:a8ae…2dce
+Run it with --follow origin --apply; each blob is purged in turn, and a
+  purge cannot be undone
+$ stemma purge --follow origin --apply
+Followed the purges of `main` on origin: purged 1 blob
+Purged blob b3:a8ae…2dce as entry 8 of the operation log
+    …
+    branch main  b3:25b3…8763 -> b3:19d5…d0ae
+    branch notiz  b3:6bd5…dbc3 -> b3:3921…bd19
+    stub entries 2-7
+    …
+$ stemma push --key ../keys/ana origin notiz
+Pushed to `origin` as record entry 3: 1 reference, 1 commit uploaded.
+  heads/notiz  new at 39218dda86ac
+\stoptyping
+
+Der Plan prüft zuerst, dass die Umschreibung der alten Spitze ohne den Blob genau die neue
+Spitze des Hubs ergibt; erst dann purgt Eintrag 8 den Klon.
+\type{main} steht danach auf dem Commit des Hubs, \type{notiz} auf seiner umgeschriebenen
+Fassung, und die Einträge mit der alten Geschichte, auch der Eintrag \type{fetch} mit der Zeile
+\type{purge}, sind Stubs.
+Damit endet die Sperre, und der Push von \type{notiz} geht durch.
+Den alten \type{notiz}, der die alte Spitze von \type{main} erreicht, hätte der Hub ohnehin mit
+\type{purged} abgelehnt (\in{Abschnitt}[sec:hub-purge]); einen Branch, der weiter unten in der
+alten Geschichte abzweigt, lehnt er nicht ab, darum prüft der Klon selbst.
+
 \section[sec:phase5-open]{Offene Fragen}
 
 \startitemize
 \item Ein beschäftigter Hub (503) endet mit Exit-Code 6; die begrenzte Zahl von Wiederholungen,
-die ADR-023 dem Client gibt, ist nicht gebaut, und ein Skript wiederholt selbst.
+die ADR-023 vorsieht, fehlt dem Client, und ein Skript wiederholt selbst.
 \item Dauert der Upload eines Push länger, als das Token gilt, meldet sich der Befehl nicht neu an
 und scheitert mit 401; das traf in der Messung den ersten Push eines Verlaufs von 1~GB (ADR-023).
 \item Antwortet ein Hub mit 413, bevor er den Upload ganz gelesen hat, und schliesst die
@@ -3898,17 +4278,13 @@ die annehmende Operation lehnt ihn noch ab (ADR-025).
 einem nachgebildeten Token.
 Offen bleiben eine PIN (Merkmal \quotation{Benutzer geprüft}), ein Schlüssel im \type{ssh-agent},
 ein Lauf über das Programm \type{stemma} und andere Token (ADR-020).
-\item Purge auf dem Hub: Die Regel der Annahme ist gebaut (\in{Abschnitt}[sec:hub-purge]).
-Ein anderer Klon erkennt den Purge beim \type{fetch}, und seine Erklärungen über entfernte
-Commits zählen nicht mehr (\in{Abschnitt}[sec:fetch-purge]).
-Befehle, die entfernte Commits wieder einbrächten, lehnt der Klon ab, bis ein Mensch den Purge
-auch dort ausführt (\in{Abschnitt}[sec:fetch-purge]).
-Was ein lokaler Purge danach mit Remote-Referenzen, Erklärungen und Pull Requests tut, ist gebaut,
-ebenso \type{purge --follow}, das die Blobs selbst ableitet (\in{Abschnitt}[sec:follow-purge]).
-Der Befehl, der das Geheimnis zuerst auf dem Hub und danach im eigenen Klon entfernt, ist gebaut
-(\in{Abschnitt}[sec:purge-remote]).
-Jeder Klon behält die alten Objekte, bis er selbst einen Purge ausführt, und ein Geheimnis, das
-auf einem Hub lag, muss in jedem Fall ersetzt werden.
+\item Purge auf dem Hub: Jeder Klon behält die alten Objekte, bis ein Mensch dort
+\type{purge --follow} oder \type{purge BLOB --apply} ausführt,
+und ein Geheimnis, das auf einem Hub lag, muss in jedem Fall ersetzt werden
+(\in{Abschnitt}[sec:follow-purge]).
+Die Sperre eines Klons kennt Commits und nicht den Blob, und ein lokaler Purge eines anderen
+Blobs hebt sie auf, obwohl der Klon entfernte Commits noch hält (\in{Abschnitt}[sec:fetch-purge],
+ADR-025).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
 Vorschläge in ADR-015 und ADR-023 eingetragen
