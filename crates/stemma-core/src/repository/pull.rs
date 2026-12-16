@@ -527,8 +527,10 @@ impl Repository {
     /// directly or through a descendant of the commit. A later move to a commit
     /// that a branch or a remote reference reached before, such as a branch that a reviewer makes
     /// at the tip to look at it, or at a commit that a `fetch` brought, wrote nothing and does not
-    /// count. A remote reference reaches commits but makes no writer: the entry that moves one
-    /// (`fetch`, or the restore of one) takes what the hub holds and writes nothing (STEMMA-412).
+    /// count. A remote reference reaches commits but makes no writer: the entries that move one
+    /// (`fetch`, `push`, and the restore of either) record a state of the hub and write no commit;
+    /// a commit that a `push` sends was reached before by a local branch, or by the local `main`
+    /// that the same entry moves (STEMMA-412).
     /// The author is a claim of whoever made the commit, and `update_branch` does not compare it
     /// with the actor; the actor of the entry is the one that the authorizer let in (in open mode
     /// that is a claim as well, ADR-003). So a commit under a foreign author name still counts
@@ -558,9 +560,11 @@ impl Repository {
         // The entries are in order. A commit is reached once a branch, a tag, the working copy, or
         // a remote reference moved to it or to a descendant; the entry that does so first through
         // a branch, a tag, or the working copy is the one that brought it. A remote reference only
-        // reaches: the commits of a `fetch` were written by someone else (STEMMA-412). Within one
-        // entry the local references come first, so the entry `push`, which moves a remote
-        // reference and the local `main` of a merge together, still counts its actor.
+        // reaches: it follows the hub, so a commit that it reaches first was written in another
+        // clone, and one that this clone wrote was reached by a local reference before
+        // (STEMMA-412). Within one entry the local references come first, so the entry `push`,
+        // which moves a remote reference and the local `main` of a merge together, counts its
+        // actor for the merge commit by the entry as well as by the author of that commit.
         let mut reached: HashSet<CommitId> = HashSet::new();
         for entry in self.oplog().entries().map_err(PullError::Log)? {
             let Some(change) = entry.change() else {
@@ -617,7 +621,7 @@ impl Repository {
 /// whether one of them is in `brought`. The walk goes down from `tip` and stops at a commit that
 /// was reached before, so every commit is read once over the whole log. A commit that the store
 /// does not hold any more (a purge removed it, ADR-014) reaches only itself; any other failure of
-/// the walk refuses the approval.
+/// the walk is returned.
 fn reach(
     store: &dyn ObjectStore,
     reached: &mut HashSet<CommitId>,

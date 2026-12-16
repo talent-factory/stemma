@@ -41,8 +41,11 @@ the rest of what concerns a hub is not yet.
    opener of the pull request nor the author of a commit that it brings, and not the actor of the
    log entry that first brought such a commit under a branch, a tag, or the working copy: the
    author field is a claim of whoever made the commit, and nothing compares it with the actor
-   (STEMMA-255). The approving command and the recount ask the same question, so an entry or
-   a statement written by hand does not count.
+   (STEMMA-255). A commit that a remote reference reached before (an entry `fetch`, `push`, or
+   the restore of one) makes no actor of a later entry its writer: in a clone, a reviewer may put
+   a branch on fetched commits to look at them; the hub counts whoever pushed them through its
+   record (ADR-025, STEMMA-412). The approving command and the recount ask the same question, so
+   an entry or a statement written by hand does not count.
 5. Risk levels 0 to 3 by impact of the change. The level follows from all touched paths.
    The policy file is itself level 3.
 6. Diff display is level 1, diff computation in the merge path is level 2.

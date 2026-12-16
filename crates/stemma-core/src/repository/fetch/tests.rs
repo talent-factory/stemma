@@ -1150,3 +1150,51 @@ fn a_branch_at_a_fetched_commit_makes_its_maker_no_writer_of_it() {
     assert!(fetched.entry.is_some());
     assert_eq!(repository.pull_authors(&more).unwrap(), vec![daniel(), ana]);
 }
+
+/// A remote reference that names a commit which the store does not hold any more (a purge removed
+/// it, ADR-014) reaches only that commit, and the writers of another pull request are still
+/// counted (STEMMA-412).
+#[test]
+fn a_fetched_commit_that_the_store_lost_does_not_stop_the_count_of_writers() {
+    let dir = TempDir::new();
+    let hub = Hub::new(&dir);
+    let main = hub.line(1);
+    let feature = hub.commit("feature", vec![main[0]]);
+    hub.set("heads/main", main[0]);
+    hub.set("heads/feat", feature);
+    let ana = Actor::human("ana").unwrap();
+    let (repository, _) = Repository::clone_remote(
+        dir.path().join("clone"),
+        &InitOptions::default(),
+        &origin(),
+        &RemoteSetup::new(address()),
+        &mut hub.transport(),
+        &ana,
+        &AllowAll,
+    )
+    .unwrap();
+    assert!(repository.objects().remove(&feature.object_id()).unwrap());
+
+    let objects = repository.objects();
+    let tree = objects.get_commit(&main[0]).unwrap().unwrap().tree();
+    let commit = Commit::try_new(
+        tree,
+        vec![main[0]],
+        ChangeId::generate().unwrap(),
+        ana.clone(),
+        2,
+        "other",
+    )
+    .unwrap();
+    let other = objects.put_commit(&commit).unwrap();
+    let branch: crate::refs::BranchName = "other".parse().unwrap();
+    let operation = crate::oplog::OperationName::try_new("commit").unwrap();
+    repository
+        .update_branch(&operation, &branch, None, other, &ana, &AllowAll)
+        .unwrap();
+    // The clone has no local `main`, so the commit of Daniel below is brought as well.
+    assert_eq!(
+        repository.pull_authors(&other).unwrap(),
+        vec![ana, daniel()]
+    );
+}
