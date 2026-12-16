@@ -1235,8 +1235,8 @@ der Sperre der Referenzen einen Eintrag \type{fetch} und bewegt danach die Remot
 Hat seit dem Beginn ein Purge einen Eintrag geschrieben oder lag beim Beginn das Journal eines
 Purge vor, prüft der Fetch unter der Sperre noch einmal, denn der Purge oder sein Abbruch kann ein
 Objekt entfernt haben, das die erste Prüfung sah.
-Ein Klon liest zuerst die Liste und hält den Schlüssel des Hubs fest, sodass ein Fehler dort
-nichts anlegt.
+Ein Klon liest zuerst die Liste und hält den Schlüssel des Hubs fest
+(\in{Abschnitt}[sec:hub-key-pin]), sodass ein Fehler dort nichts anlegt.
 Dann legt er das Repository an, schreibt die Konfiguration des Remote mit der Adresse und der
 ID aus der Liste und holt mit derselben Liste, also mit denselben zwei Anfragen.
 Eine Anmeldung macht der Befehl vorher auf dem Transport.
@@ -1346,13 +1346,16 @@ Das Lesen würde eine Anfrage kosten und vor nichts schützen.
 
 \startinfobox
 {\bf Was der Befehl meldet.}
-Exit-Code 1 für eine Ablehnung, bevor etwas gesendet ist, für eine Ablehnung des Hubs (403) mit
-ihrem vollen Grund je Referenz, etwa weil ein anderer Akteur die Schreibhoheit für den Branch
-hält, und für ein veraltetes Ref-Update (409) mit dem Hinweis auf \type{fetch}.
-Exit-Code 6 für einen besetzten Hub (503) oder einen, der Anfragen begrenzt (429).
+Exit-Code 1 für eine Ablehnung, bevor etwas gesendet ist, für einen Upload, der an der
+Verbindung scheitert, für eine Ablehnung des Hubs (403) mit ihrem vollen Grund je Referenz, etwa
+weil ein anderer Akteur die Schreibhoheit für den Branch hält, und für ein veraltetes Ref-Update
+(409) mit dem Hinweis auf \type{fetch}.
+Exit-Code 6 für eine belegte Sperre der Referenzen, einen besetzten Hub (503), einen, der
+Anfragen begrenzt (429), und ein Gateway, das scheitert (502), bevor das Ref-Update gesendet ist.
+Exit-Code 5 für einen Schaden im Klon vor der Quittung.
 Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn nicht
-aufgezeichnet hat, auch nach einem 502 ohne Fehlermeldung des Protokolls auf das Ref-Update;
-ein \type{fetch} klärt es.
+aufgezeichnet hat, auch nach einem Schaden nach der Quittung und nach einem 502 ohne
+Fehlermeldung des Protokolls auf das Ref-Update; ein \type{fetch} klärt es.
 Scheitert nur der Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
 Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
 nicht, bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,
@@ -1715,8 +1718,9 @@ Ein $M$, das die Policy ändert, wird nach der alten Policy beurteilt.
 Neben der Policy von $T$ zählt im Klon die Namespace-Policy, die der \type{fetch} für dieses
 Remote festgehalten hat, denn der Hub urteilt nach seiner eigenen.
 Der Klon urteilt mit derselben Funktion wie das lokale Gate (\in{Abschnitt}[sec:main-verdict])
-und mit seinen eigenen Erklärungen; Eröffnung, Freigaben und Prüfergebnisse müssen also auch auf
-dem Hub liegen, etwa mit \type{pr submit}.
+und mit seinen eigenen Erklärungen.
+Weil der Hub erneut mit den Erklärungen urteilt, die er hält, müssen Eröffnung, Freigaben und
+Prüfergebnisse auch auf dem Hub liegen, etwa mit \type{pr submit}.
 Der Hub führt keinen Merge aus und erzeugt keinen Commit (ADR-015); er führt auch keinen fremden
 Code aus.
 Ein Prüfergebnis ist die Erklärung eines Akteurs aus dem Register, und niemand beweist den Lauf.
@@ -1731,7 +1735,8 @@ Eine Ablehnung hinterlässt nur unbenannte Objekte auf dem Hub und nichts, was z
 wäre.
 Hat ein anderer Schreiber \type{main} auf dem Hub dazwischen bewegt, antwortet der Hub
 \type{Stale}; dann beginnt der nächste Versuch, der neu holt, neu rechnet und neu signiert,
-höchstens achtmal, und eine Zeile der Ausgabe nennt den Versuch, in dem der Merge landete.
+in höchstens acht Versuchen insgesamt, und eine Zeile der Ausgabe nennt den Versuch, in dem der
+Merge landete.
 Ein gewöhnlicher Push wiederholt dagegen nicht von selbst (\in{Abschnitt}[sec:push-command]).
 Starten $k$ Merges im selben Moment, landet der $i$-te im Versuch $i$; so gemessen mit vier
 Schreibern, und jede Wiederholung kostete 0,5 Sekunden am kurzen und 1,8 Sekunden am langen
@@ -1760,12 +1765,14 @@ Hub die Zeiger im Klon und auf dem Hub bewegen.
 
 \startinfobox
 {\bf Was \type{pr merge} über einen Hub meldet.}
-Exit-Code 1 für eine Ablehnung des Gates im Klon oder auf dem Hub, mit dem Urteil
-(\in{Tabelle}[tab:gate-verdicts]).
-Exit-Code 6 für einen besetzten Hub und für ein \type{main}, das sich in jedem der acht Versuche
-bewegte.
-Exit-Code 3, wenn der Hub den Merge vielleicht hält und der Klon ihn nicht aufgezeichnet hat;
-ein erneuter \type{pr merge} zeichnet ihn auf.
+Exit-Code 1 für \type{--level}, für ein lokales \type{main} mit Commits, die der Hub nicht hat,
+für einen Purge des Hubs, dem der Klon nicht gefolgt ist, für eine Ablehnung des Gates im Klon
+mit dem Urteil (\in{Tabelle}[tab:gate-verdicts]) und für eine Ablehnung des Hubs (403) mit
+ihrem Grund.
+Exit-Code 6 für einen besetzten Hub (503), einen, der Anfragen begrenzt (429), und für ein
+\type{main}, das sich in jedem der acht Versuche bewegte.
+Exit-Code 3, wenn der Hub den Merge vielleicht oder sicher hält und der Klon ihn nicht
+aufgezeichnet hat; ein erneuter \type{pr merge} zeichnet ihn auf.
 \stopinfobox
 
 \subsection[sec:hub-gate]{Das Gate auf dem Hub}
@@ -3957,7 +3964,7 @@ Anas Branches und ihr Arbeitsverzeichnis bleiben, wie sie sind.
 
 {\bf Die Lage.}
 Der Betreiber wechselt den Schlüssel des Hubs (\type{rotate-key} in stemma-hub).
-Der Hub führt den alten Schlüssel danach als früheren Schlüssel für die Einträge 1 bis 2 der
+Der Hub führt den alten Schlüssel danach als früheren Schlüssel für die Einträge 1 und 2 der
 Aufzeichnung, und er gibt den neuen Fingerabdruck über einen zweiten Kanal bekannt.
 
 {\bf Die Befehle.}
@@ -3988,8 +3995,11 @@ früheren nennt (\in{Abschnitt}[sec:hub-key-pin]).
 Ana vergleicht den Fingerabdruck aus der Meldung mit dem, den der Betreiber genannt hat, und erst
 dann hält \type{remote pin} den neuen fest, mit einem Eintrag \type{remote-pin}, der beide
 Schlüssel nennt.
-Die Erklärung, die der Hub mit dem alten Schlüssel signiert hat, prüft \type{op verify} über die
-Liste der früheren Schlüssel.
+\type{op verify} prüft die Eröffnung in Anas Klon gegen das Register; die Signatur des Hubs auf
+einer gehaltenen Erklärung prüft der Fetch, für die Zeit vor dem Wechsel über die Liste der
+früheren Schlüssel.
+Unter den sechs Einträgen von Anas Log ist neben \type{remote-pin} der Wechsel auf einen Branch
+\type{feat}, den Ana für die Freigabe angelegt hat.
 Einen Anker von Anas Log hält der Hub noch nicht, denn Ana hat noch nicht gepusht; ihr nächster
 Push oder \type{op anchor} sendet ihn.
 Daniel hält den neuen Schlüssel in seinem Klon auf dieselbe Weise fest.
@@ -4080,8 +4090,7 @@ Der \type{fetch} sendet die festgehaltenen Commits als \type{have} und schreibt 
 der Klon nicht mehr schreiben konnte.
 Den Branch \type{main} legt ein Klon erst nach dem Fetch an, also legt ihn Ana mit
 \type{switch -c} an der Remote-Referenz an; \type{rebase} lehnt einen Branch ohne Commit ab.
-Danach steht ihr Klon, wie ihn ein ungestörtes \type{clone} hinterlassen hätte, bis auf die
-Nummern der Einträge.
+Danach steht ihr Klon, wie ihn ein ungestörtes \type{clone} hinterlassen hätte.
 
 \subsection[sec:workflow-stolen-key]{Ein gestohlener Schlüssel}
 
@@ -4111,15 +4120,18 @@ Nothing was changed; a revert or a purge is for the humans to decide.
 
 Der Bericht schreibt nichts, weder im Klon noch auf dem Hub.
 Hier hat der Schlüssel nur getan, was Daniel selbst getan hat.
-Fände Daniel einen fremden Eintrag, wären die nächsten Schritte Sache der Menschen:
-Er widerruft den Schlüssel mit \type{register revoke} und bringt das Register über einen Pull
-Request nach \type{main}; ab dem Eintrag der Aufzeichnung, der \type{main} auf den Widerruf
-bewegt, zählt der Schlüssel nicht mehr, und seine Freigaben verfallen
-(\in{Abschnitt}[sec:hub-gate]).
-Was der Schlüssel nach \type{main} gebracht hat, nimmt ein Revert oder ein Purge zurück.
-Ist der Schlüssel eines Owners gestohlen, kann der Dieb das Register selbst ändern; dann sperrt
-der Betreiber den Schlüssel auf dem ganzen Hub, und ein Owner des Namespace friert das Repository
-mit \type{namespace freeze} ein (\in{Abschnitt}[sec:namespace-requests]).
+Findet Daniel einen fremden Eintrag, sind die nächsten Schritte Sache der Menschen.
+Daniels Schlüssel ist der eines Owners, und mit ihm kann der Dieb das Register selbst ändern.
+Darum sperrt zuerst der Betreiber den Schlüssel auf dem ganzen Hub, und ein Owner des Namespace
+friert das Repository mit \type{namespace freeze} ein (\in{Abschnitt}[sec:namespace-requests]);
+danach bringen die Owner das Register in Ordnung.
+Für den Schlüssel eines Mitglieds wie Ana genügt der Weg über das Register: Ein Owner widerruft
+ihn mit \type{register revoke} und bringt das Register über einen Pull Request nach
+\type{main}.
+Ab dem Eintrag der Aufzeichnung, der \type{main} auf den Widerruf bewegt, zählt der Schlüssel
+nicht mehr, und seine Freigaben verfallen (\in{Abschnitt}[sec:hub-gate]).
+Was der Schlüssel nach \type{main} gebracht hat, nimmt in beiden Fällen ein Revert oder ein Purge
+zurück.
 
 \subsection[sec:workflow-purge]{Ein Geheimnis vom Hub und aus jedem Klon entfernen}
 
@@ -4177,8 +4189,9 @@ und löscht die alten Objekte (\in{Abschnitt}[sec:purge-remote]).
 Die Datei \type{zugang.txt} bleibt im Arbeitsverzeichnis, jetzt unverfolgt.
 
 Ana erfährt den Purge mit ihrem nächsten \type{fetch}.
-Ihr Branch \type{notiz} zweigt von der alten Geschichte ab, also bringt jeder Befehl, der ihn
-bewegt oder sendet, entfernte Commits mit, und der Klon lehnt ab
+Ihr Branch \type{notiz} zweigt von der alten Geschichte ab, also lehnt der Klon jeden Befehl
+ab, der ihn mit einem anderen Branch zusammenführt, neu aufspielt oder sendet (\type{merge},
+\type{rebase}, \type{pr merge}, \type{push}); ein \type{commit} auf ihm bleibt möglich
 (\in{Abschnitt}[sec:fetch-purge]):
 
 \starttyping
@@ -4235,8 +4248,10 @@ Spitze des Hubs ergibt; erst dann purgt Eintrag 8 den Klon.
 \type{main} steht danach auf dem Commit des Hubs, \type{notiz} auf seiner umgeschriebenen
 Fassung, und die Einträge mit der alten Geschichte, auch der Eintrag \type{fetch} mit der Zeile
 \type{purge}, sind Stubs.
-Damit endet die Sperre, und der Push von \type{notiz} geht durch; der Hub hätte einen Branch auf
-der alten Geschichte ohnehin mit \type{purged} abgelehnt (\in{Abschnitt}[sec:hub-purge]).
+Damit endet die Sperre, und der Push von \type{notiz} geht durch.
+Den alten \type{notiz}, der die alte Spitze von \type{main} erreicht, hätte der Hub ohnehin mit
+\type{purged} abgelehnt (\in{Abschnitt}[sec:hub-purge]); einen Branch, der weiter unten in der
+alten Geschichte abzweigt, lehnt er nicht ab, darum prüft der Klon selbst.
 
 \section[sec:phase5-open]{Offene Fragen}
 
@@ -4261,8 +4276,9 @@ einem nachgebildeten Token.
 Offen bleiben eine PIN (Merkmal \quotation{Benutzer geprüft}), ein Schlüssel im \type{ssh-agent},
 ein Lauf über das Programm \type{stemma} und andere Token (ADR-020).
 \item Purge auf dem Hub: Jeder Klon behält die alten Objekte, bis ein Mensch dort
-\type{purge --follow} ausführt, und ein Geheimnis, das auf einem Hub lag, muss in jedem Fall
-ersetzt werden (\in{Abschnitt}[sec:follow-purge]).
+\type{purge --follow} oder \type{purge BLOB --apply} ausführt,
+und ein Geheimnis, das auf einem Hub lag, muss in jedem Fall ersetzt werden
+(\in{Abschnitt}[sec:follow-purge]).
 Die Sperre eines Klons kennt Commits und nicht den Blob, und ein lokaler Purge eines anderen
 Blobs hebt sie auf, obwohl der Klon entfernte Commits noch hält (\in{Abschnitt}[sec:fetch-purge],
 ADR-025).
