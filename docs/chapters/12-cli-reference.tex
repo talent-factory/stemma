@@ -4967,15 +4967,21 @@ Commits, eine Zeile mit dem Fingerabdruck wie bei \type{remote add} und eine Zei
 {\bf Fehler.} Exit-Code 1, ohne dass ein Verzeichnis entsteht: ein unerwarteter Schlüssel und
 die Fehler des Hubs wie bei \type{remote add}; ebenso ein Ziel, das es gibt und das kein leeres
 Verzeichnis ist, denn der Klon mischte sich mit dem, was dort liegt. Das prüft der Befehl, bevor er
-den Hub fragt. Exit-Code 6 wie bei \type{remote add}. Exit-Code 3: Das Repository ist
+den Hub fragt. Exit-Code 1 auch, wenn das Anlegen des Repositorys selbst scheitert, etwa am
+Speicher: Der Befehl entfernt das unfertige Repository, aber das Zielverzeichnis und die
+fehlenden Elternverzeichnisse, die er dafür anlegte, bleiben leer stehen.
+Exit-Code 5: Beim Anlegen des Repositorys melden sein Log oder sein Speicher einen Schaden;
+auch dann bleibt höchstens das leere Zielverzeichnis.
+Exit-Code 6 wie bei \type{remote add}. Exit-Code 3: Das Repository ist
 angelegt, aber das Sichern seines Verzeichnisses, der Fetch oder der Branch \type{main} kam
 nicht zu Ende, oder die Ausgabe liess sich nicht schreiben. Das Verzeichnis bleibt;
 ein \type{fetch} dort setzt fort, und die Meldung nennt den Aufruf \type{switch}, der
 \type{main} anlegt. Fehlt die Konfiguration des Remote, etwa weil schon das Sichern scheiterte,
 sagt die Meldung, dass das Verzeichnis zu löschen und der Klon zu wiederholen ist.
 
-{\bf Wiederholen.} Nach Exit-Code 1 und 6 ist kein Repository angelegt, und der Aufruf lässt
-sich wiederholen. Nennt die Meldung ein unfertiges Verzeichnis, das sich nicht entfernen liess,
+{\bf Wiederholen.} Nach Exit-Code 1, 5 und 6 ist kein Repository angelegt, und der Aufruf lässt
+sich wiederholen; ein leeres Zielverzeichnis, das stehen blieb, nimmt er an.
+Nennt die Meldung ein unfertiges Verzeichnis, das sich nicht entfernen liess,
 löscht man es zuerst, denn solange es dort liegt, lehnt ein zweiter Aufruf das Verzeichnis ab.
 Nach einem Erfolg, nach Exit-Code 3 und nach einem Absturz, der das Verzeichnis
 zurückliess, lehnt ein zweiter Aufruf das Verzeichnis ab (Exit-Code 1).
