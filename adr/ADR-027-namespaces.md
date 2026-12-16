@@ -10,7 +10,9 @@ requests of a namespace as built", decided in ADR-030) with the commands of a cl
 repository (STEMMA-364, ADR-030, decisions 20 to 23, see "The release of an old name and the
 visibility as built"). The founding commit and the answer to rules that cannot be told came
 with STEMMA-367 (see "The namespace policy as built"), the same answer to a statement with
-STEMMA-370. The rest is not built, and nothing of it was measured.
+STEMMA-370. That a namespace repository is never public was decided on 2026-12-16 and built in
+the client by STEMMA-410 (see "A namespace repository holds the rules" and "The release of an
+old name and the visibility as built"). The rest is not built, and nothing of it was measured.
 
 ## Context
 
@@ -50,8 +52,15 @@ namespace comes to be with the first push of its namespace repository, which the
 if the register holds the key of the request as an owner: the rule of ADR-024 for every
 repository. The founding commit also holds `.stemma-policy` and `.stemma-namespace-policy`
 (STEMMA-367, see "The namespace policy as built"). After that the owners are the human owners
-in this register alone, and the hub keeps no second list of owners. A reservation that is not completed lapses. An agent has no account and
-creates no namespace.
+in this register alone, and the hub keeps no second list of owners. A reservation that is not
+completed lapses. An agent has no account and creates no namespace.
+
+A namespace repository is never public. Its readers are the ones that the section on reading
+below names, and the visibility statement of a repository (ADR-030, decision 22) does not apply
+to it: a change to public is refused, whoever signs it. *(Decided by the author on 2026-12-16,
+STEMMA-410.)* The reason: the register of the namespace repository names the owners of the
+namespace and their keys, in a course those of the teachers, and one wrong statement would show
+them to everyone.
 
 Rejected: a namespace repository for everything (entering thirty students as readers would be
 level 3 commits), an ordinary repository that carries the policy, a namespace that only the
@@ -142,6 +151,12 @@ owner.
   outside one. While "private only" holds, a change to public is refused and a change to private
   is allowed; when the setting is lifted, a repository whose own visibility is public is public
   again.
+- The namespace repository is the exception: it is never public, and a change to public is
+  refused, whoever signs it, also while "private only" is lifted. *(Decided by the author on
+  2026-12-16, STEMMA-410; it continues the decision of 2026-12-11, STEMMA-398.)* Its readers stay
+  the ones named above. A clone does not need it for the gate (line `namespace-policy` of the
+  list of references, ADR-023), so nothing that a clone checks is lost; the limit for a reader
+  of a public repository who stands in no register stays as named above.
 
 Rejected: a coarse role from the token of the identity provider, a list changed with the token
 alone (the token is transport and no proof), readers per repository in addition, reading per
@@ -149,7 +164,11 @@ reference (ADR-015: every clone holds the full store), and a namespace repositor
 reads who may read a repository of the namespace, so without a token if one of them is public.
 That was the rule until 2026-12-11. Its reason, that a clone could not recompute the namespace
 policy otherwise, does not carry: a clone takes the policy from the list of references and does
-not read the namespace repository for it.
+not read the namespace repository for it. Rejected as well, for now: an opt-in by the owners
+of a namespace that makes its namespace repository public, for projects that want to show their
+rules (STEMMA-410). It would put the names and the keys of the owners in front of everyone with
+one statement, and nothing that a clone checks needs it. It can come later as a decision of its
+own.
 
 ### Names and IDs
 
@@ -434,6 +453,13 @@ the hub answers them in its own repository.
   `previous`, `unchanged`, and `private-only` in `statement-refused`. The command is
   `stemma remote visibility` (chapter 12). The list of repositories keeps its format and names the
   own visibility.
+- **A namespace repository is never public** *(STEMMA-410)*. The client tells it by its address:
+  the last component is the reserved name `namespace` (`RemoteAddress::names_namespace_repository`),
+  which no other repository can have. `Repository::submit_visibility` refuses a change to public
+  of such a remote with `SubmitError::NamespaceRepository` before anything is sent, and
+  `stemma remote visibility` refuses it before the sign-in, with exit code 1. A change to private
+  goes to the hub as before. The hub refuses a change to public of a namespace repository on its
+  own, so that a client of another making cannot bypass the rule; that check belongs to the hub.
 
 ## Consequences
 
@@ -455,8 +481,9 @@ the hub answers them in its own repository.
 - [ ] The change of a namespace by a repository. The model does not rule it out, because the ID
       stays, but it would need the consent of both sides and changes the namespace policy that
       holds without a commit.
-- [ ] Whether an owner may make the namespace repository itself public with a statement
-      `visibility` (ADR-030, decision 22). The rule on who reads it does not decide this.
+- [x] Whether an owner may make the namespace repository itself public with a statement
+      `visibility` (ADR-030, decision 22). No: a namespace repository is never public
+      (2026-12-16, STEMMA-410, see "A namespace repository holds the rules").
 - [ ] A list of refused attempts per namespace (trigger: a course asks for it).
 - [ ] The settings of a hub (who may create a namespace, the bounds, the grace periods) and its
       file formats belong to stemma-hub.

@@ -403,6 +403,20 @@ impl RemoteAddress {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether the address names the namespace repository of a namespace (ADR-027): its last
+    /// component after the host is the fixed name
+    /// [`NAMESPACE_REPOSITORY`](crate::protocol::namespace::NAMESPACE_REPOSITORY). That name is
+    /// reserved for namespaces and repositories alike, so no other repository has such an
+    /// address.
+    pub fn names_namespace_repository(&self) -> bool {
+        let rest = self
+            .0
+            .split_once("://")
+            .map_or(self.0.as_str(), |(_, rest)| rest);
+        rest.rsplit_once('/')
+            .is_some_and(|(_, last)| last == crate::protocol::namespace::NAMESPACE_REPOSITORY)
+    }
 }
 
 impl fmt::Display for RemoteAddress {
@@ -1034,6 +1048,29 @@ mod tests {
             .flat_map(|line| [line, "\n"])
             .collect::<String>()
             .into_bytes()
+    }
+
+    // A namespace repository is never public (ADR-027, STEMMA-410).
+    #[test]
+    fn an_address_names_the_namespace_repository_by_its_last_component() {
+        for address in [
+            "https://hub.example/course/namespace",
+            "http://127.0.0.1:8080/course/namespace",
+            "https://hub.example/prefix/course/namespace",
+        ] {
+            let address = RemoteAddress::try_new(address).unwrap();
+            assert!(address.names_namespace_repository(), "{address}");
+        }
+        for address in [
+            ADDRESS,
+            "https://namespace",
+            "https://hub.example/namespace/exercise-1",
+            "https://hub.example/course/namespaces",
+            "https://hub.example/course/my-namespace",
+        ] {
+            let address = RemoteAddress::try_new(address).unwrap();
+            assert!(!address.names_namespace_repository(), "{address}");
+        }
     }
 
     #[test]

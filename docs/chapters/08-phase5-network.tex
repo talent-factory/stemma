@@ -3300,6 +3300,12 @@ Die Sichtbarkeit ist eine Einstellung des Repositorys auf dem Hub
 (\in{Abschnitt}[sec:hub-auth]).
 Ändern darf sie nur ein menschlicher Owner des Registers an der Spitze von \type{main}, kein
 Agent, innerhalb eines Namespace und ausserhalb.
+Eine Ausnahme ist das Namespace-Repository: Es ist nie öffentlich, und den Wechsel zu öffentlich
+lehnt der Hub ab, wer ihn auch signiert (ADR-027).
+Sein Register nennt die Owner des Namespace mit ihren Schlüsseln, in einem Kurs die der
+Lehrpersonen, und eine einzige falsche Erklärung zeigte sie allen.
+Ein Klon braucht das Namespace-Repository für das Gate nicht, denn die Liste der Referenzen
+bringt die Namespace-Policy mit (\type{namespace-policy}).
 
 \startitemize[n]
 \item Der Owner liest die Erklärungen des Repositorys und signiert eine Erklärung
@@ -3407,6 +3413,9 @@ Eine Umbenennung meldet der Befehl mit dem neuen Namen; Remotes, die den alten N
 ändert er nicht.
 \type{remote visibility} meldet sich immer an, auch bei einem Remote ohne Anmeldung, liest die
 Erklärungen des Hubs und signiert nach der letzten der Sichtbarkeit.
+Nennt die Adresse des Remotes ein Namespace-Repository, also endet sie auf \type{/namespace},
+lehnt der Befehl den Wechsel zu öffentlich schon vor der Anmeldung ab und sendet nichts
+(Exit-Code 1).
 Die gehaltene Antwort prüft der Befehl gegen den festgehaltenen Schlüssel des Hubs und die ID
 des Repositorys; im Klon schreibt er nichts, die Erklärung kommt mit dem nächsten Fetch.
 Hat ein anderer Owner die Sichtbarkeit dazwischen geändert, lehnt der Hub mit \type{previous} ab,

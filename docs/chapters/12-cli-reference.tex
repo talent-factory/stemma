@@ -4888,6 +4888,10 @@ Dann signiert er die Erklärung \type{visibility}, reicht sie ein und prüft die
 gegen den festgehaltenen Schlüssel des Hubs.
 Im Klon schreibt er nichts: kein Eintrag, keine Konfiguration und keine Erklärung in der Menge;
 die gehaltene Erklärung kommt mit dem nächsten Fetch.
+Ein Namespace-Repository ist nie öffentlich (ADR-027).
+Endet die Adresse des Remote auf \type{/namespace}, dem reservierten Namen des
+Namespace-Repositorys, lehnt der Befehl \type{public} vor der Anmeldung ab und sendet nichts;
+\type{private} reicht er wie sonst ein.
 
 {\bf Textform.}
 \type{Set the visibility of the repository <ID> of the remote `<Remote>` to <Sichtbarkeit>} und
@@ -4897,7 +4901,8 @@ die Zeile \type{Held by the hub as statement <Nummer>; it reaches this clone wit
 der Erklärung) und \type{number}.
 
 {\bf Fehler.}
-Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{private-only} (der
+Exit-Code 1: \type{public} für ein Namespace-Repository, bevor etwas gesendet ist;
+eine Ablehnung des Hubs mit ihrem Grund, darunter \type{private-only} (der
 Namespace verlangt \quotation{nur privat}), \type{unchanged} (das Repository hat diese
 Sichtbarkeit schon), \type{not-owner} (kein menschlicher Owner), \type{key}, \type{no-main},
 \type{frozen} und \type{previous -} (die Erklärungen des Hubs sind zurückgegangen, seit der
@@ -4928,6 +4933,15 @@ Nach Erfolg lehnt der Hub denselben Wunsch mit \type{unchanged} ab.
 $ stemma remote visibility origin public --key ~/.ssh/id_ed25519 --actor "human daniel"
 Set the visibility of the repository 0f3c... of the remote `origin` to public
 Held by the hub as statement 4; it reaches this clone with the next fetch
+\stoptyping
+
+Für das Namespace-Repository eines Kurses endet derselbe Wunsch vor der Anmeldung mit
+Exit-Code 1:
+
+\starttyping
+$ stemma remote visibility rules public --key ~/.ssh/id_ed25519 --actor "human daniel"
+stemma: the remote is the namespace repository of a namespace, which is never public
+(ADR-027): its register names the owners of the namespace and their keys; nothing was sent
 \stoptyping
 
 \section{clone}

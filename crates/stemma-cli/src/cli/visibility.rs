@@ -6,9 +6,11 @@
 //! statement among them as the previous one, signs a visibility statement with the same key, and
 //! submits it. The held answer is checked against the pinned key of the hub and the repository ID
 //! of the remote, as for every submission. Nothing is written into the clone: the held statement
-//! reaches it with the next fetch.
+//! reaches it with the next fetch. A namespace repository is never public (ADR-027, STEMMA-410):
+//! a change to public of a remote whose address names one is refused before the sign-in.
 //!
-//! Exit codes (chapter 12): 0 when the hub holds the statement; 1 for a refusal of the hub
+//! Exit codes (chapter 12): 0 when the hub holds the statement; 1 for a change to public of a
+//! namespace repository, for a refusal of the hub
 //! (`private-only`, `unchanged`, `key`, `not-owner`, `no-main`, `frozen`, and `previous -`, which
 //! says that the statements of the hub went back), a renamed repository, a statement that cannot
 //! be signed, a hub that cannot be reached or gives no answer of the protocol with another
@@ -27,7 +29,7 @@ use stemma_core::failure::FailureKind;
 use stemma_core::protocol::held::StatementRefusal;
 use stemma_core::protocol::namespace::Visibility;
 use stemma_core::remote::RemoteName;
-use stemma_core::repository::Outcome;
+use stemma_core::repository::{Outcome, SubmitError};
 use stemma_core::signature::SshKeygen;
 use stemma_core::AllowAll;
 
@@ -88,6 +90,15 @@ pub(super) fn remote_visibility(
     let repository = open(&args.common.repository)?;
     let config = named_remote(&repository, &args.remote)?;
     let visibility = Visibility::from(args.visibility);
+    // A namespace repository is never public (ADR-027, STEMMA-410): the core refuses it too,
+    // but only after the sign-in, which is a request of its own.
+    if visibility == Visibility::Public && config.address.names_namespace_repository() {
+        return Err(NetworkError::refused(format!(
+            "{}; nothing was sent",
+            SubmitError::NamespaceRepository
+        ))
+        .into());
+    }
     let mut transport = connect_signed_in(&config, &args.key, "; nothing was sent")
         .map_err(|unconnected| unconnected.error)?;
     let submission = repository

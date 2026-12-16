@@ -1778,6 +1778,15 @@ fn hold(number: u64, hub_key: String) -> Step {
 /// A clone with the remote `origin` at the scripted hub, which answers `steps` after the list of
 /// references of `remote add`.
 fn clone_with_remote(keys: &Keys, steps: impl FnOnce(&HubAddress) -> Vec<Step>) -> (Dir, Hub) {
+    clone_with_remote_at(keys, "course/exercise-1", steps)
+}
+
+/// [`clone_with_remote`] with the repository at `path` on the scripted hub.
+fn clone_with_remote_at(
+    keys: &Keys,
+    path: &str,
+    steps: impl FnOnce(&HubAddress) -> Vec<Step>,
+) -> (Dir, Hub) {
     let refs = refs_of(keys);
     let hub = Hub::start(|hub| {
         let mut all: Vec<Step> = vec![always(message(refs))];
@@ -1785,7 +1794,7 @@ fn clone_with_remote(keys: &Keys, steps: impl FnOnce(&HubAddress) -> Vec<Step>) 
         all
     });
     let clone = common::repository();
-    let address = format!("{}/course/exercise-1", hub.address);
+    let address = format!("{}/{path}", hub.address);
     let added = run(
         clone.path(),
         &[
@@ -2035,6 +2044,36 @@ fn remote_visibility_ends_with_6_for_a_gateway_that_fails_before_the_statement_i
         assert!(result.stderr.contains(said), "{}", result.stderr);
         assert!(result.stdout.is_empty(), "{}", result.stdout);
     }
+}
+
+// A namespace repository is never public (ADR-027, STEMMA-410).
+#[test]
+fn remote_visibility_refuses_to_make_a_namespace_repository_public_before_the_sign_in() {
+    let Some(keys) = keys() else { return };
+    let (clone, hub) = clone_with_remote_at(&keys, "course/namespace", |_| Vec::new());
+    let result = run(
+        clone.path(),
+        &[
+            "remote",
+            "visibility",
+            "origin",
+            "public",
+            "--key",
+            &keys.owner,
+            "--actor",
+            common::ACTOR,
+        ],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("never public (ADR-027)")
+            && result.stderr.contains("nothing was sent"),
+        "{}",
+        result.stderr
+    );
+    assert!(result.stdout.is_empty(), "{}", result.stdout);
+    // The hub saw the list of references of `remote add` and nothing after it.
+    assert_eq!(hub.paths().len(), 1, "{:?}", hub.paths());
 }
 
 #[test]
