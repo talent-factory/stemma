@@ -454,7 +454,8 @@ The release of an old name and the visibility of a repository (STEMMA-364):
   public repository.
 - The checked-in examples are `namespace-statement-name-release`, `statement-visibility`,
   `error-namespace-refused-not-old-name`, `error-namespace-refused-lapsed`,
-  `error-statement-refused-private-only`, and `error-statement-refused-previous`.
+  `error-statement-refused-private-only`, and `error-statement-refused-previous`; STEMMA-414
+  adds `error-statement-refused-namespace-repository`.
 
 ## Consequences
 

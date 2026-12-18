@@ -468,6 +468,9 @@ the hub answers them in its own repository.
   `accept_statement` refuses a change to public with `namespace-repository -` (403) before the
   lock, whoever signs it, also while "private only" is lifted. `CurrentVisibility` keeps its two
   fields. `stemma remote visibility` names the reason with exit code 1, behind its own check.
+  The refusal takes effect once the hub passes the context (STEMMA-411). A client older than the
+  reason cannot read it and reports an answer that it cannot read; the hub holds nothing either
+  way.
 
 ## Consequences
 

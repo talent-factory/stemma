@@ -732,7 +732,8 @@ error not-readable                                             may not read
   `policy <text>`, `not-owner -` for a purge (STEMMA-310) and a visibility statement
   (STEMMA-364), `frozen <reason>` for a repository that an owner of its namespace froze (ADR-030,
   STEMMA-360), and for a visibility statement `previous <hash or ->`, `unchanged -`, and
-  `private-only -` (ADR-030, decision 22, STEMMA-364).
+  `private-only -` (ADR-030, decision 22, STEMMA-364), and `namespace-repository -` (ADR-027,
+  STEMMA-414).
 - **Rules of the namespace that cannot be told** *(STEMMA-370)*. A statement to a repository of
   a namespace whose rules cannot be told for a fault of the data is answered with
   `error refused` and the line `update namespace-rules <reason>` (`Refused::NamespaceRules`)

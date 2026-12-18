@@ -1890,7 +1890,7 @@ fn remote_visibility_ends_with_1_for_a_refusal_and_6_for_a_later_statement() {
         (
             StatementRefusal::NamespaceRepository,
             1,
-            "the namespace repository of a namespace, which is never public",
+            "the hub holds no new statement",
         ),
         (
             StatementRefusal::Unchanged,

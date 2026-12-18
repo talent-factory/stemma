@@ -7,8 +7,9 @@
 //! submits it. The held answer is checked against the pinned key of the hub and the repository ID
 //! of the remote, as for every submission. Nothing is written into the clone: the held statement
 //! reaches it with the next fetch. A namespace repository is never public (ADR-027, STEMMA-410):
-//! a change to public of a remote whose address names one is refused before the sign-in, and the
-//! hub refuses it as well with `namespace-repository` (STEMMA-414), whatever the address says.
+//! a change to public of a remote whose address names one is refused before the sign-in, and a
+//! hub that names the namespace repository to its accepting operation refuses it as well with
+//! `namespace-repository` (STEMMA-414), whatever the address says.
 //!
 //! Exit codes (chapter 12): 0 when the hub holds the statement; 1 for a change to public of a
 //! namespace repository, for a refusal of the hub (`namespace-repository`, `private-only`,
@@ -141,6 +142,15 @@ pub(super) fn remote_visibility(
                 ),
                 FailureKind::Locked,
             )
+            .into())
+        }
+        // The hub refuses the change to public of a namespace repository also when a hub of
+        // before holds the same statement, so this answer does not say that nothing changed.
+        Outcome::Refused(refusal @ StatementRefusal::NamespaceRepository) => {
+            return Err(NetworkError::refused(format!(
+                "{refusal}; the hub holds no new statement, and the visibility statements that \
+                 it holds show whether an earlier one made the repository public"
+            ))
             .into())
         }
         Outcome::Refused(refusal) => {
