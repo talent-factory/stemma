@@ -4020,8 +4020,8 @@ sofort ein; der Hub hält es als Erklärung 2.
 Eintrag 6 (\type{switch}) legt \type{feat} an der Remote-Referenz an und setzt HEAD und den
 Working-Copy-Commit darauf.
 Daniels Commit macht Ana dabei nicht zu seiner Schreiberin, denn eine Remote-Referenz hat ihn
-erreicht, bevor ihr Branch ihn nannte (ADR-004, Regel 4); sonst wären Prüfung und Freigabe nicht
-unabhängig.
+erreicht, bevor ihr Branch ihn nannte (ADR-004, Regel 4); sonst lehnte \type{pr approve} die
+Freigabe als Freigabe der eigenen Arbeit ab.
 Eintrag 7 (\type{pr-approve}) legt die Freigabe ab, und die Einreichung nennt jede Erklärung
 des Pull Request mit ihrer Nummer auf dem Hub; die Eröffnung und die Prüfung hielt er schon.
 
@@ -4076,8 +4076,8 @@ Ihr lokales \type{main}, ihr Branch und ihr Arbeitsverzeichnis bleiben, wie sie 
 Eintrag 12 (\type{rebase}) spielt den Commit \quotation{Termine} auf dem Merge-Commit neu auf:
 \type{termine} geht von \type{b3:8727…31b5} auf \type{b3:fb16…6d68}, und der Working-Copy-Commit
 folgt.
-So prüft und pusht Ana den Stand, den der Hub hat; auf Stufe~3 zählt ein Prüfergebnis nur, wenn
-es die aktuelle Spitze von \type{main} als Basis nennt.
+So prüft und pusht Ana den Stand, den der Hub hat; auf den Stufen 2 und 3 zählt ein Prüfergebnis
+nur, wenn es die aktuelle Spitze von \type{main} als Basis nennt.
 Eintrag 13 (\type{push}) bewegt die Remote-Referenz von \type{termine} nach der Quittung und
 sendet den Anker ihres Log.
 
@@ -4157,7 +4157,7 @@ stemma: the transport failed: timeout: per read; whether the hub accepted
   the push is not known, a fetch says it; run `stemma fetch origin`
 \stoptyping
 
-Der Befehl endet nach der Frist für ein Lesen (60 Sekunden) mit Exit-Code 3.
+Der Befehl endet nach der Frist des Clients für ein Lesen (60 Sekunden) mit Exit-Code 3.
 Er hat keinen Eintrag geschrieben, und die Remote-Referenz von \type{termine} steht am alten
 Commit, denn ohne Quittung bewegt sich im Klon nichts (\in{Abschnitt}[sec:push-command]).
 Auf dem Hub steht Eintrag 5 der Aufzeichnung, der \type{termine} auf den neuen Commit bewegt hat.
@@ -4230,7 +4230,8 @@ Klon nicht mehr schreiben konnte.
 Hier brach der Strom so früh ab, dass noch kein Commit ganz angekommen war; darum empfängt der
 Fetch alle neun.
 Eine Zeile über Erklärungen fehlt, denn der Fetch wählt nur die Erklärungen offener
-Pull Requests (\in{Abschnitt}[sec:fetch-statements]), und der einzige ist gemergt.
+Pull Requests und jedes Schliessen (\in{Abschnitt}[sec:fetch-statements]), und der einzige Pull
+Request ist gemergt.
 Den Branch \type{main} legt ein Klon erst nach dem Fetch an, also legt ihn Ana mit
 \type{switch -c} an der Remote-Referenz an; \type{rebase} lehnt einen Branch ohne Commit ab.
 Danach steht ihr Klon, wie ihn ein ungestörtes \type{clone} hinterlassen hätte.
@@ -4238,7 +4239,8 @@ Danach steht ihr Klon, wie ihn ein ungestörtes \type{clone} hinterlassen hätte
 \subsection[sec:workflow-stolen-key]{Ein gestohlener Schlüssel}
 
 {\bf Die Lage.}
-Anas Laptop ist gestohlen worden, und mit ihm ihr Schlüssel (\in{Abschnitt}[sec:threat-model]).
+Ana muss annehmen, dass eine Kopie ihres privaten Schlüssels in fremde Hände gelangt ist, etwa
+aus einer Sicherung (\in{Abschnitt}[sec:threat-model]); sie selbst hat ihn noch.
 Ana hat ein neues Schlüsselpaar \type{ana-neu} erzeugt und Daniel den öffentlichen Teil gegeben.
 Daniel will wissen, was der alte Schlüssel auf dem Hub getan hat, und er soll ab jetzt nicht mehr
 zählen.
@@ -4307,8 +4309,8 @@ Als Owner ändert Daniel den Eintrag einer anderen Identität.
 \type{register} schreibt nur die Datei, und erst der Commit (Einträge 27 und 28) hält sie fest.
 Das Register hat Stufe~3, also braucht der Pull Request die Freigabe eines Owners, der ihn nicht
 eröffnet hat, und das ist Ana.
-Ihr neuer Schlüssel zählt aber erst, wenn der Pull Request auf \type{main} liegt, denn das Gate
-liest das Register von $T$.
+Ihr neuer Schlüssel zählt aber erst, wenn der Pull Request auf \type{main} liegt, denn der Hub
+urteilt mit dem Register von $T$.
 Ana gibt deshalb mit dem alten Schlüssel frei, der bis dahin gilt:
 
 \starttyping
@@ -4341,7 +4343,9 @@ vor der Freigabe zurück auf \type{termine}.
 Ein Befehl, der eine Erklärung signiert, prüft die Signatur gegen das Register des Commits, auf
 den HEAD führt; auf \type{schluessel} ist der alte Schlüssel dort schon widerrufen, und
 \type{pr approve} lehnt ihn ab.
-Aus demselben Grund steht Daniel vor dem Merge wieder auf \type{main}:
+Auch \type{pr merge} urteilt im Klon mit dem Register an HEAD, bevor es etwas sendet; auf
+\type{schluessel} zählte Anas Freigabe dort nicht.
+Darum steht Daniel vor dem Merge wieder auf \type{main}:
 
 \starttyping
 $ stemma pr merge f4a13a3e1bda --key ../keys/daniel
@@ -4357,8 +4361,8 @@ Schlüssel nicht mehr (\in{Abschnitt}[sec:hub-gate]).
 In Daniels Klon bewegt Eintrag 34 (\type{push}) \type{main} und die Remote-Referenz, Eintrag 35
 hält den Merge fest, und weil HEAD auf \type{main} steht, bringt Eintrag 36 sein
 Arbeitsverzeichnis und den Working-Copy-Commit auf die neue Spitze.
-Wer den alten Schlüssel jetzt benutzt, wird vom Hub nicht mehr angemeldet; Ana meldet sich mit
-dem neuen an:
+Mit dem alten Schlüssel darf jetzt niemand mehr das Repository lesen; Ana meldet sich mit dem
+neuen an:
 
 \starttyping
 $ stemma fetch --key ../keys/ana
@@ -4375,11 +4379,15 @@ Die Ablehnung endet mit Exit-Code 1; der Hub sagt nicht, ob es das Repository gi
 Die beiden Merges bleiben, wie sie sind.
 Freigaben des alten Schlüssels zählen ab jetzt für keinen Pull Request mehr; seine anderen
 Erklärungen von vor dem Widerruf zählen weiter (\in{Abschnitt}[sec:hub-gate]).
-Ist der gestohlene Schlüssel der eines Owners, der allein ist, gibt es keinen zweiten Owner, der
-den Widerruf freigibt, und der Dieb kann das Register selbst ändern.
-Dann sperrt zuerst der Betreiber den Schlüssel auf dem ganzen Hub, und ein Owner des Namespace
-friert das Repository mit \type{namespace freeze} ein (\in{Abschnitt}[sec:namespace-requests]);
-danach bringen die Owner das Register in Ordnung.
+Der Weg über den Pull Request lässt dem Dieb ein Fenster: Bis \type{main} den Widerruf trägt,
+zählt der Schlüssel.
+Der Dieb kann damit freigeben wie Ana, und weil Ana Owner ist, kann er \type{main} mit einer
+Purge-Erklärung ohne Gate bewegen (\in{Abschnitt}[sec:hub-purge]) und so auch das Register
+ändern.
+Für den Schlüssel eines Owners genügt der Widerruf deshalb nur, solange der Dieb nicht handelt.
+Hat er gehandelt oder ist das Fenster zu gross, sperrt zuerst der Betreiber den Schlüssel auf dem
+ganzen Hub, und ein Owner des Namespace friert das Repository mit \type{namespace freeze} ein
+(\in{Abschnitt}[sec:namespace-requests]); danach bringen die Owner das Register in Ordnung.
 
 \subsection[sec:workflow-purge]{Ein Geheimnis vom Hub und aus jedem Klon entfernen}
 
