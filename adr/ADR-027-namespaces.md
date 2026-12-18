@@ -457,7 +457,8 @@ the hub answers them in its own repository.
 - **A namespace repository is never public** *(STEMMA-410)*. The client tells it by its address:
   the last component is the reserved name `namespace` (`RemoteAddress::names_namespace_repository`),
   which no other repository can have. It reads the path as a hub or a proxy may resolve it:
-  percent-decoded, with `.` and `..` resolved, and without regard to case. `Repository::submit_visibility` refuses a change to public
+  percent-decoded as a whole (so `%2F` separates too), split at `/` and `\`, with `.` and `..`
+  resolved, and without regard to case. `Repository::submit_visibility` refuses a change to public
   of such a remote with `SubmitError::NamespaceRepository` before anything is sent, and
   `stemma remote visibility` refuses it before the sign-in, with exit code 1. A change to private
   goes to the hub as before. The check on the hub side is not built: `CurrentVisibility` names

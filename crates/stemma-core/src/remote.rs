@@ -408,9 +408,10 @@ impl RemoteAddress {
     /// component of its path is the fixed name
     /// [`NAMESPACE_REPOSITORY`](crate::protocol::namespace::NAMESPACE_REPOSITORY). That name is
     /// reserved for namespaces and repositories alike, so no other repository has such an
-    /// address. The path is read as a hub or a proxy in front of it may resolve it: each
-    /// component percent-decoded, `.` and empty components dropped, `..` taking the one before
-    /// it away, and the name compared without regard to case.
+    /// address. The path is read as a hub or a proxy in front of it may resolve it: the whole
+    /// path percent-decoded first, so that `%2F` separates components too, then split at `/` and
+    /// `\\`, `.` and empty components dropped, `..` taking the one before it away, and the name
+    /// compared without regard to case.
     pub fn names_namespace_repository(&self) -> bool {
         let rest = self
             .0
@@ -419,9 +420,10 @@ impl RemoteAddress {
         let Some((_, path)) = rest.split_once('/') else {
             return false;
         };
-        let mut components: Vec<String> = Vec::new();
-        for component in path.split('/').map(percent_decoded) {
-            match component.as_str() {
+        let path = percent_decoded(path);
+        let mut components: Vec<&str> = Vec::new();
+        for component in path.split(['/', '\\']) {
+            match component {
                 "" | "." => {}
                 ".." => {
                     components.pop();
@@ -435,10 +437,10 @@ impl RemoteAddress {
     }
 }
 
-/// `component` with each `%` and two hexadecimal digits replaced by the byte they name; a `%`
+/// `path` with each `%` and two hexadecimal digits replaced by the byte they name; a `%`
 /// without two such digits stays as it is.
-fn percent_decoded(component: &str) -> String {
-    let bytes = component.as_bytes();
+fn percent_decoded(path: &str) -> String {
+    let bytes = path.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut at = 0;
     while at < bytes.len() {
@@ -1106,6 +1108,9 @@ mod tests {
             "https://hub.example/course/namespace/x/..",
             "https://hub.example/course/%6Eamespace",
             "https://hub.example/course/Namespace",
+            "https://hub.example/course%2Fnamespace",
+            "https://hub.example/course/namespace/x%2F..",
+            "https://hub.example/course\\namespace",
         ] {
             let address = RemoteAddress::try_new(address).unwrap();
             assert!(address.names_namespace_repository(), "{address}");

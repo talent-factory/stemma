@@ -4891,8 +4891,9 @@ die gehaltene Erklärung kommt mit dem nächsten Fetch.
 Ein Namespace-Repository ist nie öffentlich (ADR-027).
 Endet der Pfad der Adresse des Remote auf \type{/namespace}, dem reservierten Namen des
 Namespace-Repositorys, lehnt der Befehl \type{public} vor der Anmeldung ab und sendet nichts.
-Den Pfad liest er, wie ihn ein Hub auflösen kann: mit aufgelöster Prozent-Kodierung, ohne
-\type{.} und \type{..} und ohne Unterschied der Gross- und Kleinschreibung;
+Den Pfad liest er, wie ihn ein Hub auflösen kann: mit aufgelöster Prozent-Kodierung, sodass
+auch \type{%2F} trennt, mit dem umgekehrten Schrägstrich als Trenner, ohne \type{.} und \type{..}
+und ohne Unterschied der Gross- und Kleinschreibung;
 \type{private} reicht er wie sonst ein.
 
 {\bf Textform.}
