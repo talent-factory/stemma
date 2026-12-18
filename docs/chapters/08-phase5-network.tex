@@ -3996,7 +3996,7 @@ lesen den Kopf aus dem lokalen Branch:
 \starttyping
 $ stemma pr list
 4 open feat df0e2f6a72ba by human daniel approvals unknown (the branch
-  `feat` does not exist) id 765615da03b8
+  `feat` does not exist) id 765615da03b8 hub
 $ stemma check record remotes/origin/heads/feat \
 >     --base remotes/origin/heads/main --result pass \
 >     --key ../keys/ana --remote origin
@@ -4227,6 +4227,8 @@ To undo it: stemma op restore 3
 
 Der \type{fetch} sendet die festgehaltenen Commits als \type{have} und schreibt Eintrag 2, den der
 Klon nicht mehr schreiben konnte.
+Hier brach der Strom so früh ab, dass noch kein Commit ganz angekommen war; darum empfängt der
+Fetch alle neun.
 Eine Zeile über Erklärungen fehlt, denn der Fetch wählt nur die Erklärungen offener
 Pull Requests (\in{Abschnitt}[sec:fetch-statements]), und der einzige ist gemergt.
 Den Branch \type{main} legt ein Klon erst nach dem Fetch an, also legt ihn Ana mit
