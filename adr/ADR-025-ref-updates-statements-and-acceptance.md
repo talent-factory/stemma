@@ -703,7 +703,9 @@ error not-readable                                             may not read
   agree with the record, as the ref update does, and reads the held statements. A statement that
   the hub holds already is answered with the lines that it holds it with, so a sender whose
   answer was lost submits again; an opening whose pull request ended is final, and the same
-  opening submitted again is refused with `not-open`, as the local writer refuses it. Then the
+  opening submitted again is refused with `not-open`, as the local writer refuses it. A change to
+  public of a namespace repository is refused before the lock with `namespace-repository`, also
+  when a hub of before held it (see "The visibility of a repository as built"). Then the
   key must be an
   active key of the register at the tip of `main`, the authorizer must allow `pr-open`,
   `pr-approve`, `pr-close` or `check`, and the rules of the kind hold:
@@ -1244,13 +1246,13 @@ endpoint of the repository and held in its list, which every reader sees.
   that the hub holds (`previous <that hash or ->`); the visibility is not the own one already
   (`unchanged -`); and a change to public is refused while the namespace has "private only"
   (`private-only -`), a change to private never. A change to public of a namespace repository
-  (`AcceptContext::with_namespace_repository`) is refused before the lock, beside the kind and
-  whoever signs it (`namespace-repository -`, ADR-027, STEMMA-414). No authorizer is asked. The own visibility and
-  "private only" are data of the hub, which passes them with `AcceptContext::with_visibility`
-  (`CurrentVisibility`); a hub that passes none refuses the statement with `kind visibility`. The
-  last held visibility statement is found by the accepting operation among the held statements,
-  under the lock (`last_visibility`). The freeze is checked by the hub before, as for every
-  statement ("A frozen repository").
+  (`AcceptContext::with_namespace_repository`) is refused before the lock, after the kind,
+  whoever signs it (`namespace-repository -`, ADR-027, STEMMA-414). No authorizer is asked. The
+  own visibility and "private only" are data of the hub, which passes them with
+  `AcceptContext::with_visibility` (`CurrentVisibility`); a hub that passes none refuses the
+  statement with `kind visibility`. The last held visibility statement is found by the accepting
+  operation among the held statements, under the lock (`last_visibility`). The freeze is checked
+  by the hub before, as for every statement ("A frozen repository").
 - **The fetch.** The selection of a fetch brings every held visibility statement into the set of
   a clone; the fold of the evidence ignores it.
 - **The client.** `Repository::submit_visibility` reads the statements of the hub, signs after

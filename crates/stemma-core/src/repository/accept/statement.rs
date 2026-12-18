@@ -900,8 +900,9 @@ impl Repository {
     /// The call takes the lock of the references, as [`accept_ref_update`](Self::accept_ref_update)
     /// does, so statements and ref updates have one order. Before the lock only the form is
     /// judged: the repository that the statement names, its signature, its kind, and a change
-    /// to public of a namespace repository. Under the lock it reads the record, completes a ref update that stopped after its entry, checks
-    /// that the references agree with the record, reads the held statements, and then checks:
+    /// to public of a namespace repository. Under the lock it reads the record, completes a ref
+    /// update that stopped after its entry, checks that the references agree with the record,
+    /// reads the held statements, and then checks:
     ///
     /// - the signature and an active key of the register at the tip of `main`, and the
     ///   authorizer for `pr-open`, `pr-approve`, `pr-close`, `check`, or `purge`;
@@ -939,10 +940,11 @@ impl Repository {
     /// not accept.
     ///
     /// A statement that the hub holds already is answered with the lines that it holds it with,
-    /// and nothing is written, so a sender whose answer was lost can submit again. The one
-    /// exception is an opening whose pull request ended: it is final, and the same opening
-    /// submitted again is refused as [`StatementRefusal::NotOpen`], as the local writer refuses
-    /// it.
+    /// and nothing is written, so a sender whose answer was lost can submit again. There are two
+    /// exceptions. An opening whose pull request ended is final, and the same opening submitted
+    /// again is refused as [`StatementRefusal::NotOpen`], as the local writer refuses it. A change
+    /// to public of a namespace repository is refused before the lock
+    /// ([`StatementRefusal::NamespaceRepository`]), also when a hub of before held it.
     ///
     /// # Errors
     ///
