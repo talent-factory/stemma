@@ -1523,6 +1523,139 @@ fn approve_and_merge_judge_by_the_register_of_the_hub_and_not_by_head() {
     assert_eq!(world.hub.branch("main"), Some(branch_commit(copy, "main")));
 }
 
+#[test]
+fn a_key_that_only_the_register_of_head_holds_signs_nothing_for_the_hub() {
+    // The other direction (STEMMA-415): a branch that adds a key to the register does not make
+    // it count before it is on `main` of the hub. The clone refuses the statement before it
+    // writes an entry, as the hub would refuse it.
+    let Some((world, _bot)) = world_with_bot() else {
+        return;
+    };
+    let Some(added) = generate_key(world._keys.path(), "bot2") else {
+        return;
+    };
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "keys"]);
+    ok(copy, &["switch", "--actor", ACTOR, "keys"]);
+    ok(
+        copy,
+        &[
+            "register",
+            "add-key",
+            &format!("{added}.pub"),
+            "--identity",
+            "agent bot",
+            "--actor",
+            ACTOR,
+        ],
+    );
+    ok(
+        copy,
+        &["commit", "--actor", ACTOR, "-m", "a second key of the bot"],
+    );
+    let main = branch_commit(copy, "main");
+    let entries = world.hub.entries();
+    let before = operations(copy);
+    let checked = run(
+        copy,
+        &[
+            "check", "record", "--actor", AGENT, "--key", &added, "--result", "pass", "--base",
+            &main, "keys", "--remote", "origin",
+        ],
+    );
+    assert_eq!(checked.code, 1, "{}", checked.stderr);
+    assert!(
+        checked.stderr.contains("nothing is written"),
+        "{}",
+        checked.stderr
+    );
+    assert_eq!(operations(copy), before);
+    assert_eq!(world.hub.entries(), entries);
+}
+
+#[test]
+fn a_pull_request_that_only_the_register_of_the_hub_places_is_found() {
+    // Daniel's second key is in the register of `main` on the hub; the branch that HEAD names
+    // retires it. An opening signed with it counts on the hub, so `pr close` and `pr submit`
+    // find the pull request by the register of the hub when the one of HEAD places none
+    // (STEMMA-415).
+    let mut second = None;
+    let Some(world) = World::with(|copy, keys, _| {
+        let key = generate_key(keys, "daniel2")?;
+        ok(
+            copy,
+            &[
+                "register",
+                "add-key",
+                &format!("{key}.pub"),
+                "--actor",
+                ACTOR,
+            ],
+        );
+        second = Some(key);
+        Some(())
+    }) else {
+        return;
+    };
+    let second = second.unwrap();
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    ok(copy, &["switch", "--actor", ACTOR, "feat"]);
+    world.commit(copy, "feature\n");
+    let pushed = world.push(copy, &["feat"]);
+    assert_eq!(pushed.code, 0, "{}", pushed.stderr);
+    ok(copy, &["switch", "--actor", ACTOR, "main"]);
+    ok(copy, &["branch", "--actor", ACTOR, "retire"]);
+    ok(copy, &["switch", "--actor", ACTOR, "retire"]);
+    ok(
+        copy,
+        &[
+            "register",
+            "retire",
+            &format!("{second}.pub"),
+            "--actor",
+            ACTOR,
+        ],
+    );
+    ok(
+        copy,
+        &["commit", "--actor", ACTOR, "-m", "retire the second key"],
+    );
+
+    let opened = run(
+        copy,
+        &[
+            "pr", "open", "--actor", ACTOR, "--key", &second, "feat", "--remote", "origin",
+        ],
+    );
+    assert_eq!(opened.code, 0, "{}", opened.stderr);
+    // The register of HEAD does not place the opening, so `pr list` does not show it.
+    assert_eq!(ok(copy, &["pr", "list"]).stdout, "");
+    let number = opened
+        .stdout
+        .strip_prefix("Opened pull request ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap()
+        .to_owned();
+    let submitted = run(
+        copy,
+        &["pr", "submit", "--actor", ACTOR, "--key", &second, &number],
+    );
+    assert_eq!(submitted.code, 0, "{}", submitted.stderr);
+    let closed = run(
+        copy,
+        &["pr", "close", "--actor", ACTOR, "--key", &second, &number],
+    );
+    assert_eq!(closed.code, 0, "{}", closed.stderr);
+    assert!(
+        closed
+            .stdout
+            .contains(&format!("Closed pull request {number} ")),
+        "{}",
+        closed.stdout
+    );
+}
+
 /// The value after the first `key` in `json`: a string without its quotes, or a number.
 fn value_after(json: &str, key: &str) -> String {
     let rest = &json[json

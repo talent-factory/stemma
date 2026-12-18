@@ -1527,6 +1527,81 @@ fn a_merge_that_loses_to_another_writer_repeats_on_the_new_tip() {
 }
 
 #[test]
+fn a_merge_judges_each_attempt_by_the_register_of_the_new_tip() {
+    // The caller gives the register of the first commit, where the key of the bot is active, and
+    // the bot approved. Between the fetch and the update of the first attempt, another pull
+    // request lands on the hub a register that revokes that key. The second attempt reads the
+    // register of the new tip (STEMMA-415): the approval is void, and the clone refuses before
+    // it sends a second update, as the hub would refuse it.
+    let mut m = Merging::new();
+    m.approve(true);
+    let mut revoked = register_of();
+    revoked.revoke(&agent("bot"), &bot().public(), 1).unwrap();
+    let register = revoked.encode();
+    let files = m.f.files_with(&register, &[]);
+    let theirs = m.f.commit("ana", &files, vec![m.root]);
+    let target = PushTarget::new(name("heads/other"), Some(theirs));
+    m.f.push_by(&ana(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    // The register has level 3: a check, and the approval of an owner who did not open it.
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("other"), theirs, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &ana()).unwrap();
+    m.f.hub().submit(&opening);
+    let checked = Checked::try_new(
+        Some(repository_id()),
+        theirs,
+        Some(m.root),
+        CheckResult::Pass,
+    )
+    .unwrap();
+    m.f.hub()
+        .submit(&Statement::sign(Body::Check(checked), &mia()).unwrap());
+    let approval = Approval::new(Some(repository_id()), opening.hash(), theirs);
+    m.f.hub()
+        .submit(&Statement::sign(Body::Approval(approval), &daniel()).unwrap());
+    let root = m.root;
+    let hash = opening.hash();
+    *m.f.hub().before_update.borrow_mut() = Some(Box::new(move |hub: &Hub| {
+        let store = hub.repository.objects();
+        let tree = store.get_commit(&theirs).unwrap().unwrap().tree();
+        let commit = Commit::try_new(
+            tree,
+            vec![root],
+            ChangeId::generate().unwrap(),
+            human("daniel"),
+            2,
+            "Merge pull request",
+        )
+        .unwrap();
+        let landed = store.put_commit(&commit).unwrap();
+        let moved = hub.move_of("heads/main", landed, Some(hash));
+        let update =
+            RefUpdatePayload::try_new(address(), repository_id(), vec![moved], daniel().public())
+                .unwrap()
+                .sign(&daniel())
+                .unwrap();
+        hub.accept(&update).unwrap();
+    }));
+    let updates = m.f.hub().updates.get();
+
+    let error = m.merge().unwrap_err();
+
+    assert!(
+        matches!(
+            &error,
+            RemoteMergeError::Gate(gate) if matches!(**gate, GateError::NotApproved { .. })
+        ),
+        "{error:?}"
+    );
+    // Only the update of the first attempt was sent; `main` of the clone follows nothing.
+    assert_eq!(m.f.hub().updates.get(), updates + 1);
+    assert_eq!(m.f.local("main"), Some(m.root));
+    assert_eq!(m.pr_merges(), 0);
+}
+
+#[test]
 fn the_loop_ends_after_its_bound_when_main_never_stands_still() {
     let mut m = Merging::new();
     m.approve(true);

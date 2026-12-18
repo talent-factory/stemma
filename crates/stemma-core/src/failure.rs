@@ -380,6 +380,23 @@ impl Classify for crate::receive::ConnectivityError {
     }
 }
 
+/// A register that does not parse, is missing, or is not a file is damage; a storage that fails
+/// while it is read is not, and a later call can succeed.
+impl Classify for crate::register::ModeError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            Self::RegisterMissing | Self::Parse(_) | Self::Missing | Self::NotRegisterFile => {
+                FailureKind::Damaged
+            }
+            // A body that is not canonical has no error of the store, and is damage.
+            Self::Store(error) => error
+                .store_error()
+                .map_or(FailureKind::Damaged, Classify::kind),
+            Self::Head(_) | Self::Io(_) => FailureKind::Other,
+        }
+    }
+}
+
 impl Classify for crate::repository::AcceptError {
     fn kind(&self) -> FailureKind {
         match self {
@@ -418,19 +435,7 @@ impl Classify for crate::repository::AcceptError {
             }
             // A register of `main` that does not parse, or a `main` without one, is no state
             // that an accepted update left.
-            Self::Register(error) => match &**error {
-                crate::register::ModeError::RegisterMissing
-                | crate::register::ModeError::Parse(_)
-                | crate::register::ModeError::Missing
-                | crate::register::ModeError::NotRegisterFile => FailureKind::Damaged,
-                // A body that is not canonical has no error of the store, and is damage.
-                crate::register::ModeError::Store(error) => error
-                    .store_error()
-                    .map_or(FailureKind::Damaged, Classify::kind),
-                crate::register::ModeError::Head(_) | crate::register::ModeError::Io(_) => {
-                    FailureKind::Other
-                }
-            },
+            Self::Register(error) => error.kind(),
             // The namespace of a new tip of `main` (STEMMA-367): an object that is missing or not
             // canonical is damage, a storage that fails is not. For the namespace policy the
             // accepting operation read the objects again (`damaged`), as for the policy.

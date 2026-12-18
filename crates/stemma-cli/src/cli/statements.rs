@@ -142,6 +142,38 @@ pub(super) fn resolve_pull(
     }
 }
 
+/// Resolves the pull request that a command acts on, as [`resolve_pull`] does: with the register
+/// of HEAD, and, if that names none, with the register of the tip of `main` on the hub of each
+/// remote, or of `wanted` ([`register_of_hub`]). A hub places an opening by that register, so an
+/// opener that only it holds, such as an agent registered after the local `main`, is found too
+/// (STEMMA-415). A pull request found that way is one for the repository of that remote; without
+/// one, the error of the first try stands.
+pub(super) fn resolve_acted_on(
+    repository: &Repository,
+    text: &str,
+    wanted: Option<&RemoteName>,
+) -> Result<PullRequest, CliError> {
+    let first = resolve_pull(repository, register_of(repository)?.as_ref(), text);
+    let Err(error) = first else {
+        return first;
+    };
+    let remotes = match wanted {
+        Some(name) => vec![(name.clone(), named_remote(repository, name)?)],
+        None => repository
+            .remotes()
+            .map_err(|error| NetworkError::of_kind(error.to_string(), error.kind()))?,
+    };
+    for (name, config) in remotes {
+        let register = register_of_hub(repository, &name)?;
+        if let Ok(pull) = resolve_pull(repository, register.as_ref(), text) {
+            if pull.repository() == Some(config.repository) {
+                return Ok(pull);
+            }
+        }
+    }
+    Err(error)
+}
+
 /// The configuration of the remote `name`.
 pub(super) fn named_remote(
     repository: &Repository,
@@ -701,11 +733,7 @@ pub(super) fn write_out(out: &mut dyn Write, text: &str) -> Result<(), CliError>
 pub(super) fn pr_submit(args: PrSubmitArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let who = actor(args.hub.actor)?;
     let repository = open(&args.hub.repository)?;
-    let pull = resolve_pull(
-        &repository,
-        register_of(&repository)?.as_ref(),
-        &args.hub.pull,
-    )?;
+    let pull = resolve_acted_on(&repository, &args.hub.pull, args.remote.as_ref())?;
     let destination = Destination::of_pull(&repository, &pull, args.remote.as_ref(), false)?
         .ok_or_else(|| {
             NetworkError::refused(format!(

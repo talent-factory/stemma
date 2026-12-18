@@ -3707,6 +3707,10 @@ auf welchen Commit HEAD führt, zählt dann nicht.
 Das gilt auch für \type{pr submit} und \type{check record} mit \type{--remote}.
 Fehlt die Remote-Referenz, etwa mit \type{--offline} ohne bekanntes Remote, gilt das Register
 an HEAD.
+Den Pull Request suchen \type{close}, \type{approve}, \type{merge} und \type{submit} zuerst mit
+dem Register an HEAD und, wenn es keinen nennt, mit dem Register von \type{T};
+so finden sie auch eine Eröffnung, deren Schlüssel nur der Hub kennt.
+\type{list} und \type{show} lesen nur und zeigen die Pull Requests nach dem Register an HEAD.
 Öffnen darf nur, wer den Branch
 schreiben darf: In einem durchsetzenden Repository hält der Akteur dazu eine gültige Lease
 (Abschnitt \type{lease}). Für einen Branch ist höchstens ein Pull Request offen.
