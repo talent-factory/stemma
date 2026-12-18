@@ -30,7 +30,7 @@ All routine tasks run through `just` (see `justfile`, list with `just`):
 ## Releases
 
 - The version is written once, in `[workspace.package]` of `Cargo.toml`. `stemma --version` and the title page of the book read it (`just book` passes it to ConTeXt); never write it anywhere else.
-- One phase is one minor version: phase 2 is `0.2.0`, phase 3 is `0.3.0`, phase 4 is `0.4.0`. A state frozen for review is a pre-release such as `0.3.0-rc.1`.
+- One phase is one minor version: phase 2 is `0.2.0`, phase 3 is `0.3.0`, phase 4 is `0.4.0`, phase 5 is `0.5.0`. A state frozen for review is a pre-release such as `0.3.0-rc.1`.
 - A release tag is `v<version>`, for example `v0.3.0`. Raise the version in `Cargo.toml` in the PR that closes the phase, and run `just release-check v0.3.0` before the tag is set. The tags `phase-1-rc1` and `phase-2-rc1` are older than this rule and stay as they are.
 - Before the tag is set, the human first makes a Stemma commit for the release state with `just stemma-sync` (if it prints `Nothing to commit`, the last sync commit already is the release state), in the root of the repository (never in a Git worktree), and then runs `stemma op verify` (`docs/agents/stemma-alongside-git.md`, section "At a release").
   The anchor and the entry it prints go into the release notes as the section `Stemma history` ("Entry N is the commit ..."), in the format of the notes of `v0.2.0` (read them with `gh release view v0.2.0`).

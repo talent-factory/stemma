@@ -1520,7 +1520,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stemma-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "stemma-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "caseless",
@@ -1549,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "stemma-remote"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "log",
  "rustls",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "stemma-tui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ratatui",
  "stemma-core",

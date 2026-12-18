@@ -6,8 +6,8 @@ exclude = ["fuzz"]
 
 [workspace.package]
 # The only place of the version: `stemma --version` and the title page of the book read it. One
-# phase is one minor version (phase 4 is 0.4.0). See "Releases" in CLAUDE.md.
-version = "0.4.0"
+# phase is one minor version (phase 5 is 0.5.0). See "Releases" in CLAUDE.md.
+version = "0.5.0"
 edition = "2021"
 # `File::try_lock`, which holds the guard of the lock of the references (ADR-008).
 rust-version = "1.89"
