@@ -101,7 +101,7 @@ pub struct RemoteMerge {
 impl Repository {
     /// Lands the open pull request `pull` (a [`PullName`]) on the `main` of the remote `remote`
     /// and then on the local `main` (ADR-019, ADR-025): fetches, judges the change locally on
-    /// the tip `T` of `main` on the hub by the policy of `T` and `mode`, as
+    /// the tip `T` of `main` on the hub by the policy and the register of `T`, as
     /// [`merge_gate_by_policy`](Self::merge_gate_by_policy) does, builds `M` without a move,
     /// sends the ref update with the opening as its evidence, and only after the receipt moves
     /// the local `main` and the remote reference with one entry `push` and writes `pr-merge`.
@@ -116,11 +116,13 @@ impl Repository {
     /// hub counts the statements that it holds, so the opening and the evidence must have been
     /// submitted to it. The local `main`
     /// moves without a working copy: the caller brings the worktree along with
-    /// [`follow_main`](Self::follow_main).
+    /// [`follow_main`](Self::follow_main). The register of `mode` resolves the name of the pull
+    /// request before the first fetch, and counts in an attempt only if `T` holds no register.
     ///
     /// # Errors
     ///
-    /// [`RemoteMergeError::Gate`] for a refusal of the authorizer, a refusal of the local
+    /// [`RemoteMergeError::Gate`] for a refusal of the authorizer, a register of `T` that cannot
+    /// be read ([`GateError::Register`]), a refusal of the local
     /// verdict, a head or a local `main` that reaches commits that a purge of the hub removed
     /// while this clone
     /// has not followed it ([`GateError::Unfollowed`], ADR-025, also for a failed read of that
@@ -234,6 +236,13 @@ impl Repository {
             .map_err(|error| gate(GateError::Refs(error)))?
             .ok_or(gate(GateError::NoMain))?;
         let tip = at.commit;
+        // The hub judges by the register of `T` (chapter 8), so the verdict and the entries of
+        // this attempt do too, whatever commit HEAD of this clone names (STEMMA-415). A `T`
+        // without a register is no state that the hub accepts; the register of the caller then
+        // stays, and the hub would refuse the update.
+        let at_tip = Register::at_commit(self.objects(), &tip)
+            .map_err(|error| gate(GateError::Register(Box::new(error))))?;
+        let register = at_tip.as_ref().or(register);
         // The local `main` follows the hub: it may be behind `T`, and never beside it.
         let local = self
             .refs()

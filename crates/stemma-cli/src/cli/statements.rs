@@ -57,7 +57,7 @@ use super::network::{
     connect, connect_noting, key_hint, parse_remote_name, read_public_key, renamed, renamed_to,
     unchanged, with_status, NetworkError,
 };
-use super::review::{pull_error, pull_kind, register_of};
+use super::review::{pull_error, pull_kind, register_of, register_of_hub};
 use super::{actor, mask_controls, open, short_id, CliError, ACTOR_ENV};
 use crate::op_log::{quote, JSON_SCHEMA};
 
@@ -140,6 +140,39 @@ pub(super) fn resolve_pull(
             Err(NetworkError::refused(message).into())
         }
     }
+}
+
+/// Resolves the pull request that a command acts on, as [`resolve_pull`] does: with the register
+/// of HEAD, and, if that fails, with the register of the tip of `main` on the hub of each remote,
+/// or of `wanted` ([`register_of_hub`]). A hub places an opening by that register, so an opener
+/// that only it holds, such as an agent registered after the local `main`, is found too
+/// (STEMMA-415). Only a pull request for the repository of that remote counts; a try that fails
+/// there is skipped. Without one, the error of the first try stands, unless the remotes or a
+/// register of a hub cannot be read: that error is returned instead.
+pub(super) fn resolve_acted_on(
+    repository: &Repository,
+    text: &str,
+    wanted: Option<&RemoteName>,
+) -> Result<PullRequest, CliError> {
+    let first = resolve_pull(repository, register_of(repository)?.as_ref(), text);
+    let Err(error) = first else {
+        return first;
+    };
+    let remotes = match wanted {
+        Some(name) => vec![(name.clone(), named_remote(repository, name)?)],
+        None => repository
+            .remotes()
+            .map_err(|error| NetworkError::of_kind(error.to_string(), error.kind()))?,
+    };
+    for (name, config) in remotes {
+        let register = register_of_hub(repository, &name)?;
+        if let Ok(pull) = resolve_pull(repository, register.as_ref(), text) {
+            if pull.repository() == Some(config.repository) {
+                return Ok(pull);
+            }
+        }
+    }
+    Err(error)
 }
 
 /// The configuration of the remote `name`.
@@ -477,6 +510,17 @@ impl Destination {
         self.repository
     }
 
+    /// The register by which the hub judges the statement: that of the tip of `main` on the hub
+    /// ([`register_of_hub`]), not that of HEAD (STEMMA-415). Without a known remote, with
+    /// `--offline`, it is the register of HEAD.
+    pub(super) fn register(&self, repository: &Repository) -> Result<Option<Register>, CliError> {
+        let register = match &self.remote {
+            Some((name, _)) => register_of_hub(repository, name)?,
+            None => register_of(repository)?,
+        };
+        Ok(register)
+    }
+
     /// The remote and its configuration, for a submission now.
     fn remote(&self) -> Result<(&RemoteName, &RemoteConfig), CliError> {
         self.remote
@@ -690,8 +734,7 @@ pub(super) fn write_out(out: &mut dyn Write, text: &str) -> Result<(), CliError>
 pub(super) fn pr_submit(args: PrSubmitArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let who = actor(args.hub.actor)?;
     let repository = open(&args.hub.repository)?;
-    let register = register_of(&repository)?;
-    let pull = resolve_pull(&repository, register.as_ref(), &args.hub.pull)?;
+    let pull = resolve_acted_on(&repository, &args.hub.pull, args.remote.as_ref())?;
     let destination = Destination::of_pull(&repository, &pull, args.remote.as_ref(), false)?
         .ok_or_else(|| {
             NetworkError::refused(format!(
@@ -701,6 +744,8 @@ pub(super) fn pr_submit(args: PrSubmitArgs, out: &mut dyn Write) -> Result<(), C
             ))
         })?;
     let (remote, config) = destination.remote()?;
+    // The statements that the hub would count: by the register of the tip of its `main`.
+    let register = destination.register(&repository)?;
     let hashes = hashes_of_pull(&repository, register.as_ref(), &pull)?;
     let result = send(
         &repository,

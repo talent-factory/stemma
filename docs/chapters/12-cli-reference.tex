@@ -3701,6 +3701,16 @@ auch den Hash der Eröffnung (Zeile \type{opening}, Repository-Format 24); \type
 In einem durchsetzenden Repository signiert der Befehl die Erklärung mit dem Schlüssel und prüft
 die Signatur gegen das Register, bevor er etwas schreibt; in einem offenen trägt die Erklärung
 weder Schlüssel noch Signatur.
+Für einen Hub ist das Register das von \type{T}, der Spitze von \type{main} auf dem Hub, wie
+\type{remotes/REMOTE/heads/main} sie seit dem letzten Fetch nennt, denn mit ihm urteilt der Hub;
+auf welchen Commit HEAD führt, zählt dann nicht.
+Das gilt auch für \type{pr submit} und \type{check record} mit \type{--remote}.
+Fehlt die Remote-Referenz, etwa mit \type{--offline} ohne bekanntes Remote, gilt das Register
+an HEAD.
+Den Pull Request suchen \type{close}, \type{approve}, \type{merge} und \type{submit} zuerst mit
+dem Register an HEAD und, wenn es keinen nennt, mit dem Register von \type{T};
+so finden sie auch eine Eröffnung, deren Schlüssel nur der Hub kennt.
+\type{list} und \type{show} lesen nur und zeigen die Pull Requests nach dem Register an HEAD.
 Öffnen darf nur, wer den Branch
 schreiben darf: In einem durchsetzenden Repository hält der Akteur dazu eine gültige Lease
 (Abschnitt \type{lease}). Für einen Branch ist höchstens ein Pull Request offen.
@@ -3903,7 +3913,8 @@ Vorbedingungen: ein Remote mit diesem Repository und einem festgehaltenen Schlü
 und ein lokales \type{main}, das die Spitze des Hubs oder ein Vorfahre von ihr ist, oder keins.
 Der Befehl holt wie \type{fetch},
 beurteilt die Änderung auf der Spitze \type{T} von \type{main} auf dem Hub
-nach der Policy von \type{T} und den Erklärungen des Klons,
+nach der Policy und dem Register von \type{T} und den Erklärungen des Klons,
+gleich, auf welchen Commit HEAD führt,
 baut \type{M} mit dem einen Elternteil \type{T}, ohne etwas zu bewegen,
 und sendet das Ref-Update mit der Eröffnung als Beleg.
 Der Hub beurteilt es erneut, mit den Erklärungen, die er hält;
