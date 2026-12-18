@@ -1251,7 +1251,7 @@ Danach bewegt \type{fetch} nur Remote-Referenzen, nie einen lokalen Branch.
 Den eigenen Branch bringt \type{rebase remotes/origin/heads/main} nach, oder ein Branch, der mit
 \type{switch -c} an der Remote-Referenz beginnt und dann mit \type{merge} zusammengeführt wird;
 so entscheidet der Akteur, wann sich seine Arbeitskopie ändert, und jeder Schritt hat seinen
-eigenen Eintrag.
+eigenen Eintrag (\in{Abschnitt}[sec:workflow-main-moved]).
 Eine gespeicherte Zuordnung von Branch und Remote-Referenz, wie sie Git mit \type{upstream}
 kennt, gibt es nicht.
 Wie ein Klon und ein Fetch in einer Sitzung aussehen, zeigt
@@ -3864,14 +3864,18 @@ Geht ein Hub verloren, geht die Aufzeichnung verloren und kein Objekt.
 Dieser Abschnitt setzt die Befehle der Phase zu einer Sitzung zusammen, wie
 \in{Abschnitt}[sec:phase4-workflows] es für die Zusammenarbeit in einem Klon tut.
 Daniel hat das Repository \type{notizen} wie in \in{Kapitel}[chap:phase1] angelegt, es mit
-\type{enforce} in den durchsetzenden Modus genommen und Ana mit \type{register add-human} als
-Mitglied eingetragen.
-Eine Policy gibt den Textdateien die Stufe~0 (\type{level 0 *.txt}).
+\type{enforce} in den durchsetzenden Modus genommen und Ana mit
+\type{register add-human --role owner} als zweiten Owner eingetragen.
+Die Policy hat die Zeile \type{level 3 *.txt}.
+Das Repository hat keinen Agenten, und auf den Stufen 0 bis 2 verlangt das Gate mindestens eine
+Freigabe eines Agenten (\in{Tabelle}[tab:risk-levels]).
+Auf Stufe~3 genügt die Freigabe eines Owners, der die Änderung nicht eröffnet hat; darum ist Ana
+Owner, und darum stehen die Textdateien auf Stufe~3.
 Auf dem Hub hat der Betreiber das private Repository \type{talent-factory/notizen} mit Daniels
 öffentlichem Schlüssel als Ersteller angelegt.
 
-Die Ausgaben stammen aus einem echten Lauf in frischen Verzeichnissen gegen einen Hub auf der
-Loopback-Adresse.
+Die Ausgaben stammen aus einem Lauf, den ein Skript in frischen Verzeichnissen gegen einen Hub
+auf der Loopback-Adresse in einem Zug ausführt.
 Die Adresse steht als \type{https://hub.example}, die IDs und Fingerabdrücke sind gekürzt,
 lange Zeilen sind umbrochen, und \type{…} auf einer eigenen Zeile steht für ausgelassene Zeilen.
 Die Fehler der Verbindung in \in{Abschnitt}[sec:workflow-no-answer] und
@@ -3892,14 +3896,14 @@ einen zweiten Kanal genannt hat; dann pusht er \type{main}:
 
 \starttyping
 $ stemma remote add --sign-in --key ../keys/daniel \
->     --expect-key SHA256:jDwj…EttWg \
+>     --expect-key SHA256:9W2F…Qj10 \
 >     origin https://hub.example/talent-factory/notizen
 Added the remote `origin` at https://hub.example/talent-factory/notizen.
-The key of the hub has the expected fingerprint SHA256:jDwj…EttWg
+The key of the hub has the expected fingerprint SHA256:9W2F…Qj10
   and is pinned.
 $ stemma push --key ../keys/daniel origin main
 Pushed to `origin` as record entry 1: 1 reference, 5 commits uploaded.
-  heads/main  new at a2744b569903
+  heads/main  new at 9a7c64ac5724
 \stoptyping
 
 \type{remote add} schreibt den Eintrag \type{remote-add} und die Konfiguration mit dem
@@ -3917,11 +3921,11 @@ Ana klont mit ihrem Schlüssel, denn das Repository ist privat, und ihr Register
 das Recht zu lesen:
 
 \starttyping
-$ stemma clone --sign-in --key keys/ana --expect-key SHA256:jDwj…EttWg \
+$ stemma clone --sign-in --key keys/ana --expect-key SHA256:9W2F…Qj10 \
 >     https://hub.example/talent-factory/notizen notizen-ana
 Cloned https://hub.example/talent-factory/notizen into `notizen-ana`:
   1 remote reference, 5 commits.
-The key of the hub has the expected fingerprint SHA256:jDwj…EttWg
+The key of the hub has the expected fingerprint SHA256:9W2F…Qj10
   and is pinned.
 The branch `main` starts at `remotes/origin/heads/main`.
 \stoptyping
@@ -3941,17 +3945,17 @@ $ echo "Einkaufen: Brot, Milch" > liste.txt
 $ stemma track liste.txt
 tracked liste.txt
 $ stemma commit -m "Einkaufsliste"
-Committed b3:e0cd…87ff on feat
+Committed b3:df0e…cf99 on feat
 $ stemma push --key ../keys/daniel origin feat
 Pushed to `origin` as record entry 2: 1 reference, 1 commit uploaded.
-  heads/feat  new at e0cdd3ba1a7f
+  heads/feat  new at df0e2f6a72ba
 $ stemma lease take feat
 Took the lease of feat for 60 minutes.
 $ stemma pr open --key ../keys/daniel --reviewer "human ana" \
 >     --remote origin feat
-Opened pull request 19 (45aa3c576b84) for branch feat.
+Opened pull request 19 (765615da03b8) for branch feat.
 Submitted to `origin`:
-  pr-opening 45aa3c576b84: held as 1 (record 2, human daniel)
+  pr-opening 765615da03b8: held as 1 (record 2, human daniel)
 \stoptyping
 
 Der Push von \type{feat} legt den Branch auf dem Hub an und macht Daniel dort zu seinem
@@ -3960,7 +3964,7 @@ Schreibinhaber, denn er hat den letzten Eintrag zu diesem Namen geschrieben
 \type{pr open} schreibt die Eröffnung als signierte Erklärung mit der Repository-ID des Remote
 und den Eintrag \type{pr-open} (Eintrag 19 in Daniels Log); danach reicht es die Erklärung ein.
 Der Hub hält sie als seine erste Erklärung, nach Eintrag 2 seiner Aufzeichnung.
-Der Pull Request heisst in jedem Klon \type{45aa3c576b84}, nach dem Hash der Eröffnung; die
+Der Pull Request heisst in jedem Klon \type{765615da03b8}, nach dem Hash der Eröffnung; die
 Nummer 19 gilt nur in Daniels Log.
 
 Ana holt den Branch und die Eröffnung:
@@ -3968,20 +3972,138 @@ Ana holt den Branch und die Eröffnung:
 \starttyping
 $ stemma fetch --key ../keys/ana
 Fetched from `origin`: 1 remote reference, 1 commit received.
-  remotes/origin/heads/feat  new at e0cdd3ba1a7f
+  remotes/origin/heads/feat  new at df0e2f6a72ba
   1 statement and 0 merges of pull requests
 \stoptyping
 
-Der Eintrag \type{fetch} bewegt die Remote-Referenz \type{remotes/origin/heads/feat} und nennt die
-Eröffnung in einer Zeile \type{statement}; damit zählt sie in Anas Klon, unter der Nummer dieses
-Eintrags (\in{Abschnitt}[sec:fetch-statements]).
+In Anas Log bewegt Eintrag 4 (\type{fetch}) die Remote-Referenz von \type{feat}.
+Er nennt die Eröffnung in einer Zeile \type{statement}; damit zählt sie in Anas Klon, unter der
+Nummer dieses Eintrags (\in{Abschnitt}[sec:fetch-statements]).
 Anas Branches und ihr Arbeitsverzeichnis bleiben, wie sie sind.
+
+\subsection[sec:workflow-approve-merge]{Prüfen und freigeben im zweiten Klon, mergen über den Hub}
+
+{\bf Die Lage.}
+Ana soll die Änderung prüfen und freigeben, in ihrem eigenen Klon.
+Daniel soll sie danach über den Hub nach \type{main} bringen.
+
+{\bf Die Befehle.}
+Ana schreibt das Ergebnis ihrer Prüfung für den Kopf des Pull Request, auf der Spitze von
+\type{main}, wie sie der Hub hat.
+Für die Freigabe braucht sie den Branch auch lokal, denn \type{pr list} und \type{pr approve}
+lesen den Kopf aus dem lokalen Branch:
+
+\starttyping
+$ stemma pr list
+4 open feat df0e2f6a72ba by human daniel approvals unknown (the branch
+  `feat` does not exist) id 765615da03b8
+$ stemma check record remotes/origin/heads/feat \
+>     --base remotes/origin/heads/main --result pass \
+>     --key ../keys/ana --remote origin
+Recorded pass for df0e2f6a72ba in entry 5.
+Submitted to `origin`:
+  check-result aee34804e92f: held as 2 (record 2, human ana)
+$ stemma switch -c feat remotes/origin/heads/feat
+Switched to a new branch feat as entry 6
+To undo it: stemma op restore 6
+$ stemma pr approve 765615da03b8 --key ../keys/ana
+Approved the head of pull request 4 (765615da03b8).
+Submitted to `origin`:
+  pr-opening 765615da03b8: held as 1 (record 2, human daniel)
+  check-result aee34804e92f: held as 2 (record 2, human ana)
+  pr-approval ef8482fc670b: held as 3 (record 2, human ana)
+\stoptyping
+
+In Anas Klon heisst der Pull Request 4, nach dem Eintrag \type{fetch}, der die Eröffnung brachte.
+Eintrag 5 (\type{check}) legt das Prüfergebnis als Erklärung ab, und \type{--remote} reicht es
+sofort ein; der Hub hält es als Erklärung 2.
+Eintrag 6 (\type{switch}) legt \type{feat} an der Remote-Referenz an und setzt HEAD und den
+Working-Copy-Commit darauf.
+Daniels Commit macht Ana dabei nicht zu seiner Schreiberin, denn eine Remote-Referenz hat ihn
+erreicht, bevor ihr Branch ihn nannte (ADR-004, Regel 4); sonst wären Prüfung und Freigabe nicht
+unabhängig.
+Eintrag 7 (\type{pr-approve}) legt die Freigabe ab, und die Einreichung nennt jede Erklärung
+des Pull Request mit ihrer Nummer auf dem Hub; die Eröffnung und die Prüfung hielt er schon.
+
+Daniel mergt:
+
+\starttyping
+$ stemma pr merge 765615da03b8 --key ../keys/daniel
+Merged pull request 19 into main on `origin` as record entry 3:
+  3adeccd4e284 on top of 9a7c64ac5724.
+\stoptyping
+
+Der Merge folgt den Schritten von \in{Abschnitt}[sec:main-moves].
+Sein Eintrag 20 (\type{fetch}) bringt Anas Prüfung und Freigabe in Daniels Klon, damit das Gate
+im Klon sie zählt.
+Der Hub rechnet die Stufe aus der Policy von $T$ nach, zählt Anas Freigabe als die eines Owners
+und Anas Prüfung als unabhängig, bewegt \type{main} mit Eintrag 3 seiner Aufzeichnung und
+quittiert.
+Erst dann bewegt Eintrag 21 (\type{push}) Daniels lokales \type{main} und seine Remote-Referenz
+auf den Merge-Commit, und Eintrag 22 (\type{pr-merge}) hält den Merge des Pull Request fest.
+Daniels HEAD steht weiter auf \type{feat}, also ändern sich sein Arbeitsverzeichnis und sein
+Working-Copy-Commit nicht.
+
+\subsection[sec:workflow-main-moved]{Ein main, das sich bewegt hat}
+
+{\bf Die Lage.}
+Ana hat nach ihrer Freigabe auf ihrem lokalen \type{main} einen Branch \type{termine} angelegt und
+darauf committet (Einträge 8 bis 10).
+Während sie arbeitete, hat Daniels Merge \type{main} auf dem Hub bewegt.
+Ihr Branch zweigt also von einem \type{main} ab, das der Hub nicht mehr als Spitze führt.
+
+{\bf Die Befehle.}
+Ana holt, spielt ihren Branch auf der Remote-Referenz neu auf und pusht ihn:
+
+\starttyping
+$ stemma fetch --key ../keys/ana
+Fetched from `origin`: 1 remote reference, 1 commit received.
+  remotes/origin/heads/main  9a7c64ac5724 -> 3adeccd4e284
+  0 statements and 1 merge of pull requests
+$ stemma rebase remotes/origin/heads/main
+Rebased termine onto remotes/origin/heads/main as entry 12:
+  1 commit replayed
+To undo it: stemma op restore 12
+$ stemma push --key ../keys/ana origin termine
+Pushed to `origin` as record entry 4: 1 reference, 1 commit uploaded.
+  heads/termine  new at fb16eac7422d
+\stoptyping
+
+Der Eintrag 11 (\type{fetch}) bewegt nur die Remote-Referenz von \type{main} und nennt den Merge
+des Hubs; in Anas Klon ist Pull Request 4 damit gemergt.
+Ihr lokales \type{main}, ihr Branch und ihr Arbeitsverzeichnis bleiben, wie sie sind
+(\in{Abschnitt}[sec:fetch-command]).
+Eintrag 12 (\type{rebase}) spielt den Commit \quotation{Termine} auf dem Merge-Commit neu auf:
+\type{termine} geht von \type{b3:8727…31b5} auf \type{b3:fb16…6d68}, und der Working-Copy-Commit
+folgt.
+So prüft und pusht Ana den Stand, den der Hub hat; auf Stufe~3 zählt ein Prüfergebnis nur, wenn
+es die aktuelle Spitze von \type{main} als Basis nennt.
+Eintrag 13 (\type{push}) bewegt die Remote-Referenz von \type{termine} nach der Quittung und
+sendet den Anker ihres Log.
+
+Ihr lokales \type{main} bringt Ana auf dieselbe Weise nach:
+
+\starttyping
+$ stemma switch main
+Switched to branch main as entry 14
+To undo it: stemma op restore 14
+$ stemma rebase remotes/origin/heads/main
+Rebased main onto remotes/origin/heads/main as entry 15:
+  0 commits replayed
+To undo it: stemma op restore 15
+\stoptyping
+
+Ihr \type{main} hat keinen eigenen Commit, also hat der Rebase nichts aufzuspielen, und
+Eintrag 15 bewegt \type{main} und den Working-Copy-Commit auf die Spitze des Hubs.
+Danach wechselt Ana mit Eintrag 16 zurück auf \type{termine}.
+Hätte ihr \type{main} einen Commit, den der Hub nicht kennt, lehnte \type{pr merge} in ihrem
+Klon ab, bevor es etwas sendet (\in{Abschnitt}[sec:main-moves]).
 
 \subsection[sec:workflow-hub-key]{Ein neuer Schlüssel des Hubs}
 
 {\bf Die Lage.}
 Der Betreiber wechselt den Schlüssel des Hubs (\type{rotate-key} in stemma-hub).
-Der Hub führt den alten Schlüssel danach als früheren Schlüssel für die Einträge 1 und 2 der
+Der Hub führt den alten Schlüssel danach als früheren Schlüssel für die Einträge 1 bis 4 der
 Aufzeichnung, und er gibt den neuen Fingerabdruck über einen zweiten Kanal bekannt.
 
 {\bf Die Befehle.}
@@ -3989,86 +4111,85 @@ Anas nächster \type{fetch} findet einen anderen Schlüssel als den festgehalten
 
 \starttyping
 $ stemma fetch --key ../keys/ana
-stemma: the hub names the key SHA256:uNUW…F7Mo, but the key
-  SHA256:jDwj…EttWg is pinned; compare the fingerprint on a second
+stemma: the hub names the key SHA256:iLIs…IqII, but the key
+  SHA256:9W2F…Qj10 is pinned; compare the fingerprint on a second
   channel and pin the key again; nothing was fetched; then run
-  `stemma remote pin origin --expect-key SHA256:uNUW…F7Mo`
-$ stemma remote pin --key ../keys/ana --expect-key SHA256:uNUW…F7Mo origin
-Pinned the key SHA256:uNUW…F7Mo for the hub of the remote `origin`.
+  `stemma remote pin origin --expect-key SHA256:iLIs…IqII`
+$ stemma remote pin --key ../keys/ana --expect-key SHA256:iLIs…IqII origin
+Pinned the key SHA256:iLIs…IqII for the hub of the remote `origin`.
 $ stemma fetch --key ../keys/ana
 Nothing new from `origin`.
 $ stemma op verify --hub origin --key ../keys/ana
-Checked 6 entries of the operation log: the hash chain holds.
+Checked 17 entries of the operation log: the hash chain holds.
 The actor register is valid, and 0 proofs of log entries hold against it.
-Checked 1 signed statements: each is valid, and every entry that names
+Checked 3 signed statements: each is valid, and every entry that names
   one agrees with it, and the signatures hold against the actor register.
-The hub of `origin` holds no confirmed anchor of this log.
-anchor 6:b3:b75d…dfcd4
+The hub of `origin` confirmed 1 anchor of this log, the last one of
+  entry 13, and the log holds every entry of them with its hash.
+anchor 17:b3:18e0…5e05
 \stoptyping
 
 Der erste \type{fetch} endet mit Exit-Code 1 und bewegt nichts.
 Der Klon folgt dem Wechsel nicht von selbst, auch wenn die Liste den alten Schlüssel als
 früheren nennt (\in{Abschnitt}[sec:hub-key-pin]).
 Ana vergleicht den Fingerabdruck aus der Meldung mit dem, den der Betreiber genannt hat, und erst
-dann hält \type{remote pin} den neuen fest, mit einem Eintrag \type{remote-pin}, der beide
+dann hält \type{remote pin} den neuen fest, mit Eintrag 17 (\type{remote-pin}), der beide
 Schlüssel nennt.
-\type{op verify} prüft die Eröffnung in Anas Klon gegen das Register; die Signatur des Hubs auf
-einer gehaltenen Erklärung prüft der Fetch, für die Zeit vor dem Wechsel über die Liste der
-früheren Schlüssel.
-Unter den sechs Einträgen von Anas Log ist neben \type{remote-pin} der Wechsel auf einen Branch
-\type{feat}, den Ana für die Freigabe angelegt hat.
-Einen Anker von Anas Log hält der Hub noch nicht, denn Ana hat noch nicht gepusht; ihr nächster
-Push oder \type{op anchor} sendet ihn.
+\type{op verify} prüft die Eröffnung, die Prüfung und die Freigabe in Anas Klon gegen das
+Register; die Signatur des Hubs auf einer gehaltenen Erklärung prüft der Fetch, für die Zeit vor
+dem Wechsel über die Liste der früheren Schlüssel.
+Den Anker von Eintrag 13 hat der Push von \type{termine} gesendet, und der Hub bestätigt ihn;
+die Einträge danach deckt der nächste Push oder \type{op anchor}.
 Daniel hält den neuen Schlüssel in seinem Klon auf dieselbe Weise fest.
 
 \subsection[sec:workflow-no-answer]{Ein Push ohne Antwort}
 
 {\bf Die Lage.}
-Daniel ergänzt die Liste und pusht \type{feat} noch einmal.
+Ana ergänzt ihre Termine und pusht \type{termine} noch einmal.
 Der Hub nimmt das Ref-Update an, aber seine Antwort erreicht den Klon nicht.
 
 {\bf Die Befehle.}
 \starttyping
-$ stemma commit -m "Eier ergänzt"
-Committed b3:d972…fbe4 on feat
-$ stemma push --key ../keys/daniel origin feat
+$ stemma commit -m "Velo ergänzt"
+Committed b3:7d07…e301 on termine
+$ stemma push --key ../keys/ana origin termine
 stemma: the transport failed: timeout: per read; whether the hub accepted
   the push is not known, a fetch says it; run `stemma fetch origin`
 \stoptyping
 
 Der Befehl endet nach der Frist für ein Lesen (60 Sekunden) mit Exit-Code 3.
-Er hat keinen Eintrag geschrieben, und die Remote-Referenz von \type{feat} steht am alten Commit,
-denn ohne Quittung bewegt sich im Klon nichts (\in{Abschnitt}[sec:push-command]).
-Auf dem Hub steht Eintrag 3 der Aufzeichnung, der \type{feat} auf den neuen Commit bewegt hat.
-Wer den Push jetzt einfach wiederholt, sendet ein Ref-Update, das noch Eintrag 2 als
+Er hat keinen Eintrag geschrieben, und die Remote-Referenz von \type{termine} steht am alten
+Commit, denn ohne Quittung bewegt sich im Klon nichts (\in{Abschnitt}[sec:push-command]).
+Auf dem Hub steht Eintrag 5 der Aufzeichnung, der \type{termine} auf den neuen Commit bewegt hat.
+Wer den Push jetzt einfach wiederholt, sendet ein Ref-Update, das noch Eintrag 4 als
 \type{previous} nennt, und der Hub lehnt es als veraltet ab:
 
 \starttyping
-$ stemma push --key ../keys/daniel origin feat
-stemma: the ref update does not name the last record entry of heads/feat
-  (entry b3:2d8e…70fe, commit b3:d972…fbe4); nothing moved, fetch first:
-  run `stemma fetch origin`, look at the remote references, and push
-  again what still holds
+$ stemma push --key ../keys/ana origin termine
+stemma: the ref update does not name the last record entry of
+  heads/termine (entry b3:b24d…44d9, commit b3:7d07…e301); nothing moved,
+  fetch first: run `stemma fetch origin`, look at the remote references,
+  and push again what still holds
 \stoptyping
 
 Die Ablehnung endet mit Exit-Code 1 und nennt schon die Antwort: Der Hub steht bei dem Commit,
-den Daniel pushen wollte.
+den Ana pushen wollte.
 Der \type{fetch}, den beide Meldungen verlangen, bringt die Remote-Referenz dorthin, und ein
 weiterer Push hat nichts mehr zu tun:
 
 \starttyping
-$ stemma fetch --key ../keys/daniel
+$ stemma fetch --key ../keys/ana
 Fetched from `origin`: 1 remote reference, 0 commits received.
-  remotes/origin/heads/feat  e0cdd3ba1a7f -> d97235edc373
-$ stemma push --key ../keys/daniel origin feat
+  remotes/origin/heads/termine  fb16eac7422d -> 7d07911d1efb
+$ stemma push --key ../keys/ana origin termine
 Nothing to push to `origin`: its remote references have these values
   already, and those to delete are gone.
 \stoptyping
 
-Der Eintrag \type{fetch} nennt die bewegte Remote-Referenz; einen Eintrag \type{push} gibt es
+Eintrag 20 (\type{fetch}) nennt die bewegte Remote-Referenz; einen Eintrag \type{push} gibt es
 für diesen Push nicht, und die Quittung hält der Klon nicht.
-Das Operation Log sagt also nur, dass Daniel den Stand des Hubs gesehen hat, und die Aufzeichnung
-des Hubs, dass sein Schlüssel ihn geschrieben hat.
+Das Operation Log sagt also nur, dass Ana den Stand des Hubs gesehen hat, und die Aufzeichnung
+des Hubs, dass ihr Schlüssel ihn geschrieben hat.
 Den fehlenden Anker sendet der nächste Push oder \type{op anchor}.
 
 \subsection[sec:workflow-clone-cut]{Ein abgebrochener Klon}
@@ -4078,7 +4199,7 @@ Ana klont das Repository ein zweites Mal, und die Verbindung bricht mitten im Ob
 
 {\bf Die Befehle.}
 \starttyping
-$ stemma clone --sign-in --key keys/ana --expect-key SHA256:uNUW…F7Mo \
+$ stemma clone --sign-in --key keys/ana --expect-key SHA256:iLIs…IqII \
 >     https://hub.example/talent-factory/notizen notizen-zwei
 stemma: the clone in `notizen-zwei` was made, but its fetch did not finish:
   cannot read the object stream: Peer disconnected; a fetch there goes on
@@ -4086,7 +4207,8 @@ stemma: the clone in `notizen-zwei` was made, but its fetch did not finish:
 
 Der Befehl endet mit Exit-Code 3.
 Das Repository \type{notizen-zwei} ist angelegt, mit dem Remote und dem festgehaltenen
-Schlüssel, aber ohne Remote-Referenz, und der Branch \type{main} hat noch keinen Commit.
+Schlüssel, aber ohne Remote-Referenz; sein Log hat nur den Eintrag \type{init}, und der Branch
+\type{main} hat noch keinen Commit.
 Das Journal \type{.stemma/fetch-pending} hält die Commits, die ganz ankamen
 (\in{Abschnitt}[sec:fetch-resume]).
 Ein zweites \type{clone} in dasselbe Verzeichnis lehnt ab, weil es nicht leer ist; weiter geht es
@@ -4094,17 +4216,19 @@ im Klon selbst:
 
 \starttyping
 $ stemma fetch --key ../keys/ana
-Fetched from `origin`: 2 remote references, 7 commits received.
-  remotes/origin/heads/feat  new at d97235edc373
-  remotes/origin/heads/main  new at a2744b569903
-  1 statement and 0 merges of pull requests
+Fetched from `origin`: 3 remote references, 9 commits received.
+  remotes/origin/heads/feat  new at df0e2f6a72ba
+  remotes/origin/heads/main  new at 3adeccd4e284
+  remotes/origin/heads/termine  new at 7d07911d1efb
 $ stemma switch -c main remotes/origin/heads/main
 Switched to a new branch main as entry 3
 To undo it: stemma op restore 3
 \stoptyping
 
-Der \type{fetch} sendet die festgehaltenen Commits als \type{have} und schreibt den Eintrag, den
-der Klon nicht mehr schreiben konnte.
+Der \type{fetch} sendet die festgehaltenen Commits als \type{have} und schreibt Eintrag 2, den der
+Klon nicht mehr schreiben konnte.
+Eine Zeile über Erklärungen fehlt, denn der Fetch wählt nur die Erklärungen offener
+Pull Requests (\in{Abschnitt}[sec:fetch-statements]), und der einzige ist gemergt.
 Den Branch \type{main} legt ein Klon erst nach dem Fetch an, also legt ihn Ana mit
 \type{switch -c} an der Remote-Referenz an; \type{rebase} lehnt einen Branch ohne Commit ab.
 Danach steht ihr Klon, wie ihn ein ungestörtes \type{clone} hinterlassen hätte.
@@ -4112,52 +4236,158 @@ Danach steht ihr Klon, wie ihn ein ungestörtes \type{clone} hinterlassen hätte
 \subsection[sec:workflow-stolen-key]{Ein gestohlener Schlüssel}
 
 {\bf Die Lage.}
-Daniel muss annehmen, dass ein Prozess auf seiner Maschine seinen Schlüssel benutzt hat
-(\in{Abschnitt}[sec:threat-model]).
-Er will wissen, was der Schlüssel auf dem Hub getan hat, und verhindern, dass er weiter zählt.
+Anas Laptop ist gestohlen worden, und mit ihm ihr Schlüssel (\in{Abschnitt}[sec:threat-model]).
+Ana hat ein neues Schlüsselpaar \type{ana-neu} erzeugt und Daniel den öffentlichen Teil gegeben.
+Daniel will wissen, was der alte Schlüssel auf dem Hub getan hat, und er soll ab jetzt nicht mehr
+zählen.
 
 {\bf Die Befehle.}
 \type{activity} stellt aus der Aufzeichnung und den Erklärungen des Hubs zusammen, was der
-Schlüssel getan hat; jeder Leser des Repositorys kann den Bericht machen:
+Schlüssel getan hat; jeder Leser des Repositorys kann den Bericht machen.
+Daniel holt zuerst, damit sein Klon die Commits der Aufzeichnung hält:
 
 \starttyping
-$ stemma activity --remote origin --key ../keys/daniel ../keys/daniel.pub
-The key SHA256:gexi…Jlxo in the record entries from 1 on of `origin`;
-  the last entry of the record is 3.
+$ stemma fetch --key ../keys/daniel
+Fetched from `origin`: 1 remote reference, 1 commit received.
+  remotes/origin/heads/termine  fb16eac7422d -> 7d07911d1efb
+$ stemma activity --remote origin --key ../keys/daniel ../keys/ana.pub
+The key SHA256:+rVn…VA9I in the record entries from 1 on of `origin`;
+  the last entry of the record is 5.
 Record entries that the key signed:
-  1 at 1797418827 by human daniel: heads/main - -> a2744b569903
-  2 at 1797418844 by human daniel: heads/feat - -> e0cdd3ba1a7f
-  3 at 1797419121 by human daniel: heads/feat e0cdd3ba1a7f -> d97235edc373
+  4 at 1797605949 by human ana: heads/termine - -> fb16eac7422d
+  5 at 1797605951 by human ana: heads/termine fb16eac7422d -> 7d07911d1efb
 Statements that the key signed:
-  pr-opening 45aa3c576b84: held as 1 at 1797418855 (record 2, human daniel)
+  check-result aee34804e92f: held as 2 at 1797605947 (record 2, human ana)
+  pr-approval ef8482fc670b: held as 3 at 1797605948 (record 2, human ana)
 Moves of `main` that rested on them:
-  none
+  3 at 1797605948 by human daniel: heads/main 9a7c64ac5724 -> 3adeccd4e284,
+    evidence 765615da03b8, on aee34804e92f, ef8482fc670b
 Nothing was changed; a revert or a purge is for the humans to decide.
 \stoptyping
 
 Der Bericht schreibt nichts, weder im Klon noch auf dem Hub.
-Hier hat der Schlüssel nur getan, was Daniel selbst getan hat.
-Findet Daniel einen fremden Eintrag, sind die nächsten Schritte Sache der Menschen.
-Daniels Schlüssel ist der eines Owners, und mit ihm kann der Dieb das Register selbst ändern.
-Darum sperrt zuerst der Betreiber den Schlüssel auf dem ganzen Hub, und ein Owner des Namespace
+Hier hat der Schlüssel nur getan, was Ana selbst getan hat; fände Daniel einen fremden Eintrag,
+nähme ein Revert oder ein Purge zurück, was der Schlüssel nach \type{main} gebracht hat.
+Ohne vorherigen Fetch hätte der Bericht Eintrag 5 als nicht prüfbar markiert, weil der Klon
+dessen Commit nicht hielt.
+
+Den Schlüssel nimmt das Register aus dem Spiel, und das Register ändert sich wie jede Datei nur
+über einen Pull Request.
+Daniel ersetzt Anas Schlüssel auf einem Branch:
+
+\starttyping
+$ stemma switch -c schluessel remotes/origin/heads/main
+Switched to a new branch schluessel as entry 26
+To undo it: stemma op restore 26
+$ stemma register add-key ../keys/ana-neu.pub --identity "human ana"
+Added a key of human ana to .stemma-actors/register; commit the file.
+$ stemma register revoke ../keys/ana.pub --identity "human ana"
+Revoked a key of human ana from log entry 27 in .stemma-actors/register;
+  commit the file.
+$ stemma commit -m "Schlüssel von Ana ersetzt"
+Committed b3:fc2f…2af2 on schluessel
+$ stemma push --key ../keys/daniel origin schluessel
+Pushed to `origin` as record entry 6: 1 reference, 1 commit uploaded.
+  heads/schluessel  new at fc2f73b6b700
+$ stemma lease take schluessel
+Took the lease of schluessel for 60 minutes.
+$ stemma pr open --key ../keys/daniel --reviewer "human ana" \
+>     --remote origin schluessel
+Opened pull request 31 (f4a13a3e1bda) for branch schluessel.
+Submitted to `origin`:
+  pr-opening f4a13a3e1bda: held as 4 (record 6, human daniel)
+$ stemma switch main
+Switched to branch main as entry 32
+To undo it: stemma op restore 32
+\stoptyping
+
+Als Owner ändert Daniel den Eintrag einer anderen Identität.
+\type{register} schreibt nur die Datei, und erst der Commit (Einträge 27 und 28) hält sie fest.
+Das Register hat Stufe~3, also braucht der Pull Request die Freigabe eines Owners, der ihn nicht
+eröffnet hat, und das ist Ana.
+Ihr neuer Schlüssel zählt aber erst, wenn der Pull Request auf \type{main} liegt, denn das Gate
+liest das Register von $T$.
+Ana gibt deshalb mit dem alten Schlüssel frei, der bis dahin gilt:
+
+\starttyping
+$ stemma fetch --key ../keys/ana
+Fetched from `origin`: 1 remote reference, 1 commit received.
+  remotes/origin/heads/schluessel  new at fc2f73b6b700
+  1 statement and 0 merges of pull requests
+$ stemma check record remotes/origin/heads/schluessel \
+>     --base remotes/origin/heads/main --result pass \
+>     --key ../keys/ana --remote origin
+Recorded pass for fc2f73b6b700 in entry 22.
+Submitted to `origin`:
+  check-result b22546c572f8: held as 5 (record 6, human ana)
+$ stemma switch -c schluessel remotes/origin/heads/schluessel
+Switched to a new branch schluessel as entry 23
+To undo it: stemma op restore 23
+$ stemma switch termine
+Switched to branch termine as entry 24
+To undo it: stemma op restore 24
+$ stemma pr approve f4a13a3e1bda --key ../keys/ana
+Approved the head of pull request 21 (f4a13a3e1bda).
+Submitted to `origin`:
+  pr-opening f4a13a3e1bda: held as 4 (record 6, human daniel)
+  check-result b22546c572f8: held as 5 (record 6, human ana)
+  pr-approval 13bbb0640285: held as 6 (record 6, human ana)
+\stoptyping
+
+Ana legt den Branch \type{schluessel} an, damit \type{pr approve} den Kopf findet, und wechselt
+vor der Freigabe zurück auf \type{termine}.
+Ein Befehl, der eine Erklärung signiert, prüft die Signatur gegen das Register des Commits, auf
+den HEAD führt; auf \type{schluessel} ist der alte Schlüssel dort schon widerrufen, und
+\type{pr approve} lehnt ihn ab.
+Aus demselben Grund steht Daniel vor dem Merge wieder auf \type{main}:
+
+\starttyping
+$ stemma pr merge f4a13a3e1bda --key ../keys/daniel
+Merged pull request 31 into main on `origin` as record entry 7:
+  9a9dd121d505 on top of 3adeccd4e284.
+Brought the working copy of the worktree main to the tip of main as entry 36
+To undo it: stemma op restore 36
+\stoptyping
+
+Der Hub zählt die Freigabe, denn im Register von $T$ ist Anas alter Schlüssel noch aktiv.
+Eintrag 7 der Aufzeichnung bewegt \type{main} auf den Widerruf, und ab diesem Eintrag zählt der
+Schlüssel nicht mehr (\in{Abschnitt}[sec:hub-gate]).
+In Daniels Klon bewegt Eintrag 34 (\type{push}) \type{main} und die Remote-Referenz, Eintrag 35
+hält den Merge fest, und weil HEAD auf \type{main} steht, bringt Eintrag 36 sein
+Arbeitsverzeichnis und den Working-Copy-Commit auf die neue Spitze.
+Wer den alten Schlüssel jetzt benutzt, wird vom Hub nicht mehr angemeldet; Ana meldet sich mit
+dem neuen an:
+
+\starttyping
+$ stemma fetch --key ../keys/ana
+stemma: the other side refused: the other side does not answer for this
+  repository: it may not be read, or it does not exist; the repository
+  does not exist or may not be read with this sign-in
+$ stemma fetch --key ../keys/ana-neu
+Fetched from `origin`: 1 remote reference, 1 commit received.
+  remotes/origin/heads/main  3adeccd4e284 -> 9a9dd121d505
+  0 statements and 1 merge of pull requests
+\stoptyping
+
+Die Ablehnung endet mit Exit-Code 1; der Hub sagt nicht, ob es das Repository gibt.
+Die beiden Merges bleiben, wie sie sind.
+Freigaben des alten Schlüssels zählen ab jetzt für keinen Pull Request mehr; seine anderen
+Erklärungen von vor dem Widerruf zählen weiter (\in{Abschnitt}[sec:hub-gate]).
+Ist der gestohlene Schlüssel der eines Owners, der allein ist, gibt es keinen zweiten Owner, der
+den Widerruf freigibt, und der Dieb kann das Register selbst ändern.
+Dann sperrt zuerst der Betreiber den Schlüssel auf dem ganzen Hub, und ein Owner des Namespace
 friert das Repository mit \type{namespace freeze} ein (\in{Abschnitt}[sec:namespace-requests]);
 danach bringen die Owner das Register in Ordnung.
-Für den Schlüssel eines Mitglieds wie Ana genügt der Weg über das Register: Ein Owner widerruft
-ihn mit \type{register revoke} und bringt das Register über einen Pull Request nach
-\type{main}.
-Ab dem Eintrag der Aufzeichnung, der \type{main} auf den Widerruf bewegt, zählt der Schlüssel
-nicht mehr, und seine Freigaben verfallen (\in{Abschnitt}[sec:hub-gate]).
-Was der Schlüssel nach \type{main} gebracht hat, nimmt in beiden Fällen ein Revert oder ein Purge
-zurück.
 
 \subsection[sec:workflow-purge]{Ein Geheimnis vom Hub und aus jedem Klon entfernen}
 
 {\bf Die Lage.}
 In einem zweiten Repository der Sitzung, \type{talent-factory/geheim}, hat Daniel die Datei
 \type{zugang.txt} mit einem Zugangsschlüssel im ersten Commit gepusht.
-Ana hat es geklont und arbeitet auf einem eigenen Branch \type{notiz}.
-Der Schlüssel muss ersetzt werden, denn er lag auf dem Hub; Daniel entfernt ihn trotzdem aus dem
-Verlauf, damit er nicht in jeden späteren Klon gelangt.
+Ana ist dort Owner mit ihrem neuen Schlüssel; sie hat das Repository geklont und arbeitet auf
+einem eigenen Branch \type{notiz}, den sie noch nicht gepusht hat.
+Der Zugangsschlüssel muss ersetzt werden, denn er lag auf dem Hub; Daniel entfernt ihn trotzdem
+aus dem Verlauf, damit er nicht in jeden späteren Klon gelangt.
 
 {\bf Die Befehle.}
 Die ID des Blobs findet Daniel wie in \in{Abschnitt}[sec:purge] mit \type{grep -rl} im
@@ -4165,28 +4395,28 @@ Objektspeicher.
 Ohne \type{--apply} zeigt \type{purge --remote} den Plan für den Hub und den Klon:
 
 \starttyping
-$ stemma purge b3:a8ae…2dce --remote origin
-Would purge blob b3:a8ae…2dce on `origin` first and then in this clone;
+$ stemma purge b3:e36a…f840 --remote origin
+Would purge blob b3:e36a…f840 on `origin` first and then in this clone;
   nothing is sent or written
 By the remote references of the last fetch; the purge fetches and plans again
 On the hub:
-    heads/main  b3:25b3…8763 -> b3:19d5…d0ae
+    heads/main  b3:b76f…9867 -> b3:da1c…56b0
 In this clone:
-    rewrite b3:c1fc…c2ec -> b3:e0fa…cee2
+    rewrite b3:0e1d…0b5c -> b3:9c20…1817
     …
-    branch main  b3:25b3…8763 -> b3:19d5…d0ae
-    stub entries 2-7, 9
+    branch main  b3:b76f…9867 -> b3:da1c…56b0
+    stub entries 2-5, 7
     …
-    delete blob b3:a8ae…2dce
+    delete blob b3:e36a…f840
 Run it with --apply --reason TEXT --key KEY_FILE; a purge cannot be undone,
   and the secret has to be replaced in any case
-$ stemma purge b3:a8ae…2dce --remote origin --apply \
+$ stemma purge b3:e36a…f840 --remote origin --apply \
 >     --reason "Zugangsschlüssel aus Versehen gepusht" --key ../keys/daniel
-Purged blob b3:a8ae…2dce on `origin` as record entry 2, with the purge
-  statement b3:0447…f8ea
-    heads/main  25b361ba74d3 -> 19d528f883f9
-Recorded as entry 10 of the operation log
-Purged this clone of blob b3:a8ae…2dce as entry 11 of the operation log
+Purged blob b3:e36a…f840 on `origin` as record entry 2, with the purge
+  statement b3:dda5…7dc6
+    heads/main  b76feb984b14 -> da1c01573bcb
+Recorded as entry 8 of the operation log
+Purged this clone of blob b3:e36a…f840 as entry 9 of the operation log
     …
 The secret was at these paths; a file that is still there is untracked
   now, but `track .` saves it again, so name it in `.stemmaignore` or
@@ -4199,10 +4429,10 @@ A secret that reached a hub counts as compromised: replace it. Every other
 Auf dem Hub steht danach die Purge-Erklärung mit der Begründung, und Eintrag 2 der Aufzeichnung
 hat \type{main} mit ihr als Beleg auf die umgeschriebene Spitze bewegt, ohne Gate
 (\in{Abschnitt}[sec:hub-purge]).
-In Daniels Klon nennt Eintrag 10 (\type{push}) die Remote-Referenz und den Purge, und Eintrag 11
+In Daniels Klon nennt Eintrag 8 (\type{push}) die Remote-Referenz und den Purge, und Eintrag 9
 ist der lokale Purge: Er schreibt die Commits um, die der Hub schon hält, setzt \type{main} und
-den Working-Copy-Commit auf die neuen Commits, macht die Einträge mit den alten Commits zu Stubs
-und löscht die alten Objekte (\in{Abschnitt}[sec:purge-remote]).
+den Working-Copy-Commit auf die neuen Commits, macht die Einträge mit den alten Commits zu Stubs,
+auch Eintrag 8, und löscht die alten Objekte (\in{Abschnitt}[sec:purge-remote]).
 Die Datei \type{zugang.txt} bleibt im Arbeitsverzeichnis, jetzt unverfolgt.
 
 Ana erfährt den Purge mit ihrem nächsten \type{fetch}.
@@ -4212,17 +4442,17 @@ ab, der ihn mit einem anderen Branch zusammenführt, neu aufspielt oder sendet (
 (\in{Abschnitt}[sec:fetch-purge]):
 
 \starttyping
-$ stemma fetch --key ../keys/ana
-Fetched from `origin`: 1 remote reference, 3 commits received.
-  remotes/origin/heads/main  25b361ba74d3 -> 19d528f883f9
-  `main` was purged on `origin` by human daniel: 25b361ba74d3 -> 19d528f883f9
+$ stemma fetch --key ../keys/ana-neu
+Fetched from `origin`: 1 remote reference, 2 commits received.
+  remotes/origin/heads/main  b76feb984b14 -> da1c01573bcb
+  `main` was purged on `origin` by human daniel: b76feb984b14 -> da1c01573bcb
     reason: Zugangsschlüssel aus Versehen gepusht
   This clone still holds the removed commits until it is purged as well;
   statements about them no longer count, and merge, rebase, pr merge and
   push refuse to bring them along.
-$ stemma push --key ../keys/ana origin notiz
-stemma: commit b3:6bd5…dbc3 reaches commits that the purge of `main` on the
-  hub by human daniel removed (b3:25b3…8763 to b3:19d5…d0ae), and this
+$ stemma push --key ../keys/ana-neu origin notiz
+stemma: commit b3:f05a…e934 reaches commits that the purge of `main` on the
+  hub by human daniel removed (b3:b76f…9867 to b3:da1c…56b0), and this
   clone has not followed the purge: a person purges it first, with
   `stemma purge --follow <name> --apply` for the remote of the hub, or with
   `stemma purge BLOB --apply` and the blob ID from the owner; nothing was
@@ -4242,22 +4472,22 @@ Geschichte ab (\in{Abschnitt}[sec:follow-purge]):
 \starttyping
 $ stemma purge --follow origin
 Would follow the purges of `main` on origin; nothing is written
-    purge b3:25b3…8763 -> b3:19d5…d0ae by human daniel
-    rewrite b3:25b3…8763 -> b3:19d5…d0ae (the new tip of the purge)
-    blob b3:a8ae…2dce
+    purge b3:b76f…9867 -> b3:da1c…56b0 by human daniel
+    rewrite b3:b76f…9867 -> b3:da1c…56b0 (the new tip of the purge)
+    blob b3:e36a…f840
 Run it with --follow origin --apply; each blob is purged in turn, and a
   purge cannot be undone
 $ stemma purge --follow origin --apply
 Followed the purges of `main` on origin: purged 1 blob
-Purged blob b3:a8ae…2dce as entry 8 of the operation log
+Purged blob b3:e36a…f840 as entry 8 of the operation log
     …
-    branch main  b3:25b3…8763 -> b3:19d5…d0ae
-    branch notiz  b3:6bd5…dbc3 -> b3:3921…bd19
+    branch main  b3:b76f…9867 -> b3:da1c…56b0
+    branch notiz  b3:f05a…e934 -> b3:b722…e88b
     stub entries 2-7
     …
-$ stemma push --key ../keys/ana origin notiz
+$ stemma push --key ../keys/ana-neu origin notiz
 Pushed to `origin` as record entry 3: 1 reference, 1 commit uploaded.
-  heads/notiz  new at 39218dda86ac
+  heads/notiz  new at b722291ba22e
 \stoptyping
 
 Der Plan prüft zuerst, dass die Umschreibung der alten Spitze ohne den Blob genau die neue
