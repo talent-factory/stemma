@@ -219,8 +219,8 @@ pub enum GateError {
     /// The level of the change cannot be told. The merge is refused.
     Level(LevelError),
     /// The register of the tip of `main` on the hub cannot be read: the merge through a hub
-    /// judges by it, as the hub does (STEMMA-415). Nothing was written but the entry `fetch` of
-    /// the attempt. A register that does not parse is damage, a storage that fails is not.
+    /// judges by it, as the hub does (STEMMA-415). Nothing was written but the entries `fetch`
+    /// of the attempts. A register that does not parse is damage, a storage that fails is not.
     Register(Box<ModeError>),
     // The namespace policy (ADR-027, STEMMA-311).
     /// The namespace policy that a fetch kept cannot be read. The merge is refused, and nothing

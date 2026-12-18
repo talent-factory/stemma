@@ -239,7 +239,7 @@ impl Repository {
         // The hub judges by the register of `T` (chapter 8), so the verdict and the entries of
         // this attempt do too, whatever commit HEAD of this clone names (STEMMA-415). A `T`
         // without a register is no state that the hub accepts; the register of the caller then
-        // stays, and the hub refuses the update.
+        // stays, and the hub would refuse the update.
         let at_tip = Register::at_commit(self.objects(), &tip)
             .map_err(|error| gate(GateError::Register(Box::new(error))))?;
         let register = at_tip.as_ref().or(register);

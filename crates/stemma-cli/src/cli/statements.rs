@@ -143,11 +143,12 @@ pub(super) fn resolve_pull(
 }
 
 /// Resolves the pull request that a command acts on, as [`resolve_pull`] does: with the register
-/// of HEAD, and, if that names none, with the register of the tip of `main` on the hub of each
-/// remote, or of `wanted` ([`register_of_hub`]). A hub places an opening by that register, so an
-/// opener that only it holds, such as an agent registered after the local `main`, is found too
-/// (STEMMA-415). A pull request found that way is one for the repository of that remote; without
-/// one, the error of the first try stands.
+/// of HEAD, and, if that fails, with the register of the tip of `main` on the hub of each remote,
+/// or of `wanted` ([`register_of_hub`]). A hub places an opening by that register, so an opener
+/// that only it holds, such as an agent registered after the local `main`, is found too
+/// (STEMMA-415). Only a pull request for the repository of that remote counts; a try that fails
+/// there is skipped. Without one, the error of the first try stands, unless the remotes or a
+/// register of a hub cannot be read: that error is returned instead.
 pub(super) fn resolve_acted_on(
     repository: &Repository,
     text: &str,

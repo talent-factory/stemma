@@ -1565,7 +1565,9 @@ fn a_key_that_only_the_register_of_head_holds_signs_nothing_for_the_hub() {
     );
     assert_eq!(checked.code, 1, "{}", checked.stderr);
     assert!(
-        checked.stderr.contains("nothing is written"),
+        checked
+            .stderr
+            .contains("the key of the signature is not a key of the actor; nothing is written"),
         "{}",
         checked.stderr
     );
