@@ -703,7 +703,9 @@ error not-readable                                             may not read
   agree with the record, as the ref update does, and reads the held statements. A statement that
   the hub holds already is answered with the lines that it holds it with, so a sender whose
   answer was lost submits again; an opening whose pull request ended is final, and the same
-  opening submitted again is refused with `not-open`, as the local writer refuses it. Then the
+  opening submitted again is refused with `not-open`, as the local writer refuses it. A change to
+  public of a namespace repository is refused before the lock with `namespace-repository`, also
+  when a hub of before held it (see "The visibility of a repository as built"). Then the
   key must be an
   active key of the register at the tip of `main`, the authorizer must allow `pr-open`,
   `pr-approve`, `pr-close` or `check`, and the rules of the kind hold:
@@ -730,7 +732,8 @@ error not-readable                                             may not read
   `policy <text>`, `not-owner -` for a purge (STEMMA-310) and a visibility statement
   (STEMMA-364), `frozen <reason>` for a repository that an owner of its namespace froze (ADR-030,
   STEMMA-360), and for a visibility statement `previous <hash or ->`, `unchanged -`, and
-  `private-only -` (ADR-030, decision 22, STEMMA-364).
+  `private-only -` (ADR-030, decision 22, STEMMA-364), and `namespace-repository -` (ADR-027,
+  STEMMA-414).
 - **Rules of the namespace that cannot be told** *(STEMMA-370)*. A statement to a repository of
   a namespace whose rules cannot be told for a fault of the data is answered with
   `error refused` and the line `update namespace-rules <reason>` (`Refused::NamespaceRules`)
@@ -1243,19 +1246,22 @@ endpoint of the repository and held in its list, which every reader sees.
   the signer is a human owner (`not-owner -`); `previous` names the last visibility statement
   that the hub holds (`previous <that hash or ->`); the visibility is not the own one already
   (`unchanged -`); and a change to public is refused while the namespace has "private only"
-  (`private-only -`), a change to private never. No authorizer is asked. The own visibility and
-  "private only" are data of the hub, which passes them with `AcceptContext::with_visibility`
-  (`CurrentVisibility`); a hub that passes none refuses the statement with `kind visibility`. The
-  last held visibility statement is found by the accepting operation among the held statements,
-  under the lock (`last_visibility`). The freeze is checked by the hub before, as for every
-  statement ("A frozen repository").
+  (`private-only -`), a change to private never. A change to public of a namespace repository
+  (`AcceptContext::with_namespace_repository`) is refused before the lock, after the kind,
+  whoever signs it (`namespace-repository -`, ADR-027, STEMMA-414). No authorizer is asked. The
+  own visibility and "private only" are data of the hub, which passes them with
+  `AcceptContext::with_visibility` (`CurrentVisibility`); a hub that passes none refuses the
+  statement with `kind visibility`. The last held visibility statement is found by the accepting
+  operation among the held statements, under the lock (`last_visibility`). The freeze is checked
+  by the hub before, as for every statement ("A frozen repository").
 - **The fetch.** The selection of a fetch brings every held visibility statement into the set of
   a clone; the fold of the evidence ignores it.
 - **The client.** `Repository::submit_visibility` reads the statements of the hub, signs after
   the last visibility statement, submits, and checks the held answer against the keys of the hub;
   nothing is written into the clone. The command is `stemma remote visibility` (ADR-030,
   decision 23). The checked-in examples are `statement-visibility`,
-  `error-statement-refused-previous`, and `error-statement-refused-private-only`.
+  `error-statement-refused-previous`, `error-statement-refused-private-only`, and
+  `error-statement-refused-namespace-repository`.
 
 ### A refusal names its reason, and only the evidence is shared
 

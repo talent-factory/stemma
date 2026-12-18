@@ -899,9 +899,10 @@ impl Repository {
     ///
     /// The call takes the lock of the references, as [`accept_ref_update`](Self::accept_ref_update)
     /// does, so statements and ref updates have one order. Before the lock only the form is
-    /// judged: the repository that the statement names, its signature, and its kind. Under the
-    /// lock it reads the record, completes a ref update that stopped after its entry, checks
-    /// that the references agree with the record, reads the held statements, and then checks:
+    /// judged: the repository that the statement names, its signature, its kind, and a change
+    /// to public of a namespace repository. Under the lock it reads the record, completes a ref
+    /// update that stopped after its entry, checks that the references agree with the record,
+    /// reads the held statements, and then checks:
     ///
     /// - the signature and an active key of the register at the tip of `main`, and the
     ///   authorizer for `pr-open`, `pr-approve`, `pr-close`, `check`, or `purge`;
@@ -920,7 +921,10 @@ impl Repository {
     /// - **a purge** (STEMMA-310): the signer is a human owner, and `main` is at the old tip. The
     ///   authorizer is asked for `purge`. The ref update that names the purge asks the rest.
     /// - **a visibility statement** (STEMMA-364): the context names the visibility
-    ///   ([`AcceptContext::with_visibility`]), else the kind is refused; the signer is a human
+    ///   ([`AcceptContext::with_visibility`]), else the kind is refused; a change to public of a
+    ///   namespace repository ([`AcceptContext::with_namespace_repository`]) is refused before the
+    ///   lock, with the form, whoever signs it ([`StatementRefusal::NamespaceRepository`],
+    ///   STEMMA-414), and a change to private of it is judged as any other; the signer is a human
     ///   owner ([`StatementRefusal::NotOwner`]); `previous` names the last visibility statement
     ///   that the hub holds ([`StatementRefusal::Previous`]); the visibility is not the own one
     ///   already ([`StatementRefusal::Unchanged`]); and a change to public is refused while the
@@ -936,10 +940,11 @@ impl Repository {
     /// not accept.
     ///
     /// A statement that the hub holds already is answered with the lines that it holds it with,
-    /// and nothing is written, so a sender whose answer was lost can submit again. The one
-    /// exception is an opening whose pull request ended: it is final, and the same opening
-    /// submitted again is refused as [`StatementRefusal::NotOpen`], as the local writer refuses
-    /// it.
+    /// and nothing is written, so a sender whose answer was lost can submit again. There are two
+    /// exceptions. An opening whose pull request ended is final, and the same opening submitted
+    /// again is refused as [`StatementRefusal::NotOpen`], as the local writer refuses it. A change
+    /// to public of a namespace repository is refused before the lock
+    /// ([`StatementRefusal::NamespaceRepository`]), also when a hub of before held it.
     ///
     /// # Errors
     ///
@@ -986,6 +991,15 @@ impl Repository {
             return Err(StatementRefusal::Unsigned.into());
         }
         let operation = match statement.body() {
+            // A namespace repository is never public (ADR-027, STEMMA-414): refused whoever
+            // signs, so before the register is read.
+            Body::Visibility(change)
+                if context.visibility.is_some()
+                    && context.namespace_repository
+                    && change.visibility() == Visibility::Public =>
+            {
+                return Err(StatementRefusal::NamespaceRepository.into());
+            }
             Body::Visibility(_) if context.visibility.is_some() => None,
             _ => Some(operation_of(statement).ok_or(StatementRefusal::Kind(statement.kind()))?),
         };

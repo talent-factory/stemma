@@ -25,11 +25,12 @@ The reasons of `namespace-refused`, the error `namespace-renamed`, the bound `na
 of a namespace (STEMMA-360, see "Error" and "Mapping to HTTP"). The reasons `not-old-name` and
 `lapsed` of `namespace-refused` and `previous`, `unchanged`, and `private-only` of
 `statement-refused` came with the release of an old name and the visibility of a repository
-(ADR-030, decisions 20 to 22, STEMMA-364). The reason `bad-policy` of a first push and the
-line `update namespace-rules <reason>` of `refused`, with the status 409 for the list of
-references and a ref update, came with STEMMA-367 (see "Error" and "Mapping to HTTP"); the
-same answer to a statement was decided by the author on 2026-12-07 (STEMMA-370), after the hub
-gave it (STEMMA-366).
+(ADR-030, decisions 20 to 22, STEMMA-364), and `namespace-repository` of `statement-refused`
+with the refusal of a public namespace repository (ADR-027, STEMMA-414). The reason
+`bad-policy` of a first push and the line `update namespace-rules <reason>` of `refused`, with
+the status 409 for the list of references and a ref update, came with STEMMA-367 (see "Error"
+and "Mapping to HTTP"); the same answer to a statement was decided by the author on 2026-12-07
+(STEMMA-370), after the hub gave it (STEMMA-366).
 The numbers under "Basis" give a direction, not a threshold.
 
 ## Context
@@ -506,7 +507,9 @@ name <namespace>
   The first push of a commit without a policy that can be used is refused with the reason
   `bad-policy <reason>` of `main` (ADR-024). A
   visibility statement is refused with `previous <hash or ->`, `unchanged -`, or
-  `private-only -` (ADR-025, ADR-030, decision 22, STEMMA-364).
+  `private-only -` (ADR-025, ADR-030, decision 22, STEMMA-364), and one that makes a namespace
+  repository public with `namespace-repository -` (ADR-027, STEMMA-414). A client older than a
+  reason reads it as an answer that it cannot read.
 - **Statements and ranges.** The held statement that answers a submission, and the range by
   which the statements and the record are read, are messages of number 1 as well; their lines
   and rules stand in ADR-025 ("The statements on a hub as built"). The answer to a range is the

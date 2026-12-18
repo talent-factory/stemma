@@ -154,6 +154,8 @@ struct Hub {
     also: Cell<Option<&'static str>>,
     /// The visibility that the hub passes for a visibility statement (STEMMA-364).
     visibility: Cell<Option<CurrentVisibility>>,
+    /// Whether the repository is a namespace repository (STEMMA-414).
+    namespace_repository: Cell<bool>,
     /// The keys that the list of references names (STEMMA-325).
     keys: crate::protocol::record::HubKeys,
     /// Whether a first push skips the check of the founding commit (STEMMA-367).
@@ -174,6 +176,7 @@ impl Hub {
             access: Cell::new(ReadAccess::Granted),
             also: Cell::new(None),
             visibility: Cell::new(None),
+            namespace_repository: Cell::new(false),
             keys: keys_of(&hub_key()),
             unchecked_founding: Cell::new(false),
         }
@@ -209,6 +212,9 @@ impl Hub {
         );
         if let Some(visibility) = self.visibility.get() {
             context = context.with_visibility(visibility);
+        }
+        if self.namespace_repository.get() {
+            context = context.with_namespace_repository();
         }
         let also: Box<dyn Authorizer> = match self.also.get() {
             Some(denied) => Box::new(Deny(denied)),
@@ -1425,6 +1431,65 @@ fn private_only_refuses_a_change_to_public_and_allows_one_to_private() {
     );
     let private = visibility(Visibility::Private, None, &daniel());
     assert!(submit(&mut started.wire, &private).is_ok());
+}
+
+#[test]
+fn a_namespace_repository_is_never_made_public_whoever_signs() {
+    let mut started = started();
+    started.wire.side().namespace_repository.set(true);
+    // A hub that passes no visibility refuses the kind first.
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Public, None, &daniel())
+        ),
+        StatementRefusal::Kind(StatementKind::Visibility)
+    );
+    set_visibility(&started.wire, Visibility::Private, false);
+    // Refused for an owner, a member, and a key that the register does not hold alike, also
+    // while the namespace does not take private repositories only; nothing is held.
+    for signer in [daniel(), mia(), stranger()] {
+        assert_eq!(
+            refused(
+                &mut started.wire,
+                &visibility(Visibility::Public, None, &signer)
+            ),
+            StatementRefusal::NamespaceRepository
+        );
+    }
+    set_visibility(&started.wire, Visibility::Private, true);
+    assert_eq!(
+        refused(
+            &mut started.wire,
+            &visibility(Visibility::Public, None, &daniel())
+        ),
+        StatementRefusal::NamespaceRepository
+    );
+    assert!(started.wire.side().statements.borrow().bytes.is_empty());
+    // A namespace repository that a hub of before held as public may still be made private.
+    set_visibility(&started.wire, Visibility::Public, false);
+    let private = visibility(Visibility::Private, None, &daniel());
+    assert_eq!(submit(&mut started.wire, &private).unwrap().number(), 1);
+    // Another repository is made public as before.
+    let mut other = self::started();
+    set_visibility(&other.wire, Visibility::Private, false);
+    let public = visibility(Visibility::Public, None, &daniel());
+    assert!(submit(&mut other.wire, &public).is_ok());
+}
+
+#[test]
+fn a_public_namespace_repository_that_a_hub_of_before_held_is_refused_when_sent_again() {
+    let mut started = started();
+    set_visibility(&started.wire, Visibility::Private, false);
+    let public = visibility(Visibility::Public, None, &daniel());
+    submit(&mut started.wire, &public).unwrap();
+    // The hub learns that the repository is a namespace repository: the held text is no answer.
+    started.wire.side().namespace_repository.set(true);
+    set_visibility(&started.wire, Visibility::Public, false);
+    assert_eq!(
+        refused(&mut started.wire, &public),
+        StatementRefusal::NamespaceRepository
+    );
 }
 
 #[test]

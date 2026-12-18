@@ -2650,6 +2650,8 @@ pub mod examples {
         example!("error-refused-namespace-rules", Error),
         example!("error-statement-refused-private-only", Error),
         example!("error-statement-refused-previous", Error),
+        // A namespace repository is never public (STEMMA-414).
+        example!("error-statement-refused-namespace-repository", Error),
     ];
 }
 

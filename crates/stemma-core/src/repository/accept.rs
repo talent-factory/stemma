@@ -112,7 +112,12 @@ pub struct AcceptContext<'a> {
     // The founding commit of a namespace (STEMMA-367).
     /// Whether the repository is the namespace repository of a namespace (ADR-027). Then the
     /// first push and every new tip of `main` must set a namespace that can be read as
-    /// [`Repository::namespace`] reads it, which every repository of the namespace reads.
+    /// [`Repository::namespace`] reads it, which every repository of the namespace reads, and
+    /// [`accept_statement`](Repository::accept_statement) refuses a visibility statement to
+    /// public, where [`visibility`](Self::visibility) is given, with
+    /// [`NamespaceRepository`] (STEMMA-414).
+    ///
+    /// [`NamespaceRepository`]: crate::protocol::held::StatementRefusal::NamespaceRepository
     pub namespace_repository: bool,
     /// Whether the first push skips the check of the founding commit, as a hub did before it
     /// existed: the tests build such a repository to judge the data that it can still hold.
@@ -185,7 +190,8 @@ impl<'a> AcceptContext<'a> {
 
     /// The context of the namespace repository of a namespace (ADR-027): the first push, every
     /// merge into `main`, and every purge of `main` are refused unless the new tip of `main` sets
-    /// a namespace that can be read as [`Repository::namespace`] reads it.
+    /// a namespace that can be read as [`Repository::namespace`] reads it, and a visibility
+    /// statement to public is refused whoever signs it (STEMMA-414).
     #[must_use]
     pub fn with_namespace_repository(mut self) -> Self {
         self.namespace_repository = true;

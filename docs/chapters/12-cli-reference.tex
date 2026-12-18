@@ -4905,7 +4905,9 @@ der Erklärung) und \type{number}.
 
 {\bf Fehler.}
 Exit-Code 1: \type{public} für ein Namespace-Repository, bevor etwas gesendet ist;
-eine Ablehnung des Hubs mit ihrem Grund, darunter \type{private-only} (der
+eine Ablehnung des Hubs mit ihrem Grund, darunter \type{namespace-repository} (das Repository
+ist ein Namespace-Repository, das nie öffentlich ist; der Hub prüft es auch dann, wenn die
+Adresse des Remote es nicht verrät), \type{private-only} (der
 Namespace verlangt \quotation{nur privat}), \type{unchanged} (das Repository hat diese
 Sichtbarkeit schon), \type{not-owner} (kein menschlicher Owner), \type{key}, \type{no-main},
 \type{frozen} und \type{previous -} (die Erklärungen des Hubs sind zurückgegangen, seit der
