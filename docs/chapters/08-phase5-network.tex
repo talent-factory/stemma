@@ -4327,9 +4327,6 @@ Submitted to `origin`:
 $ stemma switch -c schluessel remotes/origin/heads/schluessel
 Switched to a new branch schluessel as entry 23
 To undo it: stemma op restore 23
-$ stemma switch termine
-Switched to branch termine as entry 24
-To undo it: stemma op restore 24
 $ stemma pr approve f4a13a3e1bda --key ../keys/ana
 Approved the head of pull request 21 (f4a13a3e1bda).
 Submitted to `origin`:
@@ -4338,14 +4335,17 @@ Submitted to `origin`:
   pr-approval 13bbb0640285: held as 6 (record 6, human ana)
 \stoptyping
 
-Ana legt den Branch \type{schluessel} an, damit \type{pr approve} den Kopf findet, und wechselt
-vor der Freigabe zurück auf \type{termine}.
-Ein Befehl, der eine Erklärung signiert, prüft die Signatur gegen das Register des Commits, auf
-den HEAD führt; auf \type{schluessel} ist der alte Schlüssel dort schon widerrufen, und
-\type{pr approve} lehnt ihn ab.
-Auch \type{pr merge} urteilt im Klon mit dem Register an HEAD, bevor es etwas sendet; auf
-\type{schluessel} zählte Anas Freigabe dort nicht.
-Darum steht Daniel vor dem Merge wieder auf \type{main}:
+Ana legt den Branch \type{schluessel} an, damit \type{pr approve} den Kopf findet.
+Ein Befehl, der eine Erklärung für einen Hub signiert, prüft die Signatur wie der Hub gegen das
+Register von $T$, das die Remote-Referenz \type{remotes/origin/heads/main} seit dem letzten Fetch
+nennt.
+Auf welchen Commit HEAD führt, zählt dabei nicht: Auf \type{schluessel} ist der alte Schlüssel
+schon widerrufen, im Register von $T$ aber noch aktiv, und \type{pr approve} nimmt ihn an.
+Ebenso urteilt \type{pr merge} im Klon mit dem Register von $T$, bevor es etwas sendet; Anas
+Freigabe zählt dort.
+Daniel ist nach der Eröffnung auf \type{main} zurückgekehrt.
+Für das Urteil braucht er das nicht, aber so bringt der Merge auch sein Arbeitsverzeichnis auf
+die neue Spitze:
 
 \starttyping
 $ stemma pr merge f4a13a3e1bda --key ../keys/daniel

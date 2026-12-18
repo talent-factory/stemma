@@ -1273,11 +1273,11 @@ fn activity_of_a_key_without_entries_is_empty_and_its_failures_keep_their_codes(
 /// The agent of the report, sponsored by Daniel.
 const AGENT: &str = "agent bot model=m session=s sponsor=daniel";
 
-#[test]
-fn activity_names_the_approval_of_an_agent_and_the_merge_that_rested_on_it() {
-    // The bot is in the register of the first commit, as Daniel sponsors it.
+/// [`World::new`] with the agent `bot` in the register of the first commit, sponsored by Daniel,
+/// and the key of the bot. `None` without `ssh-keygen`.
+fn world_with_bot() -> Option<(World, String)> {
     let mut bot = None;
-    let Some(world) = World::with(|copy, keys, owner| {
+    let world = World::with(|copy, keys, owner| {
         let key = generate_key(keys, "bot")?;
         let cosigned = ok(
             copy,
@@ -1305,10 +1305,16 @@ fn activity_names_the_approval_of_an_agent_and_the_merge_that_rested_on_it() {
         );
         bot = Some(key);
         Some(())
-    }) else {
+    })?;
+    Some((world, bot?))
+}
+
+#[test]
+fn activity_names_the_approval_of_an_agent_and_the_merge_that_rested_on_it() {
+    // The bot is in the register of the first commit, as Daniel sponsors it.
+    let Some((world, bot)) = world_with_bot() else {
         return;
     };
-    let bot = bot.unwrap();
     let copy = &world.copy;
     ok(copy, &["branch", "--actor", ACTOR, "feat"]);
     ok(copy, &["switch", "--actor", ACTOR, "feat"]);
@@ -1424,6 +1430,97 @@ fn activity_names_the_approval_of_an_agent_and_the_merge_that_rested_on_it() {
     assert_eq!(written, before);
     assert_eq!(locked.code, 0, "{}", locked.stderr);
     assert_eq!(locked.stdout, text);
+}
+
+#[test]
+fn approve_and_merge_judge_by_the_register_of_the_hub_and_not_by_head() {
+    // The pull request needs the approval of an agent, and the bot gives it with the key that
+    // the register of `main` on the hub holds. HEAD names a branch whose register revokes that
+    // key: the clone judges as the hub does, by the register of the tip of `main` on the hub,
+    // whatever branch is checked out (STEMMA-415).
+    let Some((world, bot)) = world_with_bot() else {
+        return;
+    };
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    ok(copy, &["switch", "--actor", ACTOR, "feat"]);
+    std::fs::create_dir(copy.join("docs")).unwrap();
+    write(copy, "docs/feature.md", "feature\n");
+    track_ok(copy, "docs/feature.md");
+    ok(copy, &["commit", "--actor", ACTOR, "-m", "feature"]);
+    let pushed = world.push(copy, &["feat"]);
+    assert_eq!(pushed.code, 0, "{}", pushed.stderr);
+    ok(copy, &["lease", "take", "feat", "--actor", ACTOR]);
+    let opened = run(
+        copy,
+        &[
+            "pr", "open", "--actor", ACTOR, "--key", &world.key, "feat", "--remote", "origin",
+        ],
+    );
+    assert_eq!(opened.code, 0, "{}", opened.stderr);
+    let main = branch_commit(copy, "main");
+    let listed = ok(copy, &["pr", "list"]).stdout;
+    let number = listed.split_whitespace().next().unwrap().to_owned();
+
+    // A branch whose register revokes the key of the bot, checked out.
+    ok(copy, &["switch", "--actor", ACTOR, "main"]);
+    ok(copy, &["branch", "--actor", ACTOR, "revoke"]);
+    ok(copy, &["switch", "--actor", ACTOR, "revoke"]);
+    ok(
+        copy,
+        &[
+            "register",
+            "revoke",
+            &format!("{bot}.pub"),
+            "--identity",
+            "agent bot",
+            "--actor",
+            ACTOR,
+        ],
+    );
+    ok(
+        copy,
+        &[
+            "commit",
+            "--actor",
+            ACTOR,
+            "-m",
+            "revoke the key of the bot",
+        ],
+    );
+
+    // The bot records the check and approves with its old key: the hub holds both.
+    let checked = run(
+        copy,
+        &[
+            "check", "record", "--actor", AGENT, "--key", &bot, "--result", "pass", "--base",
+            &main, "feat", "--remote", "origin",
+        ],
+    );
+    assert_eq!(checked.code, 0, "{}", checked.stderr);
+    let approved = run(
+        copy,
+        &["pr", "approve", "--actor", AGENT, "--key", &bot, &number],
+    );
+    assert_eq!(approved.code, 0, "{}", approved.stderr);
+    assert!(
+        approved.stdout.contains("pr-approval") && approved.stdout.contains("held as"),
+        "{}",
+        approved.stdout
+    );
+
+    // Daniel merges with HEAD still on the branch of the revocation: the approval counts.
+    let entries = world.hub.entries();
+    let merged = run(
+        copy,
+        &[
+            "pr", "merge", "--actor", ACTOR, "--key", &world.key, &number,
+        ],
+    );
+    assert_eq!(merged.code, 0, "{}", merged.stderr);
+    assert_eq!(world.hub.entries(), entries + 1);
+    assert_ne!(world.hub.branch("main"), Some(main));
+    assert_eq!(world.hub.branch("main"), Some(branch_commit(copy, "main")));
 }
 
 /// The value after the first `key` in `json`: a string without its quotes, or a number.

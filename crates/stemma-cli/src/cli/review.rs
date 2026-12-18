@@ -33,8 +33,8 @@ use stemma_core::lease::DEFAULT_MINUTES;
 use stemma_core::object::CommitId;
 use stemma_core::oplog::{CheckResult, Entry, OpLogError};
 use stemma_core::policy::RiskLevel;
-use stemma_core::pull::{NotCounted, PullState};
-use stemma_core::refs::BranchName;
+use stemma_core::pull::{NotCounted, PullState, TARGET};
+use stemma_core::refs::{BranchName, RefKind};
 use stemma_core::register::{self, Identity, Mode, ProofFile, Register};
 use stemma_core::repository::{
     Behind, CheckError, Followed, GateError, LeaseError, PullError, Repository, Revision,
@@ -50,7 +50,7 @@ use super::{
     actor, handled_text, mask_controls, open, parse_revision, saved_text, short_id, CliError,
     ACTOR_ENV,
 };
-use stemma_core::remote::RemoteName;
+use stemma_core::remote::{RemoteName, RemoteRefName};
 
 /// Why a command of the review path fails: the message, and the exit code that it ends with.
 #[derive(Debug)]
@@ -167,6 +167,7 @@ fn gate_kind(error: &GateError) -> FailureKind {
         GateError::Pull(inner) => pull_kind(inner),
         GateError::Check(inner) => check_kind(inner),
         GateError::Unfollowed(inner) => inner.kind(),
+        GateError::Register(_) => FailureKind::Damaged,
         _ => FailureKind::Other,
     }
 }
@@ -536,6 +537,37 @@ pub(super) fn register_of(repository: &Repository) -> Result<Option<Register>, R
     }
 }
 
+/// The register by which the hub of `remote` judges a statement or a merge: that of `T`, the tip
+/// of `main` on the hub, as `remotes/REMOTE/heads/main` names it since the last fetch (chapter 8,
+/// the gate of a hub). It does not depend on the commit that HEAD names (STEMMA-415). Without
+/// that reference, or if `T` holds no register, which the hub never accepts, it is the register
+/// of HEAD ([`register_of`]), and the hub decides.
+pub(super) fn register_of_hub(
+    repository: &Repository,
+    remote: &RemoteName,
+) -> Result<Option<Register>, ReviewError> {
+    let main = RemoteRefName {
+        remote: remote.clone(),
+        kind: RefKind::Branch,
+        name: BranchName::try_new(TARGET).expect("`main` is a branch name"),
+    };
+    let tip = repository
+        .refs()
+        .remote_ref(&main)
+        .map_err(|error| ReviewError::of_kind(error.to_string(), error.kind()))?;
+    let Some(tip) = tip else {
+        return register_of(repository);
+    };
+    match Register::at_commit(repository.objects(), &tip.commit) {
+        Ok(Some(register)) => Ok(Some(register)),
+        Ok(None) => register_of(repository),
+        Err(error) => Err(ReviewError::of_kind(
+            format!("the actor register of `{main}` cannot be read: {error}"),
+            FailureKind::Damaged,
+        )),
+    }
+}
+
 /// The commit that a revision names: a commit ID that the store holds, the tip of a branch or
 /// a tag, or the commit of a remote reference. A bare name that is both a branch and a tag is
 /// refused; `heads/` or `tags/` decide.
@@ -743,8 +775,6 @@ fn pr_open(args: PrOpenArgs, out: &mut dyn Write) -> Result<(), CliError> {
         );
     }
     let repository = open(&args.common.repository)?;
-    let register = register_of(&repository)?;
-    let signer = signer_of(register.as_ref(), &args.signing)?;
     let repairs = args
         .repairs
         .as_ref()
@@ -759,6 +789,11 @@ fn pr_open(args: PrOpenArgs, out: &mut dyn Write) -> Result<(), CliError> {
         None if args.submitting.offline => return Err(offline_alone()),
         None => None,
     };
+    let register = match &destination {
+        Some(destination) => destination.register(&repository)?,
+        None => register_of(&repository)?,
+    };
+    let signer = signer_of(register.as_ref(), &args.signing)?;
     if let Some(destination) = &destination {
         destination.check_ready(signer.is_some(), args.signing.key.as_deref())?;
     }
@@ -894,9 +929,11 @@ fn submit_pull_after(
 fn pr_close(args: PrNumberArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let who = actor(args.common.actor)?;
     let repository = open(&args.common.repository)?;
-    let register = register_of(&repository)?;
-    let signer = signer_of(register.as_ref(), &args.signing)?;
-    let pull = resolve_pull(&repository, register.as_ref(), &args.pull.pull)?;
+    let pull = resolve_pull(
+        &repository,
+        register_of(&repository)?.as_ref(),
+        &args.pull.pull,
+    )?;
     // The destination is known before the entry, so a remote that is missing refuses first.
     let destination = Destination::of_pull(
         &repository,
@@ -904,6 +941,12 @@ fn pr_close(args: PrNumberArgs, out: &mut dyn Write) -> Result<(), CliError> {
         args.submitting.remote.as_ref(),
         args.submitting.offline,
     )?;
+    // A statement for a hub is made by the register that the hub judges it by (STEMMA-415).
+    let register = match &destination {
+        Some(destination) => destination.register(&repository)?,
+        None => register_of(&repository)?,
+    };
+    let signer = signer_of(register.as_ref(), &args.signing)?;
     if let Some(destination) = &destination {
         destination.check_ready(signer.is_some(), args.signing.key.as_deref())?;
     }
@@ -936,15 +979,23 @@ fn pr_close(args: PrNumberArgs, out: &mut dyn Write) -> Result<(), CliError> {
 fn pr_approve(args: PrApproveArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let who = actor(args.common.actor)?;
     let repository = open(&args.common.repository)?;
-    let register = register_of(&repository)?;
-    let signer = signer_of(register.as_ref(), &args.signing)?;
-    let pull = resolve_pull(&repository, register.as_ref(), &args.pull.pull)?;
+    let pull = resolve_pull(
+        &repository,
+        register_of(&repository)?.as_ref(),
+        &args.pull.pull,
+    )?;
     let destination = Destination::of_pull(
         &repository,
         &pull,
         args.submitting.remote.as_ref(),
         args.submitting.offline,
     )?;
+    // A statement for a hub is made by the register that the hub judges it by (STEMMA-415).
+    let register = match &destination {
+        Some(destination) => destination.register(&repository)?,
+        None => register_of(&repository)?,
+    };
+    let signer = signer_of(register.as_ref(), &args.signing)?;
     if let Some(destination) = &destination {
         destination.check_ready(signer.is_some(), args.signing.key.as_deref())?;
     }
@@ -1219,8 +1270,6 @@ pub(super) fn check(command: CheckCommand, out: &mut dyn Write) -> Result<(), Cl
 fn check_record(args: CheckRecordArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let who = actor(args.common.actor)?;
     let repository = open(&args.common.repository)?;
-    let register = register_of(&repository)?;
-    let signer = signer_of(register.as_ref(), &args.signing)?;
     let commit = commit_of(&repository, &args.commit)?;
     let base = args
         .base
@@ -1241,6 +1290,11 @@ fn check_record(args: CheckRecordArgs, out: &mut dyn Write) -> Result<(), CliErr
         None if args.submitting.offline => return Err(offline_alone()),
         None => None,
     };
+    let register = match &destination {
+        Some(destination) => destination.register(&repository)?,
+        None => register_of(&repository)?,
+    };
+    let signer = signer_of(register.as_ref(), &args.signing)?;
     if let Some(destination) = &destination {
         destination.check_ready(signer.is_some(), args.signing.key.as_deref())?;
     }

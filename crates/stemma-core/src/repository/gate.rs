@@ -42,8 +42,8 @@ use crate::policy::RiskLevel;
 use crate::protocol::refusal::LevelSource;
 use crate::pull::{NotCounted, PullName, PullRequest, TARGET};
 use crate::refs::{BranchName, Logged, RefError};
-use crate::register::Mode;
 use crate::register::Register;
+use crate::register::{Mode, ModeError};
 use crate::repository::{CheckError, LevelError, PolicyError, PullError, UpdateError};
 use crate::store::{ObjectStore, ReadError, StoreError};
 use crate::{Actor, Authorizer};
@@ -218,6 +218,10 @@ pub enum GateError {
     Policy(PolicyError),
     /// The level of the change cannot be told. The merge is refused.
     Level(LevelError),
+    /// The register of the tip of `main` on the hub cannot be read: the merge through a hub
+    /// judges by it, as the hub does (STEMMA-415). Nothing was written but the entry `fetch` of
+    /// the attempt.
+    Register(Box<ModeError>),
     // The namespace policy (ADR-027, STEMMA-311).
     /// The namespace policy that a fetch kept cannot be read. The merge is refused, and nothing
     /// was written.
@@ -328,6 +332,11 @@ impl fmt::Display for GateError {
             Self::Log(error) => error.fmt(f),
             Self::Policy(error) => write!(f, "the merge is refused: {error}"),
             Self::Level(error) => write!(f, "the merge is refused: {error}"),
+            Self::Register(error) => write!(
+                f,
+                "the merge is refused: the register of the tip of `{TARGET}` on the hub cannot \
+                 be read: {error}"
+            ),
             Self::Namespace(error) => write!(f, "the merge is refused: {error}"),
             Self::MoveFailed { source, .. } => {
                 write!(f, "the entry of the move is written, but `{TARGET}` did not move: {source}")
@@ -362,6 +371,7 @@ impl Error for GateError {
             Self::Log(error) => Some(error),
             Self::Policy(error) => Some(error),
             Self::Level(error) => Some(error),
+            Self::Register(error) => Some(error.as_ref()),
             Self::Namespace(error) => Some(error),
             Self::Unfollowed(error) => Some(error),
             _ => None,
