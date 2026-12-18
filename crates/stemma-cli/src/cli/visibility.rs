@@ -7,14 +7,16 @@
 //! submits it. The held answer is checked against the pinned key of the hub and the repository ID
 //! of the remote, as for every submission. Nothing is written into the clone: the held statement
 //! reaches it with the next fetch. A namespace repository is never public (ADR-027, STEMMA-410):
-//! a change to public of a remote whose address names one is refused before the sign-in.
+//! a change to public of a remote whose address names one is refused before the sign-in, and the
+//! hub refuses it as well with `namespace-repository` (STEMMA-414), whatever the address says.
 //!
 //! Exit codes (chapter 12): 0 when the hub holds the statement; 1 for a change to public of a
-//! namespace repository, for a refusal of the hub (`private-only`, `unchanged`, `key`, `not-owner`,
-//! `no-main`, `frozen`, and `previous -`, which says that the statements of the hub went back), a
-//! renamed repository, a statement that cannot be signed, a hub that cannot be reached or gives no
-//! answer of the protocol with another status, and a gateway that fails (502) after the statement
-//! was sent, as it may have passed the statement on; 2 for a usage error; 5 for damage of the
+//! namespace repository, for a refusal of the hub (`namespace-repository`, `private-only`,
+//! `unchanged`, `key`, `not-owner`, `no-main`, `frozen`, and `previous -`, which says that the
+//! statements of the hub went back), a renamed repository, a statement that cannot be signed, a
+//! hub that cannot be reached or gives no answer of the protocol with another status, and a
+//! gateway that fails (502) after the statement was sent, as it may have passed the statement
+//! on; 2 for a usage error; 5 for damage of the
 //! configuration of the remote; 6 for `previous <hash>`, when another owner changed the visibility
 //! first, for a hub that is busy (503), limits the requests (429), or fails as a gateway (502)
 //! before the statement was sent, and for a sign-in that the hub refused: a later call can succeed.

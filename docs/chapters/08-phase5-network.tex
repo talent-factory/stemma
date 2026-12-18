@@ -3302,8 +3302,8 @@ Die Sichtbarkeit ist eine Einstellung des Repositorys auf dem Hub
 Agent, innerhalb eines Namespace und ausserhalb.
 Eine Ausnahme ist das Namespace-Repository: Es ist nie öffentlich, und der Wechsel zu
 öffentlich wird abgelehnt, wer ihn auch signiert (ADR-027).
-Der Client lehnt ihn ab, bevor er etwas sendet; die Prüfung des Hubs und ihr Grund stehen noch
-aus.
+Der Client lehnt ihn ab, bevor er etwas sendet, und der Hub lehnt ihn ebenfalls ab, mit dem
+Grund \type{namespace-repository}, auch für einen Client, der diese Prüfung nicht kennt.
 Sein Register nennt die Owner des Namespace mit ihren Schlüsseln, in einem Kurs die der
 Lehrpersonen, und eine einzige falsche Erklärung zeigte sie allen.
 Es nennt sie immer, nicht nur dort, wo die Namespace-Policy sie in jedem Register verlangt.
@@ -3316,6 +3316,9 @@ bringt die Namespace-Policy mit (\type{namespace-policy}).
 Zeile \type{previous}: dem Hash der letzten Erklärung der Sichtbarkeit, die der Hub hält, oder
 \type{-} für die erste.
 \item Er reicht sie am Endpunkt der Erklärungen des Repositorys ein.
+\item Soll ein Namespace-Repository öffentlich werden, lehnt der Hub schon mit der Form ab, vor
+Register und Schlüssel (\type{namespace-repository}).
+Den Wechsel zu privat prüft er wie bei jedem anderen Repository.
 \item Der Hub prüft Signatur und Schlüssel wie bei jeder Erklärung.
 Dann prüft er, dass ein menschlicher Owner signiert hat (\type{not-owner}), dass
 \type{previous} die letzte Erklärung der Sichtbarkeit nennt (\type{previous}), dass sich etwas

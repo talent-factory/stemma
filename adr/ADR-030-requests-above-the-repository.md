@@ -208,8 +208,12 @@ and a client of one would have to know the reasons of the other).
     one with `frozen <reason>`, and a key that the register does not hold with `key`. A
     repetition of the same text answers the held statement. The namespace repository is never
     public: a change to public of it is refused, whoever signs it (ADR-027, 2026-12-16,
-    STEMMA-410). The client refuses it before it sends anything; the hub does not check it yet,
-    and its check and the reason of the refusal are open (ADR-027, "Open items").
+    STEMMA-410). The client refuses it before it sends anything, and the hub refuses it with the
+    reason `namespace-repository -` (403, STEMMA-414). The hub checks it with the form of the
+    statement, after `kind` and before the register, so before `no-main`, `key`, `not-owner`,
+    `previous`, `unchanged`, and `private-only`, and also for a repetition of a text that a hub
+    of before held. A change to private of the namespace repository is judged as for any other
+    repository.
     The namespace keeps only "private only" and cannot make a repository public (ADR-027,
     ADR-024). When "private only" is lifted, a repository whose own visibility is public is public
     again. The list of repositories (decision 11) names the own visibility, and its format does not
@@ -230,7 +234,8 @@ and a client of one would have to know the reasons of the other).
     visibility statement as `previous`, signs, and submits, and it checks the held answer against
     the pinned key of the hub and the repository ID. The held statement reaches the clone with the
     next fetch, and nothing else is written. Its exit codes: 0 on success; 1 for a refusal
-    (`private-only`, `unchanged`, `not-owner`, `key`, `no-main`, `frozen`, `previous -`), a
+    (`namespace-repository`, `private-only`, `unchanged`, `not-owner`, `key`, `no-main`,
+    `frozen`, `previous -`), a
     renamed repository, a statement that cannot be signed, and a hub that cannot be reached; 2 for
     a usage error; 5 for damage of the configuration of the remote; 6 for `previous <hash>`, 503,
     429, 502, and a refused sign-in. Neither command writes a configuration.
@@ -419,6 +424,12 @@ The release of an old name and the visibility of a repository (STEMMA-364):
   statements under the lock (`last_visibility`), so that it cannot differ from what the hub
   holds. The rule asks no authorizer. The freeze stays data of the hub, which refuses a statement
   to a frozen repository before it calls the core (decision 7).
+- `StatementRefusal::NamespaceRepository` (`namespace-repository -`, STEMMA-414): the hub tells
+  the accepting operation that the repository is a namespace repository with
+  `AcceptContext::with_namespace_repository`, which the founding commit uses already, so
+  `CurrentVisibility` keeps its two fields. `accept_statement` refuses a change to public of such
+  a repository before the lock, beside the kind, so that no key, register, or held statement is
+  read for it. The example is `error-statement-refused-namespace-repository`.
 - A fetch brings every held visibility statement into the set of the clone; the fold of the
   evidence ignores it.
 - `Repository::submit_visibility` is the procedure of the client: it reads the statements of

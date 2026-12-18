@@ -570,6 +570,12 @@ pub enum StatementRefusal {
     /// repository cannot be made public while the setting holds. A change to private is always
     /// allowed.
     PrivateOnly,
+    // A namespace repository is never public (ADR-027, STEMMA-414).
+    /// The repository is the namespace repository of a namespace, which is never public
+    /// (ADR-027), so a change to public is refused whoever signs it. A change to private is
+    /// allowed. Travels with 403; the hub checks it with the form of the statement, after its
+    /// kind and before the register.
+    NamespaceRepository,
 }
 
 impl StatementRefusal {
@@ -604,6 +610,7 @@ impl StatementRefusal {
             ),
             Self::Unchanged => format!("unchanged {NONE}"),
             Self::PrivateOnly => format!("private-only {NONE}"),
+            Self::NamespaceRepository => format!("namespace-repository {NONE}"),
         }
     }
 
@@ -666,6 +673,8 @@ impl StatementRefusal {
                 .map_err(|_| refusal()),
             "unchanged" => none(Self::Unchanged),
             "private-only" => none(Self::PrivateOnly),
+            // A namespace repository is never public (STEMMA-414).
+            "namespace-repository" => none(Self::NamespaceRepository),
             _ => Err(refusal()),
         }
     }
@@ -727,6 +736,9 @@ impl fmt::Display for StatementRefusal {
             Self::PrivateOnly => f.write_str(
                 "the namespace takes private repositories only, so the repository cannot be made \
                  public",
+            ),
+            Self::NamespaceRepository => f.write_str(
+                "the repository is the namespace repository of a namespace, which is never public",
             ),
         }
     }

@@ -368,6 +368,10 @@ fn written(example_name: &str) -> Vec<u8> {
         "error-statement-refused-private-only" => {
             ErrorMessage::StatementRefused(held::StatementRefusal::PrivateOnly).encode()
         }
+        // A namespace repository is never public (STEMMA-414).
+        "error-statement-refused-namespace-repository" => {
+            ErrorMessage::StatementRefused(held::StatementRefusal::NamespaceRepository).encode()
+        }
         "error-statement-refused-previous" => {
             ErrorMessage::StatementRefused(held::StatementRefusal::Previous(Some(
                 statement::tests::example(statement::StatementKind::Visibility).hash(),

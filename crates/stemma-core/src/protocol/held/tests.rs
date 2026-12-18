@@ -181,6 +181,8 @@ fn every_refusal_round_trips_through_the_error_message() {
         StatementRefusal::Previous(Some(example(StatementKind::Visibility).hash())),
         StatementRefusal::Unchanged,
         StatementRefusal::PrivateOnly,
+        // A namespace repository is never public (STEMMA-414).
+        StatementRefusal::NamespaceRepository,
     ];
     for refusal in refusals {
         let message = ErrorMessage::StatementRefused(refusal);
@@ -202,6 +204,7 @@ fn every_refusal_round_trips_through_the_error_message() {
         "stemma-protocol 1\nerror statement-refused\nrefused previous b3:00\n",
         "stemma-protocol 1\nerror statement-refused\nrefused unchanged public\n",
         "stemma-protocol 1\nerror statement-refused\nrefused private-only on\n",
+        "stemma-protocol 1\nerror statement-refused\nrefused namespace-repository public\n",
     ] {
         assert!(ErrorMessage::parse(case.as_bytes()).is_err(), "{case}");
     }

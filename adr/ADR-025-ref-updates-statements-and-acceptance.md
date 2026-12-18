@@ -1243,7 +1243,9 @@ endpoint of the repository and held in its list, which every reader sees.
   the signer is a human owner (`not-owner -`); `previous` names the last visibility statement
   that the hub holds (`previous <that hash or ->`); the visibility is not the own one already
   (`unchanged -`); and a change to public is refused while the namespace has "private only"
-  (`private-only -`), a change to private never. No authorizer is asked. The own visibility and
+  (`private-only -`), a change to private never. A change to public of a namespace repository
+  (`AcceptContext::with_namespace_repository`) is refused before the lock, beside the kind and
+  whoever signs it (`namespace-repository -`, ADR-027, STEMMA-414). No authorizer is asked. The own visibility and
   "private only" are data of the hub, which passes them with `AcceptContext::with_visibility`
   (`CurrentVisibility`); a hub that passes none refuses the statement with `kind visibility`. The
   last held visibility statement is found by the accepting operation among the held statements,
@@ -1255,7 +1257,8 @@ endpoint of the repository and held in its list, which every reader sees.
   the last visibility statement, submits, and checks the held answer against the keys of the hub;
   nothing is written into the clone. The command is `stemma remote visibility` (ADR-030,
   decision 23). The checked-in examples are `statement-visibility`,
-  `error-statement-refused-previous`, and `error-statement-refused-private-only`.
+  `error-statement-refused-previous`, `error-statement-refused-private-only`, and
+  `error-statement-refused-namespace-repository`.
 
 ### A refusal names its reason, and only the evidence is shared
 
