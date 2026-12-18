@@ -1048,3 +1048,43 @@ fn a_refused_visibility_is_an_answer_and_a_wrong_answer_is_an_error() {
     ));
     assert_eq!(transport.side().submissions.get(), sent);
 }
+
+// A namespace repository is never public (ADR-027, STEMMA-410).
+#[test]
+fn the_namespace_repository_is_never_made_public() {
+    let setup = Setup::new();
+    let clone = &setup.clone;
+    let namespace = RemoteName::try_new("namespace").unwrap();
+    clone
+        .add_remote(
+            &namespace,
+            &RemoteSetup::new(RemoteAddress::try_new("https://hub.example/ns/namespace").unwrap()),
+            &mut MemoryTransport::new(side(&setup.hub)),
+            &daniel(),
+            &AllowAll,
+        )
+        .unwrap();
+    let mut transport = MemoryTransport::new(side(&setup.hub));
+    let submit = |transport: &mut MemoryTransport<Side<'_>>, visibility| {
+        clone.submit_visibility(
+            &namespace,
+            visibility,
+            &owner_key(),
+            transport,
+            &daniel(),
+            &AllowAll,
+        )
+    };
+    let refused = submit(&mut transport, Visibility::Public).unwrap_err();
+    assert!(
+        matches!(refused, SubmitError::NamespaceRepository),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("never public"), "{refused}");
+    // Nothing was sent: no statement reached the hub.
+    assert_eq!(transport.side().submissions.get(), 0);
+    assert!(transport.side().held.borrow().is_empty());
+    // A change to private is the hub's to answer.
+    let private = submit(&mut transport, Visibility::Private).unwrap();
+    assert_eq!(held_visibility(&private).visibility(), Visibility::Private);
+}

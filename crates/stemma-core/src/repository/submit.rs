@@ -310,7 +310,9 @@ impl Repository {
     ///
     /// The errors of [`held_statements`](Self::held_statements) for the reading, with
     /// [`SubmitError::HubKey`] also for a configuration that pinned no key of the hub;
-    /// [`SubmitError::Sign`] if the statement cannot be signed; for the submission
+    /// [`SubmitError::NamespaceRepository`] for a change to public of the namespace repository
+    /// of a namespace, before anything is sent; [`SubmitError::Sign`] if the statement cannot be
+    /// signed; for the submission
     /// [`SubmitError::Refused`] for an error of the hub other than a refused statement, which
     /// says that the hub did not take it; and [`SubmitError::Sent`] with
     /// [`SubmitError::Transport`], [`SubmitError::Body`], [`SubmitError::TooLarge`],
@@ -329,6 +331,11 @@ impl Repository {
             .map_err(SubmitError::Refs)?;
         authorize(SUBMIT, remote, actor, authorizer)?;
         let config = self.config_of(remote)?;
+        // A namespace repository is never public (ADR-027, STEMMA-410): refused before anything
+        // is sent, whoever signs.
+        if visibility == Visibility::Public && config.address.names_namespace_repository() {
+            return Err(SubmitError::NamespaceRepository);
+        }
         config.pinned_key().map_err(SubmitError::HubKey)?;
         let (held, keys) = read_all_held(&config, transport)?;
         let change =
@@ -564,6 +571,9 @@ pub enum SubmitError {
     /// The visibility statement could not be signed: the signer failed, or its signature does not
     /// verify. Nothing was sent.
     Sign(Box<SealError>),
+    /// The remote is the namespace repository of a namespace, which is never public (ADR-027,
+    /// STEMMA-410): a change to public is refused before anything is sent.
+    NamespaceRepository,
     /// The submission of a visibility statement failed after the statement was sent, and no
     /// error message of the hub says that it did not take it, so the hub may hold it. Carries
     /// why.
@@ -685,6 +695,10 @@ impl fmt::Display for SubmitError {
                  remote"
             ),
             Self::Sign(error) => write!(f, "cannot sign the statement: {error}"),
+            Self::NamespaceRepository => f.write_str(
+                "the remote is the namespace repository of a namespace, which is never public \
+                 (ADR-027): its register names the owners of the namespace and their keys",
+            ),
             Self::Sent(source) => write!(
                 f,
                 "{source}, after the statement was sent, so the hub may hold it; a new call is \
