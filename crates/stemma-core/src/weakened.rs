@@ -102,7 +102,7 @@ pub enum Signal {
 }
 
 /// One hit of a signal, with the reason that a reviewer reads.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reason {
     /// Which signal.
     pub signal: Signal,

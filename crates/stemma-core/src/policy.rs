@@ -761,13 +761,25 @@ impl<'a> Combined<'a> {
         self.highest(|policy| policy.agent_approvals(level))
     }
 
-    /// The escalation for weakened tests: the result of the policy that gives the signals the
-    /// highest level. The `assertion` lines of a policy count with its own level only.
+    /// The escalation for weakened tests: the highest level that a policy gives the signals, with
+    /// the union of the reasons of every policy that gives that level, without duplicates and in
+    /// the order of [`Reason`]. The `assertion` lines of a policy count with its own level only.
+    /// So neither the level nor the reasons depend on the order of the policies (ADR-027).
     pub fn weakening(&self, files: &[FileChange<'_>]) -> Weakening {
-        self.each()
-            .map(|policy| policy.weakening(files))
-            .max_by_key(|found| (found.level, found.reasons.len()))
-            .expect("a combination evaluates one policy at least")
+        let found: Vec<Weakening> = self.each().map(|policy| policy.weakening(files)).collect();
+        let level = found
+            .iter()
+            .map(|weakening| weakening.level)
+            .max()
+            .expect("a combination evaluates one policy at least");
+        let mut reasons: Vec<Reason> = found
+            .into_iter()
+            .filter(|weakening| weakening.level == level)
+            .flat_map(|weakening| weakening.reasons)
+            .collect();
+        reasons.sort();
+        reasons.dedup();
+        Weakening { level, reasons }
     }
 
     /// `N` of ADR-019: the fewest invalidated runs after which a policy gives a reservation.
@@ -2361,6 +2373,50 @@ mod tests {
         assert_eq!(
             Combined::new(&policies).weakening(&unchanged).level,
             RiskLevel::Zero
+        );
+    }
+
+    #[test]
+    fn the_reasons_of_an_escalation_do_not_depend_on_the_order_of_the_policies() {
+        // Two policies with the same level and different reasons: the one counts the macro
+        // `check!` as an assertion, the other does not and sees the test of `u` only.
+        let old = b"#[test] fn t() { check!(a); check!(b); }\n\
+                    #[test] fn u() { assert!(a); assert!(b); }"
+            .as_slice();
+        let new = b"#[test] fn t() { check!(a); }\n#[test] fn u() { assert!(a); }".as_slice();
+        let files = [FileChange {
+            path: "src/lib.rs",
+            old: Some(old),
+            new: Some(new),
+        }];
+        let checking = policy("stemma-policy 2\nassertion check\n");
+        let plain = Policy::default();
+        assert_eq!(
+            checking.weakening(&files).level,
+            plain.weakening(&files).level
+        );
+        assert_ne!(
+            checking.weakening(&files).reasons,
+            plain.weakening(&files).reasons
+        );
+        let forward = Combined::new(&[checking.clone(), plain.clone()]).weakening(&files);
+        let backward = Combined::new(&[plain.clone(), checking.clone()]).weakening(&files);
+        assert_eq!(forward, backward);
+        // The union of the reasons of both, each once and in the order of `Reason`.
+        let mut union = checking.weakening(&files).reasons;
+        union.extend(plain.weakening(&files).reasons);
+        union.sort();
+        union.dedup();
+        assert_eq!(forward.reasons, union);
+        assert_eq!(forward.reasons.len(), 2);
+        // A policy that gives a lower level adds no reasons.
+        let higher = policy("stemma-policy 2\nweakened-level 3\n");
+        let found = Combined::new(&[checking, higher.clone()]).weakening(&files);
+        assert_eq!(found, higher.weakening(&files));
+        // The same policy twice changes nothing.
+        assert_eq!(
+            Combined::new(&[plain.clone(), plain.clone()]).weakening(&files),
+            plain.weakening(&files)
         );
     }
 }

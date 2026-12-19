@@ -292,9 +292,11 @@ what a hub keeps of a namespace stays with stemma-hub.
   namespace policy, for a statement as for a ref update.
 - **The combination.** The verdict about `main` combines any number of policies of the same
   format by the maximum per change (`Combined`): the highest level that a policy gives a path,
-  and the highest escalation for weakened tests; the most agent approvals for the level; the
-  smallest `reservation` and `max-unverified`. The lease and the levels of the operations stay
-  with the policy of the repository. The order of the policies does not matter, and no further
+  and the highest escalation for weakened tests, with the union of the reasons of every policy
+  that gives that level, each reason once and in a fixed order (STEMMA-408); the most agent
+  approvals for the level; the smallest `reservation` and `max-unverified`. The lease and the
+  levels of the operations stay with the policy of the repository. The order of the policies
+  does not matter, neither for a value nor for the reasons of an escalation, and no further
   policy lowers what another one asks for. A path that a namespace policy does not name has
   level 2 by it, as by every policy, so a namespace policy that should raise single paths names
   the others with their lower levels; it cannot name all paths at once, because such a line
