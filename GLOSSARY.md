@@ -167,7 +167,9 @@ that statement (ADR-025). (Freigabe)
 _Avoid_: Review (for the entry)
 
 **Head of a pull request**:
-The commit at the tip of the branch when the pull request was opened or approved. (Kopf)
+The commit at the tip of the branch when the pull request was opened or approved. A clone
+without a branch of that name reads the head of a pull request of a hub from the remote
+reference `remotes/<remote>/heads/<branch>`. (Kopf)
 
 **Clean merge**:
 A tree merge that returns one tree, not a sum of several. (sauberer Merge)

@@ -431,7 +431,8 @@ impl Repository {
     /// [`approve_pull`](Self::approve_pull) with the remote whose reference gives the head where
     /// the clone has no branch of that name (STEMMA-418): the remote that the statement goes to,
     /// whose hub judges it. With `None`, the remotes that have the repository of the hub must
-    /// agree on the head.
+    /// agree on the head. A local branch of that name comes first even where `remote` is named,
+    /// as it is what the reviewer looks at; the hub refuses the approval if its head differs.
     ///
     /// # Errors
     ///
@@ -483,11 +484,10 @@ impl Repository {
     }
 
     /// Which approvals of the pull request `pull` (a [`PullName`]) count for its current head, as
-    /// [`pull::recount`] decides, with the statements and the history as its input. The
-    /// head is the tip of the branch, or the remote reference of a pull request of a hub where
-    /// the clone has no such branch, so the pull request must be
-    /// open. The `register` is the one
-    /// of the base commit; without one there is no signature to check.
+    /// [`pull::recount`] decides, with the statements and the history as its input. The head is
+    /// the tip of the branch, or the remote reference of a pull request of a hub where the clone
+    /// has no such branch, so the pull request must be open. The `register` is the one of the
+    /// base commit; without one there is no signature to check.
     ///
     /// The recount trusts no writer: it asks the ban on self-approval again for every approval,
     /// and it checks the signature of every statement against the register, for the reviewer
@@ -543,17 +543,19 @@ impl Repository {
     /// approve it (STEMMA-418). Where the clone has no branch of that name and the opening
     /// names the repository of a hub, the head is the commit of the remote reference
     /// `remotes/<remote>/heads/<branch>`: that of `remote` if one is given and has that
-    /// repository, else that of the remotes that have it, provided that they agree on it. A local branch of that
-    /// name comes first, as it is what a reviewer looks at; a pull request that counts in this
-    /// clone only has no remote reference to fall back on.
+    /// repository, else that of the remotes that have it, provided that they agree on it. A local
+    /// branch of that name comes first, even where `remote` is given, as it is what a reviewer
+    /// looks at; a pull request that counts in this clone only has no remote reference to fall
+    /// back on.
     ///
     /// # Errors
     ///
     /// Returns [`PullError::NoSuchBranch`] if the branch does not exist and the pull request
     /// names no repository of a hub, [`PullError::NoSuchHead`] if it names one and no such
-    /// remote reference exists (a named remote of another repository has none), [`PullError::UnclearHead`] if the remote references disagree,
-    /// and [`PullError::Refs`] or [`PullError::Remote`] if the references or the configuration
-    /// of the remotes cannot be read.
+    /// remote reference exists (a named remote of another repository has none),
+    /// [`PullError::UnclearHead`] if the remote references disagree, and [`PullError::Refs`] or
+    /// [`PullError::Remote`] if the references or the configuration of the remotes cannot be
+    /// read.
     pub(super) fn pull_head(
         &self,
         pull: &PullRequest,
@@ -593,6 +595,7 @@ impl Repository {
         match found.as_slice() {
             [] => Err(PullError::NoSuchHead {
                 branch: branch.clone(),
+                remote: remote.cloned(),
             }),
             [(_, head), rest @ ..] if rest.iter().all(|(_, other)| other == head) => Ok(*head),
             _ => Err(PullError::UnclearHead {
@@ -879,6 +882,8 @@ pub enum PullError {
     NoSuchHead {
         /// The branch.
         branch: BranchName,
+        /// The remote that was named, if one was.
+        remote: Option<RemoteName>,
     },
     /// The clone has no branch of that name, and the remote references of the branch of a
     /// pull request of a hub, in the remotes that have its repository, name different commits
@@ -1020,10 +1025,22 @@ impl fmt::Display for PullError {
                 "`{TARGET}` is the target of every pull request and cannot be its branch"
             ),
             Self::NoSuchBranch { branch } => write!(f, "the branch `{branch}` does not exist"),
-            Self::NoSuchHead { branch } => write!(
+            Self::NoSuchHead {
+                branch,
+                remote: None,
+            } => write!(
                 f,
                 "the branch `{branch}` does not exist, and no remote of the repository of the \
                  pull request has `remotes/<remote>/heads/{branch}`; fetch it, or make the branch"
+            ),
+            Self::NoSuchHead {
+                branch,
+                remote: Some(remote),
+            } => write!(
+                f,
+                "the branch `{branch}` does not exist, and the remote `{remote}` has no \
+                 `remotes/{remote}/heads/{branch}`, or not the repository of the pull request; \
+                 fetch it, or make the branch"
             ),
             Self::UnclearHead { branch, heads } => {
                 let names: Vec<String> = heads
@@ -1033,8 +1050,8 @@ impl fmt::Display for PullError {
                 write!(
                     f,
                     "the branch `{branch}` does not exist, and the remotes name different heads \
-                     for it: {}; make the branch at the head that you review, or name the remote \
-                     with `pr approve --remote`",
+                     for it: {}; fetch the remotes so that they agree, make the branch at the head \
+                     that you review, or name the remote with `pr approve --remote`",
                     names.join(", ")
                 )
             }
