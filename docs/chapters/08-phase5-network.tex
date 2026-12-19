@@ -2252,6 +2252,15 @@ schützt den Klon weiter.
 Danach zeigt schon jeder Zeiger auf die neue Geschichte, denn die Zeiger bewegen sich vor den
 Stubs, und das Journal hält jeden lokalen Schreiber fern, bis \type{--resume} die alte
 Geschichte gelöscht hat.
+Solange das Journal besteht, lehnt auch ein zweites \type{--follow} ab, mit und ohne
+\type{--apply}; ist sein Eintrag geschrieben, nennt die Meldung nur \type{--resume}.
+Bleibt der Purge stehen und sein Journal liegen, nennt der Befehl vor der Meldung die Pfade, an
+denen das Geheimnis lag, denn das Journal hält keine, und \type{--resume} kann sie nicht nennen.
+Die Pfade stammen aus dem Plan nach dem Snapshot des Purge, also auch der Pfad einer Datei, die
+erst dieser Snapshot gesichert hat.
+Das Journal eines Purge mehrerer Blobs hat den Kopf \type{stemma-purge 4}.
+Mit ihm steigt das Repository-Format auf Version 27 (ADR-009), und ein Programm, das nur
+Version 26 kennt, lehnt das Repository ab, statt das Journal für beschädigt zu halten.
 Ohne \type{--apply} zeigt der Befehl den Plan, und nur ein Mensch darf ihn ausführen.
 
 \startinfobox

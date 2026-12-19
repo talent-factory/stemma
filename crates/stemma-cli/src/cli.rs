@@ -2808,9 +2808,16 @@ fn follow_purge(
             Err(error) => Err(CliError::PurgeOutput(error)),
         };
     }
-    let followed = repository
-        .apply_follow(remote, actor, &AllowAll, tags)
-        .map_err(CliError::FollowPurge)?;
+    let followed = match repository.apply_follow(remote, actor, &AllowAll, tags) {
+        Ok(followed) => followed,
+        Err(error) => {
+            // The purge left its journal or is finished: `--resume` cannot name the paths, as
+            // the journal keeps none, so they are named now, before the error. An output that
+            // cannot be written leaves the error to report.
+            let _ = out.write_all(secret_paths_text(STOPPED_AT, error.secret_paths()).as_bytes());
+            return Err(CliError::FollowPurge(error));
+        }
+    };
     let plan = followed.plan();
     let made = if plan.blobs().is_empty() {
         nothing_to_follow(plan)
@@ -2955,16 +2962,33 @@ fn purged_text(done: &str, purged: &Purged) -> (String, String) {
         saved_text(purged.snapshot()),
         plan_lines(purged.plan())
     );
-    if !purged.paths().is_empty() {
-        text.push_str(
-            "The secret was at these paths; a file that is still there is untracked now, but \
-             `track .` saves it again, so name it in `.stemmaignore` or remove it:\n",
-        );
-        for path in purged.paths() {
+    text.push_str(&secret_paths_text(PURGED_AT, purged.paths()));
+    (made, text)
+}
+
+/// The first line of [`secret_paths_text`] for a purge that is finished.
+const PURGED_AT: &str = "The secret was at these paths; a file that is still there is untracked \
+                         now, but `track .` saves it again, so name it in `.stemmaignore` or \
+                         remove it:";
+
+/// The first line of [`secret_paths_text`] for a purge that failed and left its journal or is
+/// finished: `--resume` cannot name the paths.
+const STOPPED_AT: &str = "The secret was at these paths; once the purge is finished, a file that \
+                          is still there is untracked, but `track .` saves it again, so name it \
+                          in `.stemmaignore` or remove it:";
+
+/// The paths at which the history held a purged blob after the line `first`, which advises to
+/// exclude them, or nothing if there is no path.
+fn secret_paths_text(first: &str, paths: &[String]) -> String {
+    let mut text = String::new();
+    if !paths.is_empty() {
+        text.push_str(first);
+        text.push('\n');
+        for path in paths {
             text.push_str(&format!("    path {}\n", escape_path(path)));
         }
     }
-    (made, text)
+    text
 }
 
 /// One line for each commit, pointer, and object of a purge, and one line for the stubs.
@@ -7204,6 +7228,22 @@ mod tests {
     }
 
     #[test]
+    fn the_paths_of_a_secret_come_with_the_advice_to_exclude_them_or_not_at_all() {
+        assert_eq!(secret_paths_text(STOPPED_AT, &[]), "");
+        let text = secret_paths_text(
+            STOPPED_AT,
+            &["docs/a.md".to_owned(), "src/lib.rs".to_owned()],
+        );
+        assert!(text.contains("once the purge is finished"), "{text}");
+        assert!(text.starts_with("The secret was at these paths;"), "{text}");
+        assert!(text.contains("`.stemmaignore`"), "{text}");
+        assert!(
+            text.ends_with("    path docs/a.md\n    path src/lib.rs\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_purge_names_one_blob_or_all_of_its_blobs() {
         use stemma_core::object::Blob;
         let a = Blob::new("a").id();
@@ -7239,6 +7279,7 @@ mod tests {
                     },
                 },
             ))),
+            paths: Vec::new(),
         };
         assert!(moved.made());
         assert_eq!(CliError::FollowPurge(moved).exit_code(), ExitCode::from(3));

@@ -281,9 +281,15 @@ Facts that bound the design:
     is. Until its stubs are written, the entries `fetch` that recorded the purges stand, so the
     guard of STEMMA-387 keeps protecting the clone; once they are stubs, every pointer already
     names the new history, as the pointers move before the stubs, and the journal keeps every
-    local writer out until `--resume` has deleted the old history. A second call before the
-    stubs is refused by the journal; after them it finds nothing, and its message names
-    `stemma purge --resume` for a purge whose journal stays. Where
+    local writer out until `--resume` has deleted the old history. While the journal stays, a
+    second call is refused by it, with and without `--apply` (`FollowPurgeError::Pending`, exit
+    code 3): the dry run checks for the journal first, as a plan made past it would show neither
+    the blobs that it takes nor the stubs that it wrote. If the entry of that purge is written,
+    the error is `PastNoReturn` and names only `--resume`. A purge of this call that leaves its
+    journal, before or after its entry, or that is finished but not flushed, names the paths at
+    which the history held the blobs, with the advice to exclude them, before its error
+    (`FollowPurgeError::secret_paths`). They come from the plan that the purge made under its
+    lock, after its snapshot: the journal keeps no paths, so `--resume` cannot name them. Where
     the purge failed and no journal stays, no entry is a stub, and the message says that
     `--follow` may run again; a purge that is finished but not flushed counts as made (found in
     the third review of STEMMA-390). The `purge` entry names no blob, so the log keeps its form.
@@ -422,12 +428,14 @@ lock may be held.
      It has the form of the header 3, the worktrees named and the lines `tag` if a tag moves. The
      header 4 is only for a journal with at least two blobs, and the headers 1 to 3 have exactly
      one, so a journal still has one encoding. A purge of one blob writes what it wrote before,
-     also for `--follow` with one derived blob, so an older program still reads it. Where step 4
+     also for `--follow` with one derived blob, so the encoding of such a journal stays as it was;
+     a program that knows only format 26 refuses the repository anyway (below). Where step 4
      speaks of the blob ID, a journal of the header 4 holds each of them. `--resume` and `--abort`
-     ask the authorizer for `purge` with each blob of the journal. The format of the repository does
-     not rise for it: a journal exists only while a purge has not finished, and a program that does
-     not know the header 4 reads such a journal as damage, which keeps every writer out as any
-     journal does, until this version finishes or undoes the purge.
+     ask the authorizer for `purge` with each blob of the journal. The format of the repository
+     rises to 27 for it (ADR-009), before the journal is written as with every purge: a program
+     that does not know the header 4 would read such a journal as damage and ask for a repair by
+     hand, and whoever then removed the journal would leave the old history behind, unguarded.
+     A program that knows only version 26 refuses the repository instead.
    - **The format rises first.** The repository moves to format 4 just before the journal is
      written, as a temporary file and a rename of `format`. A program that knows only version 2
      does not know the journal either and would write past it; with the higher format it refuses

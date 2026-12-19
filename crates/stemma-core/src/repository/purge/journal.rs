@@ -32,8 +32,9 @@
 //! whether or not a tag moves, with one line `blob` for each blob, sorted by ID. A journal has
 //! exactly one of the four forms: the header 4 is for a journal with at least two lines `blob`,
 //! the headers 1 to 3 have exactly one, and the header 3 is for a journal with at least one line
-//! `tag`. A purge of one blob writes the form that it wrote before the header 4, so an older
-//! program still reads it; a journal that an older program left is read as before.
+//! `tag`. A purge of one blob writes the form that it wrote before the header 4, so its encoding
+//! stays as it was; every purge raises the format to 27 first, so a program that knows only 26
+//! refuses the repository anyway. A journal that an older program left is read as before.
 //!
 //! The lines `new` name what `--abort` removes; an object that the store had before the purge
 //! stays, even if the purge writes it too. The purged blobs are deleted as well, after the trees.

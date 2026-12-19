@@ -489,19 +489,24 @@ impl Repository {
     /// blob out of the history or, until its entry is written, none. The authorizer is asked for
     /// `purge` with each blob. `blobs` is not empty.
     ///
+    /// `paths` receives the paths of the plan made under the lock, as [`Purged::paths`] names
+    /// them, as soon as that plan is made: an error after it leaves them there, and the journal
+    /// keeps none, so the caller can name them for a purge that stopped (STEMMA-407).
+    ///
     /// # Errors
     ///
     /// The errors of [`apply_purge_with`](Self::apply_purge_with).
-    pub(super) fn apply_purge_blobs(
+    pub(crate) fn apply_purge_blobs(
         &self,
         blobs: &[BlobId],
         actor: &Actor,
         authorizer: &dyn Authorizer,
         tags: TagPolicy,
         stop: Option<Stop>,
+        paths: &mut Vec<String>,
     ) -> Result<Option<Purged>, ApplyPurgeError> {
         let ids: Vec<ObjectId> = blobs.iter().map(|blob| blob.object_id()).collect();
-        self.apply_purge_ids_until(&ids, actor, authorizer, tags, stop)
+        self.apply_purge_ids_until(&ids, actor, authorizer, tags, stop, paths)
     }
 
     /// Finishes a purge that stopped, from its journal (ADR-014). The lock that the purge left
@@ -606,10 +611,11 @@ impl Repository {
         tags: TagPolicy,
         stop: Option<Stop>,
     ) -> Result<Option<Purged>, ApplyPurgeError> {
-        self.apply_purge_ids_until(&[blob], actor, authorizer, tags, stop)
+        self.apply_purge_ids_until(&[blob], actor, authorizer, tags, stop, &mut Vec::new())
     }
 
-    /// The purge of the blobs `blobs`, all in one, which a test can stop at a step.
+    /// The purge of the blobs `blobs`, all in one, which a test can stop at a step. `paths`
+    /// receives the paths of its plan, as for [`apply_purge_blobs`](Self::apply_purge_blobs).
     fn apply_purge_ids_until(
         &self,
         blobs: &[ObjectId],
@@ -617,6 +623,7 @@ impl Repository {
         authorizer: &dyn Authorizer,
         tags: TagPolicy,
         stop: Option<Stop>,
+        paths: &mut Vec<String>,
     ) -> Result<Option<Purged>, ApplyPurgeError> {
         let mut found = Vec::with_capacity(blobs.len());
         let mut proof = None;
@@ -642,7 +649,7 @@ impl Repository {
                 }
                 other => ApplyPurgeError::Snapshot(other.without_take_over_option()),
             })?;
-        let purged = self.start_purge(&found, actor, &allowed, tags, stop, pending);
+        let purged = self.start_purge(&found, actor, &allowed, tags, stop, pending, paths);
         match (purged, snapshot) {
             (Ok(purged), snapshot) => Ok(purged.map(|purged| Purged { snapshot, ..purged })),
             (Err(error), Some(snapshot)) => Err(ApplyPurgeError::AfterSnapshot {
@@ -654,6 +661,8 @@ impl Repository {
     }
 
     /// The purge after its snapshot: the lock, the plan, the format, the journal, and the steps.
+    /// `planned` receives the paths of the plan as soon as it is made.
+    #[allow(clippy::too_many_arguments)]
     fn start_purge(
         &self,
         blobs: &[BlobId],
@@ -662,6 +671,7 @@ impl Repository {
         tags: TagPolicy,
         stop: Option<Stop>,
         pending: impl Fn(RefError) -> ApplyPurgeError,
+        planned: &mut Vec<String>,
     ) -> Result<Option<Purged>, ApplyPurgeError> {
         let lock = self.refs_store().lock_purge(allowed).map_err(pending)?;
         let left = scratch_left(&self.metadata_dir());
@@ -669,6 +679,7 @@ impl Repository {
             .plan_blobs(blobs, tags)
             .map_err(ApplyPurgeError::Plan)?;
         let paths = planner.paths();
+        planned.clone_from(&paths);
         let start = |source| ApplyPurgeError::Start(source);
         let last = self
             .oplog()
@@ -791,6 +802,26 @@ impl Repository {
             }
         }
         Ok((journal, lock))
+    }
+
+    /// The error for the journal of a purge at `path` that was there before a command: past no
+    /// return, with the numbers of its `purge` entries, if they are written, so that only
+    /// `--resume` is named; [`ApplyPurgeError::Pending`] otherwise, also if the journal or the log
+    /// cannot be read, as `--resume` and `--abort` then report what they find. It reads without
+    /// the lock, for a message only.
+    pub(super) fn pending_purge(&self, path: PathBuf) -> ApplyPurgeError {
+        let written = journal::read(&self.metadata_dir())
+            .ok()
+            .flatten()
+            .and_then(|journal| self.written_purge(&journal).ok())
+            .unwrap_or_default();
+        if written.is_empty() {
+            ApplyPurgeError::Pending { path }
+        } else {
+            ApplyPurgeError::PastNoReturn {
+                entries: written.iter().map(Entry::number).collect(),
+            }
+        }
     }
 
     /// The `purge` entries that the purge of the journal has written: those after the last entry
@@ -1333,7 +1364,7 @@ mod tests {
         }
         assert!(!journal_exists(dir));
         assert!(!lock_exists(dir));
-        assert_eq!(format(dir), "stemma-repository 26\n");
+        assert_eq!(format(dir), "stemma-repository 27\n");
     }
 
     #[test]
@@ -1832,7 +1863,7 @@ mod tests {
             repository.verify_refs().unwrap().is_empty(),
             "verify is clean"
         );
-        assert_eq!(format(&dir), "stemma-repository 26\n");
+        assert_eq!(format(&dir), "stemma-repository 27\n");
     }
 
     #[test]
@@ -2376,7 +2407,7 @@ mod tests {
         fs::write(dir.path().join(".stemma/format"), "stemma-repository 3\n").unwrap();
         let purged = repository.resume_purge(&actor(), &AllowAll).unwrap();
         assert_purged(&dir, &repository, &purged);
-        assert_eq!(format(&dir), "stemma-repository 26\n");
+        assert_eq!(format(&dir), "stemma-repository 27\n");
         assert!(repository.oplog().verify().is_ok());
     }
 
@@ -2498,7 +2529,7 @@ mod tests {
         assert!(!lock_exists(&dir));
         assert_eq!(
             format(&dir),
-            "stemma-repository 26\n",
+            "stemma-repository 27\n",
             "a format is never lowered"
         );
         // The repository can be written again, and purged.
@@ -3203,7 +3234,7 @@ mod tests {
             "the purge ran at the stop point"
         );
         // The writer moved the repository to the format of the chain; the purge left it alone.
-        assert_eq!(format(&dir), "stemma-repository 26\n");
+        assert_eq!(format(&dir), "stemma-repository 27\n");
         assert!(!lock_exists(&dir));
         assert!(repository.objects().contains(&secret()).unwrap());
         assert_reachable_objects_exist(&repository);

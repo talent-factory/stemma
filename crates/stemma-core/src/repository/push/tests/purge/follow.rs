@@ -7,7 +7,9 @@ use super::*;
 use crate::failure::{Classify, FailureKind};
 use crate::object::{Blob, BlobId};
 use crate::repository::purge::{rewrite_into, Stop};
-use crate::repository::{FollowPurgeCheck, FollowPurgeError, PurgeError, SnapshotError, TagPolicy};
+use crate::repository::{
+    ApplyPurgeError, FollowPurgeCheck, FollowPurgeError, PurgeError, SnapshotError, TagPolicy,
+};
 use crate::{Actor, Decision};
 
 impl Purging {
@@ -190,10 +192,6 @@ fn a_follow_takes_only_the_purges_that_the_fetches_of_its_remote_recorded() {
         matches!(&error, FollowPurgeError::NoPurge { remote } if remote == &upstream),
         "{error:?}"
     );
-    assert!(
-        error.to_string().contains("stemma purge --resume"),
-        "{error}"
-    );
     assert_eq!(plan(&clone, "daniel").unwrap().blobs(), [secret_a()]);
 }
 
@@ -231,7 +229,7 @@ fn a_clone_that_holds_none_of_the_removed_commits_has_nothing_to_purge() {
 }
 
 #[test]
-fn a_journal_that_was_pending_before_the_follow_stops_it_before_the_first_purge() {
+fn a_journal_that_was_pending_before_the_follow_stops_it_before_its_purge() {
     let mut p = Purging::new();
     let merged = p.merged;
     let clone = p.m.f.clone.clone();
@@ -240,18 +238,27 @@ fn a_journal_that_was_pending_before_the_follow_stops_it_before_the_first_purge(
     let journal = clone.metadata_dir().join(crate::refs::PURGE_JOURNAL);
     std::fs::write(&journal, b"journal").unwrap();
 
+    // The dry run refuses as `--apply` does: its plan would not show what the journal does.
+    let planned = plan(&clone, "daniel").unwrap_err();
     let error = follow(&clone, "daniel").unwrap_err();
 
-    let FollowPurgeError::Apply { error: cause, .. } = &error else {
-        panic!("{error:?}");
-    };
-    assert!(cause.pending());
-    assert!(error.made(), "the journal keeps every writer out: code 3");
-    let message = error.to_string();
-    assert!(
-        message.contains("`stemma purge --follow origin --apply` follows again"),
-        "{message}"
-    );
+    for error in [&planned, &error] {
+        // A journal that cannot be read is pending: `--resume` and `--abort` report it.
+        let FollowPurgeError::Pending { error: cause, .. } = error else {
+            panic!("{error:?}");
+        };
+        assert!(
+            matches!(**cause, ApplyPurgeError::Pending { .. }),
+            "{cause:?}"
+        );
+        assert!(error.made(), "the journal keeps every writer out: code 3");
+        let message = error.to_string();
+        assert!(message.contains("purge-pending"), "{message}");
+        assert!(
+            message.contains("`stemma purge --follow origin` follows the purges that are still"),
+            "{message}"
+        );
+    }
     assert_eq!(main_of(&clone), Some(merged));
 
     // Once the journal is gone, the follow runs again: no entry is a stub.
@@ -683,6 +690,35 @@ fn a_follow_that_stops_before_its_entry_keeps_the_guard_and_is_undone_whole() {
 }
 
 #[test]
+fn a_follow_names_the_paths_of_the_plan_under_its_lock_with_the_snapshot() {
+    let mut p = Purging::new();
+    let (clone, _, _, blobs) = purged_twice(&mut p);
+    // A tracked file holds the secret since the last snapshot: only the snapshot of the purge
+    // saves it, so only the plan under the lock names its path.
+    let copy = clone.path().join("copy.md");
+    std::fs::write(&copy, "not yet\n").unwrap();
+    clone
+        .track(&["copy.md".to_owned()], &human("daniel"), &AllowAll)
+        .unwrap();
+    std::fs::write(&copy, "a\n").unwrap();
+
+    let mut paths = Vec::new();
+    let stopped = clone
+        .apply_purge_blobs(
+            &blobs,
+            &human("daniel"),
+            &AllowAll,
+            TagPolicy::Refuse,
+            Some(Stop::Stubs),
+            &mut paths,
+        )
+        .unwrap();
+
+    assert!(stopped.is_none(), "the purge stopped");
+    assert_eq!(paths, ["copy.md", "docs/a.md", "src/lib.rs"]);
+}
+
+#[test]
 fn a_follow_that_stops_halfway_is_finished_for_every_blob_by_one_resume() {
     let mut p = Purging::new();
     let (clone, merged, second, blobs) = purged_twice(&mut p);
@@ -703,16 +739,30 @@ fn a_follow_that_stops_halfway_is_finished_for_every_blob_by_one_resume() {
     for blob in blobs {
         assert!(journal.contains(&format!("\nblob {blob}\n")), "{journal}");
     }
-    // The stubs are written, so a second follow finds no purge, and its error names the way out.
-    let error = follow(&clone, "daniel").unwrap_err();
-    assert!(
-        matches!(&error, FollowPurgeError::NoPurge { .. }),
-        "{error:?}"
-    );
-    assert!(
-        error.to_string().contains("stemma purge --resume"),
-        "{error}"
-    );
+    // The stubs are written, so the purges are no longer recorded; the journal refuses a second
+    // follow and its dry run alike, instead of reporting no purge, and as its entry is written,
+    // only `--resume` is named.
+    for error in [
+        plan(&clone, "daniel").unwrap_err(),
+        follow(&clone, "daniel").unwrap_err(),
+    ] {
+        assert!(
+            matches!(
+                &error,
+                FollowPurgeError::Pending { error, .. }
+                    if matches!(**error, ApplyPurgeError::PastNoReturn { .. })
+            ),
+            "{error:?}"
+        );
+        assert!(error.made(), "the journal keeps every writer out: code 3");
+        assert!(
+            error.secret_paths().is_empty(),
+            "not the purge of this call"
+        );
+        let message = error.to_string();
+        assert!(message.contains("stemma purge --resume"), "{message}");
+        assert!(!message.contains("--abort"), "{message}");
+    }
 
     let resumed = clone.resume_purge(&human("daniel"), &AllowAll).unwrap();
 

@@ -261,8 +261,8 @@ Ein Programm, das nur Format 4 kennt, lehnt ein Repository im Format 5 ab, auch 
 die nur lesen. Dasselbe gilt für Format 6, das die Zeilen \type{worktree} und \type{location}
 im Log und das Journal des Purge über mehrere Worktrees einführt (ADR-009, ADR-011, ADR-014),
 und für jede spätere Stufe: Das ältere Programm meldet die unbekannte Version und keinen Schaden.
-Die neueste Stufe ist Format 25, das den Hardware-Schlüssel in Register und Signaturen zulässt
-(ADR-020); was die Stufen dazwischen einführen, steht in ADR-009.
+Die neueste Stufe ist Format 27, das das Journal eines Purge mehrerer Blobs einführt (ADR-014);
+was die Stufen dazwischen einführen, steht in ADR-009.
 Dieses Programm hebt ein älteres Repository mit dem nächsten Eintrag oder Purge direkt auf
 diese Stufe.
 
@@ -4386,8 +4386,7 @@ Blobs vom Owner.
 
 Mit Exit-Code 1 lehnt \type{--follow} ab, wenn kein Eintrag \type{fetch} des Remotes einen
 Purge aufgezeichnet hat, dem der Klon noch nicht gefolgt ist (\type{no fetch from `origin`
-recorded a purge of `main`}); die Meldung erinnert daran, dass ein \type{--follow}, das stehen
-blieb und sein Journal hinterliess, mit \type{stemma purge --resume} zu Ende geht.
+recorded a purge of `main`}).
 Ebenso lehnt es ab, wenn eine Umschreibung nicht passt: Dann hat der Owner die
 Geschichte anders umgeschrieben als ein Purge, die Meldung nennt die Spitze und ihre Umschreibung,
 und der Ausweg ist ein neuer Klon. In beiden Fällen ist nichts geschrieben. Die Fehler des Plans
@@ -4395,17 +4394,25 @@ gelten wie unten, und der Authorizer wird für jeden Blob gefragt.
 Bleibt der Purge stehen, gilt für alle Blobs zusammen, was für einen Purge gilt:
 \type{stemma purge --resume} macht ihn für alle fertig, und vor seinem Eintrag macht
 \type{stemma purge --abort} ihn für alle rückgängig. Bei mehreren Blobs hat das Journal den Kopf
-\type{stemma-purge 4} und eine Zeile \type{blob} je Blob.
+\type{stemma-purge 4} und eine Zeile \type{blob} je Blob; mit ihm steigt das Repository-Format
+auf Version 27 (ADR-009).
 Ist nichts gepurgt und kein Journal da, ist auch kein Eintrag ein Stub; dann sagt die
 Meldung, dass \type{--follow NAME --apply} noch einmal laufen kann.
 Ist der Eintrag des Purge geschrieben, geht nur \type{stemma purge --resume} weiter; die Meldung
 sagt, dass es jeden Blob nimmt und nichts mehr zu folgen bleibt.
-Besteht sonst ein Journal, auch eines von einem Purge vor dem Befehl, kommt zuerst
-\type{stemma purge --resume} oder \type{--abort}; danach folgt \type{--follow} erneut, wenn es
-die Purges noch findet. Ist der Purge fertig und scheitert nur das Leeren des Verzeichnisses auf
-die Platte, sagt die Meldung, dass jeder Blob gepurgt ist.
+Ist der Purge fertig und scheitert nur das Leeren des Verzeichnisses auf die Platte, sagt die
+Meldung, dass jeder Blob gepurgt ist.
+Lässt der Purge sein Journal liegen, vor oder nach seinem Eintrag, oder ist er fertig, aber nicht
+auf die Platte gebracht, nennt der Befehl vor der Meldung die Pfade, an denen das Geheimnis lag,
+mit dem Rat zu \type{.stemmaignore}: Das Journal hält keine Pfade, und \type{--resume} kann sie
+nicht nennen. Die Pfade stammen aus dem Plan nach dem Snapshot des Purge.
+Bestand das Journal schon vor dem Befehl, lehnt \type{--follow} mit und ohne \type{--apply} ab
+und plant nichts. Ist der Eintrag dieses Purge geschrieben, nennt die Meldung nur
+\type{stemma purge --resume}, sonst auch \type{--abort}; danach folgt \type{--follow} den Purges,
+die noch aufgezeichnet sind.
 Ist dabei ein Journal geschrieben, der Purge fertig, aber nicht auf die Platte gebracht, oder ein
-Zeiger bewegt, endet der Befehl mit Exit-Code 3.
+Zeiger bewegt, endet der Befehl mit Exit-Code 3; ebenso, auch ohne \type{--apply}, wenn ein
+Journal schon besteht, denn es hält jeden Schreiber fern.
 
 {\bf Fehler.} Die Ursache bestimmt den Code: Ein Schaden (Log, Referenz oder Objekt) endet mit
 Exit-Code 5, eine gehaltene Sperre mit Exit-Code 6, jeder andere Grund mit Exit-Code 1.

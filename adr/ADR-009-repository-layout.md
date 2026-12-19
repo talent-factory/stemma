@@ -13,8 +13,9 @@ receiving operation in `tmp/` (STEMMA-289) are implemented, and so are the signe
 (STEMMA-290, format 16), the line `remote` of the entry `fetch` (STEMMA-295, format 17), the
 entry `remote-pin` (STEMMA-297, format 18), the ID of the log with the last confirmation of an
 anchor (STEMMA-300, format 19), and the entries `remote-add` and `remote-remove` (STEMMA-305,
-format 20), the token key in the register (STEMMA-293, format 25), and the line `purge` of the
-entry `fetch` (STEMMA-386, format 26); the others are not yet.
+format 20), the token key in the register (STEMMA-293, format 25), the line `purge` of the
+entry `fetch` (STEMMA-386, format 26), and the journal of a purge of several blobs (STEMMA-407,
+format 27); the others are not yet.
 
 ## Context
 
@@ -131,8 +132,9 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   newline, and nothing else. The version is decimal, without a leading zero. The reader accepts
   what the writer writes and nothing else, as for objects (ADR-005). `Repository::open` rejects a
   missing file, a file that is not in canonical form, and any version other than the ones it
-  supports: `init` and `init_bare` write version 26, the version of the line `purge` of the
-  entry `fetch` (STEMMA-386, ADR-011), and `open` reads the versions 2 to 26. Version 25 is the
+  supports: `init` and `init_bare` write version 27, the version of the journal `stemma-purge 4`
+  of a purge of several blobs (STEMMA-407, ADR-014), and `open` reads the versions 2 to 27.
+  Version 26 is the line `purge` of the entry `fetch` (STEMMA-386, ADR-011), version 25 the
   token key (STEMMA-293, ADR-020), version 24 the line `opening` of the
   entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331), version 23 the lines `statement`
   and `merge` of the entry `fetch` (STEMMA-325), version 22 the directory `namespaces/`
@@ -179,6 +181,11 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   `push` of `purge --remote` that made one (STEMMA-389, before a release of version 26), and a
   program that knows only version 25 would refuse the line as damage, so it refuses the
   repository instead. A repository rises to 26 with its next entry or purge.
+  Version 27 changes no file that stays: `purge --follow` writes the journal `stemma-purge 4`,
+  with one line `blob` for each of several blobs (ADR-014, STEMMA-407). A program that knows
+  only version 26 would read it as a damaged journal and ask for a repair by hand, so it refuses
+  the repository instead. A repository rises to 27 with its next entry or purge, and a purge
+  rises before it writes its journal.
   Version 19 adds the file `log-id` and the directory `anchors/` (ADR-026, see "The layout in
   Phase 5"). `init` and `clone` write the ID; a repository of version 18 or before rises to 19
   when it gets its ID or keeps a confirmation, and with its next entry or purge, as every
