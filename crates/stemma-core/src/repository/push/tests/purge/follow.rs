@@ -6,8 +6,10 @@
 use super::*;
 use crate::failure::{Classify, FailureKind};
 use crate::object::{Blob, BlobId};
-use crate::repository::purge::rewrite_into;
-use crate::repository::{FollowPurgeCheck, FollowPurgeError, PurgeError, SnapshotError, TagPolicy};
+use crate::repository::purge::{rewrite_into, Stop};
+use crate::repository::{
+    ApplyPurgeError, FollowPurgeCheck, FollowPurgeError, PurgeError, SnapshotError, TagPolicy,
+};
 use crate::{Actor, Decision};
 
 impl Purging {
@@ -127,15 +129,14 @@ fn a_clone_follows_a_purge_of_one_blob_to_exactly_the_new_tip() {
             expected: Some(new),
         }]
     );
-    assert_eq!(planned.plans().len(), 1);
-    assert_eq!(planned.plans()[0].blob(), secret_a());
+    assert_eq!(planned.plan().unwrap().purged_blobs(), [secret_a()]);
     // The plan writes nothing.
     assert_eq!(main_of(&clone), Some(merged));
     assert_eq!(clone.oplog().entries().unwrap().len(), entries);
 
     let followed = follow(&clone, "daniel").unwrap();
 
-    assert_eq!(followed.purged().len(), 1);
+    assert!(followed.purged().is_some());
     assert_eq!(main_of(&clone), Some(new), "the same commits as the hub");
     assert!(!holds(&clone, secret_a()));
     assert!(clone.refuse_unfollowed(&[new]).is_ok(), "the guard ends");
@@ -191,7 +192,6 @@ fn a_follow_takes_only_the_purges_that_the_fetches_of_its_remote_recorded() {
         matches!(&error, FollowPurgeError::NoPurge { remote } if remote == &upstream),
         "{error:?}"
     );
-    assert!(error.to_string().contains("stopped halfway"), "{error}");
     assert_eq!(plan(&clone, "daniel").unwrap().blobs(), [secret_a()]);
 }
 
@@ -217,7 +217,7 @@ fn a_clone_that_holds_none_of_the_removed_commits_has_nothing_to_purge() {
     assert!(planned.blobs().is_empty(), "{:?}", planned.blobs());
     assert!(planned.checks().is_empty(), "{:?}", planned.checks());
     let followed = follow(&other, "ana").unwrap();
-    assert!(followed.purged().is_empty());
+    assert!(followed.purged().is_none());
     assert_eq!(main_of(&other), Some(merged));
     assert_eq!(
         other.oplog().entries().unwrap().len(),
@@ -229,7 +229,7 @@ fn a_clone_that_holds_none_of_the_removed_commits_has_nothing_to_purge() {
 }
 
 #[test]
-fn a_journal_that_was_pending_before_the_follow_stops_it_before_the_first_purge() {
+fn a_journal_that_was_pending_before_the_follow_stops_it_before_its_purge() {
     let mut p = Purging::new();
     let merged = p.merged;
     let clone = p.m.f.clone.clone();
@@ -238,27 +238,27 @@ fn a_journal_that_was_pending_before_the_follow_stops_it_before_the_first_purge(
     let journal = clone.metadata_dir().join(crate::refs::PURGE_JOURNAL);
     std::fs::write(&journal, b"journal").unwrap();
 
+    // The dry run refuses as `--apply` does: its plan would not show what the journal does.
+    let planned = plan(&clone, "daniel").unwrap_err();
     let error = follow(&clone, "daniel").unwrap_err();
 
-    let FollowPurgeError::Apply {
-        purged,
-        left,
-        error: cause,
-        ..
-    } = &error
-    else {
-        panic!("{error:?}");
-    };
-    assert!(purged.is_empty());
-    assert_eq!(left, &[secret_a()]);
-    assert!(cause.pending());
-    assert!(error.made(), "the journal keeps every writer out: code 3");
-    let message = error.to_string();
-    assert!(
-        message.contains("`stemma purge --follow origin --apply` follows again"),
-        "{message}"
-    );
-    assert!(message.contains(&secret_a().to_string()), "{message}");
+    for error in [&planned, &error] {
+        // A journal that cannot be read is pending: `--resume` and `--abort` report it.
+        let FollowPurgeError::Pending { error: cause, .. } = error else {
+            panic!("{error:?}");
+        };
+        assert!(
+            matches!(**cause, ApplyPurgeError::Pending { .. }),
+            "{cause:?}"
+        );
+        assert!(error.made(), "the journal keeps every writer out: code 3");
+        let message = error.to_string();
+        assert!(message.contains("purge-pending"), "{message}");
+        assert!(
+            message.contains("`stemma purge --follow origin` follows the purges that are still"),
+            "{message}"
+        );
+    }
     assert_eq!(main_of(&clone), Some(merged));
 
     // Once the journal is gone, the follow runs again: no entry is a stub.
@@ -295,7 +295,13 @@ fn a_clone_follows_two_purges_of_two_blobs_in_one_go() {
 
     let followed = follow(&clone, "daniel").unwrap();
 
-    assert_eq!(followed.purged().len(), 2);
+    let purged = followed.purged().expect("one purge of both blobs");
+    assert_eq!(purged.plan().purged_blobs(), blobs.as_slice());
+    assert_eq!(
+        purged.entries().len(),
+        1,
+        "one `purge` entry for both blobs"
+    );
     assert_eq!(main_of(&clone), Some(second));
     assert!(!holds(&clone, secret_a()));
     assert!(!holds(&clone, secret_lib()));
@@ -457,7 +463,7 @@ fn a_clone_without_the_old_tip_refuses_a_history_that_was_rewritten_in_another_w
 }
 
 /// Allows everything but the second request to purge `blob`: the first comes from the plan, the
-/// second from the purge of the blob itself, after the purges of the blobs before it.
+/// second from the purge itself.
 struct RefuseSecondPurgeOf {
     blob: String,
     asked: std::cell::Cell<u32>,
@@ -477,9 +483,9 @@ impl Authorizer for RefuseSecondPurgeOf {
     }
 }
 
-#[test]
-fn a_follow_that_stops_halfway_names_the_blobs_that_are_left() {
-    let mut p = Purging::new();
+/// The clone of a hub whose `main` was purged twice, of two blobs, after the fetch that recorded
+/// both purges. Returns the clone, the old tip, the new tip, and the blobs, sorted.
+fn purged_twice(p: &mut Purging) -> (Repository, CommitId, CommitId, [BlobId; 2]) {
     let merged = p.merged;
     let clone = p.m.f.clone.clone();
     let first = p.purge_blobs(merged, &[secret_a()], &[]);
@@ -487,6 +493,132 @@ fn a_follow_that_stops_halfway_names_the_blobs_that_are_left() {
     p.fetch_from_hub(&clone);
     let mut blobs = [secret_a(), secret_lib()];
     blobs.sort();
+    (clone, merged, second, blobs)
+}
+
+/// Stops `purge --follow origin --apply` in `clone` after `stop`, as a crash would.
+fn follow_until(clone: &Repository, stop: Stop) {
+    let stopped = clone
+        .apply_follow_until(
+            &origin(),
+            &human("daniel"),
+            &AllowAll,
+            TagPolicy::Refuse,
+            Some(stop),
+        )
+        .unwrap();
+    assert!(stopped.is_none(), "the purge stopped");
+}
+
+fn journal_exists(clone: &Repository) -> bool {
+    clone
+        .metadata_dir()
+        .join(crate::refs::PURGE_JOURNAL)
+        .exists()
+}
+
+/// Allows everything but `purge` of `blob`, and records every blob that it is asked to purge.
+struct RefusePurgeOf {
+    blob: String,
+    asked: std::cell::RefCell<Vec<String>>,
+}
+
+impl Authorizer for RefusePurgeOf {
+    fn authorize(&self, _actor: &Actor, operation: &OperationName, target: &str) -> Decision {
+        if operation.as_str() != "purge" {
+            return Decision::Allow;
+        }
+        self.asked.borrow_mut().push(target.to_owned());
+        if target == self.blob {
+            Decision::Deny
+        } else {
+            Decision::Allow
+        }
+    }
+}
+
+fn store_ids(clone: &Repository) -> std::collections::BTreeSet<crate::object::ObjectId> {
+    clone.objects().ids().unwrap().into_iter().collect()
+}
+
+#[test]
+fn resume_and_abort_of_a_follow_ask_the_authorizer_for_every_blob() {
+    for abort in [false, true] {
+        let mut p = Purging::new();
+        let (clone, merged, second, blobs) = purged_twice(&mut p);
+        follow_until(&clone, Stop::Journal);
+        let authorizer = RefusePurgeOf {
+            blob: blobs[1].to_string(),
+            asked: std::cell::RefCell::new(Vec::new()),
+        };
+
+        let error = if abort {
+            clone
+                .abort_purge(&human("daniel"), &authorizer)
+                .map(|_| ())
+                .unwrap_err()
+        } else {
+            clone
+                .resume_purge(&human("daniel"), &authorizer)
+                .map(|_| ())
+                .unwrap_err()
+        };
+
+        assert!(
+            matches!(
+                &error,
+                crate::repository::ApplyPurgeError::Plan(PurgeError::Update(
+                    crate::repository::UpdateError::Denied { target, .. }
+                )) if *target == blobs[1].to_string()
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            *authorizer.asked.borrow(),
+            [blobs[0].to_string(), blobs[1].to_string()],
+            "each blob of the journal is asked, in the order of the IDs"
+        );
+        assert!(journal_exists(&clone), "the journal stays");
+        assert!(holds(&clone, blobs[0]));
+        assert!(holds(&clone, blobs[1]));
+        assert_eq!(main_of(&clone), Some(merged));
+
+        // The refusal released the lock: with the authorizer's leave, the call goes on.
+        if abort {
+            clone.abort_purge(&human("daniel"), &AllowAll).unwrap();
+            follow(&clone, "daniel").unwrap();
+        } else {
+            clone.resume_purge(&human("daniel"), &AllowAll).unwrap();
+        }
+        assert_eq!(main_of(&clone), Some(second));
+        assert!(!holds(&clone, blobs[0]));
+        assert!(!holds(&clone, blobs[1]));
+    }
+}
+
+#[test]
+fn a_follow_that_stops_at_any_step_is_finished_for_every_blob_by_one_resume() {
+    for stop in [Stop::Journal, Stop::Entry, Stop::Moves, Stop::Delete] {
+        let mut p = Purging::new();
+        let (clone, _, second, blobs) = purged_twice(&mut p);
+
+        follow_until(&clone, stop);
+
+        assert!(journal_exists(&clone), "{stop:?}");
+        let resumed = clone.resume_purge(&human("daniel"), &AllowAll).unwrap();
+        assert_eq!(resumed.plan().purged_blobs(), blobs.as_slice(), "{stop:?}");
+        assert!(!journal_exists(&clone), "{stop:?}");
+        assert!(!holds(&clone, blobs[0]), "{stop:?}");
+        assert!(!holds(&clone, blobs[1]), "{stop:?}");
+        assert_eq!(main_of(&clone), Some(second), "{stop:?}");
+        assert!(clone.refuse_unfollowed(&[second]).is_ok(), "{stop:?}");
+    }
+}
+
+#[test]
+fn a_refusal_of_one_blob_purges_none_and_the_follow_can_run_again() {
+    let mut p = Purging::new();
+    let (clone, merged, second, blobs) = purged_twice(&mut p);
     let authorizer = RefuseSecondPurgeOf {
         blob: blobs[1].to_string(),
         asked: std::cell::Cell::new(0),
@@ -496,44 +628,155 @@ fn a_follow_that_stops_halfway_names_the_blobs_that_are_left() {
         .apply_follow(&origin(), &human("daniel"), &authorizer, TagPolicy::Refuse)
         .unwrap_err();
 
-    let FollowPurgeError::Apply {
-        purged,
-        left,
-        error: cause,
-        ..
-    } = &error
-    else {
-        panic!("the purge of the second blob fails: {error:?}");
+    let FollowPurgeError::Apply { error: cause, .. } = &error else {
+        panic!("the purge is refused: {error:?}");
     };
-    assert_eq!(purged.len(), 1);
-    assert_eq!(purged[0].plan().blob(), blobs[0]);
-    assert_eq!(left, &[blobs[1]], "the failed blob is left");
     assert!(!cause.pending(), "a refusal leaves no journal");
-    assert!(error.made(), "the first purge is made");
-    let message = error.to_string();
-    assert!(message.contains("still to purge"), "{message}");
-    assert!(message.contains(&blobs[1].to_string()), "{message}");
-    assert!(!holds(&clone, blobs[0]));
+    assert!(!error.made(), "nothing is written");
+    assert!(error.to_string().contains("may run again"), "{error}");
+    // Neither blob is purged, and the guard still knows the old history.
+    assert!(holds(&clone, blobs[0]));
     assert!(holds(&clone, blobs[1]));
-    // The first purge made stubs of the entries `fetch`: a second call finds nothing, and the
-    // error was the only place that named the blob that is left.
-    assert!(matches!(
-        plan(&clone, "daniel"),
-        Err(FollowPurgeError::NoPurge { .. })
-    ));
+    assert_eq!(main_of(&clone), Some(merged));
+    assert!(
+        clone.refuse_unfollowed(&[merged]).is_err(),
+        "the guard holds"
+    );
 
-    clone
-        .apply_purge_with(
-            blobs[1].object_id(),
-            &human("daniel"),
-            &AllowAll,
-            TagPolicy::Refuse,
-        )
-        .unwrap();
+    follow(&clone, "daniel").unwrap();
 
     assert_eq!(main_of(&clone), Some(second), "the same commits as the hub");
     assert!(!holds(&clone, secret_a()));
     assert!(!holds(&clone, secret_lib()));
+}
+
+#[test]
+fn a_follow_that_stops_before_its_entry_keeps_the_guard_and_is_undone_whole() {
+    let mut p = Purging::new();
+    let (clone, merged, second, blobs) = purged_twice(&mut p);
+    let before = store_ids(&clone);
+
+    follow_until(&clone, Stop::Objects);
+
+    assert!(journal_exists(&clone));
+    // Nothing of the history moved: both blobs are there, and the entries `fetch` that recorded
+    // the purges are no stubs, so the guard of STEMMA-387 still refuses the old history.
+    assert_eq!(main_of(&clone), Some(merged));
+    assert!(holds(&clone, blobs[0]));
+    assert!(holds(&clone, blobs[1]));
+    assert!(
+        clone.refuse_unfollowed(&[merged]).is_err(),
+        "the guard holds"
+    );
+
+    let aborted = clone.abort_purge(&human("daniel"), &AllowAll).unwrap();
+
+    assert_eq!(aborted.plan().purged_blobs(), blobs.as_slice());
+    assert!(!journal_exists(&clone));
+    assert_eq!(
+        store_ids(&clone),
+        before,
+        "the abort removed every new object"
+    );
+    assert!(
+        clone.refuse_unfollowed(&[merged]).is_err(),
+        "the guard holds"
+    );
+    // The follow runs again from the start.
+    follow(&clone, "daniel").unwrap();
+    assert_eq!(main_of(&clone), Some(second));
+    assert!(!holds(&clone, blobs[0]));
+    assert!(!holds(&clone, blobs[1]));
+}
+
+#[test]
+fn a_follow_names_the_paths_of_the_plan_under_its_lock_with_the_snapshot() {
+    let mut p = Purging::new();
+    let (clone, _, _, blobs) = purged_twice(&mut p);
+    // A tracked file holds the secret since the last snapshot: only the snapshot of the purge
+    // saves it, so only the plan under the lock names its path.
+    let copy = clone.path().join("copy.md");
+    std::fs::write(&copy, "not yet\n").unwrap();
+    clone
+        .track(&["copy.md".to_owned()], &human("daniel"), &AllowAll)
+        .unwrap();
+    std::fs::write(&copy, "a\n").unwrap();
+
+    let mut paths = Vec::new();
+    let stopped = clone
+        .apply_purge_blobs(
+            &blobs,
+            &human("daniel"),
+            &AllowAll,
+            TagPolicy::Refuse,
+            Some(Stop::Stubs),
+            &mut paths,
+        )
+        .unwrap();
+
+    assert!(stopped.is_none(), "the purge stopped");
+    assert_eq!(paths, ["copy.md", "docs/a.md", "src/lib.rs"]);
+}
+
+#[test]
+fn a_follow_that_stops_halfway_is_finished_for_every_blob_by_one_resume() {
+    let mut p = Purging::new();
+    let (clone, merged, second, blobs) = purged_twice(&mut p);
+
+    // After the stubs and before the delete set: the point at which the purges one after another
+    // had purged the first blob and not the second.
+    follow_until(&clone, Stop::Stubs);
+
+    assert!(journal_exists(&clone));
+    assert_eq!(
+        main_of(&clone),
+        Some(second),
+        "the pointers moved for both blobs"
+    );
+    let journal =
+        std::fs::read_to_string(clone.metadata_dir().join(crate::refs::PURGE_JOURNAL)).unwrap();
+    assert!(journal.starts_with("stemma-purge 4\n"), "{journal}");
+    for blob in blobs {
+        assert!(journal.contains(&format!("\nblob {blob}\n")), "{journal}");
+    }
+    // The stubs are written, so the purges are no longer recorded; the journal refuses a second
+    // follow and its dry run alike, instead of reporting no purge, and as its entry is written,
+    // only `--resume` is named.
+    for error in [
+        plan(&clone, "daniel").unwrap_err(),
+        follow(&clone, "daniel").unwrap_err(),
+    ] {
+        assert!(
+            matches!(
+                &error,
+                FollowPurgeError::Pending { error, .. }
+                    if matches!(**error, ApplyPurgeError::PastNoReturn { .. })
+            ),
+            "{error:?}"
+        );
+        assert!(error.made(), "the journal keeps every writer out: code 3");
+        assert!(
+            error.secret_paths().is_empty(),
+            "not the purge of this call"
+        );
+        let message = error.to_string();
+        assert!(message.contains("stemma purge --resume"), "{message}");
+        assert!(!message.contains("--abort"), "{message}");
+    }
+
+    let resumed = clone.resume_purge(&human("daniel"), &AllowAll).unwrap();
+
+    assert_eq!(resumed.plan().purged_blobs(), blobs.as_slice());
+    assert!(!journal_exists(&clone));
+    assert!(!holds(&clone, blobs[0]), "one resume purges every blob");
+    assert!(!holds(&clone, blobs[1]));
+    assert_eq!(main_of(&clone), Some(second), "the same commits as the hub");
+    assert!(clone.refuse_unfollowed(&[second]).is_ok(), "the guard ends");
+    assert_eq!(
+        clone.objects().get_commit(&merged).unwrap(),
+        None,
+        "the old tip is gone"
+    );
 }
 
 /// Tags `commit` in `clone` as `name`.
@@ -638,7 +881,9 @@ fn a_local_branch_on_the_old_history_is_rewritten_with_it() {
     let planned = plan(&clone, "daniel").unwrap();
 
     assert_eq!(planned.blobs(), [secret_a()]);
-    let moved = planned.plans()[0]
+    let moved = planned
+        .plan()
+        .unwrap()
         .rewrites()
         .iter()
         .any(|(old, _)| *old == topic);

@@ -2268,19 +2268,37 @@ nennt die Meldung \type{purge BLOB --apply} mit der ID des Blobs vom Owner.
 
 Stimmt eine Umschreibung nicht, hat der Owner die Geschichte anders umgeschrieben als ein Purge,
 und der Befehl lehnt ab; der Ausweg ist ein neuer Klon.
-Sonst purgt er jeden Blob für sich, in der Reihenfolge der IDs.
-Das ergibt dieselben Commits wie ein Purge aller Blobs auf einmal, denn jeder nimmt nur seinen
+Sonst purgt er alle Blobs in einem einzigen lokalen Purge, mit einem Journal und einem Eintrag
+\type{purge} (entschieden mit dem Autor am 19.~Dezember 2026, STEMMA-407).
+Das ergibt dieselben Commits wie die Purges der Blobs nacheinander, denn jeder nimmt nur seinen
 Blob aus den Bäumen.
+Der Klon folgt damit allen Purges des Hubs oder, solange der Eintrag nicht geschrieben ist,
+keinem.
+Bleibt der Purge stehen, macht \type{stemma purge --resume} ihn für alle Blobs fertig, und vor
+seinem Eintrag macht \type{stemma purge --abort} ihn für alle rückgängig.
+Bis die Stubs geschrieben sind, stehen die Einträge \type{fetch} mit den Purges, und die Sperre
+schützt den Klon weiter.
+Danach zeigt schon jeder Zeiger auf die neue Geschichte, denn die Zeiger bewegen sich vor den
+Stubs, und das Journal hält jeden lokalen Schreiber fern, bis \type{--resume} die alte
+Geschichte gelöscht hat.
+Solange das Journal besteht, lehnt auch ein zweites \type{--follow} ab, mit und ohne
+\type{--apply}; ist sein Eintrag geschrieben, nennt die Meldung nur \type{--resume}.
+Bleibt der Purge stehen und sein Journal liegen, nennt der Befehl vor der Meldung die Pfade, an
+denen das Geheimnis lag, denn das Journal hält keine, und \type{--resume} kann sie nicht nennen.
+Die Pfade stammen aus dem Plan nach dem Snapshot des Purge, also auch der Pfad einer Datei, die
+erst dieser Snapshot gesichert hat.
+Das Journal eines Purge mehrerer Blobs hat den Kopf \type{stemma-purge 4}.
+Mit ihm steigt das Repository-Format auf Version 27 (ADR-009), und ein Programm, das nur
+Version 26 kennt, lehnt das Repository ab, statt das Journal für beschädigt zu halten.
 Ohne \type{--apply} zeigt der Befehl den Plan, und nur ein Mensch darf ihn ausführen.
 
 \startinfobox
 {\bf Grenzen.}
 \startitemize
-\item Bricht \type{purge --follow} nach dem ersten Blob ab, sind die Einträge \type{fetch} meist
-schon Stubs, und ein zweiter Aufruf findet keinen Purge mehr.
-Die Meldung nennt die Blobs, die bleiben; \type{stemma purge BLOB --apply} purgt jeden davon,
-nach \type{stemma purge --resume}, wenn der gescheiterte Purge sein Journal hinterliess.
-Bis dahin kennt die Sperre diese Blobs nicht mehr, denn die Stubs haben sie beendet (ADR-025).
+\item Wer einen der abgeleiteten Blobs von Hand mit \type{stemma purge BLOB --apply} purgt,
+macht die Einträge \type{fetch} zu Stubs, und die Sperre endet auch für die anderen Blobs
+(ADR-025).
+\type{purge --follow} purgt sie alle in einem Purge und lässt diese Lücke nicht offen.
 \item Wie jeder lokale Purge macht \type{purge --follow} jeden Eintrag zum Stub, der einen
 umgeschriebenen Commit nennt, auch einen Eintrag \type{fetch} eines anderen Remotes mit einem
 Purge seines Hubs.
@@ -4522,7 +4540,7 @@ Would follow the purges of `main` on origin; nothing is written
     purge b3:b76f…9867 -> b3:da1c…56b0 by human daniel
     rewrite b3:b76f…9867 -> b3:da1c…56b0 (the new tip of the purge)
     blob b3:e36a…f840
-Run it with --follow origin --apply; each blob is purged in turn, and a
+Run it with --follow origin --apply; one purge takes every blob, and a
   purge cannot be undone
 $ stemma purge --follow origin --apply
 Followed the purges of `main` on origin: purged 1 blob

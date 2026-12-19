@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! stemma-purge 1
-//! blob <id>                       the blob that is purged
+//! blob <id>                       the blob that is purged (several, sorted: `stemma-purge 4`)
 //! last <n>                        the number of the last entry of the log when the plan was made
 //! rewrite <old> <new>             each rewritten commit, parents first
 //! head <old> <new>                HEAD, if it moves (a commit; HEAD that names a branch stays)
@@ -18,7 +18,7 @@
 //! new <id>                        each object that the purge writes and the store did not have
 //! delete commit <id>              each commit that is deleted, sorted
 //! delete tree <id>                each tree that is deleted, sorted
-//! delete blob <id>                each blob that is deleted besides the purged one, sorted
+//! delete blob <id>                each blob that is deleted besides the purged ones, sorted
 //! ```
 //!
 //! HEAD and the working-copy commit belong to a worktree. A journal whose moves of them are all
@@ -27,12 +27,18 @@
 //! the worktree on each of the two lines, `head <worktree> <old> <new>` and
 //! `working-copy <worktree> <old> <new>`, `main` first and then the linked worktrees by name, each
 //! once. A purge that moves tags (STEMMA-185) has the header `stemma-purge 3`: the form with the
-//! worktrees named, and the lines `tag` after the lines `branch`. A journal has exactly one of the
-//! three forms, and the header 3 is for a journal with at least one line `tag`.
+//! worktrees named, and the lines `tag` after the lines `branch`. A purge of several blobs at
+//! once (`purge --follow`, STEMMA-407) has the header `stemma-purge 4`: the form of the header 3,
+//! whether or not a tag moves, with one line `blob` for each blob, sorted by ID. A journal has
+//! exactly one of the four forms: the header 4 is for a journal with at least two lines `blob`,
+//! the headers 1 to 3 have exactly one, and the header 3 is for a journal with at least one line
+//! `tag`. A purge of one blob writes the form that it wrote before the header 4, so its encoding
+//! stays as it was; every purge raises the format to 27 first, so a program that knows only 26
+//! refuses the repository anyway. A journal that an older program left is read as before.
 //!
 //! The lines `new` name what `--abort` removes; an object that the store had before the purge
-//! stays, even if the purge writes it too. The blob is deleted as well, after the trees. The IDs
-//! are those of the removed objects, so the file exists only until the purge has finished.
+//! stays, even if the purge writes it too. The purged blobs are deleted as well, after the trees.
+//! The IDs are those of the removed objects, so the file exists only until the purge has finished.
 
 use std::error::Error;
 use std::fmt;
@@ -59,6 +65,10 @@ const HEADER_2: &str = "stemma-purge 2";
 /// move of HEAD and of the working-copy commit, as the header 2 does, and has the lines `tag`.
 const HEADER_3: &str = "stemma-purge 3";
 
+/// The first line of a journal of a purge of several blobs at once (STEMMA-407). It has the form
+/// of the header 3, whether or not a tag moves, and one line `blob` for each blob.
+const HEADER_4: &str = "stemma-purge 4";
+
 /// The longest journal that is read: a journal names every rewritten commit and every deleted
 /// object, so it is bounded only by the history. A larger file is damage.
 const MAX_LEN: u64 = 1 << 30;
@@ -83,20 +93,27 @@ impl Journal {
     /// The canonical form (see the module documentation).
     pub(super) fn encode(&self) -> Vec<u8> {
         let plan = &self.plan;
+        let several = plan.purged.len() > 1;
         let tagged = !plan.tags.is_empty();
-        let named = tagged
+        let named = several
+            || tagged
             || plan
                 .heads
                 .iter()
                 .map(|(name, _)| name)
                 .chain(plan.working_copies.iter().map(|(name, _)| name))
                 .any(|name| name != MAIN_WORKTREE);
-        let header = match (tagged, named) {
-            (true, _) => HEADER_3,
-            (false, true) => HEADER_2,
-            (false, false) => HEADER,
+        let header = match (several, tagged, named) {
+            (true, _, _) => HEADER_4,
+            (false, true, _) => HEADER_3,
+            (false, false, true) => HEADER_2,
+            (false, false, false) => HEADER,
         };
-        let mut out = format!("{header}\nblob {}\nlast {}\n", plan.blob, self.last);
+        let mut out = format!("{header}\n");
+        for blob in &plan.purged {
+            out.push_str(&format!("blob {blob}\n"));
+        }
+        out.push_str(&format!("last {}\n", self.last));
         for (old, new) in &plan.rewrites {
             out.push_str(&format!("rewrite {old} {new}\n"));
         }
@@ -159,15 +176,32 @@ impl Journal {
     pub(super) fn parse(bytes: &[u8]) -> Option<Self> {
         let text = std::str::from_utf8(bytes).ok()?;
         let mut lines = text.strip_suffix('\n')?.split('\n');
-        let named = match lines.next()? {
-            HEADER => false,
-            HEADER_2 | HEADER_3 => true,
+        let (named, several) = match lines.next()? {
+            HEADER => (false, false),
+            HEADER_2 | HEADER_3 => (true, false),
+            HEADER_4 => (true, true),
             _ => return None,
         };
-        let blob = BlobId::new(id(lines.next()?.strip_prefix("blob ")?)?);
-        let last = u64::from_str(lines.next()?.strip_prefix("last ")?).ok()?;
+        let mut purged = Vec::new();
+        let last = loop {
+            let line = lines.next()?;
+            if let Some(blob) = line.strip_prefix("blob ") {
+                purged.push(BlobId::new(id(blob)?));
+            } else {
+                break u64::from_str(line.strip_prefix("last ")?).ok()?;
+            }
+        };
+        // The header says how many blobs there are: one, or more than one, sorted and each once.
+        let counted = if several {
+            purged.len() > 1
+        } else {
+            purged.len() == 1
+        };
+        if !counted || !purged.is_sorted_by(|a, b| a < b) {
+            return None;
+        }
         let mut plan = PurgePlan {
-            blob,
+            purged,
             rewrites: Vec::new(),
             heads: Vec::new(),
             working_copies: Vec::new(),
@@ -548,7 +582,7 @@ mod tests {
         new.sort();
         Journal {
             plan: PurgePlan {
-                blob: Blob::new("key=hunter2").id(),
+                purged: vec![Blob::new("key=hunter2").id()],
                 rewrites: vec![(commit("a"), commit("c")), (commit("b"), commit("d"))],
                 heads: vec![(
                     "main".to_owned(),
@@ -671,6 +705,77 @@ delete tree b3:fd9dafeffe1626e22d7e119b8a7e99b3bb18b966da274397e10825b9da228fc5
             .collect();
         let bare = without.replacen("stemma-purge 2", "stemma-purge 3", 1);
         assert_eq!(Journal::parse(bare.as_bytes()), None);
+    }
+
+    /// The journal of a purge of two blobs at once (`purge --follow`, STEMMA-407).
+    fn several() -> Journal {
+        let mut journal = sample();
+        let mut purged = vec![Blob::new("key=hunter2").id(), Blob::new("token=42").id()];
+        purged.sort();
+        journal.plan.purged = purged;
+        journal
+    }
+
+    #[test]
+    fn a_journal_of_several_blobs_has_the_header_4_a_line_for_each_and_names_the_worktrees() {
+        let journal = several();
+        let text = String::from_utf8(journal.encode()).unwrap();
+        let blobs: Vec<String> = journal
+            .plan
+            .purged
+            .iter()
+            .map(|blob| format!("blob {blob}"))
+            .collect();
+        let start = format!("stemma-purge 4\n{}\nlast 9\n", blobs.join("\n"));
+        assert!(text.starts_with(&start), "{text}");
+        assert!(text.contains("\nhead main b3:"), "{text}");
+        assert!(text.contains("\nworking-copy main b3:"), "{text}");
+        assert_eq!(Journal::parse(text.as_bytes()), Some(journal.clone()));
+
+        // With a tag the header stays 4.
+        let mut tagged = journal.clone();
+        tagged.plan.tags = vec![(
+            BranchName::try_new("v1").unwrap(),
+            Moved::from_to(Some(commit("a")), Some(commit("c"))),
+        )];
+        let tagged_text = String::from_utf8(tagged.encode()).unwrap();
+        assert!(tagged_text.starts_with("stemma-purge 4\n"), "{tagged_text}");
+        assert_eq!(Journal::parse(tagged_text.as_bytes()), Some(tagged));
+
+        let cases = [
+            // Two blobs under a header of one blob.
+            text.replacen("stemma-purge 4", "stemma-purge 3", 1),
+            text.replacen("stemma-purge 4", "stemma-purge 2", 1),
+            // One blob under the header 4.
+            text.replacen(&format!("{}\n", blobs[1]), "", 1),
+            // The blobs out of order, or one twice.
+            text.replacen(
+                &format!("{}\n{}\n", blobs[0], blobs[1]),
+                &format!("{}\n{}\n", blobs[1], blobs[0]),
+                1,
+            ),
+            text.replacen(&format!("{}\n", blobs[1]), &format!("{}\n", blobs[0]), 1),
+            // A line `blob` after the line `last`.
+            text.replacen(&format!("{}\n", blobs[1]), "", 1).replacen(
+                "last 9\n",
+                &format!("last 9\n{}\n", blobs[1]),
+                1,
+            ),
+        ];
+        for case in cases {
+            assert_eq!(Journal::parse(case.as_bytes()), None, "{case}");
+        }
+        // A journal of one blob keeps the header 1, as an older program wrote it.
+        let mut one = journal;
+        one.plan.purged.truncate(1);
+        assert!(one.encode().starts_with(b"stemma-purge 1\nblob "));
+        // No blob at all is no journal.
+        let none = String::from_utf8(sample().encode()).unwrap().replacen(
+            &format!("blob {}\n", sample().plan.purged[0]),
+            "",
+            1,
+        );
+        assert_eq!(Journal::parse(none.as_bytes()), None);
     }
 
     #[test]
@@ -907,8 +1012,13 @@ delete tree b3:fd9dafeffe1626e22d7e119b8a7e99b3bb18b966da274397e10825b9da228fc5
         .into_iter()
         .filter(|number| (1..=last).contains(number))
         .collect();
+        // One blob, as `stemma purge BLOB` names it, or several, as `purge --follow` derives them.
+        let mut purged = sorted(rng, 3, random_blob);
+        if purged.is_empty() {
+            purged.push(random_blob(rng));
+        }
         let plan = PurgePlan {
-            blob: random_blob(rng),
+            purged,
             rewrites,
             heads,
             working_copies,
@@ -940,7 +1050,7 @@ delete tree b3:fd9dafeffe1626e22d7e119b8a7e99b3bb18b966da274397e10825b9da228fc5
     #[test]
     fn every_journal_the_code_can_build_is_read_back() {
         let (seed, mut rng) = (seed(), Rng::new(seed(), 22));
-        let mut shapes = [false; 5];
+        let mut shapes = [false; 6];
         for case in 0..cases() {
             let context = format!("seed {seed}, case {case}");
             let journal = random_journal(&mut rng);
@@ -951,6 +1061,7 @@ delete tree b3:fd9dafeffe1626e22d7e119b8a7e99b3bb18b966da274397e10825b9da228fc5
                 entries.len() > 1,
                 entries.last() == Some(&journal.last),
                 journal.last == MAX_NUMBER,
+                journal.plan.purged.len() > 1,
             ]) {
                 *seen |= now;
             }
@@ -962,13 +1073,13 @@ delete tree b3:fd9dafeffe1626e22d7e119b8a7e99b3bb18b966da274397e10825b9da228fc5
                 String::from_utf8_lossy(&bytes)
             );
         }
-        // Both moves, no stubs, several stubs, a stub at the last entry, and the largest number;
-        // a short run, with few cases, may miss one.
+        // Both moves, no stubs, several stubs, a stub at the last entry, the largest number, and
+        // several blobs; a short run, with few cases, may miss one.
         if cases() < 1000 {
             return;
         }
         assert_eq!(
-            shapes, [true; 5],
+            shapes, [true; 6],
             "the run did not build every shape of journal"
         );
     }

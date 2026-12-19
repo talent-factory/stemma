@@ -26,12 +26,12 @@
 //! If a rewrite does not match, the owner rewrote the history in another way than a purge does,
 //! and the command refuses: a new clone is the way out. The rewrite is the same as that of the
 //! purges of the blobs one after another, as each takes only its blob out of the trees, so the
-//! purge itself is one local purge per blob, in the order of the blob IDs (ADR-014). After the
-//! first one that rewrites a tip of the old history, the entries `fetch` that recorded the purges
-//! are stubs, so a purge that stops halfway is finished with `stemma purge BLOB --apply` for the
-//! blobs that are left, which the error names, after `stemma purge --resume` where the failed
-//! purge left its journal. Until then the guard of STEMMA-387 no longer knows these blobs: the
-//! stubs ended it (ADR-014, open items).
+//! purge itself is one local purge of all the blobs together: one lock, one journal with a line
+//! `blob` for each, and one `purge` entry (ADR-014, STEMMA-407). The clone follows either all of
+//! the purges of the hub or, until that entry is written, none of them. A purge that stops is
+//! finished with `stemma purge --resume` or, before its entry, undone with `stemma purge --abort`,
+//! as every purge is; until its stubs are written, the entries `fetch` that recorded the purges
+//! stand, so the guard of STEMMA-387 keeps the clone from pushing the old history.
 //!
 //! The level of this code is 2 by ADR-004 (proposed in STEMMA-390).
 
@@ -44,10 +44,12 @@ use super::super::snapshot::read_any_commit;
 use super::super::statements::recorded_cuts;
 use super::super::Repository;
 use super::{
-    read_tree, refuse_agent, ApplyPurgeError, Planner, PurgeError, PurgePlan, Purged, TagPolicy,
+    read_tree, refuse_agent, ApplyPurgeError, Planner, PurgeError, PurgePlan, Purged, Stop,
+    TagPolicy,
 };
 use crate::object::{BlobId, CommitId, FileMode, ObjectId, TreeId};
 use crate::oplog::{Entry, ReceivedPurge};
+use crate::refs::RefError;
 use crate::remote::RemoteName;
 use crate::repository::SnapshotError;
 use crate::store::{FsObjectStore, ObjectStore};
@@ -70,15 +72,15 @@ pub struct FollowPurgeCheck {
 }
 
 /// What `purge --follow` would do: the purges of the hub that it follows, the checks of the
-/// rewrite, the blobs that it derived, and the plan of the purge of each blob as the repository
-/// is now.
+/// rewrite, the blobs that it derived, and the plan of the one purge of all of them as the
+/// repository is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowPurgePlan {
     remote: RemoteName,
     purges: Vec<ReceivedPurge>,
     checks: Vec<FollowPurgeCheck>,
     blobs: Vec<BlobId>,
-    plans: Vec<PurgePlan>,
+    plan: Option<PurgePlan>,
 }
 
 impl FollowPurgePlan {
@@ -107,19 +109,20 @@ impl FollowPurgePlan {
         &self.blobs
     }
 
-    /// The plan of the purge of each blob of [`blobs`](Self::blobs), each made from the
-    /// repository as it is now. The purges run one after another, so the commits of a later one
-    /// differ from its plan here; its refusals do not.
-    pub fn plans(&self) -> &[PurgePlan] {
-        &self.plans
+    /// The plan of the one purge that takes every blob of [`blobs`](Self::blobs) out of the
+    /// history, made from the repository as it is now; `None` if there is no blob. The purge
+    /// plans again under its lock (ADR-014).
+    pub fn plan(&self) -> Option<&PurgePlan> {
+        self.plan.as_ref()
     }
 }
 
-/// What `purge --follow --apply` did: the plan that it followed and the purge of each blob.
+/// What `purge --follow --apply` did: the plan that it followed and the one purge of all the
+/// blobs.
 #[derive(Debug)]
 pub struct FollowedPurge {
     plan: FollowPurgePlan,
-    purged: Vec<Purged>,
+    purged: Option<Purged>,
 }
 
 impl FollowedPurge {
@@ -128,9 +131,10 @@ impl FollowedPurge {
         &self.plan
     }
 
-    /// The purge of each blob, in the order of [`FollowPurgePlan::blobs`].
-    pub fn purged(&self) -> &[Purged] {
-        &self.purged
+    /// The purge of the blobs of [`FollowPurgePlan::blobs`], all in one; `None` if there is no
+    /// blob, and nothing was written.
+    pub fn purged(&self) -> Option<&Purged> {
+        self.purged.as_ref()
     }
 }
 
@@ -146,38 +150,61 @@ pub enum FollowPurgeError {
     /// The rewrite of a tip of the old history without the derived blobs does not give the new
     /// history: the owner rewrote it in another way. Nothing was written.
     Mismatch(Box<FollowPurgeCheck>),
-    /// The blobs could not be derived, or the purge of one of them could not be planned. Nothing
-    /// was written.
+    /// The blobs could not be derived, or their purge could not be planned. Nothing was written.
     Plan(PurgeError),
-    /// The purge of a blob was refused or stopped. The purges before it are made.
+    /// The journal of a purge that has not finished was there before the command, which then
+    /// planned nothing, also without `--apply`: a plan made past it would show neither the blobs
+    /// that it takes nor the stubs that it already wrote. `error` is
+    /// [`ApplyPurgeError::PastNoReturn`] if its `purge` entry is written, and
+    /// [`ApplyPurgeError::Pending`] otherwise, also if the journal cannot be read. Nothing was
+    /// written, but the journal keeps every writer out, so [`made`](Self::made) is true.
+    Pending {
+        /// The remote whose purges were to be followed.
+        remote: RemoteName,
+        /// The purge that has not finished.
+        error: Box<ApplyPurgeError>,
+    },
+    /// The purge of the blobs was refused or stopped. It takes all of them or, until its entry is
+    /// written, none. A journal that stays is finished, or before its entry undone, as a whole.
     Apply {
         /// The remote whose purges were followed.
         remote: RemoteName,
-        /// The purges that are made, in the order of the blobs.
-        purged: Vec<Purged>,
-        /// The blobs that are still to purge: the one whose purge failed, unless the failure came
-        /// after its purge was finished, and the blobs after it.
-        left: Vec<BlobId>,
-        /// Why the purge of the first of them failed.
+        /// Why the purge failed.
         error: Box<ApplyPurgeError>,
+        /// The paths at which the history held the blobs, from the plan that the purge made under
+        /// its lock; empty if it failed before that plan. See
+        /// [`secret_paths`](FollowPurgeError::secret_paths).
+        paths: Vec<String>,
     },
 }
 
 impl FollowPurgeError {
-    /// Whether something was written: a purge is made, the failed one wrote its journal, or its
-    /// snapshot moved a pointer before it failed.
+    /// Whether something was written: the purge wrote its journal or is finished but not known
+    /// to be flushed, or its snapshot moved a pointer before it failed.
     pub fn made(&self) -> bool {
         match self {
-            Self::Apply { purged, error, .. } => {
-                !purged.is_empty()
-                    || error.made()
+            Self::Apply { error, .. } => {
+                error.made()
                     || matches!(
                         &**error,
                         ApplyPurgeError::Snapshot(SnapshotError::Update(update))
                             if update.pointer_moved()
                     )
             }
+            Self::Pending { .. } => true,
             Self::NoPurge { .. } | Self::Mismatch(_) | Self::Plan(_) => false,
+        }
+    }
+
+    /// The paths at which the history held the blobs, if the purge of this command left its
+    /// journal or finished: once it is finished, by `--resume` or already, a file at such a path
+    /// that is still there is untracked, so `track .` would save the secret again. The journal
+    /// keeps no paths, so `--resume` cannot name them, and this error is the only one that can.
+    /// Empty for any other error, also for the journal of a purge before the command.
+    pub fn secret_paths(&self) -> &[String] {
+        match self {
+            Self::Apply { error, paths, .. } if left_or_finished(error) => paths,
+            _ => &[],
         }
     }
 }
@@ -188,9 +215,7 @@ impl fmt::Display for FollowPurgeError {
             Self::NoPurge { remote } => write!(
                 f,
                 "no fetch from `{remote}` recorded a purge of `main` that this clone has not \
-                 followed; `stemma fetch {remote}` recognizes a purge of the hub, and a `purge \
-                 --follow` that stopped halfway is finished with `stemma purge BLOB --apply` for \
-                 the blobs that its error named"
+                 followed; `stemma fetch {remote}` recognizes a purge of the hub"
             ),
             Self::Mismatch(check) => {
                 write!(
@@ -214,50 +239,62 @@ impl fmt::Display for FollowPurgeError {
                 )
             }
             Self::Plan(error) => error.fmt(f),
-            Self::Apply {
-                remote,
-                purged,
-                left,
-                error,
-            } => {
-                if !purged.is_empty() {
-                    let done: Vec<String> = purged
-                        .iter()
-                        .map(|purged| purged.plan().blob().to_string())
-                        .collect();
-                    write!(f, "purged the blobs {}, then: ", done.join(", "))?;
-                }
-                let left: Vec<String> = left.iter().map(ToString::to_string).collect();
-                if error.pending() {
-                    // `purge BLOB --apply` is refused while the journal stays. The journal may be
-                    // that of the first of the blobs, or of a purge that stopped before the
-                    // command: `--resume` finishes it, `--abort` may undo it.
+            Self::Pending { remote, error } => write!(
+                f,
+                "{error}; once no journal is left, `stemma purge --follow {remote}` follows the \
+                 purges that are still recorded, if any"
+            ),
+            Self::Apply { remote, error, .. } => {
+                if entry_written(error) {
+                    // Only `--resume` goes on, and it takes every blob: the entries that recorded
+                    // the purges become stubs, so there is nothing left to follow.
                     write!(
                         f,
-                        "{error}; then `stemma purge --follow {remote} --apply` follows again if \
-                         it still finds the purges, else purge each with `stemma purge BLOB \
-                         --apply` those of these blobs that the clone still holds: {}",
-                        left.join(", ")
+                        "{error}; it takes every blob, so nothing is left to follow"
                     )
-                } else if purged.is_empty() && !finished(error) {
+                } else if error.pending() {
+                    // The journal keeps every other writer out. It is that of this purge before its
+                    // entry, which `--abort` undoes, or, if a purge wrote one after the check of
+                    // the plan, that of another purge ([`FollowPurgeError::Pending`] otherwise).
+                    write!(
+                        f,
+                        "{error}; once no journal is left, `stemma purge --follow {remote} \
+                         --apply` follows again if it still finds the purges"
+                    )
+                } else if finished(error) {
+                    write!(f, "{error}; every blob is purged")
+                } else {
                     // No purge entry is written, so the entries that recorded the purges are no
                     // stubs: the follow can run again, with its check of the rewrite.
                     write!(
                         f,
-                        "{error}; nothing is purged, so `stemma purge --follow {remote} --apply` \
-                         may run again"
-                    )
-                } else if left.is_empty() {
-                    write!(f, "{error}; no blob is left to purge")
-                } else {
-                    write!(
-                        f,
-                        "{error}; still to purge, each with `stemma purge BLOB --apply`: {}",
-                        left.join(", ")
+                        "{error}; `stemma purge --follow {remote} --apply` may run again"
                     )
                 }
             }
         }
+    }
+}
+
+/// Whether the purge that failed wrote its `purge` entry and kept its journal: only `--resume`
+/// goes on from there, and it takes every blob.
+fn entry_written(error: &ApplyPurgeError) -> bool {
+    match error {
+        ApplyPurgeError::Stopped { entries, .. } => !entries.is_empty(),
+        ApplyPurgeError::PastNoReturn { .. } => true,
+        ApplyPurgeError::AfterSnapshot { source, .. } => entry_written(source),
+        _ => false,
+    }
+}
+
+/// Whether the purge that failed left its journal or is finished nevertheless: a journal that it
+/// wrote, before or after its entry, which `--resume` finishes, or a purge that is finished and
+/// not known to be flushed. A journal of a purge before the command is no such journal.
+fn left_or_finished(error: &ApplyPurgeError) -> bool {
+    match error {
+        ApplyPurgeError::Stopped { .. } | ApplyPurgeError::PastNoReturn { .. } => true,
+        ApplyPurgeError::AfterSnapshot { source, .. } => left_or_finished(source),
+        other => finished(other),
     }
 }
 
@@ -277,7 +314,7 @@ impl Error for FollowPurgeError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Plan(error) => error.source(),
-            Self::Apply { error, .. } => error.source(),
+            Self::Pending { error, .. } | Self::Apply { error, .. } => error.source(),
             Self::NoPurge { .. } | Self::Mismatch(_) => None,
         }
     }
@@ -285,8 +322,9 @@ impl Error for FollowPurgeError {
 
 impl Repository {
     /// Plans to follow the purges of `main` on the hub of `remote` and writes nothing (ADR-014,
-    /// see the module documentation): derives the blobs, checks the rewrite, and plans the purge
-    /// of each blob with [`plan_purge_with`](Self::plan_purge_with). Only a human may run it.
+    /// see the module documentation): derives the blobs, checks the rewrite, and plans one purge
+    /// of all of them, as [`plan_purge_with`](Self::plan_purge_with) plans that of one; the
+    /// authorizer is asked for `purge` with each blob. Only a human may run it.
     ///
     /// # Errors
     ///
@@ -294,7 +332,9 @@ impl Repository {
     /// clone has not followed, [`FollowPurgeError::Mismatch`] if the rewrite does not give the new
     /// history, and [`FollowPurgeError::Plan`] with the errors of
     /// [`plan_purge_with`](Self::plan_purge_with), among them [`PurgeError::Agent`] for an agent
-    /// before anything is read.
+    /// before anything is read. [`FollowPurgeError::Pending`] if the journal of a purge exists:
+    /// nothing is planned past it, and as the journal keeps every writer out,
+    /// [`made`](FollowPurgeError::made) is true, although this call writes nothing.
     ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see
@@ -309,6 +349,18 @@ impl Repository {
         self.require_oplog("purge")
             .map_err(|error| FollowPurgeError::Plan(PurgeError::Refs(error)))?;
         refuse_agent(actor).map_err(FollowPurgeError::Plan)?;
+        // A purge that has not finished keeps every writer out, and the plan may show neither the
+        // blobs that it takes nor the stubs that it already wrote: the dry run refuses as
+        // `--apply` does, and names the journal.
+        self.refs_store()
+            .refuse_pending_purge()
+            .map_err(|error| match error {
+                RefError::PurgePending { path } => FollowPurgeError::Pending {
+                    remote: remote.clone(),
+                    error: Box::new(self.pending_purge(path)),
+                },
+                other => FollowPurgeError::Plan(PurgeError::Refs(other)),
+            })?;
         let entries = self
             .oplog()
             .entries()
@@ -359,7 +411,7 @@ impl Repository {
             purges: cuts.iter().map(|cut| cut.purge.clone()).collect(),
             checks: Vec::new(),
             blobs: Vec::new(),
-            plans: Vec::new(),
+            plan: None,
         };
         let removed: Vec<CommitId> = old
             .iter()
@@ -374,25 +426,31 @@ impl Repository {
         }
         plan.blobs = derive_blobs(objects, &kept, &removed).map_err(FollowPurgeError::Plan)?;
         plan.checks = check_rewrite(objects, &cuts, &old, &kept, &plan.blobs)?;
+        let mut found = Vec::with_capacity(plan.blobs.len());
         for blob in &plan.blobs {
             let (blob, _) = self
                 .check_purge(blob.object_id(), actor, authorizer)
                 .map_err(FollowPurgeError::Plan)?;
-            let (one, _) = self.plan_blob(blob, tags).map_err(FollowPurgeError::Plan)?;
-            plan.plans.push(one);
+            found.push(blob);
         }
+        let (one, _) = self
+            .plan_blobs(&found, tags)
+            .map_err(FollowPurgeError::Plan)?;
+        plan.plan = Some(one);
         Ok(plan)
     }
 
     /// Follows the purges of `main` on the hub of `remote`: plans with
-    /// [`plan_follow`](Self::plan_follow), then purges each derived blob with
-    /// [`apply_purge_with`](Self::apply_purge_with), in the order of the blob IDs.
+    /// [`plan_follow`](Self::plan_follow), then purges all the derived blobs in one purge, as
+    /// [`apply_purge_with`](Self::apply_purge_with) purges one: one snapshot, one lock, one
+    /// journal, and one `purge` entry (ADR-014, STEMMA-407).
     ///
     /// # Errors
     ///
-    /// The errors of [`plan_follow`](Self::plan_follow), before anything is written, and
-    /// [`FollowPurgeError::Apply`] if the purge of a blob is refused or stops: it names the purges that
-    /// are made and the blobs that are left.
+    /// The errors of [`plan_follow`](Self::plan_follow), before anything is written (a journal
+    /// that was there before the command gives [`FollowPurgeError::Pending`]), and
+    /// [`FollowPurgeError::Apply`] if the purge is refused or stops: it takes every blob or,
+    /// until its entry is written, none, and a journal that stays finishes or undoes it whole.
     ///
     /// On a bare repository the call is refused before anything else, with the error
     /// [`Bare`](crate::refs::RefError::Bare) of the references; see
@@ -406,24 +464,40 @@ impl Repository {
     ) -> Result<FollowedPurge, FollowPurgeError> {
         self.require_oplog("purge")
             .map_err(|error| FollowPurgeError::Plan(PurgeError::Refs(error)))?;
+        self.apply_follow_until(remote, actor, authorizer, tags, None)
+            .map(|followed| followed.expect("only a test stops a purge"))
+    }
+
+    /// [`apply_follow`](Self::apply_follow), which a test can stop at a step of the purge.
+    /// Returns `None` if it stopped.
+    pub(crate) fn apply_follow_until(
+        &self,
+        remote: &RemoteName,
+        actor: &Actor,
+        authorizer: &dyn Authorizer,
+        tags: TagPolicy,
+        stop: Option<Stop>,
+    ) -> Result<Option<FollowedPurge>, FollowPurgeError> {
         let plan = self.plan_follow(remote, actor, authorizer, tags)?;
-        let mut purged = Vec::with_capacity(plan.blobs.len());
-        for (index, blob) in plan.blobs.iter().enumerate() {
-            match self.apply_purge_with(blob.object_id(), actor, authorizer, tags) {
-                Ok(one) => purged.push(one),
+        if plan.blobs.is_empty() {
+            return Ok(Some(FollowedPurge { plan, purged: None }));
+        }
+        let mut paths = Vec::new();
+        let purged =
+            match self.apply_purge_blobs(&plan.blobs, actor, authorizer, tags, stop, &mut paths) {
+                Ok(purged) => purged,
                 Err(error) => {
-                    // A purge that is finished but not flushed took its blob: it is not left.
-                    let from = if finished(&error) { index + 1 } else { index };
                     return Err(FollowPurgeError::Apply {
                         remote: remote.clone(),
-                        purged,
-                        left: plan.blobs[from..].to_vec(),
                         error: Box::new(error),
-                    });
+                        paths,
+                    })
                 }
-            }
-        }
-        Ok(FollowedPurge { plan, purged })
+            };
+        Ok(purged.map(|purged| FollowedPurge {
+            plan,
+            purged: Some(purged),
+        }))
     }
 }
 
@@ -551,7 +625,6 @@ pub(crate) fn rewrite_into(objects: &FsObjectStore, tip: CommitId, blobs: &[Blob
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::Blob;
     use crate::repository::JournalError;
 
     fn not_durable() -> ApplyPurgeError {
@@ -580,31 +653,89 @@ mod tests {
         }));
 
         let remote = RemoteName::try_new("origin").unwrap();
-        let last = FollowPurgeError::Apply {
+        let finished = FollowPurgeError::Apply {
             remote: remote.clone(),
-            purged: Vec::new(),
-            left: Vec::new(),
             error: Box::new(not_durable()),
+            paths: vec!["config/key".to_owned()],
         };
-        assert!(last.made());
-        let message = last.to_string();
+        assert!(finished.made());
+        assert_eq!(
+            finished.secret_paths(),
+            ["config/key"],
+            "a purge that is finished but not flushed gives no `Purged`"
+        );
+        let message = finished.to_string();
         assert!(message.contains("entry 7"), "{message}");
-        assert!(message.ends_with("no blob is left to purge"), "{message}");
+        assert!(message.ends_with("every blob is purged"), "{message}");
         assert!(!message.contains("may run again"), "{message}");
 
-        let later = Blob::new("later").id();
-        let more = FollowPurgeError::Apply {
+        let refused = FollowPurgeError::Apply {
             remote,
-            purged: Vec::new(),
-            left: vec![later],
-            error: Box::new(not_durable()),
+            error: Box::new(ApplyPurgeError::Plan(PurgeError::Agent)),
+            paths: vec!["config/key".to_owned()],
         };
-        let message = more.to_string();
+        assert!(!refused.made());
+        assert!(refused.secret_paths().is_empty(), "nothing is purged");
+        let message = refused.to_string();
         assert!(
-            message.ends_with(&format!(
-                "still to purge, each with `stemma purge BLOB --apply`: {later}"
-            )),
+            message.ends_with("; `stemma purge --follow origin --apply` may run again"),
             "{message}"
         );
+        assert_eq!(message.matches("nothing").count(), 0, "{message}");
+
+        let past = FollowPurgeError::Apply {
+            remote: RemoteName::try_new("origin").unwrap(),
+            error: Box::new(ApplyPurgeError::Stopped {
+                step: crate::repository::PurgeStep::Stubs,
+                entries: vec![9],
+                source: Box::new(crate::repository::PurgeFailure::Missing(CommitId::new(
+                    crate::object::Blob::new("c").id().object_id(),
+                ))),
+            }),
+            paths: vec!["config/key".to_owned()],
+        };
+        assert!(past.made());
+        assert_eq!(
+            past.secret_paths(),
+            ["config/key"],
+            "only this error can name them"
+        );
+        let before = FollowPurgeError::Apply {
+            remote: RemoteName::try_new("origin").unwrap(),
+            error: Box::new(ApplyPurgeError::Stopped {
+                step: crate::repository::PurgeStep::Objects,
+                entries: Vec::new(),
+                source: Box::new(crate::repository::PurgeFailure::Missing(CommitId::new(
+                    crate::object::Blob::new("c").id().object_id(),
+                ))),
+            }),
+            paths: vec!["config/key".to_owned()],
+        };
+        assert_eq!(
+            before.secret_paths(),
+            ["config/key"],
+            "`--resume` finishes the purge and names no paths either"
+        );
+        let other = FollowPurgeError::Apply {
+            remote: RemoteName::try_new("origin").unwrap(),
+            error: Box::new(ApplyPurgeError::Pending {
+                path: "stemma/purge-pending".into(),
+            }),
+            paths: vec!["config/key".to_owned()],
+        };
+        assert!(
+            other.secret_paths().is_empty(),
+            "the journal of another purge"
+        );
+        let message = past.to_string();
+        assert!(
+            message.contains("only `stemma purge --resume`"),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("it takes every blob, so nothing is left to follow"),
+            "{message}"
+        );
+        assert!(!message.contains("follows again"), "{message}");
     }
 }

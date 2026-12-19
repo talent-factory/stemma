@@ -261,8 +261,8 @@ Ein Programm, das nur Format 4 kennt, lehnt ein Repository im Format 5 ab, auch 
 die nur lesen. Dasselbe gilt für Format 6, das die Zeilen \type{worktree} und \type{location}
 im Log und das Journal des Purge über mehrere Worktrees einführt (ADR-009, ADR-011, ADR-014),
 und für jede spätere Stufe: Das ältere Programm meldet die unbekannte Version und keinen Schaden.
-Die neueste Stufe ist Format 25, das den Hardware-Schlüssel in Register und Signaturen zulässt
-(ADR-020); was die Stufen dazwischen einführen, steht in ADR-009.
+Die neueste Stufe ist Format 27, das das Journal eines Purge mehrerer Blobs einführt (ADR-014);
+was die Stufen dazwischen einführen, steht in ADR-009.
 Dieses Programm hebt ein älteres Repository mit dem nächsten Eintrag oder Purge direkt auf
 diese Stufe.
 
@@ -4334,7 +4334,10 @@ gespeichert, nennt eine Zeile davor seinen Eintrag, wie bei \type{op restore}.
 Am Ende nennt \type{--apply} die Pfade, an denen ein umgeschriebener Commit den Blob hielt,
 sortiert, und rät, sie in \type{.stemmaignore} aufzunehmen oder die Dateien zu entfernen.
 \type{--resume} beginnt mit \type{Finished the purge of blob} und nennt keine Pfade, denn das
-Journal hält sie nicht fest; \type{--abort} gibt eine Zeile aus:
+Journal hält sie nicht fest.
+Ein Purge mehrerer Blobs, wie ihn \type{--follow} macht, nennt in diesen Zeilen
+\type{blobs} und alle IDs, durch Komma getrennt, und hat für jeden eine Zeile \type{delete blob}.
+\type{--abort} gibt eine Zeile aus:
 
 \starttyping
 Purged blob b3:f60c… as entry 6 of the operation log
@@ -4367,8 +4370,9 @@ Speicher ohne diese Blobs um; das Ergebnis muss ein Commit der neuen Geschichte 
 die alte und die neue Spitze eines Purge, muss die Umschreibung der alten Spitze auch die der
 neuen sein, beim letzten Purge also genau die neue Spitze, die er nennt, auch wenn \type{main}
 auf dem Hub seither weiterging. Stimmt alles, purgt
-\type{--apply} jeden Blob für sich, in der Reihenfolge der IDs, wie
-\type{purge BLOB --apply}; für jeden gilt der Ablauf oben. Ohne \type{--apply} zeigt der
+\type{--apply} alle Blobs in einem einzigen Purge, mit einem Snapshot, einem Journal und einem
+Eintrag \type{purge}; es gilt der Ablauf oben. Der Klon folgt also allen Purges des Hubs oder,
+solange der Eintrag nicht geschrieben ist, keinem. Ohne \type{--apply} zeigt der
 Befehl den Plan:
 
 \starttyping
@@ -4376,41 +4380,51 @@ Would follow the purges of `main` on origin; nothing is written
     purge b3:4444… -> b3:2222… by human daniel
     rewrite b3:4444… -> b3:2222… (the new tip of the purge)
     blob b3:15e5…
-Run it with --follow origin --apply; each blob is purged in turn, and a purge cannot be undone
+Run it with --follow origin --apply; one purge takes every blob, and a purge cannot be undone
 \stoptyping
 
 Die Zeilen \type{purge} nennen jeden aufgezeichneten Purge mit alter und neuer Spitze und dem
 Owner, die Zeilen \type{rewrite} jede geprüfte Spitze mit ihrer Umschreibung, und zwar mit
 \type{(the new tip of the purge)} oder \type{(in the new history)}, je nachdem, womit sie
 verglichen wurde. Mit \type{--apply} lautet die erste Zeile
-\type{Followed the purges of `main` on origin: purged 1 blob}, darauf folgt für jeden Blob die
-Ausgabe von \type{purge BLOB --apply}. Hält der Klon nichts von der alten Geschichte, das der
-neuen fehlt, gibt der Befehl nur eine Zeile aus, die mit \type{Nothing to purge} beginnt, und
-schreibt nichts. Die alte Geschichte ist dabei die, die seine Abrufe von \type{main} gebracht
-haben. Ein eigener Commit, der \type{main} auf dem Hub über einen anderen Branch erreicht hat,
+\type{Followed the purges of `main` on origin: purged 1 blob}, darauf folgt die Ausgabe des
+einen Purge wie bei \type{purge BLOB --apply}.
+Hält der Klon nichts von der alten Geschichte, das der neuen fehlt, gibt der Befehl nur eine
+Zeile aus, die mit \type{Nothing to purge} beginnt, und schreibt nichts.
+Die alte Geschichte ist dabei die, die seine Abrufe von \type{main} gebracht haben.
+Ein eigener Commit, der \type{main} auf dem Hub über einen anderen Branch erreicht hat,
 gehört nicht dazu; die Zeile nennt für ihn \type{stemma purge BLOB --apply} mit der ID des
 Blobs vom Owner.
 
 Mit Exit-Code 1 lehnt \type{--follow} ab, wenn kein Eintrag \type{fetch} des Remotes einen
 Purge aufgezeichnet hat, dem der Klon noch nicht gefolgt ist (\type{no fetch from `origin`
-recorded a purge of `main`}); die Meldung erinnert daran, dass ein \type{--follow}, das auf
-halbem Weg stehen blieb, mit \type{purge BLOB --apply} zu Ende geht.
+recorded a purge of `main`}).
 Ebenso lehnt es ab, wenn eine Umschreibung nicht passt: Dann hat der Owner die
 Geschichte anders umgeschrieben als ein Purge, die Meldung nennt die Spitze und ihre Umschreibung,
 und der Ausweg ist ein neuer Klon. In beiden Fällen ist nichts geschrieben. Die Fehler des Plans
-jedes Blobs gelten wie unten. Scheitert der Purge eines Blobs, nennt die Meldung die Blobs, die
-schon gepurgt sind, und die, die bleiben; diese purgt \type{stemma purge BLOB --apply}, denn der
-erste Purge hat die Einträge \type{fetch} meist schon durch Stubs ersetzt.
-Ist noch nichts gepurgt und kein Journal da, ist auch kein Eintrag ein Stub; dann sagt die
+gelten wie unten, und der Authorizer wird für jeden Blob gefragt.
+Bleibt der Purge stehen, gilt für alle Blobs zusammen, was für einen Purge gilt:
+\type{stemma purge --resume} macht ihn für alle fertig, und vor seinem Eintrag macht
+\type{stemma purge --abort} ihn für alle rückgängig. Bei mehreren Blobs hat das Journal den Kopf
+\type{stemma-purge 4} und eine Zeile \type{blob} je Blob; mit ihm steigt das Repository-Format
+auf Version 27 (ADR-009).
+Ist nichts gepurgt und kein Journal da, ist auch kein Eintrag ein Stub; dann sagt die
 Meldung, dass \type{--follow NAME --apply} noch einmal laufen kann.
-Besteht ein Journal, auch eines von einem Purge vor dem Befehl, kommt zuerst
-\type{stemma purge --resume} oder \type{--abort}; danach folgt \type{--follow} erneut, wenn es
-die Purges noch findet, sonst purgt \type{purge BLOB --apply} die genannten Blobs, die der Klon
-noch hält. Ist ein Purge fertig und scheitert nur das Leeren des Verzeichnisses auf die Platte,
-zählt sein Blob als gepurgt und nicht als verbleibend.
-Die Ausgabe der gemachten Purges steht vor der Meldung, mit ihren Pfaden und Warnungen.
-Ist dabei schon ein Purge gemacht, ein Journal geschrieben oder ein Zeiger bewegt, endet der
-Befehl mit Exit-Code 3.
+Ist der Eintrag des Purge geschrieben, geht nur \type{stemma purge --resume} weiter; die Meldung
+sagt, dass es jeden Blob nimmt und nichts mehr zu folgen bleibt.
+Ist der Purge fertig und scheitert nur das Leeren des Verzeichnisses auf die Platte, sagt die
+Meldung, dass jeder Blob gepurgt ist.
+Lässt der Purge sein Journal liegen, vor oder nach seinem Eintrag, oder ist er fertig, aber nicht
+auf die Platte gebracht, nennt der Befehl vor der Meldung die Pfade, an denen das Geheimnis lag,
+mit dem Rat zu \type{.stemmaignore}: Das Journal hält keine Pfade, und \type{--resume} kann sie
+nicht nennen. Die Pfade stammen aus dem Plan nach dem Snapshot des Purge.
+Bestand das Journal schon vor dem Befehl, lehnt \type{--follow} mit und ohne \type{--apply} ab
+und plant nichts. Ist der Eintrag dieses Purge geschrieben, nennt die Meldung nur
+\type{stemma purge --resume}, sonst auch \type{--abort}; danach folgt \type{--follow} den Purges,
+die noch aufgezeichnet sind.
+Ist dabei ein Journal geschrieben, der Purge fertig, aber nicht auf die Platte gebracht, oder ein
+Zeiger bewegt, endet der Befehl mit Exit-Code 3; ebenso, auch ohne \type{--apply}, wenn ein
+Journal schon besteht, denn es hält jeden Schreiber fern.
 
 {\bf Fehler.} Die Ursache bestimmt den Code: Ein Schaden (Log, Referenz oder Objekt) endet mit
 Exit-Code 5, eine gehaltene Sperre mit Exit-Code 6, jeder andere Grund mit Exit-Code 1.
