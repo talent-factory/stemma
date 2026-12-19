@@ -82,6 +82,9 @@ pub struct FileChange<'a> {
 }
 
 /// The kind of a signal.
+///
+/// The order of the variants is the order in which a combination of policies names its reasons
+/// ([`Reason`]): a new variant goes where its reasons should appear, not anywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Signal {
