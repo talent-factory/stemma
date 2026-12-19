@@ -366,6 +366,16 @@ Erklärung.
 Die Freigabe ist an diesen Kopf gebunden: Kommt ein Commit auf den Branch, ist der Kopf ein
 anderer, und jede Freigabe des alten zählt nicht mehr.
 Wer den neuen Kopf geprüft hat, gibt ihn neu frei.
+Den aktuellen Kopf liest der Kern aus dem Branch des Klons.
+Hat der Klon keinen Branch dieses Namens und nennt die Eröffnung das Repository eines Hubs,
+liest er ihn aus der Remote-Referenz \type{remotes/<remote>/heads/<branch>}:
+aus der des Remotes, an das die Freigabe geht, oder, wenn keins genannt ist,
+aus denen aller Remotes, die dieses Repository haben.
+Wer einen Pull Request mit \type{fetch} geholt hat, gibt ihn also frei,
+ohne zuerst einen Branch anzulegen; \type{pr list} zählt seine Freigaben ebenso.
+Ein lokaler Branch geht vor, denn ihn sieht der Reviewer an.
+Nennen zwei solche Remotes verschiedene Commits, ist der Kopf unklar,
+und der Kern schreibt nichts, bis ein genanntes Remote oder ein lokaler Branch ihn festlegt.
 Der Kern prüft beim Schreiben unter \type{refs.lock}:
 
 \startitemize

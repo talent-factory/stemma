@@ -589,6 +589,11 @@ fn every_operation_that_needs_the_operation_log_is_refused_before_it_asks_or_wri
     );
     assert_refused!(
         lacks,
+        repository.approve_pull_from(1, None, &actor, None, None, &deny),
+        error in PullError::Refs(error)
+    );
+    assert_refused!(
+        lacks,
         repository.recount_approvals(1, None),
         error in PullError::Refs(error)
     );

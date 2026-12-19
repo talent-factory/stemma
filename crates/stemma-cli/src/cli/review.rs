@@ -120,6 +120,7 @@ pub(super) fn pull_kind(error: &PullError) -> FailureKind {
         PullError::Store(inner) => inner.kind(),
         PullError::Lease(inner) => lease_kind(inner),
         PullError::Statements(inner) => set_kind(inner),
+        PullError::Remote(inner) => inner.kind(),
         _ => FailureKind::Other,
     }
 }
@@ -1000,8 +1001,9 @@ fn pr_approve(args: PrApproveArgs, out: &mut dyn Write) -> Result<(), CliError> 
         destination.check_ready(signer.is_some(), args.signing.key.as_deref())?;
     }
     let entry = repository
-        .approve_pull(
+        .approve_pull_from(
             pull.id(),
+            destination.as_ref().and_then(Destination::remote_name),
             &who,
             register.as_ref(),
             as_signer(&signer),
