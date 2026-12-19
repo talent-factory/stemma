@@ -1968,6 +1968,10 @@ Der Weg von der alten Spitze fände dann keinen entfernten Commit mehr,
 und eine Erklärung über den jungen Commit zählte wieder, bis er verfällt.
 Das Gate nähme so einen Merge an, der entfernte Geschichte nach \type{main} zurückbringt.
 Das Entfernen braucht dieselbe Sperre und läuft darum nie zwischen der Datei und dem Eintrag.
+Fehlt die Datei eines Purge nach einem Purge mit Datei, oder ist sie nicht in kanonischer Form,
+ist das Repository beschädigt.
+Nach dem Entfernen der alten Objekte lässt sie sich nicht neu berechnen und kommt aus einer
+Sicherung zurück.
 
 Die entfernte Geschichte kommt auch nicht zurück.
 Nach einem Purge lehnt der Hub ein Update ab, das einen Branch oder einen Tag auf einen Commit

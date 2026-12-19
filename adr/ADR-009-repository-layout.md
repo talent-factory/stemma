@@ -457,11 +457,10 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
     lie beside the bare repository, not inside it: the core knows their formats and writes them
     into a destination that the caller passes, so the layout gets no file that only a hub knows
     (ADR-025). The one exception is `voided/` (see above): it holds no data of its own but a
-  verdict that the store of the hub decides, which the core derives from the store and the
-  record and fixes before the old objects can go (STEMMA-399). The stores stay sealed, so a
-  bare repository is written and read through
-    `stemma-core` (ADR-022). The removal of unreachable objects is an operation of the core on a
-    bare repository (ADR-007); it is not built yet.
+    verdict that the core derives from the store and the record and fixes before the old
+    objects can go (STEMMA-399). The stores stay sealed, so a bare repository is written and
+    read through `stemma-core` (ADR-022). The removal of unreachable objects is an operation of
+    the core on a bare repository (ADR-007, built in STEMMA-292).
 
 ## Consequences
 

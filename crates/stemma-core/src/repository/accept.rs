@@ -1114,7 +1114,7 @@ impl Repository {
             // The verdict of the purge is fixed while the store holds the old history, before
             // the entry is written (STEMMA-399).
             self.fix_voided(held.get()?, &entry)
-                .map_err(|error| AcceptError::Statements(Box::new(error)))?;
+                .map_err(StatementError::into_accept)?;
         }
         let writer = lock.writer(&allowed);
         context

@@ -137,7 +137,7 @@ pub enum StatementError {
         source: io::Error,
     },
     /// The file of the verdict that the hub fixed for a purge is damaged: it is not in the
-    /// canonical form of its writer.
+    /// canonical form of its writer, or it is missing after a purge that has one.
     Voided {
         /// The file.
         path: PathBuf,
@@ -206,9 +206,12 @@ impl fmt::Display for StatementError {
                 "cannot read or write the verdict of a purge at {}: {source}",
                 path.display()
             ),
-            Self::Voided { path } => {
-                write!(f, "the verdict of a purge at {} is damaged", path.display())
-            }
+            Self::Voided { path } => write!(
+                f,
+                "the verdict of a purge at {} is damaged or missing; it cannot be rebuilt once \
+                 the old objects are gone, so restore it from a backup",
+                path.display()
+            ),
         }
     }
 }
@@ -226,6 +229,19 @@ impl From<AcceptError> for StatementError {
 impl From<StatementRefusal> for StatementError {
     fn from(refusal: StatementRefusal) -> Self {
         Self::Refused(refusal)
+    }
+}
+
+impl StatementError {
+    /// The error of the accepting operation of a ref update for a failure of a rule of the
+    /// statements that it asks: the error of the history and of the hub as they are, so they
+    /// keep their classification, and every other error as [`AcceptError::Statements`].
+    pub(super) fn into_accept(self) -> AcceptError {
+        match self {
+            Self::History(error) => AcceptError::History(error),
+            Self::Hub(error) => *error,
+            other => AcceptError::Statements(Box::new(other)),
+        }
     }
 }
 

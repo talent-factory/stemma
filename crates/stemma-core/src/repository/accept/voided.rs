@@ -15,7 +15,13 @@
 //!
 //! The removal of unreachable objects takes the same lock, so it never runs between the entry of
 //! a purge and its file. A purge that the record holds without a file, accepted before the file
-//! existed, is walked as before.
+//! existed, is walked as before. A purge after one with a file has a file as well, as every
+//! purge that this program accepts gets one before its entry, so a missing file there is damage.
+//!
+//! The file is trusted over the walk, as the walk cannot be repeated once the old objects are
+//! gone: a file that is canonical and was edited, or deleted for the first purge with a file,
+//! changes the verdict. It cannot be rebuilt after the removal of unreachable objects; a damaged
+//! one is restored from a backup of the bare repository.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -42,8 +48,8 @@ impl Repository {
     /// # Errors
     ///
     /// [`StatementError::VoidedIo`] if a file of a fixed verdict cannot be read,
-    /// [`StatementError::Voided`] if one is damaged, and [`StatementError::History`] for an error
-    /// of the walk.
+    /// [`StatementError::Voided`] if one is damaged or missing after a purge with a file, and
+    /// [`StatementError::History`] for an error of the walk.
     pub(super) fn voided(
         &self,
         held: &[HeldStatement],
@@ -52,8 +58,18 @@ impl Repository {
     ) -> Result<HashSet<StatementHash>, StatementError> {
         let mut fixed = HashMap::new();
         for cut in cuts(held, entries) {
-            if let Some(set) = self.read_voided(cut.statement)? {
-                fixed.insert(cut.statement, set);
+            match self.read_voided(cut.statement)? {
+                Some(set) => {
+                    fixed.insert(cut.statement, set);
+                }
+                // A purge after one with a file was accepted by a program that writes one.
+                None if !fixed.is_empty() => {
+                    return Err(StatementError::Voided {
+                        path: self.voided_path(cut.statement),
+                    });
+                }
+                // Accepted before the file existed: walked.
+                None => {}
             }
         }
         Ok(voided_by_purges_with(
@@ -68,8 +84,8 @@ impl Repository {
     /// Fixes the verdict of the purge that `entry`, the next entry of the record, makes: the
     /// held statements that it voids, judged while the store still holds the old history. It is
     /// called under the lock of the references and before the entry is appended, so a record
-    /// entry of a purge has its file once it is written. A call for an entry that is no purge
-    /// writes nothing; a file that a failed append left is written again.
+    /// entry of a purge has its file once it is written. The caller calls it for the entry of an
+    /// accepted purge only; a file that a failed append left is written again.
     ///
     /// # Errors
     ///
@@ -81,6 +97,7 @@ impl Repository {
         entry: &RecordEntry,
     ) -> Result<(), StatementError> {
         let Some(cut) = cuts(held, std::slice::from_ref(entry)).pop() else {
+            debug_assert!(false, "the entry of an accepted purge is a cut");
             return Ok(());
         };
         // The commits that the references reach before the moves of the entry: the old history
@@ -134,11 +151,14 @@ impl Repository {
         };
         for made in [&scratch, &dir] {
             match fault::create_dir(made) {
-                Ok(()) => flush_directory(self.path()).map_err(failed(self.path()))?,
+                Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(failed(made)(error)),
             }
         }
+        // Flushed on every write: an earlier call may have made `voided/` and stopped before
+        // its flush, and the entry must not outlive the directory.
+        flush_directory(self.path()).map_err(failed(self.path()))?;
         let temp = scratch.join(unique_temp_name());
         let written = (|| {
             let mut file = fault::create_new(&temp)?;

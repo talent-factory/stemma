@@ -6,10 +6,12 @@
 use std::time::{Duration, SystemTime};
 
 use super::*;
+use crate::failure::{Classify, FailureKind};
+use crate::fault;
 use crate::protocol::held::StatementRefusal;
 use crate::protocol::refusal::PurgeRefusal;
 use crate::protocol::statement::Purge;
-use crate::repository::{held_in, statements_of_open_pulls, ReadAccess};
+use crate::repository::{held_in, statements_of_open_pulls, ReadAccess, StatementError};
 
 /// The reason of the purges of these tests.
 const REASON: &str = "a key of the payment provider was committed";
@@ -1109,13 +1111,42 @@ fn the_verdict_of_a_purge_holds_while_a_young_fork_keeps_part_of_the_old_history
         .collect();
     expected.sort();
     assert_eq!(lines, expected);
-    assert!(voided.join(first.hash().hex()).is_file());
+    let first_file = voided.join(first.hash().hex());
+    let first_fixed = std::fs::read(&first_file).unwrap();
+    // A purge after one with a file has one too, so its missing file is damage, and so is a
+    // file that is not in the canonical form.
     std::fs::remove_file(&file).unwrap();
+    let error = submit_on_hub(&p, &approval).unwrap_err();
+    assert!(
+        matches!(&error, StatementError::Voided { path } if *path == file),
+        "{error:?}"
+    );
+    std::fs::write(&first_file, b"not a hash\n").unwrap();
+    let error = submit_on_hub(&p, &approval).unwrap_err();
+    assert!(
+        matches!(&error, StatementError::Voided { path } if *path == first_file),
+        "{error:?}"
+    );
+    let probe = p.child_of("daniel", root, "docs/probe.md");
+    let gate = p.hub().accept(&signed_update(
+        vec![p.main_to(probe, Some(opening.hash()))],
+        &daniel(),
+    ));
+    let error = gate.unwrap_err();
+    assert!(
+        matches!(&error, AcceptError::Statements(inner) if matches!(**inner, StatementError::Voided { .. })),
+        "{error:?}"
+    );
+    assert_eq!(error.kind(), FailureKind::Damaged);
+    // Without any file, as for purges accepted before the file existed, the hub walks the old
+    // history while it is there.
+    std::fs::remove_file(&first_file).unwrap();
     assert_eq!(
         statement_refusal(p.submit(&approval)),
         StatementRefusal::NoPull
     );
     std::fs::write(&file, &fixed).unwrap();
+    std::fs::write(&first_file, &first_fixed).unwrap();
 
     // The removal of unreachable objects runs within the grace period of the head: it removes
     // the old tip and keeps the head with `f`, which it reaches.
@@ -1144,6 +1175,55 @@ fn the_verdict_of_a_purge_holds_while_a_young_fork_keeps_part_of_the_old_history
         refusal_of_main(p.send(vec![p.main_to(merge, Some(opening.hash()))], &daniel())),
         RefusalReason::Verdict(GateRefusal::NoPull)
     );
+}
+
+#[test]
+fn a_purge_whose_verdict_cannot_be_written_writes_no_entry() {
+    let mut p = Purging::new();
+    let root = p.root();
+    let merged = p.merged;
+    let statement = p.statement(root, &daniel());
+    p.submit(&statement).unwrap();
+    let update = signed_update(vec![p.main_to(root, Some(statement.hash()))], &daniel());
+    let entries = p.hub().entries().len();
+
+    let voided = p.hub().repository.path().join("voided");
+    let denied = fault::deny_writes_in(&voided);
+    let error = p.hub().accept(&update).unwrap_err();
+    drop(denied);
+    assert!(
+        matches!(&error, AcceptError::Statements(inner) if matches!(**inner, StatementError::VoidedIo { .. })),
+        "{error:?}"
+    );
+    assert_eq!(error.kind(), FailureKind::Other);
+    assert_eq!(p.hub().entries().len(), entries);
+    assert_eq!(p.hub().branch("main"), Some(merged));
+
+    // The same update is accepted once the file can be written.
+    p.hub().accept(&update).unwrap();
+    assert_eq!(p.hub().branch("main"), Some(root));
+    assert!(voided.join(statement.hash().hex()).is_file());
+}
+
+/// The signed ref update of `signer` with these moves.
+fn signed_update(moves: Vec<Move>, signer: &Seeded) -> RefUpdate {
+    RefUpdatePayload::try_new(address(), repository_id(), moves, signer.public())
+        .unwrap()
+        .sign(signer)
+        .unwrap()
+}
+
+/// Submits a statement to the accepting operation of the hub directly, so a failure of the hub
+/// comes back as its error and not as an answer of the transport.
+fn submit_on_hub(p: &Purging, statement: &Statement) -> Result<HeldStatement, StatementError> {
+    let hub = p.hub();
+    let signer = hub.signer();
+    let address = address();
+    let mut record = hub.record.borrow_mut();
+    let mut statements = hub.statements.borrow_mut();
+    let context = AcceptContext::new(&address, repository_id(), &mut *record, hub.tick(), &signer);
+    hub.repository
+        .accept_statement(statement, context, &mut *statements)
 }
 
 #[test]

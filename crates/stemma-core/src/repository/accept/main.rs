@@ -189,12 +189,9 @@ impl Repository {
             Err(other) => return Err(AcceptError::Statements(Box::new(other))),
         };
         let actors = Actors::new(state.register, self.objects()).with_live(live.as_ref());
-        let void = match self.voided(state.held, &state.record.entries, live.as_ref()) {
-            Ok(void) => void,
-            Err(super::StatementError::History(error)) => return Err(AcceptError::History(error)),
-            Err(super::StatementError::Hub(error)) => return Err(*error),
-            Err(other) => return Err(AcceptError::Statements(Box::new(other))),
-        };
+        let void = self
+            .voided(state.held, &state.record.entries, live.as_ref())
+            .map_err(super::StatementError::into_accept)?;
         let (placed, merges, order) =
             placed_in_order(state.held, &state.record.entries, &actors, &void);
         let evidence = evidence::fold(&placed, &merges);

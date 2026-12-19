@@ -1031,8 +1031,12 @@ no longer count.
   that a hub accepted before the file existed. The removal of unreachable objects needs the same
   lock, so it never runs between the file and the entry; an append that fails after the file is
   written leaves a file that no entry names, and the next acceptance of the same statement writes
-  it again. A file that cannot be read is a failure of the hub (`StatementError::VoidedIo`), one
-  that is not in the canonical form is damage (`StatementError::Voided`). The selection of a
+  it again. A file that cannot be read or written is a failure of the hub
+  (`StatementError::VoidedIo`); a purge with such a failure writes no entry. A file that is not
+  in the canonical form is damage (`StatementError::Voided`), and so is a missing file of a purge
+  after one with a file, as this program writes one for every purge. The file is trusted over the
+  walk, because the walk cannot be repeated once the old objects are gone: it cannot be rebuilt
+  then, and a damaged one is restored from a backup of the bare repository. The selection of a
   fetch in a clone judges as before, by the listed references. Rejected: the void statements in
   the signed record or in a message of the protocol, which changes the protocol (see the
   selection of a fetch in "The purge from a clone"), and a documented window, as the window can
