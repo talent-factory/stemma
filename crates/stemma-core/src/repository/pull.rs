@@ -436,7 +436,7 @@ impl Repository {
     /// # Errors
     ///
     /// As [`approve_pull`](Self::approve_pull); [`PullError::NoSuchHead`] if `remote` has no
-    /// remote reference of the branch.
+    /// remote reference of the branch or another repository than the pull request.
     pub fn approve_pull_from(
         &self,
         pull: impl Into<PullName>,
@@ -542,8 +542,8 @@ impl Repository {
     /// A reviewer who fetched the pull request of a hub need not make a branch of that name to
     /// approve it (STEMMA-418). Where the clone has no branch of that name and the opening
     /// names the repository of a hub, the head is the commit of the remote reference
-    /// `remotes/<remote>/heads/<branch>`: that of `remote` if one is given, else that of the
-    /// remotes that have that repository, provided that they agree on it. A local branch of that
+    /// `remotes/<remote>/heads/<branch>`: that of `remote` if one is given and has that
+    /// repository, else that of the remotes that have it, provided that they agree on it. A local branch of that
     /// name comes first, as it is what a reviewer looks at; a pull request that counts in this
     /// clone only has no remote reference to fall back on.
     ///
@@ -551,7 +551,7 @@ impl Repository {
     ///
     /// Returns [`PullError::NoSuchBranch`] if the branch does not exist and the pull request
     /// names no repository of a hub, [`PullError::NoSuchHead`] if it names one and no such
-    /// remote reference exists, [`PullError::UnclearHead`] if the remote references disagree,
+    /// remote reference exists (a named remote of another repository has none), [`PullError::UnclearHead`] if the remote references disagree,
     /// and [`PullError::Refs`] or [`PullError::Remote`] if the references or the configuration
     /// of the remotes cannot be read.
     pub(super) fn pull_head(
@@ -568,16 +568,17 @@ impl Repository {
                 branch: branch.clone(),
             });
         };
-        let remotes: Vec<RemoteName> = match remote {
-            Some(remote) => vec![remote.clone()],
-            None => self
-                .remotes()
-                .map_err(PullError::Remote)?
-                .into_iter()
-                .filter(|(_, config)| config.repository == repository)
-                .map(|(remote, _)| remote)
-                .collect(),
-        };
+        // A named remote counts only if it has the repository of the pull request: the
+        // reference of another hub names no head of it.
+        let remotes: Vec<RemoteName> = self
+            .remotes()
+            .map_err(PullError::Remote)?
+            .into_iter()
+            .filter(|(name, config)| {
+                config.repository == repository && remote.is_none_or(|wanted| wanted == name)
+            })
+            .map(|(name, _)| name)
+            .collect();
         let mut found: Vec<(RemoteName, CommitId)> = Vec::new();
         for remote in remotes {
             let name = RemoteRefName {
@@ -1032,8 +1033,8 @@ impl fmt::Display for PullError {
                 write!(
                     f,
                     "the branch `{branch}` does not exist, and the remotes name different heads \
-                     for it: {}; name the remote with `--remote`, or make the branch at the head \
-                     that you review",
+                     for it: {}; make the branch at the head that you review, or name the remote \
+                     with `pr approve --remote`",
                     names.join(", ")
                 )
             }

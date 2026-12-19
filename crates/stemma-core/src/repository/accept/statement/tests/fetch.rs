@@ -939,3 +939,67 @@ fn remotes_that_disagree_on_the_head_refuse_the_approval() {
         1
     );
 }
+
+/// A remote of another repository gives no head of the pull request, whether it is named or
+/// not; and without any remote reference of the branch the head is missing, with the advice to
+/// fetch it (STEMMA-418).
+#[test]
+fn only_a_remote_of_the_repository_of_the_pull_request_gives_its_head() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    // A remote of another hub, whose branch of the same name is at the root.
+    let meta = dir.path().join("clone").join(crate::object::METADATA_DIR);
+    let config = fs::read_to_string(meta.join("remotes/origin")).unwrap();
+    let foreign = config.replace(REPOSITORY, &"ff".repeat(16));
+    assert_ne!(foreign, config);
+    fs::write(meta.join("remotes/foreign"), foreign).unwrap();
+    let origin_ref = meta.join("refs/remotes/origin/heads/feature");
+    let mut value = crate::remote::RemoteRef::parse(&fs::read(&origin_ref).unwrap()).unwrap();
+    value.commit = started.root;
+    let foreign_ref = meta.join("refs/remotes/foreign/heads/feature");
+    fs::create_dir_all(foreign_ref.parent().unwrap()).unwrap();
+    fs::write(&foreign_ref, value.encode()).unwrap();
+
+    // Unnamed, it is left out, and the head is clear.
+    assert_eq!(
+        clone.recount_approvals(held.hash(), None).unwrap().count(),
+        0
+    );
+    // Named, it gives no head, and nothing is written.
+    let zoe = Actor::human("zoe").unwrap();
+    let before = state(&clone);
+    let error = clone
+        .approve_pull_from(
+            held.hash(),
+            Some(&RemoteName::try_new("foreign").unwrap()),
+            &zoe,
+            None,
+            None,
+            &AllowAll,
+        )
+        .unwrap_err();
+    assert!(matches!(error, PullError::NoSuchHead { .. }), "{error}");
+    assert_eq!(state(&clone), before);
+    let entry = clone
+        .approve_pull(held.hash(), &zoe, None, None, &AllowAll)
+        .unwrap();
+    assert_eq!(entry.pull().unwrap().commit(), Some(&started.feature));
+
+    // Without the reference of `origin`, no remote of the repository gives the head.
+    fs::remove_file(&origin_ref).unwrap();
+    let before = state(&clone);
+    let error = clone
+        .approve_pull(held.hash(), &zoe, None, None, &AllowAll)
+        .unwrap_err();
+    assert!(matches!(error, PullError::NoSuchHead { .. }), "{error}");
+    assert!(
+        error.to_string().contains("fetch it, or make the branch"),
+        "{error}"
+    );
+    assert_eq!(state(&clone), before);
+    assert!(matches!(
+        clone.recount_approvals(held.hash(), None),
+        Err(PullError::NoSuchHead { .. })
+    ));
+}
