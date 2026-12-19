@@ -334,7 +334,7 @@ in parallel (ADR-004), so the second case is not rare. The implementation is
     stays (decided in STEMMA-378, ADR-014), and its message names the ways out (STEMMA-388): a
     fetch after the purge on the hub brings the remote references to the new history, `remote
     remove` takes away those of a remote that is not purged, and `purge --remote`, which purges
-    the hub first, is not built.
+    the hub first, was built in STEMMA-389.
   - **The compare-and-swap on a hub** names the hash of the last record entry of the reference in
     place of the bare commit ID, so an update counts once even when an old value returns
     (ADR-025). The local compare-and-swap is unchanged.

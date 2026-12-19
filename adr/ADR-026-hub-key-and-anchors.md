@@ -343,7 +343,7 @@ Rejected: a copy that an owner signs, and a copy that the hub signs.
 A stub keeps the hash of the entry it replaces (ADR-011), so a confirmed anchor stays checkable
 after a purge. The hub holds a number and a hash only, so nothing is purged there. The purge stays
 a local operation without a network, unless the person names a remote (decided in STEMMA-378,
-ADR-014; not built); its `purge` entry is anchored with the next push or with the command.
+ADR-014; built in STEMMA-389); its `purge` entry is anchored with the next push or with the command.
 
 ## Consequences
 
