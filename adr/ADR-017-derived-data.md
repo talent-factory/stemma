@@ -1,6 +1,8 @@
 # ADR-017: Derived data
 
-**Status:** Accepted. Decisions marked *(confirmed)* agreed with the author on
+**Status:** Accepted
+
+Accepted. Decisions marked *(confirmed)* agreed with the author on
 2026-10-27 (STEMMA-18). Nothing here is implemented. Phase 2 shipped without a cache: the diff
 reads both sides anew on every call and writes nothing under `.stemma/derived/`. `log` of phase 3
 (STEMMA-164) ships without one as well, as the alternatives below allow. The first slice that

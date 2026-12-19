@@ -1,6 +1,8 @@
 # ADR-002: Actor Model and Authorization Hook
 
-**Status:** Accepted. Confirmed by the author on 2026-10-24 (STEMMA-9) and implemented in Phase 1.
+**Status:** Implemented
+
+Accepted. Confirmed by the author on 2026-10-24 (STEMMA-9) and implemented in Phase 1.
 The open items move to Phase 4 (agent identities) and to a later phase (a configuration file).
 
 ## Decision

@@ -1,6 +1,8 @@
 # ADR-012: the exclusion file `.stemmaignore`
 
-**Status:** Confirmed by the author on 2026-10-20 and implemented in STEMMA-24
+**Status:** Implemented
+
+Confirmed by the author on 2026-10-20 and implemented in STEMMA-24
 (`crates/stemma-core/src/ignore.rs`, used by `Repository::track`). `Repository::status`
 (STEMMA-4) uses it for the untracked files. The rule that `.git` is always excluded was
 confirmed by the author on 2026-10-20 and implemented in the same way (PR #68). The line end

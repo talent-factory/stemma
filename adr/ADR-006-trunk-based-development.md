@@ -1,6 +1,8 @@
 # ADR-006: Trunk-based Development
 
-**Status:** Accepted. The open items were decided by the author on 2026-10-24 (STEMMA-10).
+**Status:** Accepted
+
+Accepted. The open items were decided by the author on 2026-10-24 (STEMMA-10).
 
 ## Context
 

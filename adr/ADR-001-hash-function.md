@@ -1,6 +1,8 @@
 # ADR-001: Hash Function and Hash Agility
 
-**Status:** Accepted for BLAKE3 (confirmed). The question of standards and certification stays open.
+**Status:** Implemented
+
+Accepted for BLAKE3 (confirmed). The question of standards and certification stays open.
 
 ## Decision
 

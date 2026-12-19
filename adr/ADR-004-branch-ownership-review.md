@@ -1,6 +1,8 @@
 # ADR-004: Branch Ownership, Review, and Risk Levels
 
-**Status:** Accepted for phase 4 (STEMMA-233). The decisions are made in STEMMA-222 to STEMMA-232.
+**Status:** Accepted
+
+Accepted for phase 4 (STEMMA-233). The decisions are made in STEMMA-222 to STEMMA-232.
 What concerns the hub goes to the private project stemma-hub (hand-over in ADR-003). The
 decisions of phase 5 that touch the rules below (STEMMA-273, STEMMA-275, STEMMA-276) are marked
 with their ADR; they were carried in by STEMMA-280. Of them the signed statements of rules 3 and

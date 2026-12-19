@@ -1,6 +1,8 @@
 # ADR-024: Authentication towards a hub
 
-**Status:** Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-271) and carried
+**Status:** Implemented
+
+Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-271) and carried
 into the ADRs by STEMMA-280. The three messages of the sign-in, its type of proof, the check of a
 signed challenge against a register, and the step of the sign-in in `Transport` are built
 (STEMMA-294, see "The sign-in as built"), and `stemma-remote` carries the token over HTTP

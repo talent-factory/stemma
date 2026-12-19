@@ -1,6 +1,8 @@
 # ADR-027: Namespaces
 
-**Status:** Accepted for phase 5. Decided by the author on 2026-11-24 (STEMMA-276, with the
+**Status:** Accepted
+
+Accepted for phase 5. Decided by the author on 2026-11-24 (STEMMA-276, with the
 addendum of STEMMA-278) and carried into the ADRs by STEMMA-280. The core side of the namespace
 policy is built (STEMMA-311, see "The namespace policy as built"), and so are the names, the
 statements of a namespace and their fold (STEMMA-298, see "The statements of a namespace as

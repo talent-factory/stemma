@@ -1,6 +1,8 @@
 # ADR-005: Object Encoding, Names, and Identity Characters
 
-**Status:** Accepted. Decisions marked *(confirmed)* earlier keep their date; the rest were
+**Status:** Implemented
+
+Accepted. Decisions marked *(confirmed)* earlier keep their date; the rest were
 confirmed by the author on 2026-10-24 (STEMMA-9). All are implemented in Phase 1.
 The format of the index applies only if the index is persisted; in Phase 1 it is not (ADR-010).
 

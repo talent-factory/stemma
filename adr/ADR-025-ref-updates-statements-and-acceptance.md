@@ -1,6 +1,8 @@
 # ADR-025: Ref updates, signed statements, and the acceptance on a hub
 
-**Status:** Accepted for phase 5. Decided by the author on 2026-11-23 and 2026-11-24 (STEMMA-56
+**Status:** Accepted
+
+Accepted for phase 5. Decided by the author on 2026-11-23 and 2026-11-24 (STEMMA-56
 for the ref update and its record, STEMMA-273 for the enforcement, with the addenda of STEMMA-274,
 STEMMA-276 and STEMMA-278) and carried into the ADRs by STEMMA-280. Nothing of it was measured.
 Built are the formats of the ref update and of the record with their writers and strict readers

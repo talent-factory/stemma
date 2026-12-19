@@ -1,6 +1,8 @@
 # ADR-019: The merge gate without a global lock
 
-**Status:** Accepted (decided in STEMMA-229). The evidence of the checks (STEMMA-240), the
+**Status:** Accepted
+
+Accepted (decided in STEMMA-229). The evidence of the checks (STEMMA-240), the
 core of the gate (STEMMA-241: the rule table, the optimistic swap, the objects before the lock),
 and the bounds (STEMMA-242: the pause at a red tip with the exemption of a declared repair, the
 reservation, `max_unverified`, and the window and helper for the bisection; the gate itself does

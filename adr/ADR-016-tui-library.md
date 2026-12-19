@@ -1,6 +1,8 @@
 # ADR-016: the library of the terminal interface of `diff --tui`
 
-**Status:** Accepted. The decisions marked *(confirmed)* were confirmed by the human maintainer on
+**Status:** Implemented
+
+Accepted. The decisions marked *(confirmed)* were confirmed by the human maintainer on
 2026-10-28 after the level 2 review of STEMMA-130, which is recorded in the section "Level 2
 review" below. The library was chosen by the author on 2026-10-27 in STEMMA-126.
 
