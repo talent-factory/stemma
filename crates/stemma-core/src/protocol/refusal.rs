@@ -78,8 +78,9 @@
 //! ```
 //!
 //! `purged <commit>` refuses a branch or a tag that an update sets to a commit that reaches a
-//! former tip of `main` which the present `main` does not reach (STEMMA-384): the history that a
-//! purge removed does not come back. The commit is that former tip.
+//! former tip of `main` which the present `main` does not reach (STEMMA-384), or a commit that a
+//! purge removed (STEMMA-399): the history that a purge removed does not come back. The commit is
+//! that former tip or removed commit.
 //!
 //! Nothing of it leaks: who is answered a refusal may read the repository and could compute all
 //! of it. A refusal is recorded in no shared format; the record of ref updates holds accepted
@@ -172,8 +173,9 @@ pub enum RefusalReason {
     Purge(PurgeRefusal),
     // The removed history does not come back (STEMMA-384).
     /// The update sets a branch or a tag to a commit that reaches a former tip of `main` which
-    /// the present `main` does not reach, so it would bring back what a purge removed. Carries
-    /// that former tip, a value of `main` in the record.
+    /// the present `main` does not reach, or a commit that a purge removed (STEMMA-399), so it
+    /// would bring back what a purge removed. Carries that former tip, a value of `main` in the
+    /// record, or that removed commit.
     Purged(CommitId),
 }
 
@@ -224,7 +226,7 @@ impl fmt::Display for RefusalReason {
             Self::Purge(verdict) => write!(f, "the purge is refused: {verdict}"),
             Self::Purged(tip) => write!(
                 f,
-                "the commit reaches {tip}, a former tip of `main` that a purge removed"
+                "the commit reaches {tip}, which a purge removed from `main`"
             ),
         }
     }

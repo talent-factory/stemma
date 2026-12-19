@@ -15,6 +15,26 @@ use crate::repository::Repository;
 use crate::signature::{PublicKey, SignError, Signature, Signer, NAMESPACE};
 use crate::store::{sealed, FsObjectStore, ObjectStore, RawObject, StoreError};
 
+/// Opens a file so that its time of modification can be set. On Unix the owner may set it on a
+/// handle for reading.
+#[cfg(not(windows))]
+pub(crate) fn open_to_set_time(path: &Path) -> io::Result<fs::File> {
+    fs::File::open(path)
+}
+
+/// Opens a file so that its time of modification can be set. `SetFileTime` needs a handle with
+/// the right to write attributes, and an object file is read-only, so a handle for writing is
+/// refused; the right to write attributes alone is granted.
+#[cfg(windows)]
+pub(crate) fn open_to_set_time(path: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // The value from `winnt.h`; the standard library does not export it.
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+    fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .open(path)
+}
+
 /// Makes a symbolic link to a file and says whether it did. Without the right to create one
 /// (a process without developer mode: the error `ERROR_PRIVILEGE_NOT_HELD`), the test must stop,
 /// and prints that it did. On a CI run (`CI` is set) the right is there, so a failure is a

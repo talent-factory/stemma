@@ -372,7 +372,16 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
     writer of a reference, which is the accepting operation of ADR-025 (STEMMA-296). It has no `HEAD`, no `working-copy`
     (so no index, which is the tree of the working-copy commit, ADR-010), no `oplog/` and
     `oplog-tip` (ADR-011), no `leases/`, no `worktrees/`, no `purge-pending`, no
-    `fetch-pending`, and no `derived/`.
+    `fetch-pending`, and no `derived/`. The first purge of `main` that the accepting operation
+    accepts adds `purges/`, with two files per purge, named by the hash of its purge
+    statement, `<hash>.void` and `<hash>.removed`: the statements that the purge voids and the
+    commits that it removes, as the hub fixed them before it wrote the entry, and `since`, the
+    number of the first entry with such files (ADR-025, STEMMA-399). A purge from before the
+    files gets them the first time the hub needs them, so the directory may also come with the
+    first judgement after an upgrade. A program from before
+    ignores the directory and judges by the walk of the old history, as it did before; the
+    version of the format does not rise, because a hub runs one program, and nothing but a hub
+    opens a bare repository.
     `tmp/` and `objects/` lie on one file system (ADR-007).
   - **The marker.** The file `bare` holds `stemma-bare` and a newline, and nothing else. It says
     which of the two layouts a metadata directory has, so that a missing `HEAD` is never the
@@ -451,9 +460,11 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   - **What lies beside it.** The record of ref updates, the statements and the anchors of a hub
     lie beside the bare repository, not inside it: the core knows their formats and writes them
     into a destination that the caller passes, so the layout gets no file that only a hub knows
-    (ADR-025). The stores stay sealed, so a bare repository is written and read through
-    `stemma-core` (ADR-022). The removal of unreachable objects is an operation of the core on a
-    bare repository (ADR-007); it is not built yet.
+    (ADR-025). The one exception is `purges/` (see above): it holds no data of its own but
+    what the core derives from the store and the record and fixes before the old objects can
+    go (STEMMA-399). The stores stay sealed, so a bare repository is written and
+    read through `stemma-core` (ADR-022). The removal of unreachable objects is an operation of
+    the core on a bare repository (ADR-007, built in STEMMA-292).
 
 ## Consequences
 
