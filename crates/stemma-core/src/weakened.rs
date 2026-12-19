@@ -102,6 +102,9 @@ pub enum Signal {
 }
 
 /// One hit of a signal, with the reason that a reviewer reads.
+///
+/// The order of the fields is the order of the reasons that a combination of policies names
+/// (signal, path, detail; [`crate::policy::Combined::weakening`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reason {
     /// Which signal.

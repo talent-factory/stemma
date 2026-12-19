@@ -2854,13 +2854,13 @@ Der Kern kombiniert beliebig viele Policies desselben Formats, nicht genau zwei
 Für einen Pfad zählt die höchste Stufe, die eine der Policies ihm gibt, für eine Stufe die
 grösste Zahl von Freigaben, für \type{reservation} und \type{max-unverified} der kleinste
 Wert, für die Eskalation abgeschwächter Tests die höchste Stufe.
-Ihre Gründe sind die Vereinigung der Gründe aller Policies, die diese Stufe geben,
+Die Gründe der Eskalation sind die Vereinigung der Gründe aller Policies, die diese Stufe geben,
 jeder Grund einmal und in einer festen Reihenfolge.
 Lease und Operationen bleiben Sache der Policy des Repositorys.
-Die Invariante: Eine weitere Policy senkt nie, was eine andere verlangt, und für Stufen,
-Freigaben, Schranken und die Gründe einer Eskalation spielt die Reihenfolge der Policies keine
-Rolle, denn das Maximum und die Vereinigung sind kommutativ und assoziativ.
-Es ist auch idempotent: Steht dieselbe Policy zweimal in der Liste, ändert das nichts.
+Die Invariante: Eine weitere Policy senkt nie, was eine andere verlangt.
+Für Stufen, Freigaben, Schranken und die Gründe einer Eskalation spielt die Reihenfolge der
+Policies keine Rolle, denn das Maximum und die Vereinigung sind kommutativ und assoziativ.
+Beide sind auch idempotent: Steht dieselbe Policy zweimal in der Liste, ändert das nichts.
 Ordnet man jede Grösse nach \quotation{strenger}, so ist der kleinste Wert von
 \type{reservation} und von \type{max-unverified} der strengste,
 und die Kombination ist in jeder Grösse das Maximum dieser Ordnung.

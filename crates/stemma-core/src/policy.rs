@@ -685,10 +685,11 @@ impl Policy {
 }
 
 /// Any number of policies of the same format, combined by the maximum per change (ADR-027):
-/// the highest level over the touched paths, the most approvals, and the tighter bounds of the
-/// gate. The combination never falls below a floor of the core, as no policy does, and it never
-/// falls below one of its policies, so a further policy can only raise. An empty combination
-/// evaluates as [`Policy::default`].
+/// the highest level over the touched paths, the most approvals, the tighter bounds of the gate,
+/// and the highest escalation for weakened tests with the union of the reasons at that level.
+/// The combination never falls below a floor of the core, as no policy does, and it never falls
+/// below one of its policies, so a further policy can only raise. An empty combination evaluates
+/// as [`Policy::default`].
 ///
 /// The lease and the levels of the operations are no part of it: they are read from the policy
 /// of the repository alone (ADR-004).
@@ -762,8 +763,9 @@ impl<'a> Combined<'a> {
     }
 
     /// The escalation for weakened tests: the highest level that a policy gives the signals, with
-    /// the union of the reasons of every policy that gives that level, without duplicates and in
-    /// the order of [`Reason`]. The `assertion` lines of a policy count with its own level only.
+    /// the union of the reasons of every policy that gives that level, without duplicates and
+    /// sorted by signal, path, and detail (the order of [`Reason`]), not in the order of
+    /// [`weakened::analyze`]. The `assertion` lines of a policy count with its own level only.
     /// So neither the level nor the reasons depend on the order of the policies (ADR-027).
     pub fn weakening(&self, files: &[FileChange<'_>]) -> Weakening {
         let found: Vec<Weakening> = self.each().map(|policy| policy.weakening(files)).collect();
@@ -2378,45 +2380,43 @@ mod tests {
 
     #[test]
     fn the_reasons_of_an_escalation_do_not_depend_on_the_order_of_the_policies() {
-        // Two policies with the same level and different reasons: the one counts the macro
-        // `check!` as an assertion, the other does not and sees the test of `u` only.
+        // Two policies with the same level and as many reasons, but different ones: the one
+        // counts the macro `check!` and sees the test of `t`, the other counts `verify!` and sees
+        // the test of `u`. That is the tie in which the reasons once depended on the order.
         let old = b"#[test] fn t() { check!(a); check!(b); }\n\
-                    #[test] fn u() { assert!(a); assert!(b); }"
+                    #[test] fn u() { verify!(a); verify!(b); }"
             .as_slice();
-        let new = b"#[test] fn t() { check!(a); }\n#[test] fn u() { assert!(a); }".as_slice();
+        let new = b"#[test] fn t() { check!(a); }\n#[test] fn u() { verify!(a); }".as_slice();
         let files = [FileChange {
             path: "src/lib.rs",
             old: Some(old),
             new: Some(new),
         }];
         let checking = policy("stemma-policy 2\nassertion check\n");
-        let plain = Policy::default();
-        assert_eq!(
-            checking.weakening(&files).level,
-            plain.weakening(&files).level
-        );
-        assert_ne!(
-            checking.weakening(&files).reasons,
-            plain.weakening(&files).reasons
-        );
-        let forward = Combined::new(&[checking.clone(), plain.clone()]).weakening(&files);
-        let backward = Combined::new(&[plain.clone(), checking.clone()]).weakening(&files);
+        let verifying = policy("stemma-policy 2\nassertion verify\n");
+        let by_check = checking.weakening(&files);
+        let by_verify = verifying.weakening(&files);
+        assert_eq!(by_check.level, WEAKENED_LEVEL);
+        assert_eq!(by_check.level, by_verify.level);
+        assert_eq!(by_check.reasons.len(), 1);
+        assert_eq!(by_verify.reasons.len(), 1);
+        assert_ne!(by_check.reasons, by_verify.reasons);
+        let forward = Combined::new(&[checking.clone(), verifying.clone()]).weakening(&files);
+        let backward = Combined::new(&[verifying.clone(), checking.clone()]).weakening(&files);
         assert_eq!(forward, backward);
         // The union of the reasons of both, each once and in the order of `Reason`.
-        let mut union = checking.weakening(&files).reasons;
-        union.extend(plain.weakening(&files).reasons);
+        let mut union = [by_check.reasons, by_verify.reasons].concat();
         union.sort();
-        union.dedup();
         assert_eq!(forward.reasons, union);
-        assert_eq!(forward.reasons.len(), 2);
         // A policy that gives a lower level adds no reasons.
-        let higher = policy("stemma-policy 2\nweakened-level 3\n");
-        let found = Combined::new(&[checking, higher.clone()]).weakening(&files);
-        assert_eq!(found, higher.weakening(&files));
+        let higher = policy("stemma-policy 2\nweakened-level 3\nassertion verify\n");
+        let found = Combined::new(&[checking.clone(), higher.clone()]).weakening(&files);
+        assert_eq!(found.level, RiskLevel::Three);
+        assert_eq!(found.reasons, higher.weakening(&files).reasons);
         // The same policy twice changes nothing.
         assert_eq!(
-            Combined::new(&[plain.clone(), plain.clone()]).weakening(&files),
-            plain.weakening(&files)
+            Combined::new(&[checking.clone(), checking.clone()]).weakening(&files),
+            Combined::new(&[checking]).weakening(&files)
         );
     }
 }
