@@ -37,8 +37,9 @@ use crate::protocol::statement::{
 };
 use crate::protocol::RepositoryId;
 use crate::pull::{self, Approval, PullName, PullRequest, Recount, TARGET};
-use crate::refs::{BranchName, RefError};
+use crate::refs::{BranchName, RefError, RefKind};
 use crate::register::{Identity, ProofError, Register};
+use crate::remote::{RemoteError, RemoteName, RemoteRefName};
 use crate::repository::statements::{proof_of, EvidenceError};
 use crate::repository::LeaseError;
 use crate::signature::Signer;
@@ -382,7 +383,8 @@ impl Repository {
     /// The rules, checked under the lock of the references:
     ///
     /// - the pull request is open, and its branch still has the head that `actor` reviewed, which
-    ///   is the tip when the call began;
+    ///   is the tip when the call began; without a local branch of that name, the head of a pull
+    ///   request of a hub is read from its remote reference;
     /// - `actor` is neither the opener, nor the author of a commit that the pull request brings,
     ///   nor the actor of the entry of the log that first brought such a commit under a branch, a
     ///   tag, or the working copy ([`self_approval`]);
@@ -402,8 +404,9 @@ impl Repository {
     ///
     /// Returns [`PullError::Denied`], [`PullError::NoSuchPull`], [`PullError::NoSuchOpening`],
     /// [`PullError::SharedNumber`], [`PullError::NotOpen`], [`PullError::NoSuchBranch`],
-    /// [`PullError::SelfApproval`] for the
-    /// ban, [`PullError::HeadMoved`] if the branch moved while the signature was made,
+    /// [`PullError::NoSuchHead`], [`PullError::UnclearHead`], [`PullError::Remote`],
+    /// [`PullError::SelfApproval`] for the ban, [`PullError::HeadMoved`] if the branch, or
+    /// without one the remote reference that gives the head, moved while the signature was made,
     /// [`PullError::SignatureRequired`] for a register and no signer, [`PullError::Sign`] and
     /// [`PullError::Proof`] for a signature that cannot be made or that the register does not
     /// accept, [`PullError::KeyNotActive`] for a retired key, and the errors of the log, the lock,
@@ -422,6 +425,28 @@ impl Repository {
         authorizer: &dyn Authorizer,
     ) -> Result<Entry, PullError> {
         self.require_oplog("approve a pull request")?;
+        self.approve_pull_from(pull, None, actor, register, signer, authorizer)
+    }
+
+    /// [`approve_pull`](Self::approve_pull) with the remote whose reference gives the head where
+    /// the clone has no branch of that name (STEMMA-418): the remote that the statement goes to,
+    /// whose hub judges it. With `None`, the remotes that have the repository of the hub must
+    /// agree on the head.
+    ///
+    /// # Errors
+    ///
+    /// As [`approve_pull`](Self::approve_pull); [`PullError::NoSuchHead`] if `remote` has no
+    /// remote reference of the branch.
+    pub fn approve_pull_from(
+        &self,
+        pull: impl Into<PullName>,
+        remote: Option<&RemoteName>,
+        actor: &Actor,
+        register: Option<&Register>,
+        signer: Option<&dyn Signer>,
+        authorizer: &dyn Authorizer,
+    ) -> Result<Entry, PullError> {
+        self.require_oplog("approve a pull request")?;
         let name = pull.into();
         if register.is_some() && signer.is_none() {
             return Err(PullError::SignatureRequired);
@@ -429,7 +454,7 @@ impl Repository {
         let (id, signed_head, statement) = {
             let pulls = self.evidence(register)?.pulls;
             let pull = open_pull_of(&pulls, name)?;
-            let head = self.branch_head(pull.branch())?;
+            let head = self.pull_head(pull, remote)?;
             let approval =
                 Body::Approval(statement::Approval::new(pull.repository(), pull.id(), head));
             (
@@ -444,7 +469,7 @@ impl Repository {
         let pulls = self.evidence(register)?.pulls;
         let pull = open_pull_of(&pulls, PullName::Opening(id))?;
         let number = pull.number();
-        let head = self.branch_head(pull.branch())?;
+        let head = self.pull_head(pull, remote)?;
         if signed_head != head {
             return Err(PullError::HeadMoved { number });
         }
@@ -459,7 +484,9 @@ impl Repository {
 
     /// Which approvals of the pull request `pull` (a [`PullName`]) count for its current head, as
     /// [`pull::recount`] decides, with the statements and the history as its input. The
-    /// head is the tip of the branch, so the pull request must be open. The `register` is the one
+    /// head is the tip of the branch, or the remote reference of a pull request of a hub where
+    /// the clone has no such branch, so the pull request must be
+    /// open. The `register` is the one
     /// of the base commit; without one there is no signature to check.
     ///
     /// The recount trusts no writer: it asks the ban on self-approval again for every approval,
@@ -471,7 +498,8 @@ impl Repository {
     /// # Errors
     ///
     /// Returns [`PullError::NoSuchPull`], [`PullError::NoSuchOpening`],
-    /// [`PullError::SharedNumber`], [`PullError::NotOpen`], [`PullError::NoSuchBranch`], and the
+    /// [`PullError::SharedNumber`], [`PullError::NotOpen`], [`PullError::NoSuchBranch`],
+    /// [`PullError::NoSuchHead`], [`PullError::UnclearHead`], [`PullError::Remote`], and the
     /// errors of reading
     /// the log, the references, and the history. A statement that is missing or damaged is no
     /// error: the approval is not listed, and `op verify` reports it.
@@ -489,7 +517,7 @@ impl Repository {
         // Only an open pull request is counted: the authors are the commits that `main` lacks,
         // and after a merge `main` has all of them, so no author would be found.
         let pull = open_pull_of(&evidence.pulls, pull.into())?;
-        let head = self.branch_head(pull.branch())?;
+        let head = self.pull_head(pull, None)?;
         let authors = self.pull_authors(&head)?;
         let proof = |approval: &Approval| -> Result<(), String> {
             proof_of(
@@ -507,6 +535,70 @@ impl Repository {
             &evidence.approvals,
             &proof,
         ))
+    }
+
+    /// The head of the open pull request `pull`: the tip of its branch in this clone.
+    ///
+    /// A reviewer who fetched the pull request of a hub need not make a branch of that name to
+    /// approve it (STEMMA-418). Where the clone has no branch of that name and the opening
+    /// names the repository of a hub, the head is the commit of the remote reference
+    /// `remotes/<remote>/heads/<branch>`: that of `remote` if one is given, else that of the
+    /// remotes that have that repository, provided that they agree on it. A local branch of that
+    /// name comes first, as it is what a reviewer looks at; a pull request that counts in this
+    /// clone only has no remote reference to fall back on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PullError::NoSuchBranch`] if the branch does not exist and the pull request
+    /// names no repository of a hub, [`PullError::NoSuchHead`] if it names one and no such
+    /// remote reference exists, [`PullError::UnclearHead`] if the remote references disagree,
+    /// and [`PullError::Refs`] or [`PullError::Remote`] if the references or the configuration
+    /// of the remotes cannot be read.
+    pub(super) fn pull_head(
+        &self,
+        pull: &PullRequest,
+        remote: Option<&RemoteName>,
+    ) -> Result<CommitId, PullError> {
+        let branch = pull.branch();
+        if let Some(head) = self.refs().branch(branch).map_err(PullError::Refs)? {
+            return Ok(head);
+        }
+        let Some(repository) = pull.repository() else {
+            return Err(PullError::NoSuchBranch {
+                branch: branch.clone(),
+            });
+        };
+        let remotes: Vec<RemoteName> = match remote {
+            Some(remote) => vec![remote.clone()],
+            None => self
+                .remotes()
+                .map_err(PullError::Remote)?
+                .into_iter()
+                .filter(|(_, config)| config.repository == repository)
+                .map(|(remote, _)| remote)
+                .collect(),
+        };
+        let mut found: Vec<(RemoteName, CommitId)> = Vec::new();
+        for remote in remotes {
+            let name = RemoteRefName {
+                remote,
+                kind: RefKind::Branch,
+                name: branch.clone(),
+            };
+            if let Some(value) = self.refs().remote_ref(&name).map_err(PullError::Refs)? {
+                found.push((name.remote, value.commit));
+            }
+        }
+        match found.as_slice() {
+            [] => Err(PullError::NoSuchHead {
+                branch: branch.clone(),
+            }),
+            [(_, head), rest @ ..] if rest.iter().all(|(_, other)| other == head) => Ok(*head),
+            _ => Err(PullError::UnclearHead {
+                branch: branch.clone(),
+                heads: found,
+            }),
+        }
     }
 
     /// The tip of `branch`.
@@ -780,6 +872,23 @@ pub enum PullError {
         /// The branch.
         branch: BranchName,
     },
+    /// The clone has no branch of that name, and no remote reference of the branch of a pull
+    /// request of a hub gives its head (STEMMA-418): no remote that has its repository, or not
+    /// the one that was named, has fetched it. Nothing was written.
+    NoSuchHead {
+        /// The branch.
+        branch: BranchName,
+    },
+    /// The clone has no branch of that name, and the remote references of the branch of a
+    /// pull request of a hub, in the remotes that have its repository, name different commits
+    /// (STEMMA-418). Nothing was written; name the remote, or make a local branch at the head
+    /// to review.
+    UnclearHead {
+        /// The branch.
+        branch: BranchName,
+        /// Each remote with a reference of the branch and its commit, sorted by the remote.
+        heads: Vec<(RemoteName, CommitId)>,
+    },
     /// The actor does not hold the lease of the branch: only the write owner opens.
     NotWriteOwner {
         /// The branch.
@@ -864,8 +973,8 @@ pub enum PullError {
         /// Which of the two it is.
         reason: SelfApproval,
     },
-    /// The branch has another head than the one that the reviewer signed. Nothing was written;
-    /// review the new head.
+    /// The branch, or without one the remote reference that gives the head, has another head
+    /// than the one that the reviewer signed. Nothing was written; review the new head.
     HeadMoved {
         /// The number of the pull request.
         number: u64,
@@ -889,6 +998,8 @@ pub enum PullError {
     Refs(RefError),
     /// The log could not be read or written. See [`OpLogError`].
     Log(OpLogError),
+    /// The configuration of the remotes could not be read. Nothing was written.
+    Remote(RemoteError),
     /// The lease file of the branch could not be read or is damaged. Nothing was written.
     Lease(LeaseError),
     /// The object store could not be read. Nothing was written.
@@ -908,6 +1019,24 @@ impl fmt::Display for PullError {
                 "`{TARGET}` is the target of every pull request and cannot be its branch"
             ),
             Self::NoSuchBranch { branch } => write!(f, "the branch `{branch}` does not exist"),
+            Self::NoSuchHead { branch } => write!(
+                f,
+                "the branch `{branch}` does not exist, and no remote of the repository of the \
+                 pull request has `remotes/<remote>/heads/{branch}`; fetch it, or make the branch"
+            ),
+            Self::UnclearHead { branch, heads } => {
+                let names: Vec<String> = heads
+                    .iter()
+                    .map(|(remote, commit)| format!("`{remote}` at {commit}"))
+                    .collect();
+                write!(
+                    f,
+                    "the branch `{branch}` does not exist, and the remotes name different heads \
+                     for it: {}; name the remote with `--remote`, or make the branch at the head \
+                     that you review",
+                    names.join(", ")
+                )
+            }
             Self::NotWriteOwner { branch } => write!(
                 f,
                 "only the write owner of `{branch}` opens a pull request, and you do not hold its \
@@ -969,8 +1098,8 @@ impl fmt::Display for PullError {
             ),
             Self::HeadMoved { number } => write!(
                 f,
-                "the branch of the pull request {number} has a new head since you began; review \
-                 the new head and approve again"
+                "the branch of the pull request {number}, or its remote reference, has a new \
+                 head since you began; review the new head and approve again"
             ),
             Self::SignatureRequired => {
                 f.write_str("the repository has an actor register, so the statement must be signed")
@@ -986,6 +1115,7 @@ impl fmt::Display for PullError {
             Self::History(error) => error.fmt(f),
             Self::Refs(error) => error.fmt(f),
             Self::Log(error) => error.fmt(f),
+            Self::Remote(error) => error.fmt(f),
             Self::Lease(error) => error.fmt(f),
             Self::Store(error) => error.fmt(f),
             Self::Entry(error) => error.fmt(f),
@@ -1002,6 +1132,7 @@ impl Error for PullError {
             Self::History(error) => Some(error),
             Self::Refs(error) => Some(error),
             Self::Log(error) => Some(error),
+            Self::Remote(error) => Some(error),
             Self::Lease(error) => Some(error),
             Self::Store(error) => Some(error),
             Self::Entry(error) => Some(error),

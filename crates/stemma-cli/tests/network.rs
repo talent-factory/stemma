@@ -1466,6 +1466,90 @@ fn an_opening_for_a_hub_counts_in_the_clone_when_it_cannot_be_submitted() {
     assert!(listed.contains("approvals 1"), "{listed}");
 }
 
+/// A reviewer lists and approves a pull request of a hub whose head this clone knows only as the
+/// remote reference `remotes/origin/heads/feat`, as a fetch leaves it, without a local branch
+/// of that name (STEMMA-418). The opener, who wrote its commit, is still refused.
+#[test]
+fn a_pull_request_whose_head_is_only_a_remote_reference_is_listed_and_approved() {
+    let hub = Hub::start();
+    let (place, keys) = (Dir::new(), Dir::new());
+    let Some((copy, daniel, mia)) = signed_clone_with_feature(&hub, &place, &keys) else {
+        return;
+    };
+    ok(
+        &copy,
+        &[
+            "pr",
+            "open",
+            "--actor",
+            ACTOR,
+            "--key",
+            &daniel,
+            "feat",
+            "--remote",
+            "origin",
+            "--offline",
+        ],
+    );
+    let number = listed_number(&copy);
+    let tip = Repository::open(&copy)
+        .unwrap()
+        .refs()
+        .branch(&"feat".parse().unwrap())
+        .unwrap()
+        .unwrap()
+        .to_string();
+    let heads = copy.join(".stemma/refs/remotes/origin/heads");
+    std::fs::create_dir_all(&heads).unwrap();
+    let entry = format!("b3:{}", "e".repeat(64));
+    std::fs::write(heads.join("feat"), format!("{tip}\nentry {entry}\n")).unwrap();
+    ok(&copy, &["switch", "--actor", ACTOR, "main"]);
+    ok(&copy, &["branch", "-d", "feat", "--actor", ACTOR]);
+
+    let listed = ok(&copy, &["pr", "list"]).stdout;
+    assert!(
+        listed.contains(" feat ") && listed.contains("approvals 0"),
+        "{listed}"
+    );
+    let before = operations(&copy).len();
+    let own = run(
+        &copy,
+        &[
+            "pr",
+            "approve",
+            "--actor",
+            ACTOR,
+            "--key",
+            &daniel,
+            &number,
+            "--offline",
+        ],
+    );
+    assert_eq!(own.code, 1, "{}", own.stderr);
+    assert!(
+        own.stderr.contains("no approval of your own work"),
+        "{}",
+        own.stderr
+    );
+    assert_eq!(operations(&copy).len(), before);
+    let approved = run(
+        &copy,
+        &[
+            "pr",
+            "approve",
+            "--actor",
+            "human mia",
+            "--key",
+            &mia,
+            &number,
+            "--offline",
+        ],
+    );
+    assert_eq!(approved.code, 0, "{}", approved.stderr);
+    let listed = ok(&copy, &["pr", "list"]).stdout;
+    assert!(listed.contains("approvals 1"), "{listed}");
+}
+
 // The rules of a namespace that cannot be told (ADR-027, STEMMA-370).
 
 #[test]
