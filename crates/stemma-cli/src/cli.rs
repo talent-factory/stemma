@@ -2787,8 +2787,8 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
 
 /// Follows the purges of `main` on the hub of `remote` (ADR-014), or shows what that would do.
 /// Without `apply` it writes nothing; with it, the derived blobs are purged together in one purge
-/// (STEMMA-407), which a journal finishes or undoes as a whole if it stops. A closed pipe is not a
-/// failure.
+/// (STEMMA-407). If it stops, its journal finishes it, or before its entry undoes it, as a whole.
+/// A closed pipe is not a failure.
 fn follow_purge(
     repository: &Repository,
     remote: &stemma_core::remote::RemoteName,
@@ -2919,21 +2919,22 @@ fn purge_text(plan: &PurgePlan, move_tags: bool) -> String {
 /// The blobs of a purge for a line of the output: `blob <id>`, or `blobs <id>, <id>` for the
 /// purge of several blobs that `purge --follow` makes (STEMMA-407).
 pub(crate) fn blobs_named(plan: &PurgePlan) -> String {
-    let ids: Vec<String> = plan
-        .purged_blobs()
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    blobs_text(plan.purged_blobs())
+}
+
+/// [`blobs_named`] for a list of blobs.
+fn blobs_text(blobs: &[stemma_core::object::BlobId]) -> String {
+    let ids: Vec<String> = blobs.iter().map(ToString::to_string).collect();
     match ids.as_slice() {
         [one] => format!("blob {one}"),
         more => format!("blobs {}", more.join(", ")),
     }
 }
 
-/// What a purge did: the snapshot that came first, a line with the blob and the `purge` entries,
-/// the lines of [`plan_lines`], and the paths at which the history held the blob, with the advice
-/// to exclude them: a file that is still there is untracked now, but `track .` would save the
-/// secret again (ADR-014). `done` says what was done: the purge, or its end. Returns the line
+/// What a purge did: the snapshot that came first, a line with the blob or blobs and the `purge`
+/// entries, the lines of [`plan_lines`], and the paths at which the history held them, with the
+/// advice to exclude them: a file that is still there is untracked now, but `track .` would save
+/// the secret again (ADR-014). `done` says what was done: the purge, or its end. Returns the line
 /// with the entries as well, for an error of the output.
 fn purged_text(done: &str, purged: &Purged) -> (String, String) {
     let numbers: Vec<String> = purged
@@ -7200,6 +7201,15 @@ mod tests {
         )
         .unwrap();
         (dir, first_id, first, merge.id(), merge)
+    }
+
+    #[test]
+    fn a_purge_names_one_blob_or_all_of_its_blobs() {
+        use stemma_core::object::Blob;
+        let a = Blob::new("a").id();
+        let b = Blob::new("b").id();
+        assert_eq!(blobs_text(&[a]), format!("blob {a}"));
+        assert_eq!(blobs_text(&[a, b]), format!("blobs {a}, {b}"));
     }
 
     #[test]

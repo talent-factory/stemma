@@ -152,7 +152,8 @@ pub enum FollowPurgeError {
     /// The blobs could not be derived, or their purge could not be planned. Nothing was written.
     Plan(PurgeError),
     /// The purge of the blobs was refused or stopped. It takes all of them or, until its entry is
-    /// written, none: its journal, if it stays, finishes or undoes it as a whole.
+    /// written, none. A journal that stays (of this purge, or of one before the command) is
+    /// finished, or before its entry undone, as a whole.
     Apply {
         /// The remote whose purges were followed.
         remote: RemoteName,
@@ -185,8 +186,8 @@ impl fmt::Display for FollowPurgeError {
             Self::NoPurge { remote } => write!(
                 f,
                 "no fetch from `{remote}` recorded a purge of `main` that this clone has not \
-                 followed; `stemma fetch {remote}` recognizes a purge of the hub, and a `purge \
-                 --follow` that stopped is finished with `stemma purge --resume`"
+                 followed; `stemma fetch {remote}` recognizes a purge of the hub, and if a `purge \
+                 --follow` stopped and left its journal, `stemma purge --resume` finishes it"
             ),
             Self::Mismatch(check) => {
                 write!(
@@ -211,10 +212,16 @@ impl fmt::Display for FollowPurgeError {
             }
             Self::Plan(error) => error.fmt(f),
             Self::Apply { remote, error } => {
-                if error.pending() {
-                    // The journal keeps every other writer out. It may be that of this purge,
-                    // which `--resume` finishes for every blob, or of a purge that stopped before
-                    // the command; after `--abort` nothing of this purge is made.
+                if entry_written(error) {
+                    // Only `--resume` goes on, and it takes every blob: the entries that recorded
+                    // the purges become stubs, so there is nothing left to follow.
+                    write!(
+                        f,
+                        "{error}; it takes every blob, so nothing is left to follow"
+                    )
+                } else if error.pending() {
+                    // The journal keeps every other writer out. It is that of this purge before its
+                    // entry, which `--abort` undoes, or that of a purge before the command.
                     write!(
                         f,
                         "{error}; once no journal is left, `stemma purge --follow {remote} \
@@ -227,12 +234,22 @@ impl fmt::Display for FollowPurgeError {
                     // stubs: the follow can run again, with its check of the rewrite.
                     write!(
                         f,
-                        "{error}; nothing is purged, so `stemma purge --follow {remote} --apply` \
-                         may run again"
+                        "{error}; `stemma purge --follow {remote} --apply` may run again"
                     )
                 }
             }
         }
+    }
+}
+
+/// Whether the purge that failed wrote its `purge` entry and kept its journal: only `--resume`
+/// goes on from there, and it takes every blob.
+fn entry_written(error: &ApplyPurgeError) -> bool {
+    match error {
+        ApplyPurgeError::Stopped { entries, .. } => !entries.is_empty(),
+        ApplyPurgeError::PastNoReturn { .. } => true,
+        ApplyPurgeError::AfterSnapshot { source, .. } => entry_written(source),
+        _ => false,
     }
 }
 
@@ -587,10 +604,31 @@ mod tests {
         assert!(!refused.made());
         let message = refused.to_string();
         assert!(
-            message.ends_with(
-                "nothing is purged, so `stemma purge --follow origin --apply` may run again"
-            ),
+            message.ends_with("; `stemma purge --follow origin --apply` may run again"),
             "{message}"
         );
+        assert_eq!(message.matches("nothing").count(), 0, "{message}");
+
+        let past = FollowPurgeError::Apply {
+            remote: RemoteName::try_new("origin").unwrap(),
+            error: Box::new(ApplyPurgeError::Stopped {
+                step: crate::repository::PurgeStep::Stubs,
+                entries: vec![9],
+                source: Box::new(crate::repository::PurgeFailure::Missing(CommitId::new(
+                    crate::object::Blob::new("c").id().object_id(),
+                ))),
+            }),
+        };
+        assert!(past.made());
+        let message = past.to_string();
+        assert!(
+            message.contains("only `stemma purge --resume`"),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("it takes every blob, so nothing is left to follow"),
+            "{message}"
+        );
+        assert!(!message.contains("follows again"), "{message}");
     }
 }

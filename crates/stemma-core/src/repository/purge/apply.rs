@@ -1,4 +1,5 @@
-//! The purge itself: `stemma purge BLOB --apply`, `--resume`, and `--abort` (ADR-014).
+//! The purge itself: `stemma purge BLOB --apply`, `--resume`, and `--abort` (ADR-014), and the
+//! one purge of several blobs that `purge --follow` makes.
 //!
 //! A purge takes a snapshot, takes the lock of the references, plans again under it, moves the
 //! repository to format 4, and writes the journal. Then it writes the new trees and commits,
@@ -2683,6 +2684,82 @@ mod tests {
                     ("purge".to_owned(), authorizer.other.to_string()),
                 ]
             );
+            assert!(!lock_exists(&dir), "the lock is released on a refusal");
+            assert!(journal_exists(&dir), "the journal stays");
+            assert_eq!(ids(&repository), before);
+        }
+    }
+
+    /// Records what it is asked. During the first call it adds `other` to the blobs of the
+    /// journal, as a `purge --follow` of two blobs would leave it, and it refuses `other`.
+    struct GrowsJournal(SwapsJournal);
+
+    impl Authorizer for GrowsJournal {
+        fn authorize(&self, _actor: &Actor, operation: &OperationName, target: &str) -> Decision {
+            let inner = &self.0;
+            let first = inner.asked.borrow().is_empty();
+            inner
+                .asked
+                .borrow_mut()
+                .push((operation.to_string(), target.to_owned()));
+            if first {
+                let mut journal = journal::read(&inner.metadata).unwrap().unwrap();
+                journal.plan.purged.push(inner.other);
+                journal.plan.purged.sort();
+                fs::write(journal::path(&inner.metadata), journal.encode()).unwrap();
+            }
+            if target == inner.other.to_string() {
+                Decision::Deny
+            } else {
+                Decision::Allow
+            }
+        }
+    }
+
+    #[test]
+    fn a_journal_that_gains_a_blob_before_the_lock_is_authorized_for_each_blob() {
+        for abort in [false, true] {
+            let dir = TempDir::new();
+            let repository = repository(&dir);
+            history(&dir, &repository);
+            stop_at(&repository, Stop::Journal);
+            let before = ids(&repository);
+            let authorizer = GrowsJournal(SwapsJournal::new(&dir));
+
+            let error = if abort {
+                repository
+                    .abort_purge(&actor(), &authorizer)
+                    .map(|_| ())
+                    .unwrap_err()
+            } else {
+                repository
+                    .resume_purge(&actor(), &authorizer)
+                    .map(|_| ())
+                    .unwrap_err()
+            };
+
+            let other = authorizer.0.other.to_string();
+            assert!(
+                matches!(&error, ApplyPurgeError::Plan(PurgeError::Update(
+                    UpdateError::Denied { target, .. }
+                )) if *target == other),
+                "{error:?}"
+            );
+            // The first question is for the one blob of the journal; under the lock the journal
+            // names two, and each is asked in the order of the IDs until the refusal.
+            let asked: Vec<String> = authorizer
+                .0
+                .asked
+                .borrow()
+                .iter()
+                .map(|(_, target)| target.clone())
+                .collect();
+            let mut expected = vec![secret().to_string()];
+            if secret().to_string() < other {
+                expected.push(secret().to_string());
+            }
+            expected.push(other);
+            assert_eq!(asked, expected);
             assert!(!lock_exists(&dir), "the lock is released on a refusal");
             assert!(journal_exists(&dir), "the journal stays");
             assert_eq!(ids(&repository), before);

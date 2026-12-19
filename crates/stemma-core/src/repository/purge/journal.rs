@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! stemma-purge 1
-//! blob <id>                       the blob that is purged (one line per blob, sorted)
+//! blob <id>                       the blob that is purged (several, sorted: `stemma-purge 4`)
 //! last <n>                        the number of the last entry of the log when the plan was made
 //! rewrite <old> <new>             each rewritten commit, parents first
 //! head <old> <new>                HEAD, if it moves (a commit; HEAD that names a branch stays)
@@ -18,7 +18,7 @@
 //! new <id>                        each object that the purge writes and the store did not have
 //! delete commit <id>              each commit that is deleted, sorted
 //! delete tree <id>                each tree that is deleted, sorted
-//! delete blob <id>                each blob that is deleted besides the purged one, sorted
+//! delete blob <id>                each blob that is deleted besides the purged ones, sorted
 //! ```
 //!
 //! HEAD and the working-copy commit belong to a worktree. A journal whose moves of them are all
@@ -32,8 +32,8 @@
 //! whether or not a tag moves, with one line `blob` for each blob, sorted by ID. A journal has
 //! exactly one of the four forms: the header 4 is for a journal with at least two lines `blob`,
 //! the headers 1 to 3 have exactly one, and the header 3 is for a journal with at least one line
-//! `tag`. A purge of one blob writes the form that it wrote before the header 4, so a journal that
-//! an older program left is read as it was.
+//! `tag`. A purge of one blob writes the form that it wrote before the header 4, so an older
+//! program still reads it; a journal that an older program left is read as before.
 //!
 //! The lines `new` name what `--abort` removes; an object that the store had before the purge
 //! stays, even if the purge writes it too. The purged blobs are deleted as well, after the trees.

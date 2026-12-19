@@ -2248,8 +2248,10 @@ keinem.
 Bleibt der Purge stehen, macht \type{stemma purge --resume} ihn für alle Blobs fertig, und vor
 seinem Eintrag macht \type{stemma purge --abort} ihn für alle rückgängig.
 Bis die Stubs geschrieben sind, stehen die Einträge \type{fetch} mit den Purges, und die Sperre
-schützt den Klon weiter; danach hält das Journal jeden anderen Schreiber fern, bis
-\type{--resume} die alte Geschichte gelöscht hat.
+schützt den Klon weiter.
+Danach zeigt schon jeder Zeiger auf die neue Geschichte, denn die Zeiger bewegen sich vor den
+Stubs, und das Journal hält jeden lokalen Schreiber fern, bis \type{--resume} die alte
+Geschichte gelöscht hat.
 Ohne \type{--apply} zeigt der Befehl den Plan, und nur ein Mensch darf ihn ausführen.
 
 \startinfobox

@@ -510,6 +510,104 @@ fn journal_exists(clone: &Repository) -> bool {
         .exists()
 }
 
+/// Allows everything but `purge` of `blob`, and records every blob that it is asked to purge.
+struct RefusePurgeOf {
+    blob: String,
+    asked: std::cell::RefCell<Vec<String>>,
+}
+
+impl Authorizer for RefusePurgeOf {
+    fn authorize(&self, _actor: &Actor, operation: &OperationName, target: &str) -> Decision {
+        if operation.as_str() != "purge" {
+            return Decision::Allow;
+        }
+        self.asked.borrow_mut().push(target.to_owned());
+        if target == self.blob {
+            Decision::Deny
+        } else {
+            Decision::Allow
+        }
+    }
+}
+
+fn store_ids(clone: &Repository) -> std::collections::BTreeSet<crate::object::ObjectId> {
+    clone.objects().ids().unwrap().into_iter().collect()
+}
+
+#[test]
+fn resume_and_abort_of_a_follow_ask_the_authorizer_for_every_blob() {
+    for abort in [false, true] {
+        let mut p = Purging::new();
+        let (clone, merged, second, blobs) = purged_twice(&mut p);
+        follow_until(&clone, Stop::Journal);
+        let authorizer = RefusePurgeOf {
+            blob: blobs[1].to_string(),
+            asked: std::cell::RefCell::new(Vec::new()),
+        };
+
+        let error = if abort {
+            clone
+                .abort_purge(&human("daniel"), &authorizer)
+                .map(|_| ())
+                .unwrap_err()
+        } else {
+            clone
+                .resume_purge(&human("daniel"), &authorizer)
+                .map(|_| ())
+                .unwrap_err()
+        };
+
+        assert!(
+            matches!(
+                &error,
+                crate::repository::ApplyPurgeError::Plan(PurgeError::Update(
+                    crate::repository::UpdateError::Denied { target, .. }
+                )) if *target == blobs[1].to_string()
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            *authorizer.asked.borrow(),
+            [blobs[0].to_string(), blobs[1].to_string()],
+            "each blob of the journal is asked, in the order of the IDs"
+        );
+        assert!(journal_exists(&clone), "the journal stays");
+        assert!(holds(&clone, blobs[0]));
+        assert!(holds(&clone, blobs[1]));
+        assert_eq!(main_of(&clone), Some(merged));
+
+        // The refusal released the lock: with the authorizer's leave, the call goes on.
+        if abort {
+            clone.abort_purge(&human("daniel"), &AllowAll).unwrap();
+            follow(&clone, "daniel").unwrap();
+        } else {
+            clone.resume_purge(&human("daniel"), &AllowAll).unwrap();
+        }
+        assert_eq!(main_of(&clone), Some(second));
+        assert!(!holds(&clone, blobs[0]));
+        assert!(!holds(&clone, blobs[1]));
+    }
+}
+
+#[test]
+fn a_follow_that_stops_at_any_step_is_finished_for_every_blob_by_one_resume() {
+    for stop in [Stop::Journal, Stop::Entry, Stop::Moves, Stop::Delete] {
+        let mut p = Purging::new();
+        let (clone, _, second, blobs) = purged_twice(&mut p);
+
+        follow_until(&clone, stop);
+
+        assert!(journal_exists(&clone), "{stop:?}");
+        let resumed = clone.resume_purge(&human("daniel"), &AllowAll).unwrap();
+        assert_eq!(resumed.plan().purged_blobs(), blobs.as_slice(), "{stop:?}");
+        assert!(!journal_exists(&clone), "{stop:?}");
+        assert!(!holds(&clone, blobs[0]), "{stop:?}");
+        assert!(!holds(&clone, blobs[1]), "{stop:?}");
+        assert_eq!(main_of(&clone), Some(second), "{stop:?}");
+        assert!(clone.refuse_unfollowed(&[second]).is_ok(), "{stop:?}");
+    }
+}
+
 #[test]
 fn a_refusal_of_one_blob_purges_none_and_the_follow_can_run_again() {
     let mut p = Purging::new();
@@ -549,6 +647,7 @@ fn a_refusal_of_one_blob_purges_none_and_the_follow_can_run_again() {
 fn a_follow_that_stops_before_its_entry_keeps_the_guard_and_is_undone_whole() {
     let mut p = Purging::new();
     let (clone, merged, second, blobs) = purged_twice(&mut p);
+    let before = store_ids(&clone);
 
     follow_until(&clone, Stop::Objects);
 
@@ -567,6 +666,11 @@ fn a_follow_that_stops_before_its_entry_keeps_the_guard_and_is_undone_whole() {
 
     assert_eq!(aborted.plan().purged_blobs(), blobs.as_slice());
     assert!(!journal_exists(&clone));
+    assert_eq!(
+        store_ids(&clone),
+        before,
+        "the abort removed every new object"
+    );
     assert!(
         clone.refuse_unfollowed(&[merged]).is_err(),
         "the guard holds"
