@@ -82,6 +82,9 @@ pub struct FileChange<'a> {
 }
 
 /// The kind of a signal.
+///
+/// The order of the variants is the order in which a combination of policies names its reasons
+/// ([`Reason`]): a new variant goes where its reasons should appear, not anywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Signal {
@@ -102,7 +105,10 @@ pub enum Signal {
 }
 
 /// One hit of a signal, with the reason that a reviewer reads.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The order of the fields is the order of the reasons that a combination of policies names
+/// (signal, path, detail; [`crate::policy::Combined::weakening`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reason {
     /// Which signal.
     pub signal: Signal,
