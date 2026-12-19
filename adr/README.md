@@ -7,8 +7,9 @@ The line `**Status:**` of an ADR holds exactly one value of this set:
 - **Proposed**: the decision is written down and waits for the author.
 - **Accepted**: the author has decided, and the decision has nothing to build or is not fully
   built yet.
-- **Implemented**: everything the ADR decides is built. Open items that the ADR lists as
-  questions for later do not change this.
+- **Implemented**: everything the ADR decides is built in this repository. Open items that the
+  ADR lists as questions for later do not change this, and neither does what the ADR hands over
+  to the private project stemma-hub.
 - **Superseded by ADR-nnn**: a later ADR replaces the decision.
 - **Rejected**: the author has decided against the proposal.
 
@@ -16,8 +17,12 @@ The history of the decision (who decided it when, the issues `STEMMA-n` that bui
 a paragraph below the status line and is kept.
 
 An accepted ADR is not changed in content. Its history, the parts marked "as built", and its open
-items may grow, but a changed decision is a new ADR with the line `**Supersedes:** ADR-nnn`, and
-the old ADR gets the status `Superseded by ADR-nnn`. The table below shows the same status as the
+items may grow, and an open item may be settled by a decision that the ADR left open. A changed
+decision is a new ADR with the line `**Supersedes:** ADR-nnn`, and the old ADR gets the status
+`Superseded by ADR-nnn`. A new ADR that changes only a part of an older one names it with the
+line `**Amends:** ADR-nnn`; the older ADR keeps its status and notes the amendment in its
+history. The rule holds from STEMMA-458 on: earlier phases added decisions to accepted ADRs in
+place, and those additions stay where they are. The table below shows the same status as the
 ADR itself.
 
 ## Decisions
@@ -45,9 +50,9 @@ ADR itself.
 | [ADR-019](ADR-019-merge-gate-without-global-lock.md) | The merge gate without a global lock | Accepted |
 | [ADR-020](ADR-020-ssh-key-crate.md) | The `ssh-key` crate for SSHSIG signatures | Implemented |
 | [ADR-021](ADR-021-tui-syntax-highlighting.md) | Syntax highlighting and themes of `diff --tui` | Implemented |
-| [ADR-022](ADR-022-remotes-and-the-split-with-stemma-hub.md) | Remotes and the split between stemma and stemma-hub | Accepted |
+| [ADR-022](ADR-022-remotes-and-the-split-with-stemma-hub.md) | Remotes and the split between stemma and stemma-hub | Implemented |
 | [ADR-023](ADR-023-transfer-protocol.md) | The transfer protocol | Accepted |
-| [ADR-024](ADR-024-authentication-towards-a-hub.md) | Authentication towards a hub | Accepted |
+| [ADR-024](ADR-024-authentication-towards-a-hub.md) | Authentication towards a hub | Implemented |
 | [ADR-025](ADR-025-ref-updates-statements-and-acceptance.md) | Ref updates, signed statements, and the acceptance on a hub | Accepted |
 | [ADR-026](ADR-026-hub-key-and-anchors.md) | The key of a hub and the anchors | Implemented |
 | [ADR-027](ADR-027-namespaces.md) | Namespaces | Accepted |

@@ -1,6 +1,6 @@
 # ADR-024: Authentication towards a hub
 
-**Status:** Accepted
+**Status:** Implemented
 
 Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-271) and carried
 into the ADRs by STEMMA-280. The three messages of the sign-in, its type of proof, the check of a
