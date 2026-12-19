@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
-use super::statement::{gone, placed_in_order, voided_by_purges, Actors};
+use super::statement::{gone, placed_in_order, Actors, Live, StatementError};
 use super::{AcceptError, Record};
 use crate::conflict::AnyCommit;
 use crate::evidence;
@@ -51,7 +51,7 @@ struct HubProofs<'a> {
     unreadable: RefCell<Option<ModeError>>,
     /// What the references reach after a purge ([`Repository::live`]): an entry whose commit a
     /// purge removed ends the key, as an unknown register does, and is no damage.
-    live: Option<&'a std::collections::HashSet<CommitId>>,
+    live: Option<&'a Live<'a>>,
 }
 
 impl HubProofs<'_> {
@@ -78,8 +78,10 @@ impl HubProofs<'_> {
             // The register of a commit that a purge removed is gone. It ends the key, as a
             // register that is not known does, so the key never counts longer than the remaining
             // entries allow; it is no damage, so the hub does not fail for it.
-            if gone(self.store, self.live, commit) {
-                return Some(entry.number());
+            // Asked once per commit: a gone one is kept as a register that is not known, which
+            // ends the key in the same way and reads nothing again.
+            if !registers.contains_key(&commit) && gone(self.store, self.live, commit) {
+                registers.insert(commit, None);
             }
             let register = registers.entry(commit).or_insert_with(|| {
                 Register::at_commit(self.store, &commit)
@@ -182,23 +184,26 @@ impl Repository {
             return refuse(GateRefusal::NoPull);
         };
         // A statement about a commit that a purge removed no longer counts (STEMMA-310).
-        let live = match self.live(state.held, &state.record.entries) {
-            Ok(live) => live,
-            Err(super::StatementError::History(error)) => return Err(AcceptError::History(error)),
-            Err(super::StatementError::Hub(error)) => return Err(*error),
-            Err(other) => return Err(AcceptError::Statements(Box::new(other))),
+        let live = self
+            .live(state.held, &state.record.entries)
+            .map_err(StatementError::into_accept)?;
+        // The references are walked only where a commit is absent; a walk that failed is the
+        // error of the hub, asked after each step that may have needed it.
+        let walked = || {
+            live.as_ref()
+                .map_or(Ok(()), Live::check)
+                .map_err(StatementError::into_accept)
         };
         let actors = Actors::new(state.register, self.objects()).with_live(live.as_ref());
-        let void = voided_by_purges(
-            state.held,
-            &state.record.entries,
-            self.objects(),
-            live.as_ref(),
-        )
-        .map_err(|error| AcceptError::History(Box::new(error)))?;
+        let void = self
+            .voided(state.held, &state.record.entries, live.as_ref())
+            .map_err(StatementError::into_accept)?;
         let (placed, merges, order) =
             placed_in_order(state.held, &state.record.entries, &actors, &void);
         let evidence = evidence::fold(&placed, &merges);
+        // The fold asked the actors, which may have walked the references: a failure of the hub
+        // comes back before a refusal that would read as final.
+        walked()?;
         let Some(pull) = evidence.pulls.iter().find(|pull| pull.id() == opening) else {
             return refuse(GateRefusal::NoPull);
         };
@@ -224,6 +229,7 @@ impl Repository {
             Err(super::StatementError::Hub(error)) => return Err(*error),
             Err(other) => return Err(AcceptError::Statements(Box::new(other))),
         };
+        walked()?;
         // An actor whose register of its time cannot be read has no sponsor to judge the
         // independence of a check by; the hub fails instead of judging with it.
         if let Some(error) = actors.unreadable.take() {
@@ -250,6 +256,7 @@ impl Repository {
             now: state.now,
         };
         let judged = self.judge_main(&case).map_err(failed)?;
+        walked()?;
         if let Some(error) = proofs.unreadable.take() {
             return Err(AcceptError::Register(Box::new(error)));
         }

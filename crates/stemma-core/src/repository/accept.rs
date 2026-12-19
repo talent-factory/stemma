@@ -795,8 +795,7 @@ impl Repository {
     ///   purge (STEMMA-384).
     /// - **A branch or a tag after a purge** (STEMMA-384). It is not set to a commit that reaches
     ///   a former tip of `main` (a value of `main` in the record) that the present `main` does not
-    ///   reach
-    ///   ([`RefusalReason::Purged`]).
+    ///   reach, or a commit that a purge removed (STEMMA-399) ([`RefusalReason::Purged`]).
     /// - **A tag.** It is set and deleted by the authorizer, with the operations `tag` and
     ///   `untag`, and never moved from one commit to another (ADR-008).
     /// - **`main`.** It is set by the first push into an empty repository, whose pushed register
@@ -973,6 +972,8 @@ impl Repository {
             }
         }
         let mut former = None;
+        // Whether the update is an accepted purge of `main`, whose files are written below.
+        let mut purged = false;
         for moved in moves {
             if refused.contains_key(moved.name()) {
                 continue;
@@ -993,6 +994,7 @@ impl Repository {
                         )?;
                         if verdict.is_ok() {
                             proof = Some(allowed);
+                            purged = true;
                         }
                         verdict.map(|()| None)
                     } else {
@@ -1017,9 +1019,13 @@ impl Repository {
                     proof = Some(allowed);
                     // The removed history does not come back (STEMMA-384).
                     let back = match moved.new_commit().filter(|_| moved.name() != &main) {
-                        Some(new) => {
-                            self.former_tip_reached(&record.entries, main_tip, new, &mut former)?
-                        }
+                        Some(new) => self.former_tip_reached(
+                            held.get()?,
+                            &record.entries,
+                            main_tip,
+                            new,
+                            &mut former,
+                        )?,
                         None => None,
                     };
                     match back {
@@ -1108,6 +1114,23 @@ impl Repository {
             .append(update, acceptance, context.signer, &mut bytes)
             .map_err(|error| AcceptError::Write(Box::new(error)))?;
         let writer = lock.writer(&allowed);
+        if purged {
+            // What the purge removed and voids is fixed while the store holds the old history,
+            // before the entry is written (STEMMA-399).
+            let held = held.get()?;
+            let read;
+            let removal = match &removal {
+                Some(removal) => removal,
+                None => {
+                    let purge = purge::purge_in(moves, held)
+                        .expect("an accepted purge names the move of `main`");
+                    read = purge::Removal::of(self.objects(), purge)?;
+                    &read
+                }
+            };
+            self.fix_purge(writer, held, &entry, removal, &Live::of_hub(self))
+                .map_err(StatementError::into_accept)?;
+        }
         context
             .record
             .append(&bytes)
@@ -1555,6 +1578,11 @@ mod main;
 
 // The purge of `main` on a hub (STEMMA-310).
 mod purge;
+
+// What a purge removed, fixed on the hub (STEMMA-399).
+mod voided;
+
+use statement::Live;
 
 pub use statement::{
     held_in, last_visibility, record_in, statements_of_open_pulls, RangeError, ReadAccess,

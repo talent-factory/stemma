@@ -6,10 +6,12 @@
 use std::time::{Duration, SystemTime};
 
 use super::*;
+use crate::failure::{Classify, FailureKind};
+use crate::fault;
 use crate::protocol::held::StatementRefusal;
 use crate::protocol::refusal::PurgeRefusal;
 use crate::protocol::statement::Purge;
-use crate::repository::{held_in, statements_of_open_pulls, ReadAccess};
+use crate::repository::{held_in, statements_of_open_pulls, ReadAccess, StatementError};
 
 /// The reason of the purges of these tests.
 const REASON: &str = "a key of the payment provider was committed";
@@ -751,23 +753,10 @@ fn a_reference_whose_commit_is_missing_after_a_purge_is_damage() {
     let approval = Approval::new(Some(repository_id()), p.m.opening, head);
     let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
 
-    // A statement and a ref update fail as failures of the hub, not as a purge that took it.
-    let hub = address();
-    let signer = hub_key();
-    let error = {
-        let mut record = p.hub().record.borrow_mut();
-        let mut statements = p.hub().statements.borrow_mut();
-        let context =
-            AcceptContext::new(&hub, repository_id(), &mut *record, p.hub().tick(), &signer);
-        p.hub()
-            .repository
-            .accept_statement(&approval, context, &mut *statements)
-            .unwrap_err()
-    };
-    assert!(
-        matches!(error, crate::repository::StatementError::History(_)),
-        "{error:?}"
-    );
+    // A statement and a ref update fail as failures of the hub, not as a purge that took it:
+    // the hub reads the commit of every reference before it judges (STEMMA-399).
+    let error = submit_on_hub(&p, &approval).unwrap_err();
+    assert!(matches!(error, StatementError::History(_)), "{error:?}");
     assert!(error.answer().is_none());
     let child = p.rewritten(&register_of().encode());
     let update = RefUpdatePayload::try_new(
@@ -1052,6 +1041,230 @@ fn a_statement_about_a_commit_that_reaches_a_removed_commit_is_void() {
         statement_refusal(p.submit(&approval)),
         StatementRefusal::NoPull
     );
+}
+
+#[test]
+fn the_verdict_of_a_purge_holds_while_a_young_fork_keeps_part_of_the_old_history() {
+    let mut p = Purging::new();
+    let root = p.root();
+    // A first purge sets `main` to a history `root <- f <- old`, so that the second purge
+    // removes a commit below its old tip.
+    let f = p.child_of("daniel", root, "docs/f.md");
+    let old = p.child_of("daniel", f, "docs/old.md");
+    let first = p.statement(old, &daniel());
+    p.submit(&first).unwrap();
+    p.send(vec![p.main_to(old, Some(first.hash()))], &daniel())
+        .unwrap();
+    // Mia forks a branch from `f` and opens a pull request on it.
+    let head = p.child_of("mia", f, "docs/fork.md");
+    p.create("heads/fork", head, &mia());
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("fork"), head, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    p.submit(&opening).unwrap();
+    let approval = Approval::new(Some(repository_id()), opening.hash(), head);
+    let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+    // The second purge removes `old` and `f`, and deletes the branch, so no reference names
+    // the head any more.
+    let second = Purge::try_new(Some(repository_id()), old, root, REASON).unwrap();
+    let second = Statement::sign(Body::Purge(second), &daniel()).unwrap();
+    p.submit(&second).unwrap();
+    p.send(
+        vec![
+            p.main_to(root, Some(second.hash())),
+            p.move_to("heads/fork", None),
+        ],
+        &daniel(),
+    )
+    .unwrap();
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+    // The hub fixed what each purge removed and voids in files of its own, and the entry of the
+    // first purge with them.
+    let purges = p.hub().repository.path().join("purges");
+    let lines = |bytes: &[u8]| -> Vec<String> {
+        String::from_utf8(bytes.to_vec())
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    let sorted = |members: Vec<String>| {
+        let mut members = members;
+        members.sort();
+        members
+    };
+    let first_entry = p
+        .hub()
+        .entries()
+        .iter()
+        .find(|entry| {
+            let moves = entry.update().payload().moves();
+            moves
+                .iter()
+                .any(|moved| moved.evidence() == Some(first.hash()))
+        })
+        .unwrap()
+        .number();
+    assert_eq!(
+        std::fs::read(purges.join("since")).unwrap(),
+        format!("{first_entry}\n").into_bytes()
+    );
+    let file = purges.join(format!("{}.void", second.hash().hex()));
+    let fixed = std::fs::read(&file).unwrap();
+    // The opening, and the purge statements, which name `old`.
+    assert_eq!(
+        lines(&fixed),
+        sorted(vec![
+            opening.hash().to_string(),
+            first.hash().to_string(),
+            second.hash().to_string(),
+        ])
+    );
+    let removed = purges.join(format!("{}.removed", second.hash().hex()));
+    assert_eq!(
+        lines(&std::fs::read(&removed).unwrap()),
+        sorted(vec![f.to_string(), old.to_string()])
+    );
+    let first_file = purges.join(format!("{}.void", first.hash().hex()));
+    let first_fixed = std::fs::read(&first_file).unwrap();
+    // Every purge from the entry in `since` on has its files, so a missing one is damage, the
+    // file of the first purge as well, and so is a file that is not in the canonical form.
+    for missing in [&file, &first_file] {
+        let kept = std::fs::read(missing).unwrap();
+        std::fs::remove_file(missing).unwrap();
+        let error = submit_on_hub(&p, &approval).unwrap_err();
+        assert!(
+            matches!(&error, StatementError::Voided { path } if path == missing),
+            "{error:?}"
+        );
+        std::fs::write(missing, kept).unwrap();
+    }
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&first_file, b"not a hash\n").unwrap();
+    let error = submit_on_hub(&p, &approval).unwrap_err();
+    assert!(
+        matches!(&error, StatementError::Voided { path } if *path == first_file),
+        "{error:?}"
+    );
+    let probe = p.child_of("daniel", root, "docs/probe.md");
+    let gate = p.hub().accept(&signed_update(
+        vec![p.main_to(probe, Some(opening.hash()))],
+        &daniel(),
+    ));
+    let error = gate.unwrap_err();
+    assert!(
+        matches!(&error, AcceptError::Statements(inner) if matches!(**inner, StatementError::Voided { .. })),
+        "{error:?}"
+    );
+    assert_eq!(error.kind(), FailureKind::Damaged);
+    // Without any file, as for purges accepted before the files existed, the hub walks the old
+    // history while it is there, and fixes what it finds.
+    std::fs::remove_dir_all(&purges).unwrap();
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), fixed);
+    assert_eq!(std::fs::read(&first_file).unwrap(), first_fixed);
+    assert!(!purges.join("since").exists());
+    assert!(!removed.exists());
+    // The removed commits are fixed when a branch is set: one on the fork reaches `f`, which
+    // is no former tip of `main`.
+    let answer = p.send(vec![p.move_to("heads/fork", Some(head))], &mia());
+    assert_eq!(refusal_of(answer, "heads/fork"), RefusalReason::Purged(f));
+    assert_eq!(
+        lines(&std::fs::read(&removed).unwrap()),
+        sorted(vec![f.to_string(), old.to_string()])
+    );
+
+    // The removal of unreachable objects runs within the grace period of the head: it removes
+    // the old tip and keeps the head with `f`, which it reaches.
+    let objects = p.hub().repository.objects();
+    crate::testutil::open_to_set_time(&objects.object_path(&head.object_id()))
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(2 * 365 * 24 * 3600))
+        .unwrap();
+    remove_unreachable(&p);
+    let objects = p.hub().repository.objects();
+    assert_eq!(objects.get_commit(&old).unwrap(), None);
+    assert!(objects.get_commit(&f).unwrap().is_some());
+    assert!(objects.get_commit(&head).unwrap().is_some());
+
+    // The verdict of the purge holds: the pull request stays unknown to the statements and to
+    // the gate, which would otherwise bring `f` back into `main`, and the branch is not set on
+    // the fork again.
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+    let answer = p.send(vec![p.move_to("heads/fork", Some(head))], &mia());
+    assert_eq!(refusal_of(answer, "heads/fork"), RefusalReason::Purged(f));
+    let register = register_of().encode();
+    let files = p.m.f.files_with(&register, &[("docs/fork.md", "work\n")]);
+    let merge = p.m.f.commit("daniel", &files, vec![root]);
+    p.upload(merge);
+    assert_eq!(
+        refusal_of_main(p.send(vec![p.main_to(merge, Some(opening.hash()))], &daniel())),
+        RefusalReason::Verdict(GateRefusal::NoPull)
+    );
+}
+
+#[test]
+fn a_purge_whose_verdict_cannot_be_written_writes_no_entry() {
+    let mut p = Purging::new();
+    let root = p.root();
+    let merged = p.merged;
+    let statement = p.statement(root, &daniel());
+    p.submit(&statement).unwrap();
+    let update = signed_update(vec![p.main_to(root, Some(statement.hash()))], &daniel());
+    let entries = p.hub().entries().len();
+
+    let purges = p.hub().repository.path().join("purges");
+    let denied = fault::deny_writes_in(&purges);
+    let error = p.hub().accept(&update).unwrap_err();
+    drop(denied);
+    assert!(
+        matches!(&error, AcceptError::Statements(inner) if matches!(**inner, StatementError::VoidedIo { .. })),
+        "{error:?}"
+    );
+    assert_eq!(error.kind(), FailureKind::Other);
+    assert_eq!(p.hub().entries().len(), entries);
+    assert_eq!(p.hub().branch("main"), Some(merged));
+
+    // The same update is accepted once the file can be written.
+    p.hub().accept(&update).unwrap();
+    assert_eq!(p.hub().branch("main"), Some(root));
+    for fixed in [
+        "since".to_owned(),
+        format!("{}.void", statement.hash().hex()),
+        format!("{}.removed", statement.hash().hex()),
+    ] {
+        assert!(purges.join(&fixed).is_file(), "{fixed}");
+    }
+}
+
+/// The signed ref update of `signer` with these moves.
+fn signed_update(moves: Vec<Move>, signer: &Seeded) -> RefUpdate {
+    RefUpdatePayload::try_new(address(), repository_id(), moves, signer.public())
+        .unwrap()
+        .sign(signer)
+        .unwrap()
+}
+
+/// Submits a statement to the accepting operation of the hub directly, so a failure of the hub
+/// comes back as its error and not as an answer of the transport.
+fn submit_on_hub(p: &Purging, statement: &Statement) -> Result<HeldStatement, StatementError> {
+    let hub = p.hub();
+    let signer = hub.signer();
+    let address = address();
+    let mut record = hub.record.borrow_mut();
+    let mut statements = hub.statements.borrow_mut();
+    let context = AcceptContext::new(&address, repository_id(), &mut *record, hub.tick(), &signer);
+    hub.repository
+        .accept_statement(statement, context, &mut *statements)
 }
 
 #[test]
