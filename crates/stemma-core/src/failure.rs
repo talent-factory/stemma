@@ -990,7 +990,7 @@ impl Classify for FollowPurgeError {
     fn kind(&self) -> FailureKind {
         match self {
             Self::Plan(error) => error.kind(),
-            Self::Apply { error, .. } => error.kind(),
+            Self::Pending { error, .. } | Self::Apply { error, .. } => error.kind(),
             Self::NoPurge { .. } | Self::Mismatch(_) => FailureKind::Other,
         }
     }

@@ -566,8 +566,8 @@ struct PurgeArgs {
     blob: Option<ObjectId>,
 
     /// Follow the purges of `main` on the hub of this remote that a fetch recorded: derive the
-    /// blobs from the old and the new history, and purge them only if the rewrite gives the new
-    /// history
+    /// blobs from the old and the new history, and purge them all in one purge only if the
+    /// rewrite gives the new history
     #[arg(
         long,
         value_name = "NAME",
@@ -2752,8 +2752,8 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             .abort_purge(&actor, &AllowAll)
             .map_err(CliError::ApplyPurge)?;
         let made = format!(
-            "Undid the purge of blob {}; removed {} new objects",
-            aborted.plan().blob(),
+            "Undid the purge of {}; removed {} new objects",
+            blobs_named(aborted.plan()),
             aborted.removed().len()
         );
         (made.clone(), format!("{made}\n"))
@@ -2793,9 +2793,9 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 /// Follows the purges of `main` on the hub of `remote` (ADR-014), or shows what that would do.
-/// Without `apply` it writes nothing; with it, each derived blob is purged in turn. A closed pipe
-/// is not a failure. If the purge stops halfway, the purges that are made are printed before the
-/// error, with their warnings and the paths of the secret.
+/// Without `apply` it writes nothing; with it, the derived blobs are purged together in one purge
+/// (STEMMA-407). If it stops, its journal finishes it, or before its entry undoes it, as a whole.
+/// A closed pipe is not a failure.
 fn follow_purge(
     repository: &Repository,
     remote: &stemma_core::remote::RemoteName,
@@ -2818,16 +2818,10 @@ fn follow_purge(
     let followed = match repository.apply_follow(remote, actor, &AllowAll, tags) {
         Ok(followed) => followed,
         Err(error) => {
-            if let FollowPurgeError::Apply { purged, .. } = &error {
-                let mut text = String::new();
-                for purged in purged {
-                    warn_scratch_left(purged);
-                    text.push_str(&purged_text("Purged", purged).1);
-                }
-                // An output that cannot be written is dropped: the error that follows names the
-                // purges that are made, and its exit code says that something was written.
-                let _ = out.write_all(text.as_bytes());
-            }
+            // The purge left its journal or is finished: `--resume` cannot name the paths, as
+            // the journal keeps none, so they are named now, before the error. An output that
+            // cannot be written leaves the error to report.
+            let _ = out.write_all(secret_paths_text(STOPPED_AT, error.secret_paths()).as_bytes());
             return Err(CliError::FollowPurge(error));
         }
     };
@@ -2843,7 +2837,7 @@ fn follow_purge(
         )
     };
     let mut text = format!("{made}\n");
-    for purged in followed.purged() {
+    if let Some(purged) = followed.purged() {
         warn_scratch_left(purged);
         text.push_str(&purged_text("Purged", purged).1);
     }
@@ -2898,7 +2892,7 @@ fn follow_text(plan: &FollowPurgePlan, move_tags: bool) -> String {
     }
     let tags = if move_tags { " --move-tags" } else { "" };
     text.push_str(&format!(
-        "Run it with --follow {} --apply{tags}; each blob is purged in turn, and a purge \
+        "Run it with --follow {} --apply{tags}; one purge takes every blob, and a purge \
          cannot be undone\n",
         plan.remote()
     ));
@@ -2929,17 +2923,32 @@ fn purge_text(plan: &PurgePlan, move_tags: bool) -> String {
         "--apply"
     };
     format!(
-        "Would purge blob {}; nothing is written\n{}Run it with {options}; \
+        "Would purge {}; nothing is written\n{}Run it with {options}; \
          a purge cannot be undone\n",
-        plan.blob(),
+        blobs_named(plan),
         plan_lines(plan),
     )
 }
 
-/// What a purge did: the snapshot that came first, a line with the blob and the `purge` entries,
-/// the lines of [`plan_lines`], and the paths at which the history held the blob, with the advice
-/// to exclude them: a file that is still there is untracked now, but `track .` would save the
-/// secret again (ADR-014). `done` says what was done: the purge, or its end. Returns the line
+/// The blobs of a purge for a line of the output: `blob <id>`, or `blobs <id>, <id>` for the
+/// purge of several blobs that `purge --follow` makes (STEMMA-407).
+pub(crate) fn blobs_named(plan: &PurgePlan) -> String {
+    blobs_text(plan.purged_blobs())
+}
+
+/// [`blobs_named`] for a list of blobs.
+fn blobs_text(blobs: &[stemma_core::object::BlobId]) -> String {
+    let ids: Vec<String> = blobs.iter().map(ToString::to_string).collect();
+    match ids.as_slice() {
+        [one] => format!("blob {one}"),
+        more => format!("blobs {}", more.join(", ")),
+    }
+}
+
+/// What a purge did: the snapshot that came first, a line with the blob or blobs and the `purge`
+/// entries, the lines of [`plan_lines`], and the paths at which the history held them, with the
+/// advice to exclude them: a file that is still there is untracked now, but `track .` would save
+/// the secret again (ADR-014). `done` says what was done: the purge, or its end. Returns the line
 /// with the entries as well, for an error of the output.
 fn purged_text(done: &str, purged: &Purged) -> (String, String) {
     let numbers: Vec<String> = purged
@@ -2952,24 +2961,41 @@ fn purged_text(done: &str, purged: &Purged) -> (String, String) {
         more => format!("entries {}", more.join(", ")),
     };
     let made = format!(
-        "{done} blob {} as {entries} of the operation log",
-        purged.plan().blob()
+        "{done} {} as {entries} of the operation log",
+        blobs_named(purged.plan())
     );
     let mut text = format!(
         "{}{made}\n{}",
         saved_text(purged.snapshot()),
         plan_lines(purged.plan())
     );
-    if !purged.paths().is_empty() {
-        text.push_str(
-            "The secret was at these paths; a file that is still there is untracked now, but \
-             `track .` saves it again, so name it in `.stemmaignore` or remove it:\n",
-        );
-        for path in purged.paths() {
+    text.push_str(&secret_paths_text(PURGED_AT, purged.paths()));
+    (made, text)
+}
+
+/// The first line of [`secret_paths_text`] for a purge that is finished.
+const PURGED_AT: &str = "The secret was at these paths; a file that is still there is untracked \
+                         now, but `track .` saves it again, so name it in `.stemmaignore` or \
+                         remove it:";
+
+/// The first line of [`secret_paths_text`] for a purge that failed and left its journal or is
+/// finished: `--resume` cannot name the paths.
+const STOPPED_AT: &str = "The secret was at these paths; once the purge is finished, a file that \
+                          is still there is untracked, but `track .` saves it again, so name it \
+                          in `.stemmaignore` or remove it:";
+
+/// The paths at which the history held a purged blob after the line `first`, which advises to
+/// exclude them, or nothing if there is no path.
+fn secret_paths_text(first: &str, paths: &[String]) -> String {
+    let mut text = String::new();
+    if !paths.is_empty() {
+        text.push_str(first);
+        text.push('\n');
+        for path in paths {
             text.push_str(&format!("    path {}\n", escape_path(path)));
         }
     }
-    (made, text)
+    text
 }
 
 /// One line for each commit, pointer, and object of a purge, and one line for the stubs.
@@ -3032,7 +3058,9 @@ fn plan_lines(plan: &PurgePlan) -> String {
     for blob in plan.deleted_blobs() {
         text.push_str(&format!("    delete blob {blob}\n"));
     }
-    text.push_str(&format!("    delete blob {}\n", plan.blob()));
+    for blob in plan.purged_blobs() {
+        text.push_str(&format!("    delete blob {blob}\n"));
+    }
     text
 }
 
@@ -7277,8 +7305,32 @@ mod tests {
     }
 
     #[test]
-    fn a_follow_that_moved_a_pointer_ends_with_code_3_and_a_mismatch_with_code_1() {
+    fn the_paths_of_a_secret_come_with_the_advice_to_exclude_them_or_not_at_all() {
+        assert_eq!(secret_paths_text(STOPPED_AT, &[]), "");
+        let text = secret_paths_text(
+            STOPPED_AT,
+            &["docs/a.md".to_owned(), "src/lib.rs".to_owned()],
+        );
+        assert!(text.contains("once the purge is finished"), "{text}");
+        assert!(text.starts_with("The secret was at these paths;"), "{text}");
+        assert!(text.contains("`.stemmaignore`"), "{text}");
+        assert!(
+            text.ends_with("    path docs/a.md\n    path src/lib.rs\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_purge_names_one_blob_or_all_of_its_blobs() {
         use stemma_core::object::Blob;
+        let a = Blob::new("a").id();
+        let b = Blob::new("b").id();
+        assert_eq!(blobs_text(&[a]), format!("blob {a}"));
+        assert_eq!(blobs_text(&[a, b]), format!("blobs {a}, {b}"));
+    }
+
+    #[test]
+    fn a_follow_that_moved_a_pointer_ends_with_code_3_and_a_mismatch_with_code_1() {
         use stemma_core::repository::{ApplyPurgeError, FollowPurgeCheck, FollowPurgeError};
         let (dir, entry, old, rewritten) = {
             let (_, _, first, _, _) = merge_commit("follow-codes");
@@ -7291,13 +7343,10 @@ mod tests {
             let rewritten = first.rewrite(first.tree(), first.author().clone(), 9, "rewritten");
             (dir, entry, old, rewritten.id())
         };
-        let blob = Blob::new("key=hunter2").id();
-        // The snapshot of the first purge moved the working copy, then failed: nothing is purged
-        // and no journal is written, but a pointer moved, as for `purge BLOB --apply`.
+        // The snapshot of the purge moved the working copy, then failed: nothing is purged and no
+        // journal is written, but a pointer moved, as for `purge BLOB --apply`.
         let moved = FollowPurgeError::Apply {
             remote: stemma_core::remote::RemoteName::try_new("origin").unwrap(),
-            purged: Vec::new(),
-            left: vec![blob],
             error: Box::new(ApplyPurgeError::Snapshot(SnapshotError::Update(
                 UpdateError::PartlyMoved {
                     entry: Box::new(entry),
@@ -7307,6 +7356,7 @@ mod tests {
                     },
                 },
             ))),
+            paths: Vec::new(),
         };
         assert!(moved.made());
         assert_eq!(CliError::FollowPurge(moved).exit_code(), ExitCode::from(3));

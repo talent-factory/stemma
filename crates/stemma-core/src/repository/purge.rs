@@ -6,6 +6,8 @@
 //! The entries of the log that name a rewritten commit are replaced by stubs. The objects
 //! that the rewrite replaced are deleted, and so are leftovers in the store that hold the blob or
 //! come after a commit that does. The plan fails if anything that is kept still reaches them.
+//! `purge --follow` purges several blobs in one purge (STEMMA-407): what is said here of the blob
+//! holds for each of them, and the trees lose all of them at once.
 //!
 //! This module makes the plan and writes nothing (STEMMA-46). The log knows the stubs and the
 //! `purge` entry (STEMMA-47); [`apply`] carries the plan out, with the journal of [`journal`], and
@@ -15,6 +17,7 @@ mod apply;
 mod follow;
 mod journal;
 mod remote;
+pub(crate) use apply::Stop;
 #[cfg(test)]
 pub(crate) use follow::rewrite_into;
 #[cfg(any(fuzzing, test))]
@@ -69,7 +72,7 @@ pub enum TagPolicy {
 /// lock, so its plan can differ (ADR-014).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PurgePlan {
-    blob: BlobId,
+    purged: Vec<BlobId>,
     rewrites: Vec<(CommitId, CommitId)>,
     heads: Vec<(String, Moved<Head>)>,
     working_copies: Vec<(String, Moved<CommitId>)>,
@@ -82,9 +85,11 @@ pub struct PurgePlan {
 }
 
 impl PurgePlan {
-    /// The blob that is purged.
-    pub fn blob(&self) -> BlobId {
-        self.blob
+    /// The blobs that are purged, sorted by ID: the one that `stemma purge BLOB` names, or all
+    /// that `purge --follow` derived, which one purge takes out of the history together
+    /// (ADR-014). Never empty.
+    pub fn purged_blobs(&self) -> &[BlobId] {
+        &self.purged
     }
 
     /// The commits that are rewritten, each with the ID of its new version, parents before their
@@ -232,7 +237,7 @@ impl Repository {
     ) -> Result<PurgePlan, PurgeError> {
         self.require_oplog("purge").map_err(PurgeError::Refs)?;
         let (blob, _) = self.check_purge(blob, actor, authorizer)?;
-        self.plan_blob(blob, tags).map(|(plan, _)| plan)
+        self.plan_blobs(&[blob], tags).map(|(plan, _)| plan)
     }
 
     /// Refuses an agent, asks the authorizer, and finds the blob: what comes before a plan. The
@@ -275,23 +280,23 @@ impl Repository {
             .map_err(PurgeError::Update)
     }
 
-    /// Plans the purge of a blob that is in the store, and returns the planner with the new
-    /// objects in memory as well.
-    fn plan_blob(
+    /// Plans the purge of blobs that are in the store, all in one purge, and returns the planner
+    /// with the new objects in memory as well. `blobs` is not empty.
+    fn plan_blobs(
         &self,
-        blob: BlobId,
+        blobs: &[BlobId],
         policy: TagPolicy,
     ) -> Result<(PurgePlan, Planner<'_>), PurgeError> {
-        self.plan_blob_for(blob, policy, None)
+        self.plan_blobs_for(blobs, policy, None)
     }
 
-    /// [`plan_blob`](Self::plan_blob), where the remote references of `purging`, the remote whose
+    /// [`plan_blobs`](Self::plan_blobs), where the remote references of `purging`, the remote whose
     /// hub `purge --remote` purges first, may name commits that the purge rewrites: the update of
     /// the hub moves them before the local purge runs (STEMMA-389). The plan still neither moves
     /// nor removes them, and it keeps their rewritten commits.
-    fn plan_blob_for(
+    fn plan_blobs_for(
         &self,
-        blob: BlobId,
+        blobs: &[BlobId],
         policy: TagPolicy,
         purging: Option<&RemoteName>,
     ) -> Result<(PurgePlan, Planner<'_>), PurgeError> {
@@ -308,7 +313,11 @@ impl Repository {
         let remotes = refs.remote_refs().map_err(PurgeError::Refs)?;
         let log = self.oplog().entries().map_err(PurgeError::Log)?;
 
-        let mut planner = Planner::new(self.objects(), blob);
+        let mut purged = blobs.to_vec();
+        purged.sort();
+        purged.dedup();
+        assert!(!purged.is_empty(), "a purge takes at least one blob");
+        let mut planner = Planner::with_blobs(self.objects(), &purged);
         let mut roots: Vec<CommitId> = worktrees.iter().map(|(_, _, commit)| *commit).collect();
         roots.extend(branches.iter().map(|(_, commit)| *commit));
         roots.extend(tags.iter().map(|(_, commit)| *commit));
@@ -557,7 +566,7 @@ impl Repository {
         check_entries(replaced.len())?;
 
         let plan = PurgePlan {
-            blob,
+            purged,
             rewrites,
             heads: head_moves,
             working_copies: working_copy_moves,
@@ -684,12 +693,14 @@ struct Planner<'a> {
 }
 
 impl<'a> Planner<'a> {
+    #[cfg(test)]
     fn new(objects: &'a FsObjectStore, blob: BlobId) -> Self {
         Self::with_blobs(objects, &[blob])
     }
 
-    /// A planner that takes every blob of `blobs` out of the trees at once, as the purges of
-    /// these blobs one after another do (ADR-014, `purge --follow`).
+    /// A planner that takes every blob of `blobs` out of the trees at once. The result is the
+    /// same as that of the purges of these blobs one after another, as each takes only its blob
+    /// out of a tree (ADR-014); one purge of all of them is what `purge --follow` makes.
     fn with_blobs(objects: &'a FsObjectStore, blobs: &[BlobId]) -> Self {
         Self {
             objects,
@@ -2337,7 +2348,7 @@ mod tests {
             .put_blob(&Blob::new("key=hunter2"))
             .unwrap();
         let plan = plan(&repository);
-        assert_eq!(plan.blob().object_id(), secret());
+        assert_eq!(plan.purged_blobs(), [BlobId::new(secret())]);
         assert!(plan.rewrites().is_empty());
         assert!(plan.entries().is_empty());
         assert!(plan.deleted_commits().is_empty());

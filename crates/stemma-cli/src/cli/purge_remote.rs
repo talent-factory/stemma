@@ -32,7 +32,7 @@ use stemma_remote::HttpTransport;
 
 use super::network::{connect, fetch_error, hub_address, NetworkError};
 use super::push::{push_failure, warn_anchor};
-use super::{plan_lines, purged_text, short_id, warn_scratch_left, CliError};
+use super::{blobs_named, plan_lines, purged_text, short_id, warn_scratch_left, CliError};
 use crate::op_log::utc;
 
 /// The arguments of `purge --remote` that the parser checked.
@@ -268,11 +268,11 @@ fn plan_text(purge: &RemotePurge, move_tags: bool) -> String {
         "--apply --reason TEXT --key KEY_FILE"
     };
     format!(
-        "Would purge blob {} on `{}` first and then in this clone; nothing is sent or written\n\
+        "Would purge {} on `{}` first and then in this clone; nothing is sent or written\n\
          By the remote references of the last fetch; the purge fetches and plans again\n\
          On the hub:\n{}In this clone:\n{}{}Run it with {options}; a purge cannot be undone, and \
          the secret has to be replaced in any case\n",
-        purge.plan().blob(),
+        blobs_named(purge.plan()),
         purge.remote(),
         hub_lines(purge),
         plan_lines(purge.plan()),
@@ -296,8 +296,8 @@ fn purged_remote_text(purged: &RemotePurged, remote: &RemoteName) -> String {
         ));
     }
     text.push_str(&format!(
-        "Purged blob {} on `{remote}` as record entry {}, with the purge statement {}\n",
-        purge.plan().blob(),
+        "Purged {} on `{remote}` as record entry {}, with the purge statement {}\n",
+        blobs_named(purge.plan()),
         purged.receipt.number(),
         purged.statement
     ));

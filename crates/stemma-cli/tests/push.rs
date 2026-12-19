@@ -1845,7 +1845,7 @@ fn another_clone_follows_the_purge_of_the_hub_with_purge_follow() {
     assert_eq!(
         lines.last(),
         Some(
-            &"Run it with --follow origin --apply; each blob is purged in turn, and a purge \
+            &"Run it with --follow origin --apply; one purge takes every blob, and a purge \
               cannot be undone"
         )
     );

@@ -1331,16 +1331,24 @@ revocation on `main` takes the effect from the statements of a key.
       an opening on a branch that forked from the old `main`. They lie after the purge, so the rule
       does not void them, and the guard does not cover `pr open`, `pr approve` and `check record`.
       Such an opening would stop the local purge (STEMMA-378).
-- [ ] The guard ends with the entry `fetch` that recorded a purge, and a local purge makes a stub
+- [x] The guard ends with the entry `fetch` that recorded a purge, and a local purge makes a stub
       of that entry as soon as it rewrites the old tip or the old commit of the remote reference.
       A local purge of another blob than the one of the hub, or of one of two purges that the
       same fetch recorded, lifts the guard while the clone still holds removed commits
       (found in the review of STEMMA-387). The local purge after a purge on the hub (STEMMA-388)
-      left it open. `purge --follow` (STEMMA-390) narrows it but does not close it: it derives
-      every blob of the recorded purges before its first local purge and purges them all, and if
-      it stops halfway its error names the blobs that are left; until a person purges them, the
-      guard no longer knows them. The gap also stays for a person who purges one blob by hand.
-      Purging all derived blobs in one local purge would close it for `purge --follow`.
+      left it open, and `purge --follow` (STEMMA-390) narrowed it: it derived every blob of the
+      recorded purges and purged them one after another, so a stop halfway left blobs that the
+      guard no longer knew. Decided by the author on 2026-12-19 and built in STEMMA-407:
+      `purge --follow` purges all derived blobs in one local purge, which takes every blob or,
+      until its entry is written, none, and which `stemma purge --resume` finishes as a whole
+      (ADR-014, "`purge --follow` as built"). The guard stands until the stubs of that purge are
+      written; by then every pointer of the clone already names the new history, and the journal
+      keeps every local writer out until `--resume` has deleted the old history. A purge by hand
+      stays open in the next item.
+- [ ] A local purge of another blob than the ones of the hub, or a person who purges one of the
+      derived blobs by hand with `stemma purge BLOB --apply`, still makes a stub of the entry
+      `fetch` and lifts the guard while the clone holds removed commits (split off from the item
+      above in STEMMA-407). `purge --follow` is the way that keeps the guard.
 - [ ] A pull request that only the clone closed, without submitting the closing. When the purge
       replaced the entry `fetch` of its opening, the next fetch names the opening after the closing,
       and the fold would read the pull request as open again (STEMMA-378).
