@@ -1898,7 +1898,7 @@ impl fmt::Display for CliError {
             Self::BranchStart(error) => write!(f, "the start of the branch: {error}"),
             Self::NoCommitToBranch => f.write_str(
                 "there is no commit to start the branch from: the branch of HEAD has none yet; \
-                 name a commit",
+                 name a start (a branch, a tag, a remote reference, or a commit)",
             ),
             Self::NoSuchBranch(name) => write!(f, "there is no branch `{name}`"),
             Self::ReservedName(error) => error.fmt(f),
