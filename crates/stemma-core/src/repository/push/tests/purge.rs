@@ -1055,6 +1055,98 @@ fn a_statement_about_a_commit_that_reaches_a_removed_commit_is_void() {
 }
 
 #[test]
+fn the_verdict_of_a_purge_holds_while_a_young_fork_keeps_part_of_the_old_history() {
+    let mut p = Purging::new();
+    let root = p.root();
+    // A first purge sets `main` to a history `root <- f <- old`, so that the second purge
+    // removes a commit below its old tip.
+    let f = p.child_of("daniel", root, "docs/f.md");
+    let old = p.child_of("daniel", f, "docs/old.md");
+    let first = p.statement(old, &daniel());
+    p.submit(&first).unwrap();
+    p.send(vec![p.main_to(old, Some(first.hash()))], &daniel())
+        .unwrap();
+    // Mia forks a branch from `f` and opens a pull request on it.
+    let head = p.child_of("mia", f, "docs/fork.md");
+    p.create("heads/fork", head, &mia());
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("fork"), head, vec![], None).unwrap();
+    let opening = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    p.submit(&opening).unwrap();
+    let approval = Approval::new(Some(repository_id()), opening.hash(), head);
+    let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+    // The second purge removes `old` and `f`, and deletes the branch, so no reference names
+    // the head any more.
+    let second = Purge::try_new(Some(repository_id()), old, root, REASON).unwrap();
+    let second = Statement::sign(Body::Purge(second), &daniel()).unwrap();
+    p.submit(&second).unwrap();
+    p.send(
+        vec![
+            p.main_to(root, Some(second.hash())),
+            p.move_to("heads/fork", None),
+        ],
+        &daniel(),
+    )
+    .unwrap();
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+    // The hub fixed the verdict of each purge in a file of its own. Without the file, as for a
+    // purge accepted before the file existed, the hub walks the old history while it is there.
+    let voided = p.hub().repository.path().join("voided");
+    let file = voided.join(second.hash().hex());
+    let fixed = std::fs::read(&file).unwrap();
+    // The opening, and the purge statements, which name `old`.
+    let lines: Vec<String> = String::from_utf8(fixed.clone())
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let mut expected: Vec<String> = [opening.hash(), first.hash(), second.hash()]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    expected.sort();
+    assert_eq!(lines, expected);
+    assert!(voided.join(first.hash().hex()).is_file());
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+    std::fs::write(&file, &fixed).unwrap();
+
+    // The removal of unreachable objects runs within the grace period of the head: it removes
+    // the old tip and keeps the head with `f`, which it reaches.
+    let objects = p.hub().repository.objects();
+    crate::testutil::open_to_set_time(&objects.object_path(&head.object_id()))
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(2 * 365 * 24 * 3600))
+        .unwrap();
+    remove_unreachable(&p);
+    let objects = p.hub().repository.objects();
+    assert_eq!(objects.get_commit(&old).unwrap(), None);
+    assert!(objects.get_commit(&f).unwrap().is_some());
+    assert!(objects.get_commit(&head).unwrap().is_some());
+
+    // The verdict of the purge holds: the pull request stays unknown to the statements and to
+    // the gate, which would otherwise bring `f` back into `main`.
+    assert_eq!(
+        statement_refusal(p.submit(&approval)),
+        StatementRefusal::NoPull
+    );
+    let register = register_of().encode();
+    let files = p.m.f.files_with(&register, &[("docs/fork.md", "work\n")]);
+    let merge = p.m.f.commit("daniel", &files, vec![root]);
+    p.upload(merge);
+    assert_eq!(
+        refusal_of_main(p.send(vec![p.main_to(merge, Some(opening.hash()))], &daniel())),
+        RefusalReason::Verdict(GateRefusal::NoPull)
+    );
+}
+
+#[test]
 fn the_removed_history_does_not_come_back_by_a_branch_or_a_tag() {
     let mut p = Purging::new();
     let root = p.root();

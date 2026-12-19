@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
-use super::statement::{gone, placed_in_order, voided_by_purges, Actors};
+use super::statement::{gone, placed_in_order, Actors};
 use super::{AcceptError, Record};
 use crate::conflict::AnyCommit;
 use crate::evidence;
@@ -189,13 +189,12 @@ impl Repository {
             Err(other) => return Err(AcceptError::Statements(Box::new(other))),
         };
         let actors = Actors::new(state.register, self.objects()).with_live(live.as_ref());
-        let void = voided_by_purges(
-            state.held,
-            &state.record.entries,
-            self.objects(),
-            live.as_ref(),
-        )
-        .map_err(|error| AcceptError::History(Box::new(error)))?;
+        let void = match self.voided(state.held, &state.record.entries, live.as_ref()) {
+            Ok(void) => void,
+            Err(super::StatementError::History(error)) => return Err(AcceptError::History(error)),
+            Err(super::StatementError::Hub(error)) => return Err(*error),
+            Err(other) => return Err(AcceptError::Statements(Box::new(other))),
+        };
         let (placed, merges, order) =
             placed_in_order(state.held, &state.record.entries, &actors, &void);
         let evidence = evidence::fold(&placed, &merges);

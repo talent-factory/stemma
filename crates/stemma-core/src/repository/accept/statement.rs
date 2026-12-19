@@ -128,6 +128,20 @@ pub enum StatementError {
     /// The lines of the hub could not be signed: the signer failed or its signature does not
     /// verify. Nothing was written.
     Seal(Box<SealError>),
+    // The verdict of a purge, fixed on the hub (STEMMA-399).
+    /// The file of the verdict that the hub fixed for a purge could not be read or written.
+    VoidedIo {
+        /// The file or the directory.
+        path: PathBuf,
+        /// The error of the file system.
+        source: io::Error,
+    },
+    /// The file of the verdict that the hub fixed for a purge is damaged: it is not in the
+    /// canonical form of its writer.
+    Voided {
+        /// The file.
+        path: PathBuf,
+    },
 }
 
 impl StatementError {
@@ -143,7 +157,7 @@ impl StatementError {
     /// The error of the file system, if that is what failed.
     pub fn io_error(&self) -> Option<&io::Error> {
         match self {
-            Self::StatementsIo { source, .. } => Some(source),
+            Self::StatementsIo { source, .. } | Self::VoidedIo { source, .. } => Some(source),
             Self::Hub(error) => error.io_error(),
             Self::Seal(error) => error.io_error(),
             Self::NotBare { .. }
@@ -151,7 +165,8 @@ impl StatementError {
             | Self::Statements(_)
             | Self::Order { .. }
             | Self::Time { .. }
-            | Self::History(_) => None,
+            | Self::History(_)
+            | Self::Voided { .. } => None,
         }
     }
 }
@@ -186,6 +201,14 @@ impl fmt::Display for StatementError {
             ),
             Self::History(error) => error.fmt(f),
             Self::Seal(error) => write!(f, "cannot sign the lines of the hub: {error}"),
+            Self::VoidedIo { path, source } => write!(
+                f,
+                "cannot read or write the verdict of a purge at {}: {source}",
+                path.display()
+            ),
+            Self::Voided { path } => {
+                write!(f, "the verdict of a purge at {} is damaged", path.display())
+            }
         }
     }
 }
@@ -526,6 +549,10 @@ pub(crate) fn reached_from_all(
 /// stands in for the new tip of an earlier purge that a later one removed, which the store may no
 /// longer hold (STEMMA-386).
 ///
+/// A hub fixes the verdict of a purge when it accepts it (STEMMA-399, [`Repository::voided`]):
+/// the removal of unreachable objects can keep part of the old history below a young commit and
+/// take the old tip, and the walk would then no longer find the removed commits.
+///
 /// # Errors
 ///
 /// The error of the history if the store fails, a parent of a commit is missing, or a commit
@@ -536,11 +563,44 @@ pub(super) fn voided_by_purges(
     store: &dyn ObjectStore,
     live: Option<&HashSet<CommitId>>,
 ) -> Result<HashSet<StatementHash>, HistoryError> {
+    voided_by_purges_with(held, entries, store, live, &HashMap::new())
+}
+
+/// [`voided_by_purges`] with the void statements that the hub fixed for a purge, by the hash of
+/// its purge statement: a cut with a fixed set takes it, and only a cut without one is walked.
+pub(super) fn voided_by_purges_with(
+    held: &[HeldStatement],
+    entries: &[RecordEntry],
+    store: &dyn ObjectStore,
+    live: Option<&HashSet<CommitId>>,
+    fixed: &HashMap<StatementHash, HashSet<StatementHash>>,
+) -> Result<HashSet<StatementHash>, HistoryError> {
     let mut void = HashSet::new();
     let cuts = cuts(held, entries);
     if cuts.is_empty() {
         return Ok(void);
     }
+    let mut present = None;
+    for cut in cuts {
+        if let Some(set) = fixed.get(&cut.statement) {
+            void.extend(set.iter().copied());
+            continue;
+        }
+        let present = match &present {
+            Some(present) => present,
+            None => present.insert(present_of(entries, store)?),
+        };
+        let found = voided_by_cut(held, &cut, store, live, present, &void)?;
+        void.extend(found);
+    }
+    Ok(void)
+}
+
+/// What the present tip of `main`, the last value of `main` in `entries`, reaches.
+fn present_of(
+    entries: &[RecordEntry],
+    store: &dyn ObjectStore,
+) -> Result<HashSet<CommitId>, HistoryError> {
     let main = branch_reference(&BranchName::try_new(TARGET).expect("`main` is a branch name"));
     let present = entries
         .iter()
@@ -555,48 +615,59 @@ pub(super) fn voided_by_purges(
             Some(moved.new_commit())
         })
         .flatten();
-    let present = match present {
-        Some(tip) => reached_from(store, tip)?,
-        None => HashSet::new(),
-    };
-    for cut in cuts {
-        let before: Vec<&HeldStatement> = held
-            .iter()
-            .filter(|one| one.lies_before(cut.entry) && !void.contains(&one.hash()))
-            .filter(|one| !one.statement().body().commits().is_empty())
-            .collect();
-        if before.is_empty() {
-            continue;
-        }
-        let mut kept = reached_from(store, cut.new)?;
-        kept.extend(present.iter().copied());
-        let old = reached_from(store, cut.old)?;
-        // The verdict for every commit that was asked, so a commit is judged once per cut.
-        let mut removed_by_cut: HashMap<CommitId, bool> = HashMap::new();
-        for one in before {
-            let mut removed = false;
-            for commit in one.statement().body().commits() {
-                if kept.contains(&commit) {
-                    continue;
-                }
-                let gone = if let Some(known) = removed_by_cut.get(&commit) {
-                    *known
-                } else {
-                    let verdict = reaches_removed(store, commit, &kept, &old, live)?;
-                    removed_by_cut.insert(commit, verdict);
-                    verdict
-                };
-                if gone {
-                    removed = true;
-                    break;
-                }
+    match present {
+        Some(tip) => reached_from(store, tip),
+        None => Ok(HashSet::new()),
+    }
+}
+
+/// The held statements that one purge voids, by the rule of [`voided_by_purges`], without those
+/// in `void`, which an earlier purge voided. `present` is what the present tip of `main` reaches.
+///
+/// # Errors
+///
+/// The errors of [`voided_by_purges`].
+pub(super) fn voided_by_cut(
+    held: &[HeldStatement],
+    cut: &Cut,
+    store: &dyn ObjectStore,
+    live: Option<&HashSet<CommitId>>,
+    present: &HashSet<CommitId>,
+    void: &HashSet<StatementHash>,
+) -> Result<HashSet<StatementHash>, HistoryError> {
+    let mut found = HashSet::new();
+    let before: Vec<&HeldStatement> = held
+        .iter()
+        .filter(|one| one.lies_before(cut.entry) && !void.contains(&one.hash()))
+        .filter(|one| !one.statement().body().commits().is_empty())
+        .collect();
+    if before.is_empty() {
+        return Ok(found);
+    }
+    let mut kept = reached_from(store, cut.new)?;
+    kept.extend(present.iter().copied());
+    let old = reached_from(store, cut.old)?;
+    // The verdict for every commit that was asked, so a commit is judged once per cut.
+    let mut removed_by_cut: HashMap<CommitId, bool> = HashMap::new();
+    for one in before {
+        for commit in one.statement().body().commits() {
+            if kept.contains(&commit) {
+                continue;
             }
-            if removed {
-                void.insert(one.hash());
+            let gone = if let Some(known) = removed_by_cut.get(&commit) {
+                *known
+            } else {
+                let verdict = reaches_removed(store, commit, &kept, &old, live)?;
+                removed_by_cut.insert(commit, verdict);
+                verdict
+            };
+            if gone {
+                found.insert(one.hash());
+                break;
             }
         }
     }
-    Ok(void)
+    Ok(found)
 }
 
 /// Whether `commit` reaches a commit that one purge removed: one that the old tip reaches
@@ -1021,7 +1092,7 @@ impl Repository {
             .ok_or_else(|| unreadable(ModeError::RegisterMissing))?;
         let live = self.live(&held, &record.entries)?;
         let actors = Actors::new(&register, self.objects()).with_live(live.as_ref());
-        let void = voided_by_purges(&held, &record.entries, self.objects(), live.as_ref())?;
+        let void = self.voided(&held, &record.entries, live.as_ref())?;
         let evidence = evidence_of(&held, &record.entries, &actors, &void);
         let hash = statement.hash();
         if let Some(same) = held.iter().find(|held| held.hash() == hash) {
@@ -1420,6 +1491,15 @@ impl Repository {
         if cuts(held, entries).is_empty() {
             return Ok(None);
         }
+        self.reached_by_references().map(Some)
+    }
+
+    /// What the branches and the tags reach. A reference whose commit is missing is damage.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`live`](Self::live).
+    pub(super) fn reached_by_references(&self) -> Result<HashSet<CommitId>, StatementError> {
         let refs = self.refs();
         let tips = refs
             .branches()
@@ -1433,7 +1513,7 @@ impl Repository {
             history::read_commit(self.objects(), tip, None)?;
             live.extend(reached_from(self.objects(), tip)?);
         }
-        Ok(Some(live))
+        Ok(live)
     }
 }
 

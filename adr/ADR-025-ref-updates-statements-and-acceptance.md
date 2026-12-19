@@ -19,7 +19,9 @@ statements on a hub as built"). The side of a clone in a purge of `main` was dec
 (STEMMA-378, see "The purge from a clone"); its rules on the hub are built (STEMMA-384, see
 "The purge from a clone"), and so are the fetch that recognizes the purge (STEMMA-386) and the
 guard of a clone that has not followed it (STEMMA-387), and the commands `purge --remote`
-(STEMMA-389) and `purge --follow` (STEMMA-390). The reason `frozen`
+(STEMMA-389) and `purge --follow` (STEMMA-390). The verdict of a purge about the statements is
+fixed on the hub when it accepts the purge (STEMMA-399, see "The purge on a hub as built"). The
+reason `frozen`
 of a ref update and of a statement came with the requests of a namespace (ADR-030, STEMMA-360,
 see "A frozen repository"), and the statement that sets the visibility of a repository with its
 rule and its command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as
@@ -1011,6 +1013,30 @@ no longer count.
   of the kept history counted as removed. A statement that the hub accepted after the purge was
   judged by the new history and keeps counting. A pull request whose opening is left out is unknown,
   so its branch can be opened again, and its merge in the record is skipped.
+- **The verdict is fixed when the hub accepts the purge** *(decided by the author on 2026-12-19,
+  STEMMA-399)*. The walk needs the old history, and the removal of unreachable objects can take
+  part of it and keep the rest: it keeps what a young object reaches (ADR-007). A young commit
+  that no reference names and that forks at `F` below the old tip `O`, such as the head of a
+  branch that the purge deleted, keeps `F` and its history, while `O` goes. The walk then finds
+  no commit that the old tip reaches, and a statement about the young commit counts again until
+  its grace period ends, whatever the order of the walk; the gate could accept the merge of a
+  pull request that the purge voided and bring `F` back into `main`, which the rule of the former
+  tips does not catch. So the hub judges the statements before the entry once, under the lock of
+  the accepting operation and before it appends the entry, while the old history is complete, by
+  the rule above, with what the references reach before the moves as `live`. It keeps the hashes
+  of the void statements in the file `voided/<hash of the purge statement>` of the bare
+  repository (ADR-009): the hashes in their text form, sorted, each followed by a newline, and
+  nothing for a purge that voids nothing. Every later judgement on the hub, the fold of the gate
+  and the rules of `accept_statement`, reads the file and walks only for a purge without one, one
+  that a hub accepted before the file existed. The removal of unreachable objects needs the same
+  lock, so it never runs between the file and the entry; an append that fails after the file is
+  written leaves a file that no entry names, and the next acceptance of the same statement writes
+  it again. A file that cannot be read is a failure of the hub (`StatementError::VoidedIo`), one
+  that is not in the canonical form is damage (`StatementError::Voided`). The selection of a
+  fetch in a clone judges as before, by the listed references. Rejected: the void statements in
+  the signed record or in a message of the protocol, which changes the protocol (see the
+  selection of a fetch in "The purge from a clone"), and a documented window, as the window can
+  undo a purge.
 - **Registers that the purge removed.** The lines of a held statement and of a record entry
   name the register commit of their time, which may be a removed tip. On the hub such a commit
   is no damage: the actor of the identity is the identity alone, where the register at the tip
@@ -1211,8 +1237,9 @@ and statements.
   or never held the old tip, does not get the void statements back. As long as the hub still
   holds the old objects it judges a statement about a commit that no reference reaches and that
   reaches no removed commit, such as the head of a deleted branch, by the commit itself, and the
-  clone without that commit leaves it out: the clone is stricter until the removal (the verdict
-  during that grace period is open, STEMMA-399). Rejected: voiding every statement before a purge that names an
+  clone without that commit leaves it out: the clone is stricter until the removal. The hub keeps
+  its own verdict through that grace period, as it fixed it with the purge (STEMMA-399, see "The
+  purge on a hub as built"). Rejected: voiding every statement before a purge that names an
   absent commit without the list, which is coarser, and a list of void statements from the hub,
   which changes the protocol.
 

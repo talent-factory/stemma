@@ -414,7 +414,8 @@ impl Classify for crate::repository::AcceptError {
             // Held statements that do not read or break the order that the writer keeps.
             Self::Statements(error) => match &**error {
                 crate::repository::StatementError::Statements(_)
-                | crate::repository::StatementError::Order { .. } => FailureKind::Damaged,
+                | crate::repository::StatementError::Order { .. }
+                | crate::repository::StatementError::Voided { .. } => FailureKind::Damaged,
                 _ => FailureKind::Other,
             },
             // The store failed under the verdict; whether it is damage, its error says.
@@ -1439,6 +1440,19 @@ mod tests {
                 number: 3
             }),
             FailureKind::Damaged
+        );
+        assert_eq!(
+            statements(StatementError::Voided {
+                path: "voided/b3".into(),
+            }),
+            FailureKind::Damaged
+        );
+        assert_eq!(
+            statements(StatementError::VoidedIo {
+                path: "voided".into(),
+                source: std::io::Error::other("the disk failed"),
+            }),
+            FailureKind::Other
         );
         assert_eq!(
             statements(StatementError::StatementsIo {

@@ -102,6 +102,8 @@ darin, sodass die Suche der Befehlszeile es nie findet:
                   refs.lock.guard, die Datei ihres Wächters (ADR-008)
     tmp/          temporäre Dateien der beiden Speicher
       receive-…/  die eines Uploads, der keine Sperre hält (ADR-023)
+    voided/       je Purge von main die Erklärungen, die er ungültig macht, angelegt mit dem
+                  ersten Purge (ADR-025)
 \stoptyping
 
 Es fehlen \type{HEAD}, der Working-Copy-Commit, das Operation Log, die Leases und die
@@ -1953,6 +1955,20 @@ Eine Erklärung, die der Hub nach dem Purge angenommen hat, wurde an der neuen G
 und zählt weiter.
 Die alten Objekte gehen mit dem nächsten Entfernen unerreichbarer Objekte.
 
+Welche Erklärungen ein Purge ungültig macht, legt der Hub fest, wenn er den Purge annimmt:
+unter derselben Sperre und bevor er den Eintrag schreibt, solange die alte Geschichte vollständig
+ist.
+Er schreibt ihre Hashes in die Datei \type{voided/<Hash der Purge-Erklärung>} des
+Bare-Repositorys und liest später diese Datei, statt die alte Geschichte erneut abzugehen.
+Ohne sie könnte sich das Urteil innerhalb der Frist des Entfernens ändern.
+Das Entfernen behält, was ein junges Objekt erreicht.
+Zweigt ein junger, unbenannter Commit unterhalb der alten Spitze ab, nimmt es die alte Spitze und
+lässt den Abzweigpunkt stehen.
+Der Weg von der alten Spitze fände dann keinen entfernten Commit mehr,
+und eine Erklärung über den jungen Commit zählte wieder, bis er verfällt.
+Das Gate nähme so einen Merge an, der entfernte Geschichte nach \type{main} zurückbringt.
+Das Entfernen braucht dieselbe Sperre und läuft darum nie zwischen der Datei und dem Eintrag.
+
 Die entfernte Geschichte kommt auch nicht zurück.
 Nach einem Purge lehnt der Hub ein Update ab, das einen Branch oder einen Tag auf einen Commit
 setzt, der eine frühere Spitze von \type{main} erreicht, die das heutige \type{main} nicht
@@ -1975,7 +1991,9 @@ kann ihn zurückbringen.
 \item Den Purge signiert und sendet \type{purge --remote} aus einem Klon
 (\in{Abschnitt}[sec:purge-remote]).
 Wie ein anderer Klon den Purge erkennt, steht in \in{Abschnitt}[sec:fetch-purge].
-\item Hat der Hub die alten Commits schon entfernt, gilt ein Commit, den sein Speicher nicht mehr
+\item Ein Purge, den der Hub angenommen hat, bevor es die Datei unter \type{voided/} gab, wird
+weiter abgegangen.
+Hat der Hub die alten Commits schon entfernt, gilt ein Commit, den sein Speicher nicht mehr
 hält und den kein Branch und kein Tag erreicht, ebenfalls als entfernt.
 Fehlt ein Commit, den eine Referenz erreicht, ist der Speicher beschädigt.
 Die Auswahl eines Fetch urteilt im Klon ebenso, mit den Referenzen der Liste

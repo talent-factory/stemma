@@ -973,6 +973,8 @@ impl Repository {
             }
         }
         let mut former = None;
+        // Whether the update is an accepted purge of `main`, whose verdict is fixed below.
+        let mut purged = false;
         for moved in moves {
             if refused.contains_key(moved.name()) {
                 continue;
@@ -993,6 +995,7 @@ impl Repository {
                         )?;
                         if verdict.is_ok() {
                             proof = Some(allowed);
+                            purged = true;
                         }
                         verdict.map(|()| None)
                     } else {
@@ -1107,6 +1110,12 @@ impl Repository {
             .chain
             .append(update, acceptance, context.signer, &mut bytes)
             .map_err(|error| AcceptError::Write(Box::new(error)))?;
+        if purged {
+            // The verdict of the purge is fixed while the store holds the old history, before
+            // the entry is written (STEMMA-399).
+            self.fix_voided(held.get()?, &entry)
+                .map_err(|error| AcceptError::Statements(Box::new(error)))?;
+        }
         let writer = lock.writer(&allowed);
         context
             .record
@@ -1555,6 +1564,9 @@ mod main;
 
 // The purge of `main` on a hub (STEMMA-310).
 mod purge;
+
+// The verdict of a purge, fixed on the hub (STEMMA-399).
+mod voided;
 
 pub use statement::{
     held_in, last_visibility, record_in, statements_of_open_pulls, RangeError, ReadAccess,
