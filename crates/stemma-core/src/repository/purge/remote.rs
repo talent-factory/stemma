@@ -431,7 +431,7 @@ impl Repository {
         tags: TagPolicy,
     ) -> Result<(RemotePurge, Planner<'_>), RemotePurgeError> {
         let (plan, planner) = self
-            .plan_blob_for(blob, tags, Some(remote))
+            .plan_blobs_for(&[blob], tags, Some(remote))
             .map_err(RemotePurgeError::Plan)?;
         let references = self
             .refs()

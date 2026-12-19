@@ -11,7 +11,9 @@ and what a local purge does with remote references and statements was decided on
 that recognizes the purge (STEMMA-386), and what the local purge does with remote references,
 statements, pull requests, and the bound of a retired key (STEMMA-388) are built, and so are
 the commands `purge --remote` (STEMMA-389) and `purge --follow` (STEMMA-390, with the open item
-of a clone without the old tip settled with the author on 2026-12-13). The decisions marked
+of a clone without the old tip settled with the author on 2026-12-13). `purge --follow` purges
+all derived blobs in one local purge since STEMMA-407 (decided by the author on 2026-12-19,
+see "`purge --follow` as built"). The decisions marked
 *(confirmed)* were agreed with the author on 2026-10-21 (STEMMA-26), and the author confirmed the
 whole ADR on the same day, including the steps, the journal, the lock, resume, and abort. The
 slices are listed at the end. The open items at the end are questions for the slices and for
@@ -269,15 +271,27 @@ Facts that bound the design:
     followed together, also two that one fetch recorded, as the clone then holds only the old tip
     of the first. The entry `push` of `purge --remote` counts like an entry `fetch` until its
     local purge makes a stub of it.
-    `Repository::apply_follow` then runs one local purge per blob, in the order of the blob IDs;
-    the rewrite of the blobs one after another is the same as that of all at once. Its first
-    purge that rewrites a tip of the old history makes the entries `fetch` stubs, so a second call
-    finds nothing; an error halfway (`FollowPurgeError::Apply`) names the purges that are made and
-    the blobs that are left for `stemma purge BLOB --apply`, after `stemma purge --resume` where
-    the failed purge left its journal. Where nothing is purged and no journal stays, no entry is
-    a stub, and the message says that `--follow` may run again; a purge that is finished but not
-    flushed counts as made (found in the third review of STEMMA-390). Until they are purged, the guard no longer knows them
-    (ADR-025, open items). The new tips of the last purge that the fetches recorded must be in
+    `Repository::apply_follow` then runs one local purge of all derived blobs
+    *(decided by the author on 2026-12-19, built in STEMMA-407)*: one snapshot, one lock, one
+    plan, one journal with a line `blob` for each blob (header `stemma-purge 4`, see step 4),
+    and one `purge` entry. The rewrite of the blobs all at once is the same as that of the blobs
+    one after another, so the new commits are those of the hub. The purge takes every blob or,
+    until its entry is written, none: a purge that stops is finished for all of them by
+    `stemma purge --resume` or, before its entry, undone by `stemma purge --abort`, as every purge
+    is. Until its stubs are written, the entries `fetch` that recorded the purges stand, so the
+    guard of STEMMA-387 keeps protecting the clone; once they are stubs, the journal keeps every
+    other writer out until `--resume` has deleted the old history. After the purge a second call
+    finds nothing, and its message names `stemma purge --resume` for a purge that stopped. Where
+    the purge failed and no journal stays, no entry is a stub, and the message says that
+    `--follow` may run again; a purge that is finished but not flushed counts as made (found in
+    the third review of STEMMA-390). The `purge` entry names no blob, so the log keeps its form.
+    Before STEMMA-407 the command ran one local purge per blob, in the order of the blob IDs. Its
+    first purge that rewrote a tip of the old history made the entries `fetch` stubs and ended
+    the guard for good, and a second `--follow` found nothing (`NoPurge`), so a stop halfway left
+    the clone with some blobs purged and others not, unguarded, and with `stemma purge BLOB
+    --apply` per remaining blob as the only way out. Rejected: keeping one purge per blob and
+    documenting the stop halfway, as it leaves that gap open.
+    The new tips of the last purge that the fetches recorded must be in
     the store, as its fetch stored them; a missing one is damage, not a mismatch (found in the
     second review of STEMMA-390). Like any local purge, it makes a stub
     of every entry that names a commit it rewrites, also an entry `fetch` of another remote that
@@ -401,6 +415,16 @@ lock may be held.
      worktree on every `head` and `working-copy` line, as the header 2 does, so the header 3 is
      the form with the tags and the worktrees named; a journal has exactly one of the three
      forms, and the header 3 is only for a journal with at least one `tag`.
+   - **The journal of a purge of several blobs** (`purge --follow`, STEMMA-407) has the header
+     `stemma-purge 4` and one line `blob <id>` per blob, sorted by ID, before the line `last`.
+     It has the form of the header 3, the worktrees named and the lines `tag` if a tag moves. The
+     header 4 is only for a journal with at least two blobs, and the headers 1 to 3 have exactly
+     one, so a journal still has one encoding, and a purge of one blob writes what it wrote
+     before. `--resume` and `--abort` ask the authorizer for `purge` with each blob of the
+     journal. The format of the repository does not rise for it: a journal exists only while a
+     purge has not finished, and a program that does not know the header 4 reads such a journal
+     as damage, which keeps every writer out as any journal does, until this version finishes or
+     undoes the purge.
    - **The format rises first.** The repository moves to format 4 just before the journal is
      written, as a temporary file and a rename of `format`. A program that knows only version 2
      does not know the journal either and would write past it; with the higher format it refuses
@@ -650,4 +674,5 @@ The local purge after a purge of the hub came with STEMMA-388: a void opening st
 entry `fetch` that received a statement about a rewritten commit or the opening of a pull request
 whose head stays becomes a stub, the refusal of a remote reference names the ways out, and a stub
 can stand in the place of the bound of a key of another log (`Repository::register_for_log`).
-`purge --follow` came with STEMMA-390 (`Repository::plan_follow` and `apply_follow`).
+`purge --follow` came with STEMMA-390 (`Repository::plan_follow` and `apply_follow`), and its one
+local purge of all derived blobs, with the journal `stemma-purge 4`, with STEMMA-407.

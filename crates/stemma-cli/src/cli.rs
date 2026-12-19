@@ -564,8 +564,8 @@ struct PurgeArgs {
     blob: Option<ObjectId>,
 
     /// Follow the purges of `main` on the hub of this remote that a fetch recorded: derive the
-    /// blobs from the old and the new history, and purge them only if the rewrite gives the new
-    /// history
+    /// blobs from the old and the new history, and purge them all in one purge only if the
+    /// rewrite gives the new history
     #[arg(
         long,
         value_name = "NAME",
@@ -2745,8 +2745,8 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             .abort_purge(&actor, &AllowAll)
             .map_err(CliError::ApplyPurge)?;
         let made = format!(
-            "Undid the purge of blob {}; removed {} new objects",
-            aborted.plan().blob(),
+            "Undid the purge of {}; removed {} new objects",
+            blobs_named(aborted.plan()),
             aborted.removed().len()
         );
         (made.clone(), format!("{made}\n"))
@@ -2786,9 +2786,9 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 /// Follows the purges of `main` on the hub of `remote` (ADR-014), or shows what that would do.
-/// Without `apply` it writes nothing; with it, each derived blob is purged in turn. A closed pipe
-/// is not a failure. If the purge stops halfway, the purges that are made are printed before the
-/// error, with their warnings and the paths of the secret.
+/// Without `apply` it writes nothing; with it, the derived blobs are purged together in one purge
+/// (STEMMA-407), which a journal finishes or undoes as a whole if it stops. A closed pipe is not a
+/// failure.
 fn follow_purge(
     repository: &Repository,
     remote: &stemma_core::remote::RemoteName,
@@ -2808,22 +2808,9 @@ fn follow_purge(
             Err(error) => Err(CliError::PurgeOutput(error)),
         };
     }
-    let followed = match repository.apply_follow(remote, actor, &AllowAll, tags) {
-        Ok(followed) => followed,
-        Err(error) => {
-            if let FollowPurgeError::Apply { purged, .. } = &error {
-                let mut text = String::new();
-                for purged in purged {
-                    warn_scratch_left(purged);
-                    text.push_str(&purged_text("Purged", purged).1);
-                }
-                // An output that cannot be written is dropped: the error that follows names the
-                // purges that are made, and its exit code says that something was written.
-                let _ = out.write_all(text.as_bytes());
-            }
-            return Err(CliError::FollowPurge(error));
-        }
-    };
+    let followed = repository
+        .apply_follow(remote, actor, &AllowAll, tags)
+        .map_err(CliError::FollowPurge)?;
     let plan = followed.plan();
     let made = if plan.blobs().is_empty() {
         nothing_to_follow(plan)
@@ -2836,7 +2823,7 @@ fn follow_purge(
         )
     };
     let mut text = format!("{made}\n");
-    for purged in followed.purged() {
+    if let Some(purged) = followed.purged() {
         warn_scratch_left(purged);
         text.push_str(&purged_text("Purged", purged).1);
     }
@@ -2891,7 +2878,7 @@ fn follow_text(plan: &FollowPurgePlan, move_tags: bool) -> String {
     }
     let tags = if move_tags { " --move-tags" } else { "" };
     text.push_str(&format!(
-        "Run it with --follow {} --apply{tags}; each blob is purged in turn, and a purge \
+        "Run it with --follow {} --apply{tags}; one purge takes every blob, and a purge \
          cannot be undone\n",
         plan.remote()
     ));
@@ -2922,11 +2909,25 @@ fn purge_text(plan: &PurgePlan, move_tags: bool) -> String {
         "--apply"
     };
     format!(
-        "Would purge blob {}; nothing is written\n{}Run it with {options}; \
+        "Would purge {}; nothing is written\n{}Run it with {options}; \
          a purge cannot be undone\n",
-        plan.blob(),
+        blobs_named(plan),
         plan_lines(plan),
     )
+}
+
+/// The blobs of a purge for a line of the output: `blob <id>`, or `blobs <id>, <id>` for the
+/// purge of several blobs that `purge --follow` makes (STEMMA-407).
+pub(crate) fn blobs_named(plan: &PurgePlan) -> String {
+    let ids: Vec<String> = plan
+        .purged_blobs()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    match ids.as_slice() {
+        [one] => format!("blob {one}"),
+        more => format!("blobs {}", more.join(", ")),
+    }
 }
 
 /// What a purge did: the snapshot that came first, a line with the blob and the `purge` entries,
@@ -2945,8 +2946,8 @@ fn purged_text(done: &str, purged: &Purged) -> (String, String) {
         more => format!("entries {}", more.join(", ")),
     };
     let made = format!(
-        "{done} blob {} as {entries} of the operation log",
-        purged.plan().blob()
+        "{done} {} as {entries} of the operation log",
+        blobs_named(purged.plan())
     );
     let mut text = format!(
         "{}{made}\n{}",
@@ -3025,7 +3026,9 @@ fn plan_lines(plan: &PurgePlan) -> String {
     for blob in plan.deleted_blobs() {
         text.push_str(&format!("    delete blob {blob}\n"));
     }
-    text.push_str(&format!("    delete blob {}\n", plan.blob()));
+    for blob in plan.purged_blobs() {
+        text.push_str(&format!("    delete blob {blob}\n"));
+    }
     text
 }
 
@@ -7201,7 +7204,6 @@ mod tests {
 
     #[test]
     fn a_follow_that_moved_a_pointer_ends_with_code_3_and_a_mismatch_with_code_1() {
-        use stemma_core::object::Blob;
         use stemma_core::repository::{ApplyPurgeError, FollowPurgeCheck, FollowPurgeError};
         let (dir, entry, old, rewritten) = {
             let (_, _, first, _, _) = merge_commit("follow-codes");
@@ -7214,13 +7216,10 @@ mod tests {
             let rewritten = first.rewrite(first.tree(), first.author().clone(), 9, "rewritten");
             (dir, entry, old, rewritten.id())
         };
-        let blob = Blob::new("key=hunter2").id();
-        // The snapshot of the first purge moved the working copy, then failed: nothing is purged
-        // and no journal is written, but a pointer moved, as for `purge BLOB --apply`.
+        // The snapshot of the purge moved the working copy, then failed: nothing is purged and no
+        // journal is written, but a pointer moved, as for `purge BLOB --apply`.
         let moved = FollowPurgeError::Apply {
             remote: stemma_core::remote::RemoteName::try_new("origin").unwrap(),
-            purged: Vec::new(),
-            left: vec![blob],
             error: Box::new(ApplyPurgeError::Snapshot(SnapshotError::Update(
                 UpdateError::PartlyMoved {
                     entry: Box::new(entry),

@@ -46,10 +46,10 @@ impl Purged {
         &self.plan
     }
 
-    /// The paths, relative to the root, at which a rewritten commit held the blob, sorted. A file
-    /// that is still at such a path in the working directory is no longer tracked, but `track .`
-    /// would save the secret again, so the command names them (ADR-014). A resumed purge names
-    /// none: its journal does not keep them, and the old trees may be deleted.
+    /// The paths, relative to the root, at which a rewritten commit held a purged blob, sorted. A
+    /// file that is still at such a path in the working directory is no longer tracked, but
+    /// `track .` would save the secret again, so the command names them (ADR-014). A resumed purge
+    /// names none: its journal does not keep them, and the old trees may be deleted.
     pub fn paths(&self) -> &[String] {
         &self.paths
     }
@@ -124,7 +124,7 @@ impl fmt::Display for PurgeStep {
 
 /// The step after which a test stops a purge, as a crash would: the lock file stays behind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stop {
+pub(crate) enum Stop {
     Journal,
     Objects,
     Entry,
@@ -483,15 +483,35 @@ impl Repository {
             .map(|purged| purged.expect("only a test stops a purge"))
     }
 
+    /// Purges several blobs in one purge (`purge --follow`, ADR-014): one snapshot, one lock, one
+    /// plan, one journal, and one `purge` entry for all of them, so the purge either takes every
+    /// blob out of the history or, until its entry is written, none. The authorizer is asked for
+    /// `purge` with each blob. `blobs` is not empty.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`apply_purge_with`](Self::apply_purge_with).
+    pub(super) fn apply_purge_blobs(
+        &self,
+        blobs: &[BlobId],
+        actor: &Actor,
+        authorizer: &dyn Authorizer,
+        tags: TagPolicy,
+        stop: Option<Stop>,
+    ) -> Result<Option<Purged>, ApplyPurgeError> {
+        let ids: Vec<ObjectId> = blobs.iter().map(|blob| blob.object_id()).collect();
+        self.apply_purge_ids_until(&ids, actor, authorizer, tags, stop)
+    }
+
     /// Finishes a purge that stopped, from its journal (ADR-014). The lock that the purge left
     /// behind is taken for its own and removed, and the repository moves to format 4, as a purge
     /// that an older program started left an older one. Each step is repeated: a new object that
     /// exists is left alone, a pointer at its new value is skipped, a `purge` entry that is written
     /// is found and not written again, a stub is replaced by itself, and a deleted object is gone.
     ///
-    /// The authorizer is asked for the blob of the journal before the lock is taken. If the journal
-    /// under the lock names another blob, it is asked again, with that blob, while the lock is
-    /// held; it must not block. A command can therefore ask it twice.
+    /// The authorizer is asked for each blob of the journal before the lock is taken. If the
+    /// journal under the lock names other blobs, it is asked again, with each of them, while the
+    /// lock is held; it must not block. A command can therefore ask it twice.
     ///
     /// # Errors
     ///
@@ -585,9 +605,28 @@ impl Repository {
         tags: TagPolicy,
         stop: Option<Stop>,
     ) -> Result<Option<Purged>, ApplyPurgeError> {
-        let (blob, allowed) = self
-            .check_purge(blob, actor, authorizer)
-            .map_err(ApplyPurgeError::Plan)?;
+        self.apply_purge_ids_until(&[blob], actor, authorizer, tags, stop)
+    }
+
+    /// The purge of the blobs `blobs`, all in one, which a test can stop at a step.
+    fn apply_purge_ids_until(
+        &self,
+        blobs: &[ObjectId],
+        actor: &Actor,
+        authorizer: &dyn Authorizer,
+        tags: TagPolicy,
+        stop: Option<Stop>,
+    ) -> Result<Option<Purged>, ApplyPurgeError> {
+        let mut found = Vec::with_capacity(blobs.len());
+        let mut proof = None;
+        for blob in blobs {
+            let (blob, allowed) = self
+                .check_purge(*blob, actor, authorizer)
+                .map_err(ApplyPurgeError::Plan)?;
+            found.push(blob);
+            proof = Some(allowed);
+        }
+        let allowed = proof.expect("a purge takes at least one blob");
         let pending = |error| match error {
             RefError::PurgePending { path } => ApplyPurgeError::Pending { path },
             other => ApplyPurgeError::Start(PurgeFailure::Refs(other)),
@@ -602,7 +641,7 @@ impl Repository {
                 }
                 other => ApplyPurgeError::Snapshot(other.without_take_over_option()),
             })?;
-        let purged = self.start_purge(blob, actor, &allowed, tags, stop, pending);
+        let purged = self.start_purge(&found, actor, &allowed, tags, stop, pending);
         match (purged, snapshot) {
             (Ok(purged), snapshot) => Ok(purged.map(|purged| Purged { snapshot, ..purged })),
             (Err(error), Some(snapshot)) => Err(ApplyPurgeError::AfterSnapshot {
@@ -616,7 +655,7 @@ impl Repository {
     /// The purge after its snapshot: the lock, the plan, the format, the journal, and the steps.
     fn start_purge(
         &self,
-        blob: BlobId,
+        blobs: &[BlobId],
         actor: &Actor,
         allowed: &Allowed,
         tags: TagPolicy,
@@ -625,7 +664,9 @@ impl Repository {
     ) -> Result<Option<Purged>, ApplyPurgeError> {
         let lock = self.refs_store().lock_purge(allowed).map_err(pending)?;
         let left = scratch_left(&self.metadata_dir());
-        let (plan, planner) = self.plan_blob(blob, tags).map_err(ApplyPurgeError::Plan)?;
+        let (plan, planner) = self
+            .plan_blobs(blobs, tags)
+            .map_err(ApplyPurgeError::Plan)?;
         let paths = planner.paths();
         let start = |source| ApplyPurgeError::Start(source);
         let last = self
@@ -704,11 +745,12 @@ impl Repository {
             }))
     }
 
-    /// Refuses an agent, reads the journal, asks the authorizer for `purge` with its blob, takes
-    /// the lock over, and reads the journal again under it. The journal under the lock is the one
-    /// that is carried out, so if its blob is another one, the authorizer is asked for that blob
-    /// as well; the lock is released on a refusal. `resume_purge` and `abort_purge` both call it.
-    /// The second question runs under the lock, so an authorizer must not block.
+    /// Refuses an agent, reads the journal, asks the authorizer for `purge` with each of its
+    /// blobs, takes the lock over, and reads the journal again under it. The journal under the
+    /// lock is the one that is carried out, so if its blobs are others, the authorizer is asked
+    /// for each of them as well; the lock is released on a refusal. `resume_purge` and
+    /// `abort_purge` both call it. The second question runs under the lock, so an authorizer must
+    /// not block.
     fn take_over(
         &self,
         actor: &Actor,
@@ -724,21 +766,28 @@ impl Repository {
             Err(error) => Err(ApplyPurgeError::Unreadable(Box::new(error))),
         };
         let asked = read()?;
-        let allowed = self
-            .authorize_purge(actor, authorizer, &asked.plan.blob.to_string())
-            .map_err(ApplyPurgeError::Plan)?;
+        let mut proof = None;
+        for blob in &asked.plan.purged {
+            proof = Some(
+                self.authorize_purge(actor, authorizer, &blob.to_string())
+                    .map_err(ApplyPurgeError::Plan)?,
+            );
+        }
+        let allowed = proof.expect("a journal names at least one blob");
         let lock = self.refs_store().take_over_lock(&allowed).map_err(stopped(
             PurgeStep::Journal,
             &[],
             PurgeFailure::Refs,
         ))?;
         let journal = read()?;
-        if journal.plan.blob != asked.plan.blob {
-            // The lock is held already: this asks the authorizer again for the blob that the
+        if journal.plan.purged != asked.plan.purged {
+            // The lock is held already: this asks the authorizer again for the blobs that the
             // journal names, and the proof is not needed.
-            let _ = self
-                .authorize_purge(actor, authorizer, &journal.plan.blob.to_string())
-                .map_err(ApplyPurgeError::Plan)?;
+            for blob in &journal.plan.purged {
+                let _ = self
+                    .authorize_purge(actor, authorizer, &blob.to_string())
+                    .map_err(ApplyPurgeError::Plan)?;
+            }
         }
         Ok((journal, lock))
     }
@@ -927,7 +976,7 @@ impl Repository {
             return Ok(None);
         }
 
-        // Step 8: the delete set, the commits first, then the trees, then the blob, so that no
+        // Step 8: the delete set, the commits first, then the trees, then the blobs, so that no
         // object that is left names one that is gone.
         let deleted = plan
             .commits
@@ -935,7 +984,7 @@ impl Repository {
             .map(|commit| commit.object_id())
             .chain(plan.trees.iter().map(|tree| tree.object_id()))
             .chain(plan.blobs.iter().map(|blob| blob.object_id()))
-            .chain([plan.blob.object_id()]);
+            .chain(plan.purged.iter().map(|blob| blob.object_id()));
         for id in deleted {
             self.objects()
                 .remove(&id)
@@ -997,7 +1046,7 @@ impl Repository {
     /// that the journal names, and writes them.
     fn write_new_objects(&self, journal: &Journal) -> Result<(), PurgeFailure> {
         let plan = &journal.plan;
-        let mut planner = Planner::new(self.objects(), plan.blob);
+        let mut planner = Planner::with_blobs(self.objects(), &plan.purged);
         for (old, expected) in &plan.rewrites {
             planner
                 .commit(*old)
@@ -2588,7 +2637,7 @@ mod tests {
                 .push((operation.to_string(), target.to_owned()));
             if first {
                 let mut journal = journal::read(&self.metadata).unwrap().unwrap();
-                journal.plan.blob = self.other;
+                journal.plan.purged = vec![self.other];
                 fs::write(journal::path(&self.metadata), journal.encode()).unwrap();
             }
             if !first && target == self.other.to_string() {
