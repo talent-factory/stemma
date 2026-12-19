@@ -28,6 +28,7 @@ use super::Repository;
 use crate::object::{CommitId, ObjectId, ObjectIdParseError};
 use crate::refs::{BranchName, BranchNameError, RefError};
 use crate::remote::{RemoteNameError, RemoteRefName, RemoteRefNameError};
+use crate::store::{ObjectStore, StoreError};
 
 /// The prefix of the qualified form of a branch.
 pub const BRANCH_PREFIX: &str = "heads/";
@@ -219,45 +220,87 @@ pub fn require_unreserved(name: BranchName) -> Result<BranchName, ReservedPrefix
 }
 
 impl Repository {
-    /// The commit that a branch, a tag, a remote reference, or a plain name leads to. A [`Revision::Commit`] is the
-    /// business of the caller, which needs the store: it comes back as [`Missing::Commit`].
+    /// The commit that a revision leads to: the tip of a branch, the commit of a tag or of a remote
+    /// reference, the answer of the lookup of a plain name, or a commit ID that the store holds.
+    /// `branch NAME START`, `switch -c NAME START`, `switch --detach`, and `rebase TARGET` resolve
+    /// their revision here, so that they accept the same forms.
     ///
-    /// The inner `Err` is a name that does not lead to one commit. A missing branch is told apart
-    /// from the rest, so that a caller keeps the error of its own for it.
-    pub(super) fn named_commit(
-        &self,
-        revision: &Revision,
-    ) -> Result<Result<CommitId, Missing>, RefError> {
+    /// # Errors
+    ///
+    /// Returns [`RevisionError::NoSuchBranch`] for `heads/<name>` without the branch (a caller
+    /// may keep an error of its own for it), [`RevisionError::NoSuchCommit`] for an ID that the
+    /// store does not hold as a commit, [`RevisionError::Name`] for a tag, a remote reference, or
+    /// a name that leads to no commit or, being a branch and a tag, to two, and
+    /// [`RevisionError::Refs`] and [`RevisionError::Store`] if a reference or the store cannot be
+    /// read.
+    pub fn revision_commit(&self, revision: &Revision) -> Result<CommitId, RevisionError> {
         let refs = self.refs();
-        Ok(match revision {
-            Revision::Branch(name) => refs.branch(name)?.ok_or(Missing::Branch(name.clone())),
+        match revision {
+            Revision::Branch(name) => refs
+                .branch(name)?
+                .ok_or_else(|| RevisionError::NoSuchBranch(name.clone())),
             Revision::Tag(name) => refs
                 .tag(name)?
-                .ok_or_else(|| Missing::Name(NameError::NoSuchTag(name.clone()))),
+                .ok_or_else(|| NameError::NoSuchTag(name.clone()).into()),
             Revision::Remote(name) => refs
                 .remote_ref(name)?
                 .map(|reference| reference.commit)
-                .ok_or_else(|| Missing::Name(NameError::NoSuchRemoteReference(name.clone()))),
+                .ok_or_else(|| NameError::NoSuchRemoteReference(name.clone()).into()),
             Revision::Name(name) => match (refs.branch(name)?, refs.tag(name)?) {
                 (Some(commit), None) | (None, Some(commit)) => Ok(commit),
-                (None, None) => Err(Missing::Name(NameError::Unknown(name.clone()))),
-                (Some(_), Some(_)) => Err(Missing::Name(NameError::Ambiguous(name.clone()))),
+                (None, None) => Err(NameError::Unknown(name.clone()).into()),
+                (Some(_), Some(_)) => Err(NameError::Ambiguous(name.clone()).into()),
             },
-            Revision::Commit(id) => Err(Missing::Commit(*id)),
-        })
+            Revision::Commit(id) => self
+                .objects()
+                .resolve_commit(id)
+                .map_err(|error| RevisionError::Store(Box::new(error)))?
+                .ok_or(RevisionError::NoSuchCommit(*id)),
+        }
     }
 }
 
-/// What [`Repository::named_commit`] did not find.
+/// Why a revision does not lead to a commit ([`Repository::revision_commit`]).
 #[derive(Debug)]
-pub(super) enum Missing {
-    /// A commit ID: it names no reference, and the store resolves it.
-    Commit(ObjectId),
-    /// The branch of `heads/<name>`: each command has an error of its own for it.
-    Branch(BranchName),
-    /// The tag, the remote reference, the name, or the clash of a branch and a tag.
+#[non_exhaustive]
+pub enum RevisionError {
+    /// A reference could not be read.
+    Refs(RefError),
+    /// The store could not be read, or the ID names an object that is no commit.
+    Store(Box<StoreError>),
+    /// `heads/<name>`, and there is no such branch.
+    NoSuchBranch(BranchName),
+    /// A commit ID that the store does not hold.
+    NoSuchCommit(ObjectId),
+    /// A tag, a remote reference, or a name that leads to no commit, or to two.
     Name(NameError),
 }
+
+impl From<RefError> for RevisionError {
+    fn from(error: RefError) -> Self {
+        Self::Refs(error)
+    }
+}
+
+impl From<NameError> for RevisionError {
+    fn from(error: NameError) -> Self {
+        Self::Name(error)
+    }
+}
+
+impl fmt::Display for RevisionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refs(error) => error.fmt(f),
+            Self::Store(error) => error.fmt(f),
+            Self::NoSuchBranch(name) => write!(f, "there is no branch `{name}`"),
+            Self::NoSuchCommit(id) => write!(f, "the store has no commit {id}"),
+            Self::Name(error) => error.fmt(f),
+        }
+    }
+}
+
+impl Error for RevisionError {}
 
 #[cfg(test)]
 mod tests {
@@ -274,6 +317,102 @@ mod tests {
             kind,
             name: name(reference),
         }
+    }
+
+    /// One test per arm of [`Repository::revision_commit`]: what each form leads to, and the
+    /// error of each form that leads nowhere.
+    #[test]
+    fn every_form_of_a_revision_leads_to_its_commit_or_to_its_own_error() {
+        use crate::oplog::OperationName;
+        use crate::repository::InitOptions;
+        use crate::testutil::{write_remote_ref, TempDir};
+        use crate::{Actor, AllowAll};
+
+        let dir = TempDir::new();
+        let actor = Actor::human("daniel").unwrap();
+        let repository =
+            Repository::init(dir.path(), &InitOptions::default(), &actor, &AllowAll).unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one").unwrap();
+        repository
+            .track(&["a.txt".to_owned()], &actor, &AllowAll)
+            .unwrap();
+        let _ = repository.commit("first", &actor, &AllowAll).unwrap();
+        let first = repository.refs().branch(&name("main")).unwrap().unwrap();
+        let operation = |text: &str| OperationName::try_new(text).unwrap();
+        let tag = |text: &str| {
+            repository
+                .create_tag(
+                    &operation("tag"),
+                    &name(text),
+                    first.object_id(),
+                    &actor,
+                    &AllowAll,
+                )
+                .unwrap();
+        };
+        tag("v1");
+        tag("main");
+        repository
+            .create_branch(
+                &operation("branch"),
+                &name("feat"),
+                first.object_id(),
+                &actor,
+                &AllowAll,
+            )
+            .unwrap();
+        write_remote_ref(&repository.metadata_dir(), "origin/heads/feat", first);
+        let tree = repository
+            .objects()
+            .get_commit(&first)
+            .unwrap()
+            .unwrap()
+            .tree()
+            .object_id();
+
+        let resolve = |text: &str| repository.revision_commit(&text.parse().unwrap());
+        for text in [
+            "heads/feat",
+            "tags/v1",
+            "remotes/origin/heads/feat",
+            "feat",
+            "v1",
+            &first.to_string(),
+        ] {
+            assert_eq!(resolve(text).unwrap(), first, "{text}");
+        }
+        let missing = |text: &str| resolve(text).unwrap_err();
+        assert!(matches!(
+            missing("heads/gone"),
+            RevisionError::NoSuchBranch(_)
+        ));
+        assert!(matches!(
+            missing("tags/gone"),
+            RevisionError::Name(NameError::NoSuchTag(_))
+        ));
+        assert!(matches!(
+            missing("remotes/origin/heads/gone"),
+            RevisionError::Name(NameError::NoSuchRemoteReference(_))
+        ));
+        assert!(matches!(
+            missing("gone"),
+            RevisionError::Name(NameError::Unknown(_))
+        ));
+        assert!(matches!(
+            missing("main"),
+            RevisionError::Name(NameError::Ambiguous(_))
+        ));
+        assert!(matches!(
+            missing(&format!("b3:{}", "7".repeat(64))),
+            RevisionError::NoSuchCommit(_)
+        ));
+        // An ID of another kind of object is no commit, and no damage either.
+        let other = missing(&tree.to_string());
+        assert!(matches!(other, RevisionError::Store(_)), "{other}");
+        assert_eq!(
+            crate::failure::Classify::kind(&other),
+            crate::failure::FailureKind::Other
+        );
     }
 
     #[test]

@@ -1246,9 +1246,11 @@ ist schon beim Lesen ein Aufruffehler (Exit-Code 2).
 Ohne \type{-c} sind eine Commit-ID (\type{b3:} und 64 Hexadezimalziffern) und ein Tag
 (\type{tags/NAME}) kein Name und ein Aufruffehler (Exit-Code 2), ebenso eine Remote-Referenz;
 \type{heads/NAME} nennt dann den Branch \type{NAME}.
-\item {\bf START:} Nur mit \type{-c}. Ein Branch, ein Tag oder ein Commit (\type{b3:} und 64
-Hexadezimalziffern), auf dem der neue Branch beginnt. START folgt derselben Regel für Namen wie
-\type{--detach} unten: \type{heads/NAME} ist nur der Branch, \type{tags/NAME} nur der Tag,
+\item {\bf START:} Nur mit \type{-c}. Ein Branch, ein Tag, eine Remote-Referenz
+(\type{remotes/REMOTE/heads/NAME} oder \type{remotes/REMOTE/tags/NAME}) oder ein Commit
+(\type{b3:} und 64 Hexadezimalziffern), auf dem der neue Branch beginnt.
+START folgt derselben Regel für Namen wie \type{--detach} unten:
+\type{heads/NAME} ist nur der Branch, \type{tags/NAME} nur der Tag,
 ein blosser Name wird als Branch und als Tag gesucht, und ein Name, der beides ist, bricht den
 Befehl ab (Exit-Code 1, ADR-008). Ohne START beginnt er auf dem Commit,
 zu dem HEAD führt: auf der Spitze des Branchs von HEAD oder auf dem abgekoppelten Commit.
@@ -2310,8 +2312,13 @@ mit \type{heads/}, \type{tags/} oder \type{remotes/} beginnen (Exit-Code 1, ADR-
 das gilt auch für NEU bei \type{-m}. Ohne Name und ohne Option listet der Befehl die Branches.
 Der neue Branch ist nicht ausgecheckt: HEAD,
 Arbeitsverzeichnis und Working-Copy-Commit bleiben, wie sie sind.
-\item {\bf START:} Die ID des Commits, \type{b3:} und 64 Hexadezimalziffern, an dem der Branch
-beginnt. Ohne sie nimmt der Befehl den Commit, zu dem HEAD führt: die Spitze des Branches von HEAD,
+\item {\bf START:} Wo der Branch beginnt, in denselben Formen wie START von
+\type{switch -c}: eine Commit-ID (\type{b3:} und 64 Hexadezimalziffern), \type{heads/NAME}
+(nur der Branch), \type{tags/NAME} (nur der Tag), eine Remote-Referenz
+\type{remotes/REMOTE/heads/NAME} oder \type{remotes/REMOTE/tags/NAME}, wie der letzte
+\type{fetch} sie hinterlassen hat, oder ein blosser Name, den der Befehl als Branch und als Tag
+sucht. Ein Name, der beides ist, bricht den Befehl ab (Exit-Code 1, ADR-008).
+Ohne START nimmt der Befehl den Commit, zu dem HEAD führt: die Spitze des Branches von HEAD,
 bei einem abgekoppelten HEAD dessen Commit. Hat der Branch noch keinen Commit, ist das ein Fehler.
 Ohne NAME ist ein START ein Aufruffehler (Exit-Code 2).
 \item {\bf \type{-m}, \type{--move} ALT NEU:} Benennt den Branch ALT in NEU um. Nennt HEAD den
@@ -2328,8 +2335,9 @@ Auflisten braucht der Befehl keinen Akteur.
 \stopitemize
 
 Die Optionen \type{-m} und \type{-d} schliessen sich gegenseitig und mit NAME aus; ein NAME
-ohne gültige Form, ein START, der keine ID ist, und eine Option ohne ihre Namen sind
-Aufruffehler (Exit-Code 2). Der Befehl hat kein \type{--json}.
+ohne gültige Form, ein START ohne gültige Form (etwa \type{remotes/origin/main} oder eine
+falsche Commit-ID) und eine Option ohne ihre Namen sind Aufruffehler (Exit-Code 2).
+Der Befehl hat kein \type{--json}.
 
 Jede Änderung ist ein Aufruf mit genau einem Eintrag im Log und dem Operationsnamen
 \type{branch}. Der Kern fragt den Autorisierer nach dieser Operation und übergibt ihm den
@@ -2372,11 +2380,14 @@ nennt und der noch keinen Commit hat, fehlt in der Liste.
 
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl bei einem fehlenden \type{--actor}, einem Branch,
 den es nicht gibt (\type{there is no branch `NAME`}; auch ein Name, der nur ein Verzeichnis von
-Branches ist), einem Branch, der sich zwischen dem Lesen und der Sperre bewegt hat, einem
-Commit, der nicht im Objektspeicher liegt oder ein anderes Objekt ist, und bei einem Journal
-eines Purge. Hält ein anderer Befehl die Sperre, endet er mit Exit-Code 6. Beschädigte Referenzen
-enden mit Exit-Code 5. Alle diese Fälle schreiben keinen Eintrag, ausser einem Fehler des
-Dateisystems nach dem Eintrag: Dann steht im Log ein Eintrag für eine Änderung, die nicht oder
+Branches ist), einem START, der zu keinem Commit führt (etwa
+\type{there is no remote reference `remotes/origin/heads/NAME`}, wenn der Klon die
+Remote-Referenz nicht kennt), einem Branch, der sich zwischen dem Lesen und der Sperre bewegt
+hat, einem Commit, der nicht im Objektspeicher liegt oder ein anderes Objekt ist, und bei einem
+Journal eines Purge. Hält ein anderer Befehl die Sperre, endet er mit Exit-Code 6.
+Beschädigte Referenzen enden mit Exit-Code 5.
+Alle diese Fälle schreiben keinen Eintrag, ausser einem Fehler des Dateisystems nach dem Eintrag:
+Dann steht im Log ein Eintrag für eine Änderung, die nicht oder
 nur zum Teil stattfand, \type{op log} markiert ihn mit \type{!}, und man liest die Branches mit
 \type{stemma branch}, bevor man wiederholt. Hat sich dabei schon ein Zeiger bewegt (beim
 Umbenennen), ist der Exit-Code 3, und der Befehl wird nicht wiederholt; \type{op restore} des
@@ -2390,6 +2401,7 @@ Exit-Code 1; schliesst der Leser die Pipe früh, endet der Befehl ohne Meldung m
 \starttyping
 stemma branch topic --actor "human daniel"
 stemma branch fix b3:4a0b66...3b65 --actor "human daniel"
+stemma branch feat remotes/origin/heads/feat --actor "human daniel"
 stemma branch -m topic feature/topic --actor "human daniel"
 stemma branch -d feature/topic --actor "human daniel"
 stemma branch
