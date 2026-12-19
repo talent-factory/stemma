@@ -102,8 +102,9 @@ darin, sodass die Suche der Befehlszeile es nie findet:
                   refs.lock.guard, die Datei ihres Wächters (ADR-008)
     tmp/          temporäre Dateien der beiden Speicher
       receive-…/  die eines Uploads, der keine Sperre hält (ADR-023)
-    voided/       je Purge von main die Erklärungen, die er ungültig macht, angelegt mit dem
-                  ersten Purge (ADR-025)
+    purges/       je Purge von main die Erklärungen, die er ungültig macht, und die Commits,
+                  die er entfernt, angelegt mit dem ersten Purge oder der ersten Frage
+                  nach einem älteren (ADR-025)
 \stoptyping
 
 Es fehlen \type{HEAD}, der Working-Copy-Commit, das Operation Log, die Leases und die
@@ -1955,11 +1956,14 @@ Eine Erklärung, die der Hub nach dem Purge angenommen hat, wurde an der neuen G
 und zählt weiter.
 Die alten Objekte gehen mit dem nächsten Entfernen unerreichbarer Objekte.
 
-Welche Erklärungen ein Purge ungültig macht, legt der Hub fest, wenn er den Purge annimmt:
-unter derselben Sperre und bevor er den Eintrag schreibt, solange die alte Geschichte vollständig
-ist.
-Er schreibt ihre Hashes in die Datei \type{voided/<Hash der Purge-Erklärung>} des
-Bare-Repositorys und liest später diese Datei, statt die alte Geschichte erneut abzugehen.
+Welche Erklärungen ein Purge ungültig macht und welche Commits er entfernt, legt der Hub fest,
+wenn er den Purge annimmt: unter derselben Sperre und bevor er den Eintrag schreibt, solange die
+alte Geschichte vollständig ist.
+Er schreibt die Hashes der Erklärungen in die Datei \type{purges/<Hash der Purge-Erklärung>.void}
+des Bare-Repositorys, die IDs der entfernten Commits in die Datei \type{<Hash>.removed}
+daneben und beim ersten solchen Purge die Nummer seines Eintrags in die Datei
+\type{purges/since}.
+Später liest er diese Dateien, statt die alte Geschichte erneut abzugehen.
 Ohne sie könnte sich das Urteil innerhalb der Frist des Entfernens ändern.
 Das Entfernen behält, was ein junges Objekt erreicht.
 Zweigt ein junger, unbenannter Commit unterhalb der alten Spitze ab, nimmt es die alte Spitze und
@@ -1967,19 +1971,23 @@ lässt den Abzweigpunkt stehen.
 Der Weg von der alten Spitze fände dann keinen entfernten Commit mehr,
 und eine Erklärung über den jungen Commit zählte wieder, bis er verfällt.
 Das Gate nähme so einen Merge an, der entfernte Geschichte nach \type{main} zurückbringt.
-Das Entfernen braucht dieselbe Sperre und läuft darum nie zwischen der Datei und dem Eintrag.
-Fehlt die Datei eines Purge nach einem Purge mit Datei, oder ist sie nicht in kanonischer Form,
-ist das Repository beschädigt.
+Das Entfernen braucht dieselbe Sperre und läuft darum nie zwischen den Dateien und dem Eintrag.
+Fehlt eine Datei eines Purge ab dem Eintrag in \type{since}, oder ist sie nicht in kanonischer
+Form, ist das Repository beschädigt.
 Nach dem Entfernen der alten Objekte lässt sie sich nicht neu berechnen und kommt aus einer
 Sicherung zurück.
 
 Die entfernte Geschichte kommt auch nicht zurück.
 Nach einem Purge lehnt der Hub ein Update ab, das einen Branch oder einen Tag auf einen Commit
 setzt, der eine frühere Spitze von \type{main} erreicht, die das heutige \type{main} nicht
-erreicht, mit dem Grund \type{purged} und dieser Spitze.
+erreicht, oder einen Commit, den ein Purge entfernt hat, mit dem Grund \type{purged} und diesem
+Commit.
 Sonst brächte ein einziger Push eines Klons, der dem Purge nicht gefolgt ist, alles zurück.
-Die früheren Spitzen sind die Werte von \type{main} in der Aufzeichnung, also braucht der Hub
-keinen eigenen Zustand, und die Regel hält auch, nachdem die alten Objekte entfernt sind.
+Die früheren Spitzen sind die Werte von \type{main} in der Aufzeichnung, und die entfernten
+Commits stehen in den Dateien \type{.removed}, also hält die Regel auch, nachdem die alten
+Objekte entfernt sind.
+Ein Branch, der wieder auf den jungen Commit von oben gesetzt wird, erreicht keine frühere
+Spitze, aber den Abzweigpunkt, und wird darum ebenfalls abgelehnt.
 
 \startinfobox
 {\bf Was der Purge auf dem Hub nicht abdeckt.}
@@ -1987,16 +1995,15 @@ keinen eigenen Zustand, und die Regel hält auch, nachdem die alten Objekte entf
 \item Ein Branch, der das Geheimnis nur in eigenen Commits hält, erreicht keinen entfernten
 Commit, etwa der Branch, der es nach \type{main} gebracht hat.
 Der Hub verlangt ihn nicht, und für ihn gilt die Lease auch in einem Purge.
-\item Die Aufzeichnung nennt die Spitzen von \type{main}, nicht die Commits darunter.
-Ein Branch, der unterhalb des ersten Push oder unterhalb der neuen Spitze eines früheren Purge
-von der alten Geschichte abzweigt, wird nicht erkannt.
-Die Regel kennt Commits und nicht den Blob: Ein Branch, der den Blob in eigenen Commits hält,
+\item Die Regel kennt Commits und nicht den Blob: Ein Branch, der den Blob in eigenen Commits hält,
 kann ihn zurückbringen.
 \item Den Purge signiert und sendet \type{purge --remote} aus einem Klon
 (\in{Abschnitt}[sec:purge-remote]).
 Wie ein anderer Klon den Purge erkennt, steht in \in{Abschnitt}[sec:fetch-purge].
-\item Ein Purge, den der Hub angenommen hat, bevor es die Datei unter \type{voided/} gab, wird
-weiter abgegangen.
+\item Ein Purge, den der Hub angenommen hat, bevor es die Dateien unter \type{purges/} gab,
+bekommt sie, sobald der Hub sie zum ersten Mal braucht, wenn der Speicher seine alte Spitze
+dann noch hält.
+Sonst wird er weiter abgegangen, und für ihn zählen nur die früheren Spitzen.
 Hat der Hub die alten Commits schon entfernt, gilt ein Commit, den sein Speicher nicht mehr
 hält und den kein Branch und kein Tag erreicht, ebenfalls als entfernt.
 Fehlt ein Commit, den eine Referenz erreicht, ist der Speicher beschädigt.
@@ -2168,7 +2175,7 @@ Danach nennen die Branches die umgeschriebenen Commits, und die Einträge \type{
 alten Geschichte sind Stubs; alle vier Befehle arbeiten wieder.
 Ein Befehl, der keinen entfernten Commit mitbringt, arbeitet schon vorher wie bisher, etwa ein
 Push eines Branch auf der neuen Geschichte.
-Die Regel des Hubs über frühere Spitzen bleibt dahinter die zweite Linie
+Die Regel des Hubs über frühere Spitzen und entfernte Commits bleibt dahinter die zweite Linie
 (\in{Abschnitt}[sec:hub-purge]); der Klon erkennt dazu Branches, die unterhalb der alten Spitze
 abzweigen.
 
@@ -2457,8 +2464,8 @@ Namen des Branch (\in{Abschnitt}[sec:hub-purge]). \stopxcell
 \stopxrow
 \startxrow
 \startxcell \type{purged} \stopxcell
-\startxcell Der Branch oder Tag erreicht die genannte frühere Spitze von \type{main}, die ein
-Purge entfernt hat (\in{Abschnitt}[sec:hub-purge]). \stopxcell
+\startxcell Der Branch oder Tag erreicht die genannte frühere Spitze von \type{main} oder den
+genannten Commit, den ein Purge entfernt hat (\in{Abschnitt}[sec:hub-purge]). \stopxcell
 \stopxrow
 \startxrow[bottomframe=on]
 \startxcell \type{namespace-owner} \stopxcell

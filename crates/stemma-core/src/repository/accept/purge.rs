@@ -11,14 +11,15 @@
 //! in the update of a purge ([`Removal::exempt`]). From the entry on, a statement that lies before
 //! it and names a commit that reaches a commit that the purge removed no longer counts
 //! ([`voided_by_purges`](super::statement::voided_by_purges)), and no branch and no tag is set to
-//! a commit that reaches a former tip of `main` which the present `main` does not reach
-//! ([`Repository::former_tip_reached`]).
+//! a commit that reaches a former tip of `main` which the present `main` does not reach, or a
+//! commit that a purge removed ([`Repository::former_tip_reached`]). The hub fixes both while it
+//! accepts the purge (STEMMA-399, [`Repository::fix_purge`]).
 //! The old objects leave the store with the removal of unreachable objects (ADR-007), whose roots
 //! are the references alone.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::statement::{reached_from, reaches_past};
+use super::statement::{reached_from, reaches_past, StatementError};
 use super::{main_reference, AcceptError, Record, Sender};
 use crate::conflict::AnyCommit;
 use crate::history::{self, HistoryError};
@@ -64,6 +65,16 @@ pub(super) struct Removal {
 }
 
 impl Removal {
+    /// The commits that the new tip reaches.
+    pub(super) fn kept(&self) -> &HashSet<CommitId> {
+        &self.kept
+    }
+
+    /// The commits that the purge removes.
+    pub(super) fn removed(&self) -> &HashSet<CommitId> {
+        &self.removed
+    }
+
     /// The removal of `purge`, read from the store, which holds the old tip while `main` names it.
     ///
     /// # Errors
@@ -253,21 +264,27 @@ impl Repository {
 
     // The removed history does not come back (STEMMA-384).
 
-    /// The first former tip of `main` that `tip` reaches and that `main` at `present` does not,
-    /// or `None`. The former tips are the commits that `main` held by the record (`entries`), so
-    /// the rule needs no state of the hub and holds after the old objects left the store. Only a
-    /// purge leaves a former tip that `main` does not reach, so without an entry that moved
-    /// `main` other than by a fast-forward nothing is walked.
+    /// The first former tip of `main`, or commit that a purge removed, that `tip` reaches and
+    /// that `main` at `present` does not, or `None`. The former tips are the commits that `main`
+    /// held by the record (`entries`), so that part of the rule needs no state of the hub and
+    /// holds after the old objects left the store. The removed commits below the former tips are
+    /// those that the hub fixed for each purge ([`removed_by_purges`](Self::removed_by_purges)):
+    /// the record names the tips of `main` and not the commits below them, and a branch on a
+    /// commit that forked there reaches no former tip. Only a purge leaves a former tip that
+    /// `main` does not reach, so without an entry that moved `main` other than by a fast-forward
+    /// nothing is walked.
     ///
-    /// Its limit: the record names the tips of `main` and not the commits below them, so a
-    /// commit that forked inside the history below the first push, or below the new tip of an
-    /// earlier purge, is not recognized.
+    /// Its limit: a purge that the hub accepted before it fixed the removed commits, and whose
+    /// old tip the store no longer held when they were first asked for, is known by its former
+    /// tips alone.
     ///
     /// # Errors
     ///
-    /// [`AcceptError::History`] if the history of `present` or of `tip` cannot be read.
+    /// [`AcceptError::History`] if the history of `present` or of `tip` cannot be read, and the
+    /// errors of [`removed_by_purges`](Self::removed_by_purges).
     pub(super) fn former_tip_reached(
         &self,
+        held: &[HeldStatement],
         entries: &[RecordEntry],
         present: Option<CommitId>,
         tip: CommitId,
@@ -276,7 +293,19 @@ impl Repository {
         let history = |error: HistoryError| AcceptError::History(Box::new(error));
         let store = self.objects();
         if cache.is_none() {
-            *cache = Some(FormerTips::of(store, entries, present)?);
+            let mut former = FormerTips::of(store, entries, present)?;
+            if !former.unreached.is_empty() {
+                let removed = self
+                    .removed_by_purges(held, entries, &former.present)
+                    .map_err(StatementError::into_accept)?;
+                let present = &former.present;
+                former.unreached.extend(
+                    removed
+                        .into_iter()
+                        .filter(|commit| !present.contains(commit)),
+                );
+            }
+            *cache = Some(former);
         }
         let former = cache.as_ref().expect("the former tips were read");
         if former.unreached.is_empty() {
@@ -303,7 +332,8 @@ pub(super) struct FormerTips {
     /// The commits that the present `main` reaches; empty where no entry moved `main` other than
     /// by a fast-forward, or `main` has no tip.
     present: HashSet<CommitId>,
-    /// The former tips of `main` that the present `main` does not reach.
+    /// The former tips of `main` that the present `main` does not reach, and the commits that
+    /// the purges removed, as far as the hub fixed them.
     unreached: HashSet<CommitId>,
 }
 

@@ -753,23 +753,10 @@ fn a_reference_whose_commit_is_missing_after_a_purge_is_damage() {
     let approval = Approval::new(Some(repository_id()), p.m.opening, head);
     let approval = Statement::sign(Body::Approval(approval), &bot()).unwrap();
 
-    // A statement and a ref update fail as failures of the hub, not as a purge that took it.
-    let hub = address();
-    let signer = hub_key();
-    let error = {
-        let mut record = p.hub().record.borrow_mut();
-        let mut statements = p.hub().statements.borrow_mut();
-        let context =
-            AcceptContext::new(&hub, repository_id(), &mut *record, p.hub().tick(), &signer);
-        p.hub()
-            .repository
-            .accept_statement(&approval, context, &mut *statements)
-            .unwrap_err()
-    };
-    assert!(
-        matches!(error, crate::repository::StatementError::History(_)),
-        "{error:?}"
-    );
+    // A statement and a ref update fail as failures of the hub, not as a purge that took it:
+    // the hub reads the commit of every reference before it judges (STEMMA-399).
+    let error = submit_on_hub(&p, &approval).unwrap_err();
+    assert!(matches!(error, StatementError::History(_)), "{error:?}");
     assert!(error.answer().is_none());
     let child = p.rewritten(&register_of().encode());
     let update = RefUpdatePayload::try_new(
@@ -1094,33 +1081,68 @@ fn the_verdict_of_a_purge_holds_while_a_young_fork_keeps_part_of_the_old_history
         statement_refusal(p.submit(&approval)),
         StatementRefusal::NoPull
     );
-    // The hub fixed the verdict of each purge in a file of its own. Without the file, as for a
-    // purge accepted before the file existed, the hub walks the old history while it is there.
-    let voided = p.hub().repository.path().join("voided");
-    let file = voided.join(second.hash().hex());
+    // The hub fixed what each purge removed and voids in files of its own, and the entry of the
+    // first purge with them.
+    let purges = p.hub().repository.path().join("purges");
+    let lines = |bytes: &[u8]| -> Vec<String> {
+        String::from_utf8(bytes.to_vec())
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    let sorted = |members: Vec<String>| {
+        let mut members = members;
+        members.sort();
+        members
+    };
+    let first_entry = p
+        .hub()
+        .entries()
+        .iter()
+        .find(|entry| {
+            let moves = entry.update().payload().moves();
+            moves
+                .iter()
+                .any(|moved| moved.evidence() == Some(first.hash()))
+        })
+        .unwrap()
+        .number();
+    assert_eq!(
+        std::fs::read(purges.join("since")).unwrap(),
+        format!("{first_entry}\n").into_bytes()
+    );
+    let file = purges.join(format!("{}.void", second.hash().hex()));
     let fixed = std::fs::read(&file).unwrap();
     // The opening, and the purge statements, which name `old`.
-    let lines: Vec<String> = String::from_utf8(fixed.clone())
-        .unwrap()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    let mut expected: Vec<String> = [opening.hash(), first.hash(), second.hash()]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    expected.sort();
-    assert_eq!(lines, expected);
-    let first_file = voided.join(first.hash().hex());
-    let first_fixed = std::fs::read(&first_file).unwrap();
-    // A purge after one with a file has one too, so its missing file is damage, and so is a
-    // file that is not in the canonical form.
-    std::fs::remove_file(&file).unwrap();
-    let error = submit_on_hub(&p, &approval).unwrap_err();
-    assert!(
-        matches!(&error, StatementError::Voided { path } if *path == file),
-        "{error:?}"
+    assert_eq!(
+        lines(&fixed),
+        sorted(vec![
+            opening.hash().to_string(),
+            first.hash().to_string(),
+            second.hash().to_string(),
+        ])
     );
+    let removed = purges.join(format!("{}.removed", second.hash().hex()));
+    assert_eq!(
+        lines(&std::fs::read(&removed).unwrap()),
+        sorted(vec![f.to_string(), old.to_string()])
+    );
+    let first_file = purges.join(format!("{}.void", first.hash().hex()));
+    let first_fixed = std::fs::read(&first_file).unwrap();
+    // Every purge from the entry in `since` on has its files, so a missing one is damage, the
+    // file of the first purge as well, and so is a file that is not in the canonical form.
+    for missing in [&file, &first_file] {
+        let kept = std::fs::read(missing).unwrap();
+        std::fs::remove_file(missing).unwrap();
+        let error = submit_on_hub(&p, &approval).unwrap_err();
+        assert!(
+            matches!(&error, StatementError::Voided { path } if path == missing),
+            "{error:?}"
+        );
+        std::fs::write(missing, kept).unwrap();
+    }
+    std::fs::remove_file(&file).unwrap();
     std::fs::write(&first_file, b"not a hash\n").unwrap();
     let error = submit_on_hub(&p, &approval).unwrap_err();
     assert!(
@@ -1138,15 +1160,25 @@ fn the_verdict_of_a_purge_holds_while_a_young_fork_keeps_part_of_the_old_history
         "{error:?}"
     );
     assert_eq!(error.kind(), FailureKind::Damaged);
-    // Without any file, as for purges accepted before the file existed, the hub walks the old
-    // history while it is there.
-    std::fs::remove_file(&first_file).unwrap();
+    // Without any file, as for purges accepted before the files existed, the hub walks the old
+    // history while it is there, and fixes what it finds.
+    std::fs::remove_dir_all(&purges).unwrap();
     assert_eq!(
         statement_refusal(p.submit(&approval)),
         StatementRefusal::NoPull
     );
-    std::fs::write(&file, &fixed).unwrap();
-    std::fs::write(&first_file, &first_fixed).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), fixed);
+    assert_eq!(std::fs::read(&first_file).unwrap(), first_fixed);
+    assert!(!purges.join("since").exists());
+    assert!(!removed.exists());
+    // The removed commits are fixed when a branch is set: one on the fork reaches `f`, which
+    // is no former tip of `main`.
+    let answer = p.send(vec![p.move_to("heads/fork", Some(head))], &mia());
+    assert_eq!(refusal_of(answer, "heads/fork"), RefusalReason::Purged(f));
+    assert_eq!(
+        lines(&std::fs::read(&removed).unwrap()),
+        sorted(vec![f.to_string(), old.to_string()])
+    );
 
     // The removal of unreachable objects runs within the grace period of the head: it removes
     // the old tip and keeps the head with `f`, which it reaches.
@@ -1162,11 +1194,14 @@ fn the_verdict_of_a_purge_holds_while_a_young_fork_keeps_part_of_the_old_history
     assert!(objects.get_commit(&head).unwrap().is_some());
 
     // The verdict of the purge holds: the pull request stays unknown to the statements and to
-    // the gate, which would otherwise bring `f` back into `main`.
+    // the gate, which would otherwise bring `f` back into `main`, and the branch is not set on
+    // the fork again.
     assert_eq!(
         statement_refusal(p.submit(&approval)),
         StatementRefusal::NoPull
     );
+    let answer = p.send(vec![p.move_to("heads/fork", Some(head))], &mia());
+    assert_eq!(refusal_of(answer, "heads/fork"), RefusalReason::Purged(f));
     let register = register_of().encode();
     let files = p.m.f.files_with(&register, &[("docs/fork.md", "work\n")]);
     let merge = p.m.f.commit("daniel", &files, vec![root]);
@@ -1187,8 +1222,8 @@ fn a_purge_whose_verdict_cannot_be_written_writes_no_entry() {
     let update = signed_update(vec![p.main_to(root, Some(statement.hash()))], &daniel());
     let entries = p.hub().entries().len();
 
-    let voided = p.hub().repository.path().join("voided");
-    let denied = fault::deny_writes_in(&voided);
+    let purges = p.hub().repository.path().join("purges");
+    let denied = fault::deny_writes_in(&purges);
     let error = p.hub().accept(&update).unwrap_err();
     drop(denied);
     assert!(
@@ -1202,7 +1237,13 @@ fn a_purge_whose_verdict_cannot_be_written_writes_no_entry() {
     // The same update is accepted once the file can be written.
     p.hub().accept(&update).unwrap();
     assert_eq!(p.hub().branch("main"), Some(root));
-    assert!(voided.join(statement.hash().hex()).is_file());
+    for fixed in [
+        "since".to_owned(),
+        format!("{}.void", statement.hash().hex()),
+        format!("{}.removed", statement.hash().hex()),
+    ] {
+        assert!(purges.join(&fixed).is_file(), "{fixed}");
+    }
 }
 
 /// The signed ref update of `signer` with these moves.

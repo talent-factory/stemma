@@ -233,8 +233,8 @@ impl Repository {
             return Ok(None);
         }
         // A clone that has not followed a purge of its hub pushes no removed commit (ADR-025).
-        // The hub refuses a branch or a tag that reaches a former tip of `main` as well, but not
-        // one that forked inside the older history, nor does it name the way on.
+        // The hub refuses a branch or a tag that reaches a former tip of `main` or a commit that
+        // a purge removed as well, but it does not name the way on.
         let tips: Vec<CommitId> = moves.iter().filter_map(Move::new_commit).collect();
         self.refuse_unfollowed(&tips)
             .map_err(PushError::Unfollowed)?;

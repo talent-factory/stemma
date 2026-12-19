@@ -19,11 +19,11 @@ statements on a hub as built"). The side of a clone in a purge of `main` was dec
 (STEMMA-378, see "The purge from a clone"); its rules on the hub are built (STEMMA-384, see
 "The purge from a clone"), and so are the fetch that recognizes the purge (STEMMA-386) and the
 guard of a clone that has not followed it (STEMMA-387), and the commands `purge --remote`
-(STEMMA-389) and `purge --follow` (STEMMA-390). The verdict of a purge about the statements is
-fixed on the hub when it accepts the purge (STEMMA-399, see "The purge on a hub as built"). The
-reason `frozen`
-of a ref update and of a statement came with the requests of a namespace (ADR-030, STEMMA-360,
-see "A frozen repository"), and the statement that sets the visibility of a repository with its
+(STEMMA-389) and `purge --follow` (STEMMA-390). The statements that a purge voids and the
+commits that it removed are fixed on the hub when it accepts the purge (STEMMA-399, see "The
+purge on a hub as built"). The reason `frozen` of a ref update and of a statement came with the
+requests of a namespace (ADR-030, STEMMA-360, see "A frozen repository"), and the statement
+that sets the visibility of a repository with its
 rule and its command (ADR-030, decision 22, STEMMA-364, see "The visibility of a repository as
 built"). A
 statement to a repository of a namespace whose rules cannot be told is answered as a ref update
@@ -629,8 +629,8 @@ ref <qualified name> <reason> <facts>               or one or more `ref` lines
   policy that can be used, ADR-024, ADR-027, STEMMA-367), `conflict <the name in the way>`,
   `incomplete <text>`, `policy <text>`, `namespace-owner <human or agent> <id>` (ADR-027,
   STEMMA-311), `purge <verdict> <facts>` (STEMMA-310, see "The purge on a hub as built"), and
-  `purged <commit>` for a branch or a tag that would bring back a former tip of `main` that a
-  purge removed (STEMMA-384, see "The purge from a clone").
+  `purged <commit>` for a branch or a tag that would bring back a former tip of `main`, or a
+  commit, that a purge removed (STEMMA-384, STEMMA-399, see "The purge from a clone").
   A reference that is not named was not refused itself, and it did not move either. A refusal with an `incomplete` reference is the 422 of ADR-023: the client uploads
   once more.
 - After a refusal of the names or of the connectivity of the commit of a first push, the other
@@ -1020,27 +1020,38 @@ no longer count.
   branch that the purge deleted, keeps `F` and its history, while `O` goes. The walk then finds
   no commit that the old tip reaches, and a statement about the young commit counts again until
   its grace period ends, whatever the order of the walk; the gate could accept the merge of a
-  pull request that the purge voided and bring `F` back into `main`, which the rule of the former
-  tips does not catch. So the hub judges the statements before the entry once, under the lock of
-  the accepting operation and before it appends the entry, while the old history is complete, by
-  the rule above, with what the references reach before the moves as `live`. It keeps the hashes
-  of the void statements in the file `voided/<hash of the purge statement>` of the bare
-  repository (ADR-009): the hashes in their text form, sorted, each followed by a newline, and
-  nothing for a purge that voids nothing. Every later judgement on the hub, the fold of the gate
-  and the rules of `accept_statement`, reads the file and walks only for a purge without one, one
-  that a hub accepted before the file existed. The removal of unreachable objects needs the same
-  lock, so it never runs between the file and the entry; an append that fails after the file is
-  written leaves a file that no entry names, and the next acceptance of the same statement writes
-  it again. A file that cannot be read or written is a failure of the hub
-  (`StatementError::VoidedIo`); a purge with such a failure writes no entry. A file that is not
-  in the canonical form is damage (`StatementError::Voided`), and so is a missing file of a purge
-  after one with a file, as this program writes one for every purge. The file is trusted over the
-  walk, because the walk cannot be repeated once the old objects are gone: it cannot be rebuilt
-  then, and a damaged one is restored from a backup of the bare repository. The selection of a
-  fetch in a clone judges as before, by the listed references. Rejected: the void statements in
-  the signed record or in a message of the protocol, which changes the protocol (see the
-  selection of a fetch in "The purge from a clone"), and a documented window, as the window can
-  undo a purge.
+  pull request that the purge voided and bring `F` back into `main`. Nor does the rule of the
+  former tips refuse a branch that is set again on the young commit, which reaches `F` and no
+  former tip. So the hub fixes what the purge removed once, under the lock of the accepting
+  operation, with the lock open for the write and before it appends the entry, while the old
+  history is complete. It writes into `purges/` of the bare repository (ADR-009) the file
+  `<hash of the purge statement>.void`, the void statements by the rule above, judged with what
+  the references reach before the moves as `live`, and the file `<hash>.removed`, the commits
+  that the old tip reaches and the new tip does not; with the first purge that gets them, it
+  writes `since`, the number of its entry. The two lists hold their members in their text form,
+  sorted, each followed by a newline, and nothing for an empty set; `since` holds the number and
+  a newline. Every later judgement on the hub, the fold of the gate and the rules of
+  `accept_statement`, reads `.void` (which makes the fixing of an older purge, below, the one
+  file that a statement may write), and the rule that the removed history does not come back
+  refuses a branch or a tag that reaches a commit in `.removed` as it refuses one that reaches a
+  former tip. The removal of unreachable objects needs the same lock, so it never runs between
+  the files and the entry; an append that fails after the files are written leaves files that no
+  entry names, and the next acceptance of the same statement writes them again. A purge before
+  `since`, one that a hub accepted before the files existed, gets them on the first question that
+  needs them while the store still holds its old tip, as the walk is complete then; after that
+  it is walked, and the former tips alone stand for its removed commits. A file that cannot be
+  read or written is a failure of the hub (`StatementError::VoidedIo`); a purge with such a
+  failure writes no entry. A file that is not in the canonical form is damage
+  (`StatementError::Voided`), and so is a missing file of a purge from `since` on, as this
+  program writes both for every purge. The files are trusted over the walk, because the walk
+  cannot be repeated once the old objects are gone: they cannot be rebuilt then, and a damaged
+  one is restored from a backup of the bare repository; a lost `since` lets a lost file go
+  unnoticed. What the references reach is walked only for a commit that the store lacks, so a
+  judgement on a hub whose store holds every commit that it reads does not walk them. The
+  selection of a fetch in a clone judges as before, by the listed references. Rejected: the void
+  statements in the signed record or in a message of the protocol, which changes the protocol
+  (see the selection of a fetch in "The purge from a clone"), and a documented window, as the
+  window can undo a purge.
 - **Registers that the purge removed.** The lines of a held statement and of a record entry
   name the register commit of their time, which may be a removed tip. On the hub such a commit
   is no damage: the actor of the identity is the identity alone, where the register at the tip
@@ -1155,12 +1166,14 @@ and statements.
   sets a branch or a tag to a commit that reaches a former tip of `main` which the present `main`
   does not reach. Without this rule one push of a clone that has not followed would undo the purge.
   The former tips are the values of `main` in the record, so the hub gets no state of its own, and
-  the rule holds also after the old objects are gone. Its limit: the record names the tips of
-  `main` and not the commits below the first push, so a branch that forked inside that older
-  history is not recognized. Nor does it name the commits that an earlier purge rewrote below its
-  new tip, so after a second purge a branch that forked from one of them is not recognized. The
-  rule knows commits and not the blob: a branch that holds the blob in commits of its own can
-  bring it back.
+  the rule holds also after the old objects are gone. The record names the tips of `main` and
+  not the commits below them, so the hub also refuses a commit that reaches a commit that a purge
+  removed, as it fixed them with the purge (STEMMA-399, see "The purge on a hub as built"): a
+  branch that forked inside the removed history is recognized as well. Its limit: for a purge
+  that a hub accepted before it fixed them, and whose old tip was gone when they were first
+  asked for, the former tips alone count, and a branch that forked below them is not
+  recognized. The rule knows commits and not the blob: a branch that holds the blob in commits
+  of its own can bring it back.
 - **Built on the hub (STEMMA-384).** The verdict `purge branch <name>` with the check of the
   branches after the tags (`PurgeRefusal::Branch`); the pass of the lease for a branch whose
   commit before the update reaches a removed commit, decided before the references are judged
