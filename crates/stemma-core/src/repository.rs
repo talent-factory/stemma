@@ -153,8 +153,8 @@ pub use rebase::{RebaseError, Rebased, Replayed};
 pub use remote_config::{AddedRemote, RemoteConfigError, RemoteSetup, RemovedRemote};
 pub use restore::{RestoreError, RestorePlan, Restored};
 pub use revision::{
-    require_unreserved, NameError, ReservedPrefix, Revision, RevisionParseError, BRANCH_PREFIX,
-    REMOTE_PREFIX, TAG_PREFIX,
+    require_unreserved, NameError, ReservedPrefix, Revision, RevisionError, RevisionParseError,
+    BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
 };
 pub use rewrite::{RewriteError, Rewritten};
 pub use rules::{LevelError, PolicyError};

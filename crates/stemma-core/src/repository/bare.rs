@@ -1212,7 +1212,7 @@ fn a_link_is_no_marker_and_no_free_place_for_a_bare_repository() {
 
 /// The public methods of `Repository` that run on a bare repository, or that make or open a
 /// repository. Every other public method starts with the check of the bare repository.
-const WITHOUT_CHECK: [&str; 30] = [
+const WITHOUT_CHECK: [&str; 31] = [
     "init",
     "init_bare",
     "open",
@@ -1224,6 +1224,8 @@ const WITHOUT_CHECK: [&str; 30] = [
     "is_bare",
     "objects",
     "refs",
+    // Reads the references and the store only, as `refs` and `objects` do (STEMMA-417).
+    "revision_commit",
     "verify_refs",
     "oplog",
     "taking_over",

@@ -22,14 +22,14 @@ use std::io;
 
 use super::checkout::{CheckoutError, CheckoutPlan};
 use super::conflicted;
-use super::revision::{Missing, NameError, Revision};
+use super::revision::{NameError, Revision, RevisionError};
 use super::rewrite::{Carried, RewriteError};
 use super::snapshot::{read_any_commit, SnapshotError};
 use super::{now, refuse_reserved, Repository, UpdateError, WriteLock};
 use crate::object::{CommitId, ObjectId, TreeId};
 use crate::oplog::{Change, Entry, Moved, OpLogError, OperationName, TAKE_OVER};
 use crate::refs::{BranchName, Head, Logged, RefError, RestoreMoves, RestoreTargets};
-use crate::store::{ObjectStore, StoreError};
+use crate::store::StoreError;
 use crate::{Actor, Authorizer};
 
 /// The operation that the log records for a switch.
@@ -659,16 +659,13 @@ impl Repository {
 
     /// The commit that a revision names, which the store has.
     fn commit_of(&self, revision: &Revision) -> Result<CommitId, SwitchError> {
-        match self.named_commit(revision).map_err(SwitchError::Refs)? {
-            Ok(commit) => Ok(commit),
-            Err(Missing::Commit(id)) => self
-                .objects()
-                .resolve_commit(&id)
-                .map_err(|error| SwitchError::Store(Box::new(error)))?
-                .ok_or(SwitchError::NoSuchCommit(id)),
-            Err(Missing::Branch(name)) => Err(SwitchError::NoSuchBranch(name)),
-            Err(Missing::Name(error)) => Err(SwitchError::Name(error)),
-        }
+        self.revision_commit(revision).map_err(|error| match error {
+            RevisionError::Refs(error) => SwitchError::Refs(error),
+            RevisionError::Store(error) => SwitchError::Store(error),
+            RevisionError::NoSuchBranch(name) => SwitchError::NoSuchBranch(name),
+            RevisionError::NoSuchCommit(id) => SwitchError::NoSuchCommit(id),
+            RevisionError::Name(error) => SwitchError::Name(error),
+        })
     }
 
     /// The checks that write nothing but objects: a name in the way of the new branch, the next
@@ -1224,6 +1221,7 @@ mod tests {
     use crate::fault;
     use crate::repository::snapshot::read_commit;
     use crate::repository::{CommitError, InitOptions};
+    use crate::store::ObjectStore;
     use crate::testutil::TempDir;
     use crate::{AllowAll, Decision};
 

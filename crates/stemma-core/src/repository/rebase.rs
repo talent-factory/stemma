@@ -22,7 +22,7 @@ use std::io;
 
 use super::checkout::CheckoutError;
 use super::conflicted::{self, ConflictedFile};
-use super::revision::{Missing, NameError, Revision};
+use super::revision::{NameError, Revision, RevisionError};
 use super::rewrite::{Carried, RewriteError};
 use super::snapshot::{read_any_commit, SnapshotError};
 use super::{now, Repository, UnfollowedError, UpdateError};
@@ -32,7 +32,7 @@ use crate::merge_base::merge_bases;
 use crate::object::{CommitId, ObjectId};
 use crate::oplog::{Change, Entry, Moved, OpLogError, OperationName, TAKE_OVER};
 use crate::refs::{BranchName, Head, Logged, RefError, RestoreTargets};
-use crate::store::{ObjectStore, StoreError};
+use crate::store::StoreError;
 use crate::{Actor, Authorizer};
 
 /// The operation that the log records for a rebase.
@@ -289,16 +289,13 @@ impl Repository {
             .branch(&branch)
             .map_err(RebaseError::Refs)?
             .ok_or_else(|| RebaseError::NoCommits(branch.clone()))?;
-        let onto = match self.named_commit(target).map_err(RebaseError::Refs)? {
-            Ok(commit) => commit,
-            Err(Missing::Commit(id)) => self
-                .objects()
-                .resolve_commit(&id)
-                .map_err(|error| RebaseError::Store(Box::new(error)))?
-                .ok_or(RebaseError::NoSuchCommit(id))?,
-            Err(Missing::Branch(name)) => return Err(RebaseError::NoSuchBranch(name)),
-            Err(Missing::Name(error)) => return Err(RebaseError::Name(error)),
-        };
+        let onto = self.revision_commit(target).map_err(|error| match error {
+            RevisionError::Refs(error) => RebaseError::Refs(error),
+            RevisionError::Store(error) => RebaseError::Store(error),
+            RevisionError::NoSuchBranch(name) => RebaseError::NoSuchBranch(name),
+            RevisionError::NoSuchCommit(id) => RebaseError::NoSuchCommit(id),
+            RevisionError::Name(error) => RebaseError::Name(error),
+        })?;
         let bases = merge_bases(self.objects(), old_tip, onto).map_err(RebaseError::History)?;
         let base = match bases.as_slice() {
             [] => return Err(RebaseError::NoCommonAncestor { onto }),
@@ -915,6 +912,7 @@ mod tests {
     use crate::object::Commit;
     use crate::refs::RefStore;
     use crate::repository::{InitOptions, SwitchTarget};
+    use crate::store::ObjectStore;
     use crate::testutil::TempDir;
     use crate::{AllowAll, Decision};
 

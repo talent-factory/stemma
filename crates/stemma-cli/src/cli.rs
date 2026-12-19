@@ -115,9 +115,9 @@ use stemma_core::repository::{
     DiffError, Discovered, FollowPurgeError, FollowPurgePlan, Handled, InitError, InitOptions,
     MergeBranchError, MergeKind, Merged, OpenError, Planned, PurgeError, PurgePlan, Purged,
     RebaseError, Rebased, Repository, ReservedPrefix, RestoreError, RestorePlan, Revision,
-    SnapshotError, StatementsVerified, Status, StatusError, SwitchError, SwitchPlan, SwitchTarget,
-    Switched, TagPolicy, TrackError, Tracking, UpdateError, WorktreeBranch, WorktreeError,
-    BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
+    RevisionError, SnapshotError, StatementsVerified, Status, StatusError, SwitchError, SwitchPlan,
+    SwitchTarget, Switched, TagPolicy, TrackError, Tracking, UpdateError, WorktreeBranch,
+    WorktreeError, BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
 };
 use stemma_core::signature::{self, PayloadKind, PublicKey, Signature, SshKeygen};
 use stemma_core::{Actor, ActorParseError, AllowAll};
@@ -515,10 +515,12 @@ struct BranchArgs {
     #[arg(value_name = "NAME", conflicts_with_all = ["rename", "delete"])]
     name: Option<BranchName>,
 
-    /// The ID of the commit where the new branch starts, `b3:` and 64 hexadecimal digits; by
-    /// default the commit that HEAD leads to (the tip of its branch)
-    #[arg(value_name = "START", requires = "name")]
-    start: Option<ObjectId>,
+    /// Where the new branch starts, as for `switch -c`: a branch, a tag, a remote reference
+    /// (`remotes/REMOTE/heads/NAME` or `remotes/REMOTE/tags/NAME`), or a commit (`b3:` and 64
+    /// hexadecimal digits); by default the commit that HEAD leads to (the tip of its branch). A
+    /// name that is a branch and a tag is refused: write `heads/NAME` or `tags/NAME`
+    #[arg(value_name = "START", requires = "name", value_parser = parse_revision)]
+    start: Option<Revision>,
 
     /// Rename the branch OLD to NEW. A HEAD that names OLD names NEW afterwards; NEW must not
     /// exist
@@ -1308,6 +1310,9 @@ enum CliError {
     Branch(UpdateError),
     /// `branch` could not read the references.
     BranchRefs(RefError),
+    /// The START of `branch NAME START` leads to no commit: no such branch, tag, remote
+    /// reference, or commit, or a name that is a branch and a tag.
+    BranchStart(RevisionError),
     /// `branch` has no commit to start from: no start is given and the branch of HEAD has none yet.
     NoCommitToBranch,
     /// `branch -d` or `branch -m` names a branch that does not exist, or a name that is only a
@@ -1542,6 +1547,7 @@ impl CliError {
             Self::TagRefs(error) => by_kind(error.kind()),
             Self::Branch(error) => by_kind(error.kind()),
             Self::BranchRefs(error) => by_kind(error.kind()),
+            Self::BranchStart(error) => by_kind(error.kind()),
             Self::Worktree(error) => by_kind(error.kind()),
             // `init` writes the file, so a repository without it lost it: damage, as for `op log`.
             Self::LogRefs(RefError::NoWorkingCopy { .. }) => ExitCode::from(5),
@@ -1889,6 +1895,7 @@ impl fmt::Display for CliError {
             Self::NoSuchTag(name) => write!(f, "there is no tag `{name}` to delete"),
             Self::Branch(error) => error.fmt(f),
             Self::BranchRefs(error) => write!(f, "could not read the references: {error}"),
+            Self::BranchStart(error) => write!(f, "the start of the branch: {error}"),
             Self::NoCommitToBranch => f.write_str(
                 "there is no commit to start the branch from: the branch of HEAD has none yet; \
                  name a commit",
@@ -3986,15 +3993,17 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     };
     let actor = actor(args.actor)?;
     let repository = open(&args.repository)?;
-    let start = match args.start {
-        Some(id) => id,
+    let start = match &args.start {
+        Some(revision) => repository
+            .revision_commit(revision)
+            .map_err(CliError::BranchStart)?,
         None => repository
             .refs()
             .resolve_head()
             .map_err(CliError::BranchRefs)?
-            .ok_or(CliError::NoCommitToBranch)?
-            .object_id(),
-    };
+            .ok_or(CliError::NoCommitToBranch)?,
+    }
+    .object_id();
     // A branch that exists is a taken name, not a moved branch: say so before the core does.
     if let Some(found) = repository
         .refs()
@@ -6972,7 +6981,8 @@ mod tests {
         // An ID that is no commit is refused.
         let bogus = format!("b3:{}", "0".repeat(64));
         let error = output(&call, &["branch", "bogus", &bogus]).unwrap_err();
-        assert!(matches!(error, CliError::Branch(_)), "{error}");
+        assert!(matches!(error, CliError::BranchStart(_)), "{error}");
+        assert!(error.to_string().contains("no commit"), "{error}");
         assert!(!dir.join(".stemma/refs/heads/bogus").exists());
 
         // Detach HEAD: the file names a commit, and the list starts with it.
@@ -6985,6 +6995,51 @@ mod tests {
         // A detached HEAD protects no branch, and a new branch starts at the commit of HEAD.
         output(&call, &["branch", "-d", "main"]).unwrap();
         output(&call, &["branch", "again"]).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn branch_starts_at_a_remote_reference_a_tag_or_a_branch_as_switch_does() {
+        let (dir, call) = branch_repository("branch-start");
+        let first = tip_of_main(&dir);
+        // The remote reference, as a fetch plants it, and a tag at the first commit; `main` moves
+        // on, so that a start at HEAD would be told apart.
+        let heads = dir.join(".stemma/refs/remotes/origin/heads");
+        std::fs::create_dir_all(&heads).unwrap();
+        let entry = format!("b3:{}", "e".repeat(64));
+        std::fs::write(heads.join("feat"), format!("{first}\nentry {entry}\n")).unwrap();
+        output(&call, &["tag", "v1"]).unwrap();
+        std::fs::write(dir.join("a.txt"), "b").unwrap();
+        let _ = run(call(&["commit", "-m", "later"]), &mut Vec::new()).unwrap();
+        assert_ne!(tip_of_main(&dir), first);
+
+        let made = output(&call, &["branch", "feat", "remotes/origin/heads/feat"]).unwrap();
+        assert_eq!(made, format!("Created branch feat at {first}\n"));
+        let file = std::fs::read_to_string(dir.join(".stemma/refs/heads/feat")).unwrap();
+        assert_eq!(file.trim(), first);
+        output(&call, &["branch", "from-tag", "v1"]).unwrap();
+        output(&call, &["branch", "from-branch", "heads/feat"]).unwrap();
+        let file = std::fs::read_to_string(dir.join(".stemma/refs/heads/from-branch")).unwrap();
+        assert_eq!(file.trim(), first);
+
+        // A remote reference that the clone does not hold is named, and nothing is made.
+        let error = output(&call, &["branch", "gone", "remotes/origin/heads/gone"]).unwrap_err();
+        assert!(matches!(error, CliError::BranchStart(_)), "{error}");
+        assert_eq!(error.exit_code(), ExitCode::FAILURE);
+        assert!(
+            error
+                .to_string()
+                .contains("there is no remote reference `remotes/origin/heads/gone`"),
+            "{error}"
+        );
+        assert!(!dir.join(".stemma/refs/heads/gone").exists());
+        // A name that is a branch and a tag is refused, as for `switch -c`.
+        output(&call, &["tag", "feat"]).unwrap();
+        let error = output(&call, &["branch", "both", "feat"]).unwrap_err();
+        assert!(
+            error.to_string().contains("is a branch and a tag"),
+            "{error}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7029,7 +7084,9 @@ mod tests {
             &["branch", "-m", "a"],
             &["branch", "-d"],
             &["branch", "bad name~"],
-            &["branch", "x", "not-an-id"],
+            &["branch", "x", "b3:not-an-id"],
+            &["branch", "x", "remotes/origin/main"],
+            &["branch", "x", "bad start~"],
         ] {
             assert_eq!(refused(args), 2, "{args:?}");
         }

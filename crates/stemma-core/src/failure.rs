@@ -17,8 +17,8 @@ use crate::refs::RefError;
 use crate::repository::{
     ApplyPurgeError, CheckoutError, CommitError, DiffError, FollowPurgeError, InitError,
     JournalError, MergeBranchError, OpenError, PurgeError, PurgeFailure, RebaseError, RestoreError,
-    RewriteError, SnapshotError, StatusError, SwitchError, TrackError, UnfollowedError,
-    UpdateError, WorktreeError,
+    RevisionError, RewriteError, SnapshotError, StatusError, SwitchError, TrackError,
+    UnfollowedError, UpdateError, WorktreeError,
 };
 use crate::store::{ReadError, StoreError};
 use crate::verify::VerifyError;
@@ -208,6 +208,16 @@ impl Classify for UpdateError {
             | Self::PartlyMoved { source, .. }
             | Self::NotDurable { source, .. } => source.kind(),
             Self::Denied { .. } | Self::ReservedName(_) => FailureKind::Other,
+        }
+    }
+}
+
+impl Classify for RevisionError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            Self::Refs(error) => error.kind(),
+            Self::Store(error) => error.kind(),
+            Self::NoSuchBranch(_) | Self::NoSuchCommit(_) | Self::Name(_) => FailureKind::Other,
         }
     }
 }
