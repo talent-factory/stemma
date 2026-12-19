@@ -1,6 +1,8 @@
 # ADR-021: Syntax highlighting and themes of `diff --tui`
 
-**Status:** Accepted by the human maintainer on 2026-11-22 (STEMMA-251). The dependency is a
+**Status:** Implemented
+
+Accepted by the human maintainer on 2026-11-22 (STEMMA-251). The dependency is a
 level 2 change (ADR-004, rule 7: a new direct runtime dependency). ADR-016 chose the library of
 the interface and the crate `stemma-tui`; this ADR adds what colours the text.
 

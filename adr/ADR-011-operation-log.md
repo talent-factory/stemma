@@ -1,6 +1,8 @@
 # ADR-011: The operation log
 
-**Status:** Accepted. The decisions marked *(confirmed)* were agreed with the author on
+**Status:** Accepted
+
+Accepted. The decisions marked *(confirmed)* were agreed with the author on
 2026-10-19, and the rest on 2026-10-21; the hash chain (STEMMA-41) and the cleanup of `tmp/`
 (STEMMA-31) on 2026-10-22; the limit of the outcome (STEMMA-32) and the retention of snapshot
 entries (STEMMA-39) on 2026-10-23. All are implemented; for the retention that means that

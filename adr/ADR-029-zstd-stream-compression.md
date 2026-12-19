@@ -1,6 +1,8 @@
 # ADR-029: `zstd` for the compression of the object stream
 
-**Status:** Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-272, on the
+**Status:** Implemented
+
+Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-272, on the
 direction of STEMMA-270) and carried into the ADRs by STEMMA-280. The dependency was added by
 STEMMA-304 on 2026-11-27, a level 3 change because it changes `deny.toml` (ADR-004). `cargo deny
 check` and `cargo audit` passed on the tree then (`just deps`), and the build with Rust 1.89 on

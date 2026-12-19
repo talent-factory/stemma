@@ -1,6 +1,8 @@
 # ADR-023: The transfer protocol
 
-**Status:** Accepted for phase 5. Decided by the author on 2026-11-23 and 2026-11-24 (STEMMA-270
+**Status:** Accepted
+
+Accepted for phase 5. Decided by the author on 2026-11-23 and 2026-11-24 (STEMMA-270
 for the format, STEMMA-272 for the mapping to HTTP, with the addenda of STEMMA-56, STEMMA-273,
 STEMMA-274 and STEMMA-276) and carried into the ADRs by STEMMA-280. The module
 `stemma_core::protocol` exists with the first number and the first four messages (STEMMA-283, see

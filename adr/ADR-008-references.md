@@ -1,6 +1,8 @@
 # ADR-008: References: Branches, Tags, and HEAD
 
-**Status:** Accepted. Decisions marked *(confirmed)* earlier keep their date; the rest were
+**Status:** Implemented
+
+Accepted. Decisions marked *(confirmed)* earlier keep their date; the rest were
 confirmed by the author on 2026-10-24 (STEMMA-9). All are implemented in Phase 1. The decision on
 tags (STEMMA-54) was taken on 2026-10-29 and implemented in the store; the operation `tag` and
 the command followed on 2026-10-30 (STEMMA-183), and so did the deletion of a tag (STEMMA-184).

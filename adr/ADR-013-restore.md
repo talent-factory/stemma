@@ -1,6 +1,8 @@
 # ADR-013: Restoring the state before an entry
 
-**Status:** Accepted. Confirmed by the author on 2026-10-21 and implemented: the checkout layer
+**Status:** Implemented
+
+Accepted. Confirmed by the author on 2026-10-21 and implemented: the checkout layer
 (STEMMA-42, PR #74), `Repository::restore` (STEMMA-43 and STEMMA-45, PR #75), and the command
 `stemma op restore` (STEMMA-44, PR #79). The open items at the end are limits that the first
 version has and questions for later; none of them changes a decision above.

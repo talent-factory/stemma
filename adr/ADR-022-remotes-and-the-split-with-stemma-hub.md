@@ -1,6 +1,8 @@
 # ADR-022: Remotes and the split between stemma and stemma-hub
 
-**Status:** Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-269) and, for the
+**Status:** Accepted
+
+Accepted for phase 5. Decided by the author on 2026-11-23 (STEMMA-269) and, for the
 properties that must stay, on 2026-11-24 (STEMMA-277), and carried into the ADRs by STEMMA-280.
 The bare repository is implemented (STEMMA-284, ADR-009), and so are the trait `Transport` with
 its first two requests and the in-memory `Transport` (STEMMA-287, see "The shape of `Transport`");
