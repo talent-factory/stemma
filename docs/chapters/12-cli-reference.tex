@@ -1246,9 +1246,11 @@ ist schon beim Lesen ein Aufruffehler (Exit-Code 2).
 Ohne \type{-c} sind eine Commit-ID (\type{b3:} und 64 Hexadezimalziffern) und ein Tag
 (\type{tags/NAME}) kein Name und ein Aufruffehler (Exit-Code 2), ebenso eine Remote-Referenz;
 \type{heads/NAME} nennt dann den Branch \type{NAME}.
-\item {\bf START:} Nur mit \type{-c}. Ein Branch, ein Tag oder ein Commit (\type{b3:} und 64
-Hexadezimalziffern), auf dem der neue Branch beginnt. START folgt derselben Regel für Namen wie
-\type{--detach} unten: \type{heads/NAME} ist nur der Branch, \type{tags/NAME} nur der Tag,
+\item {\bf START:} Nur mit \type{-c}. Ein Branch, ein Tag, eine Remote-Referenz
+(\type{remotes/REMOTE/heads/NAME} oder \type{remotes/REMOTE/tags/NAME}) oder ein Commit
+(\type{b3:} und 64 Hexadezimalziffern), auf dem der neue Branch beginnt.
+START folgt derselben Regel für Namen wie \type{--detach} unten:
+\type{heads/NAME} ist nur der Branch, \type{tags/NAME} nur der Tag,
 ein blosser Name wird als Branch und als Tag gesucht, und ein Name, der beides ist, bricht den
 Befehl ab (Exit-Code 1, ADR-008). Ohne START beginnt er auf dem Commit,
 zu dem HEAD führt: auf der Spitze des Branchs von HEAD oder auf dem abgekoppelten Commit.

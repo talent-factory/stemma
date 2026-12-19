@@ -3993,6 +3993,17 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     };
     let actor = actor(args.actor)?;
     let repository = open(&args.repository)?;
+    // A branch that exists is a taken name, not a moved branch: say so before the core does, and
+    // before the start, so that the more basic error comes first.
+    if let Some(found) = repository
+        .refs()
+        .branch(&name)
+        .map_err(CliError::BranchRefs)?
+    {
+        return Err(CliError::Branch(UpdateError::Refs(
+            RefError::BranchExists { name, found },
+        )));
+    }
     let start = match &args.start {
         Some(revision) => repository
             .revision_commit(revision)
@@ -4004,16 +4015,6 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
             .ok_or(CliError::NoCommitToBranch)?,
     }
     .object_id();
-    // A branch that exists is a taken name, not a moved branch: say so before the core does.
-    if let Some(found) = repository
-        .refs()
-        .branch(&name)
-        .map_err(CliError::BranchRefs)?
-    {
-        return Err(CliError::Branch(UpdateError::Refs(
-            RefError::BranchExists { name, found },
-        )));
-    }
     repository
         .create_branch(&operation(), &name, start, &actor, &AllowAll)
         .map_err(CliError::Branch)?;
@@ -7017,10 +7018,14 @@ mod tests {
         assert_eq!(made, format!("Created branch feat at {first}\n"));
         let file = std::fs::read_to_string(dir.join(".stemma/refs/heads/feat")).unwrap();
         assert_eq!(file.trim(), first);
-        output(&call, &["branch", "from-tag", "v1"]).unwrap();
-        output(&call, &["branch", "from-branch", "heads/feat"]).unwrap();
-        let file = std::fs::read_to_string(dir.join(".stemma/refs/heads/from-branch")).unwrap();
-        assert_eq!(file.trim(), first);
+        for (branch, start) in [("from-tag", "v1"), ("from-branch", "heads/feat")] {
+            let made = output(&call, &["branch", branch, start]).unwrap();
+            assert_eq!(
+                made,
+                format!("Created branch {branch} at {first}\n"),
+                "{start}"
+            );
+        }
 
         // A remote reference that the clone does not hold is named, and nothing is made.
         let error = output(&call, &["branch", "gone", "remotes/origin/heads/gone"]).unwrap_err();
@@ -7032,14 +7037,29 @@ mod tests {
                 .contains("there is no remote reference `remotes/origin/heads/gone`"),
             "{error}"
         );
+        // A missing branch or tag in the qualified form is named as well.
+        for (start, says) in [
+            ("heads/nowhere", "there is no branch `nowhere`"),
+            ("tags/nowhere", "there is no tag `nowhere`"),
+        ] {
+            let error = output(&call, &["branch", "gone", start]).unwrap_err();
+            assert!(matches!(error, CliError::BranchStart(_)), "{error}");
+            assert!(error.to_string().contains(says), "{error}");
+        }
         assert!(!dir.join(".stemma/refs/heads/gone").exists());
-        // A name that is a branch and a tag is refused, as for `switch -c`.
+        // A taken name is reported before a start that leads nowhere.
+        let error = output(&call, &["branch", "feat", "remotes/origin/heads/gone"]).unwrap_err();
+        assert!(error.to_string().contains("exists already"), "{error}");
+        // A name that is a branch and a tag is refused, as for `switch -c`, and nothing is made.
         output(&call, &["tag", "feat"]).unwrap();
         let error = output(&call, &["branch", "both", "feat"]).unwrap_err();
+        assert!(matches!(error, CliError::BranchStart(_)), "{error}");
+        assert_eq!(error.exit_code(), ExitCode::FAILURE);
         assert!(
             error.to_string().contains("is a branch and a tag"),
             "{error}"
         );
+        assert!(!dir.join(".stemma/refs/heads/both").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

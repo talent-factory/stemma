@@ -222,8 +222,8 @@ pub fn require_unreserved(name: BranchName) -> Result<BranchName, ReservedPrefix
 impl Repository {
     /// The commit that a revision leads to: the tip of a branch, the commit of a tag or of a remote
     /// reference, the answer of the lookup of a plain name, or a commit ID that the store holds.
-    /// Every command that reads a revision as its start or target resolves it here, so that
-    /// `branch NAME START`, `switch -c NAME START`, and `rebase TARGET` accept the same forms.
+    /// `branch NAME START`, `switch -c NAME START`, `switch --detach`, and `rebase TARGET` resolve
+    /// their revision here, so that they accept the same forms.
     ///
     /// # Errors
     ///
@@ -317,6 +317,102 @@ mod tests {
             kind,
             name: name(reference),
         }
+    }
+
+    /// One test per arm of [`Repository::revision_commit`]: what each form leads to, and the
+    /// error of each form that leads nowhere.
+    #[test]
+    fn every_form_of_a_revision_leads_to_its_commit_or_to_its_own_error() {
+        use crate::oplog::OperationName;
+        use crate::repository::InitOptions;
+        use crate::testutil::{write_remote_ref, TempDir};
+        use crate::{Actor, AllowAll};
+
+        let dir = TempDir::new();
+        let actor = Actor::human("daniel").unwrap();
+        let repository =
+            Repository::init(dir.path(), &InitOptions::default(), &actor, &AllowAll).unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one").unwrap();
+        repository
+            .track(&["a.txt".to_owned()], &actor, &AllowAll)
+            .unwrap();
+        let _ = repository.commit("first", &actor, &AllowAll).unwrap();
+        let first = repository.refs().branch(&name("main")).unwrap().unwrap();
+        let operation = |text: &str| OperationName::try_new(text).unwrap();
+        let tag = |text: &str| {
+            repository
+                .create_tag(
+                    &operation("tag"),
+                    &name(text),
+                    first.object_id(),
+                    &actor,
+                    &AllowAll,
+                )
+                .unwrap();
+        };
+        tag("v1");
+        tag("main");
+        repository
+            .create_branch(
+                &operation("branch"),
+                &name("feat"),
+                first.object_id(),
+                &actor,
+                &AllowAll,
+            )
+            .unwrap();
+        write_remote_ref(&repository.metadata_dir(), "origin/heads/feat", first);
+        let tree = repository
+            .objects()
+            .get_commit(&first)
+            .unwrap()
+            .unwrap()
+            .tree()
+            .object_id();
+
+        let resolve = |text: &str| repository.revision_commit(&text.parse().unwrap());
+        for text in [
+            "heads/feat",
+            "tags/v1",
+            "remotes/origin/heads/feat",
+            "feat",
+            "v1",
+            &first.to_string(),
+        ] {
+            assert_eq!(resolve(text).unwrap(), first, "{text}");
+        }
+        let missing = |text: &str| resolve(text).unwrap_err();
+        assert!(matches!(
+            missing("heads/gone"),
+            RevisionError::NoSuchBranch(_)
+        ));
+        assert!(matches!(
+            missing("tags/gone"),
+            RevisionError::Name(NameError::NoSuchTag(_))
+        ));
+        assert!(matches!(
+            missing("remotes/origin/heads/gone"),
+            RevisionError::Name(NameError::NoSuchRemoteReference(_))
+        ));
+        assert!(matches!(
+            missing("gone"),
+            RevisionError::Name(NameError::Unknown(_))
+        ));
+        assert!(matches!(
+            missing("main"),
+            RevisionError::Name(NameError::Ambiguous(_))
+        ));
+        assert!(matches!(
+            missing(&format!("b3:{}", "7".repeat(64))),
+            RevisionError::NoSuchCommit(_)
+        ));
+        // An ID of another kind of object is no commit, and no damage either.
+        let other = missing(&tree.to_string());
+        assert!(matches!(other, RevisionError::Store(_)), "{other}");
+        assert_eq!(
+            crate::failure::Classify::kind(&other),
+            crate::failure::FailureKind::Other
+        );
     }
 
     #[test]
