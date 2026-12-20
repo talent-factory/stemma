@@ -1,7 +1,7 @@
 \chapter[chap:foundations]{Grundlagen}
 
 Dieses Kapitel fasst die Konzepte zusammen, auf denen das System aufbaut.
-Die Abschnitte zu Datenmodell, \gl{working-copy} und Operation Log beschreiben den Stand
+Die Abschnitte zu Datenmodell, \gl{working-copy} und \gl{operation-log} beschreiben den Stand
 nach Phase~3; die übrigen werden mit den Phasen präzisiert.
 
 \section{Datenmodell}
@@ -93,7 +93,7 @@ Beide Ideen passen zu Agenten, die viele Schritte ohne Aufsicht ausführen:
 Ein Konflikt hält den Agenten nicht an,
 und jeder Schritt lässt sich danach nachvollziehen und zurücknehmen.
 
-In Stemma ist das \gl{operation-log} lokal und gehört nicht zum Verlauf (\adr{005}, \adr{011}).
+In Stemma ist das Operation Log lokal und gehört nicht zum Verlauf (\adr{005}, \adr{011}).
 Es hält fest, welche Zeiger eine Operation von welchem auf welchen Wert gesetzt hat, wer sie
 ausgeführt hat und wann. Damit bleibt jeder ersetzte Commit erreichbar, auch der
 Working-Copy-Commit, den ein Snapshot ablöst.

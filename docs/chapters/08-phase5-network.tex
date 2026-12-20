@@ -596,7 +596,7 @@ reference=tab:hub-requests,location=split]
 \stopxtablenext
 \startxrow
 \startxcell \type{POST challenge} \stopxcell
-\startxcell Der Hub antwortet mit einer Challenge. \stopxcell
+\startxcell Der Hub antwortet mit einer \gl{challenge}. \stopxcell
 \stopxrow
 \startxrow
 \startxcell \type{POST token} \stopxcell
@@ -638,7 +638,7 @@ reference=tab:hub-requests,location=split]
 \stopxrow
 \startxrow[bottomframe=on]
 \startxcell \type{POST anchors/log} \stopxcell
-\startxcell Eine Log-ID; die Antwort sind die Anker, die der Hub für das Log hält. \stopxcell
+\startxcell Eine \gl{log-id}; die Antwort sind die Anker, die der Hub für das Log hält. \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
@@ -646,7 +646,7 @@ reference=tab:hub-requests,location=split]
 Die beiden lesenden Anfragen nach einem Bereich sind ein \type{POST}, kein \type{GET}:
 Der Bereich steht als Nachricht im Rumpf, wie der Kern ihn schreibt, sodass der Client auch hier
 die Anfrage nicht selbst liest und der Bereich auf der Leitung nur eine Form hat.
-Ebenso nennt \type{POST anchors/log} die \gl{log-id} im Rumpf, als Nachricht des Kerns.
+Ebenso nennt \type{POST anchors/log} die Log-ID im Rumpf, als Nachricht des Kerns.
 Der Statuscode nennt nur die grobe Klasse eines Fehlers, der genaue Grund steht als Nachricht im
 Rumpf der Antwort.
 So antwortet der alte Name eines umbenannten Repositorys mit 404 und dem Fehler \type{renamed}
@@ -661,7 +661,7 @@ Erklärung auch dann, wenn sich die Regeln des Namespace nicht bestimmen lassen
 (\in{Abschnitt}[sec:namespaces]).
 Eine Anfrage über einer Grenze beantwortet der Hub mit 413 und dem Fehler \type{too-large},
 einen gesperrten Schlüssel mit 403 und dem Fehler \type{key-blocked}.
-Diesen Fehler erhält nur, wer den Schlüssel mit einer signierten \gl{challenge} oder einem Token
+Diesen Fehler erhält nur, wer den Schlüssel mit einer signierten Challenge oder einem Token
 belegt hat, und er nennt weder den Grund der Sperre noch ein Repository.
 Der Klon folgt keiner Weiterleitung, damit ein Token nie an einen anderen Host geht.
 Ein Fetch oder Klon eines öffentlichen Repositorys kostet vier Anfragen: die Liste der

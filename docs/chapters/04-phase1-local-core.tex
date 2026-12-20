@@ -179,7 +179,7 @@ Ein älteres Programm weist damit ein neueres Repository zurück, statt es zu be
 \item Es ruft \type{authorize} mit dem Akteur auf,
 wie jede \gl{operation}, die ein Repository ändert.
 \item Es baut den Ordner unter einem temporären Namen neben \type{.stemma} auf.
-\item Es schreibt \type{format}, HEAD, den ersten Working-Copy-Commit und den ersten Eintrag
+\item Es schreibt \type{format}, HEAD, den ersten \gl{working-copy-commit} und den ersten Eintrag
 des Logs.
 \item Es schreibt alle neuen Dateien und Ordner auf den Datenträger.
 \item Es benennt den Ordner in \type{.stemma} um und sichert das Verzeichnis darüber.
@@ -563,7 +563,7 @@ dass die Objekte gesichert sind, bevor ein Eintrag im Log oder ein Zeiger sie ne
 
 \section{Arbeitskopie und Commits}
 
-Die Arbeitskopie ist in Stemma selbst ein Commit, der \gl{working-copy-commit} (\adr{010}).
+Die Arbeitskopie ist in Stemma selbst ein Commit, der Working-Copy-Commit (\adr{010}).
 Einen Index wie bei Git gibt es nicht:
 Verfolgt sind genau die Dateien, die im Baum des Working-Copy-Commits stehen.
 Die Befehle, die den Stand der Arbeitskopie brauchen,

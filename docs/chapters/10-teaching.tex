@@ -1035,7 +1035,8 @@ Ein Agent, der Code und Tests schreibt, teilt in beiden dieselben blinden Flecke
 Das Projekt setzt deshalb auf Prüfungen, die nicht vom Autor abhängen.
 \type{just ci} prüft das Format, führt Clippy mit \type{-D warnings} aus,
 baut die Dokumentation der Crates ohne Warnung,
-prüft die Zeilen der Dokumentation und führt die Tests aus,
+prüft die Zeilen der Dokumentation und die Verweise des Buches auf Glossar und Entscheidungen,
+sucht liegengebliebene Dateien wie \type{*.bak} und führt die Tests aus,
 die Unit-Tests im Kern und die Integrationstests,
 die jeden Befehl als eigenen Prozess aufrufen.
 \type{just ci} muss vor jedem Commit durchlaufen.

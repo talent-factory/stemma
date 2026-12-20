@@ -93,7 +93,7 @@ Working-Copy-Commit weg; die Zeile zeigt diesen Worktree. \stopxcell
 \startxcell \type{pr} \stopxcell
 \startxcell Die Zeile zeigt \type{pr merge}: Er bewegt \type{main} und zieht den Worktree nach,
 der \type{main} ausgecheckt hat. \type{open}, \type{approve} und \type{close} schreiben eine
-Erklärung und einen Eintrag; den Hub erreichen alle nur über ein Remote. \stopxcell
+Erklärung und einen Eintrag; den Hub erreichen alle nur über ein \gl{remote}. \stopxcell
 \stopxrow
 \startxrow
 \startxcell \type{check}, \type{lease} \stopxcell
@@ -703,7 +703,7 @@ aber die Ausgabe liess sich nicht schreiben. \stopxcell
 \startxrow
 \startxcell[width=0.26\textwidth] \type{lease} \stopxcell
 \startxcell[width=0.35\textwidth] Der Eintrag steht im Log,
-aber die Datei der Lease oder der Beweis nicht,
+aber die Datei der \gl{lease} oder der Beweis nicht,
 oder die Ausgabe liess sich nicht schreiben. \stopxcell
 \startxcell Zeigt \type{lease show} noch den alten Stand, den Aufruf wiederholen;
 fehlt nach \type{override} der Beweis, \type{lease release} und \type{lease take}.
@@ -2827,7 +2827,7 @@ Purge.
 3  2023-11-14T22:13:20Z  human daniel  (purged)
 \stoptyping
 
-{\bf Lease.} Die vier Einträge der \gl{lease} (\adr{004}, \adr{011}) zeigen die Operation
+{\bf Lease.} Die vier Einträge der Lease (\adr{004}, \adr{011}) zeigen die Operation
 \type{lease-acquire}, \type{lease-release}, \type{lease-takeover} oder \type{lease-override}
 und in einer zweiten Zeile den Branch, den bisherigen Inhaber (\type{from}), das Ablaufdatum
 (\type{expires}) und die Begründung (\type{reason}), soweit der Eintrag sie hat.
@@ -2876,7 +2876,7 @@ Ein Purge ersetzt ihn durch einen Stub, wenn er einen der beiden Commits umschre
 \stoptyping
 
 {\bf Schlüssel des Hubs.} Der Eintrag,
-mit dem ein Mensch den \gl{key-of-the-hub} eines \gl[remote]{Remote} neu
+mit dem ein Mensch den \gl{key-of-the-hub} eines Remote neu
 festhält (\adr{011}, \adr{026}), zeigt die Operation \type{remote-pin} und in der zweiten Zeile das
 Remote, den Fingerabdruck des bisherigen Schlüssels (\type{old}, \type{-}, wenn die
 Konfiguration keinen hielt) und den des neuen (\type{new}).
