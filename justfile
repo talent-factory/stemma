@@ -292,9 +292,12 @@ figures:
     done
 
 # Build the book (ConTeXt → docs/main.pdf); fails on an unknown reference in main.log.
+# The ADR links of the book point to the tag `v<version>` when HEAD carries it (the build of a
+# release), and to `main` otherwise, where a new ADR has no tag yet.
 [group('Documentation')]
 book: figures
-    cd {{docs_dir}} && STEMMA_VERSION={{version}} context --nonstopmode main.tex
+    if git tag --points-at HEAD | grep -qx "v{{version}}"; then ref="v{{version}}"; else ref=main; fi; \
+      cd {{docs_dir}} && STEMMA_VERSION={{version}} STEMMA_ADR_REF="$ref" context --nonstopmode main.tex
     if grep -n "unknown reference" {{docs_dir}}/main.log; then echo "main.log: unknown references" >&2; exit 1; fi
 
 # Build the book and open the PDF.

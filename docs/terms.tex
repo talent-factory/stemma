@@ -106,16 +106,18 @@ end
 % Decisions
 % ------------------------------------------------------------------
 
-% An entry links the full text of its ADR at the tag of the version that the book describes.
-% `just book` passes the version from `Cargo.toml` as STEMMA_VERSION, so the tag follows it and
-% the version is still written in one place only. Without STEMMA_VERSION (a run of `context`
-% by hand) the links point to `main` and the log says so.
+% An entry links the full text of its ADR on GitHub at STEMMA_ADR_REF, which `just book` sets:
+% the tag `v<version>` (the version from `Cargo.toml`) when the book is built on the commit of
+% that tag, as for a release, and `main` otherwise. A draft thus never links to a tag that does
+% not exist yet, and the version is still written in one place only. Without STEMMA_ADR_REF
+% (a run of `context` by hand) the links point to `main` and the log says so.
 \startluacode
-local version = os.getenv("STEMMA_VERSION")
-if not version or version == "" then
-    logs.report("terms", "STEMMA_VERSION is not set, the ADR links point to main")
+local ref = os.getenv("STEMMA_ADR_REF")
+if not ref or ref == "" then
+    logs.report("terms", "STEMMA_ADR_REF is not set, the ADR links point to main")
+    ref = "main"
 end
-userdata.stemmaadrref = (version and version ~= "") and ("v" .. version) or "main"
+userdata.stemmaadrref = ref
 \stopluacode
 \edef\stemmaadrurl
   {https://github.com/talent-factory/stemma/blob/\directlua{tex.sprint(userdata.stemmaadrref)}/adr/}

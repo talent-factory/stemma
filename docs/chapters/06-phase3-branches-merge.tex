@@ -59,7 +59,7 @@ Das Problem der Arbeit mit Agenten: Ohne diese Regel schreibt ein Snapshot die D
 anderen als Änderung des Akteurs fest, der ihn auslöst, und die Herkunft geht verloren.
 Die Übernahme entscheidet, wessen Änderungen gelten; deshalb darf sie nur ein Mensch
 (\in{Kapitel}[chap:architecture] nennt die Gründe).
-Umgesetzt; \in{Kapitel}[chap:phase1] beschreibt die Regel, der Anhang die Befehle.
+Umgesetzt; \in{Kapitel}[chap:phase1] beschreibt die Regel, \in{Anhang}[chap:cli] die Befehle.
 Die zweite Arbeitskopie baut darauf auf.
 \item Eine zweite Arbeitskopie desselben Repositories: ein Worktree mit eigenem HEAD, eigenem
 Working-Copy-Commit und eigenem Eigentümer, auf einem Branch, den sonst kein Worktree ausgecheckt
@@ -477,7 +477,7 @@ Zeiger: Er legt einen Branch an, benennt einen um oder löscht einen und listet 
 kein Argument folgt. Arbeitsverzeichnis und Working-Copy-Commit bleiben unberührt, und der Befehl
 macht keinen Snapshot. Jede Änderung ist ein Aufruf mit einem einzigen Eintrag im Operation Log,
 der Operation \type{branch}. Wer einen Branch angelegt, umbenannt oder gelöscht hat und wann,
-steht also im Log. Der Anhang beschreibt Aufruf, Ausgabe und Exit-Codes.
+steht also im Log. \in{Anhang}[chap:cli] beschreibt Aufruf, Ausgabe und Exit-Codes.
 
 Alle drei Änderungen folgen der Write-Ahead-Regel der Zeigerbewegung (\in{Kapitel}[chap:phase1]):
 Unter der Sperre der Referenzen prüft der Kern den Namen und den erwarteten Wert,
@@ -671,7 +671,8 @@ Wurzel zuerst. Der Befehl liest nur und hat keine JSON-Form.
 \item Ein Worktree, dessen Verzeichnis ohne Stemma gelöscht wurde, bleibt in der Liste,
 und sein Branch bleibt belegt, bis \type{worktree remove} sein Zustandsverzeichnis entfernt.
 \type{worktree repair} für einen verschobenen Worktree gibt es noch nicht.
-\item Ein Git-Worktree ist etwas anderes (Anhang): Er hat kein Zustandsverzeichnis von Stemma.
+\item Ein Git-Worktree ist etwas anderes (\in{Anhang}[chap:cli]):
+Er hat kein Zustandsverzeichnis von Stemma.
 \item Das Log ist eines für alle Worktrees, HEAD und der Working-Copy-Commit gehören aber je
 einem. Ein Eintrag, der nicht im Worktree der Wurzel entstand, trägt darum den Namen seines
 Worktrees (eine Zeile \type{worktree}, ADR-011); die Einträge der Wurzel bleiben, wie sie waren.
@@ -1387,7 +1388,8 @@ M src/main.rs
 \stoptyping
 
 Als Start nimmt \type{switch -c} einen Branch, einen Tag oder einen Commit.
-Die Regeln für einen Namen, der Branch und Tag zugleich ist, stehen im Anhang (ADR-008).
+Die Regeln für einen Namen, der Branch und Tag zugleich ist,
+stehen in \in{Anhang}[chap:cli] (ADR-008).
 Der Eintrag 23 legt den Branch an, setzt HEAD darauf und ersetzt den Working-Copy-Commit
 durch einen leeren Commit auf dem Tag.
 Die Dateien ändern sich nicht, denn der Tree des Tags ist der von \type{main}.

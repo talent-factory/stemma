@@ -137,8 +137,11 @@ The macros are defined in `docs/terms.tex`.
 - A glossary entry is declared in `docs/glossary.tex` with `\glossaryentry{key}{term}{definition}`,
   in the order of the German term. A decision is an entry `\decision[...]{summary}` in
   `docs/chapters/14-decisions.tex`, in the order of the number.
-- The full text of an ADR is linked on GitHub at the tag `v<version>`. The version comes from
-  `Cargo.toml` through `STEMMA_VERSION`; never write it into the book.
+- The full text of an ADR is linked on GitHub. `just book` links the tag `v<version>` when HEAD
+  carries it (the build of a release) and `main` otherwise, so a new ADR never links to a tag that
+  does not exist yet. The version comes from `Cargo.toml`; never write it into the book.
+- Refer to an appendix by its reference, such as `\in{Anhang}[chap:cli]`, not as \quotation{der
+  Anhang}: the book has more than one.
 - A key without an entry is an unknown reference, and `just book` fails on it.
 - A new ADR gets an entry in the appendix of decisions in the same pull request, and a changed
   status changes the status of its entry.
