@@ -602,10 +602,12 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
         p.send(moves, &daniel()).unwrap();
     }
     let clone = p.m.f.clone.clone();
-    // The clone holds the rewritten commit, a tip of both purges, without its parent, as a
-    // crash while a batch is put in place can leave it; the hub no longer lists a reference
-    // that reaches the parent.
+    // A local branch of the clone names the new tip, so the check of the fetch finds every
+    // listed commit complete without a read of the history below the own references.
     p.m.f.set("base", root);
+    // The clone holds the rewritten commit, a tip of both purges, without its parent, as a
+    // crash while a batch is put in place can leave it; no reference of the hub reaches the
+    // parent any more, so the fetch does not bring it back.
     std::fs::remove_file(clone.objects().object_path(&between.object_id())).unwrap();
     assert!(clone.objects().get_commit(&rewritten).unwrap().is_some());
     let range = crate::protocol::held::Range::try_new(1, None).unwrap();

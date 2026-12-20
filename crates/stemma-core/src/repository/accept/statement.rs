@@ -635,7 +635,9 @@ pub(super) enum Gap {
     /// without its parents, and the hub no longer serves the removed history. Every statement
     /// before the cut that names a commit which the new tip and the present tip of `main` do not
     /// reach is void then, as a failure must not let a statement count; the fetch goes on. Where
-    /// the walk of the new tip fails itself, only what the present tip of `main` reaches is kept.
+    /// the walk of the new tip fails itself, only the new tip and what the present tip of `main`
+    /// reaches are kept. What the listed references of the hub reach is not: a branch can still
+    /// reach the removed history, and the hub voids a statement about it (ADR-025).
     Unjudged,
 }
 
@@ -667,6 +669,8 @@ pub(super) fn voided_by_cut(
     match old {
         Ok(old) => voided_within(held, cut.entry, store, live, &kept, &old, void),
         Err(HistoryError::Missing { child: Some(_), .. }) if gap == Gap::Unjudged => {
+            // The new tip is kept by definition, even where its own walk failed.
+            kept.insert(cut.new);
             Ok(outside_kept(held, cut.entry, &kept, void))
         }
         Err(error) => Err(error),
@@ -809,8 +813,9 @@ pub(crate) fn reaches_past(
 }
 
 /// [`voided_by_purges`] for the store of a clone, without what the references of the hub reach,
-/// so an absent commit counts as kept. A failure of the store must not let a statement count, so
-/// every statement that lies before a purge and names a commit is void then:
+/// so an absent commit counts as kept. A missing parent below a tip of a purge leaves that purge
+/// unjudged ([`Gap::Unjudged`]), as in the fetch. A failure of the store must not let a statement
+/// count, so every statement that lies before a purge and names a commit is void then:
 /// [`statements_of_open_pulls`] has no way to report the error. The fetch reports it instead
 /// ([`selection_of_fetch`], STEMMA-405).
 fn voided_or_all(
@@ -914,7 +919,9 @@ fn evidence_of(
 /// is history that the clone does not need for a verdict. A statement that lies before the entry
 /// of a purge and names a commit that the purge removed is not selected; where the store of the
 /// clone fails, none that lies before a purge and names a commit is, as this selection has no way
-/// to report the error. The fetch of a clone fails instead (STEMMA-405).
+/// to report the error. The fetch of a clone fails instead (STEMMA-405). Where a parent below a
+/// tip of a purge is missing, none is that lies before that purge and names a commit outside the
+/// kept history, as in the fetch ([`Gap::Unjudged`], STEMMA-413).
 ///
 /// `held` and `record` are what the hub answered to the two reading requests from number 1 on,
 /// `register` is the one at the tip of `main`, and `store` the store of the clone; both name
