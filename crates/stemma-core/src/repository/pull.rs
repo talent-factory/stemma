@@ -474,7 +474,8 @@ impl Repository {
         if signed_head != head {
             return Err(PullError::HeadMoved { number });
         }
-        let authors = self.pull_authors(&head)?;
+        let hub = pull.repository().map(|repository| (repository, remote));
+        let authors = self.pull_authors(&head, hub)?;
         if let Some(reason) = self_approval(actor, pull.opener(), &authors) {
             return Err(PullError::SelfApproval { number, reason });
         }
@@ -518,7 +519,8 @@ impl Repository {
         // and after a merge `main` has all of them, so no author would be found.
         let pull = open_pull_of(&evidence.pulls, pull.into())?;
         let head = self.pull_head(pull, None)?;
-        let authors = self.pull_authors(&head)?;
+        let hub = pull.repository().map(|repository| (repository, None));
+        let authors = self.pull_authors(&head, hub)?;
         let proof = |approval: &Approval| -> Result<(), String> {
             proof_of(
                 register,
@@ -570,17 +572,7 @@ impl Repository {
                 branch: branch.clone(),
             });
         };
-        // A named remote counts only if it has the repository of the pull request: the
-        // reference of another hub names no head of it.
-        let remotes: Vec<RemoteName> = self
-            .remotes()
-            .map_err(PullError::Remote)?
-            .into_iter()
-            .filter(|(name, config)| {
-                config.repository == repository && remote.is_none_or(|wanted| wanted == name)
-            })
-            .map(|(name, _)| name)
-            .collect();
+        let remotes = self.remotes_of(repository, remote)?;
         let mut found: Vec<(RemoteName, CommitId)> = Vec::new();
         for remote in remotes {
             let name = RemoteRefName {
@@ -605,6 +597,33 @@ impl Repository {
         }
     }
 
+    /// The remotes with the repository `repository`: `remote` alone if it is named and has that
+    /// repository, as the reference of another hub says nothing of this one, and else every
+    /// remote that has it. A named remote reads only its own configuration, so a damaged
+    /// configuration of another remote does not stop it.
+    fn remotes_of(
+        &self,
+        repository: RepositoryId,
+        remote: Option<&RemoteName>,
+    ) -> Result<Vec<RemoteName>, PullError> {
+        Ok(match remote {
+            Some(name) => self
+                .remote(name)
+                .map_err(PullError::Remote)?
+                .filter(|config| config.repository == repository)
+                .map(|_| name.clone())
+                .into_iter()
+                .collect(),
+            None => self
+                .remotes()
+                .map_err(PullError::Remote)?
+                .into_iter()
+                .filter(|(_, config)| config.repository == repository)
+                .map(|(name, _)| name)
+                .collect(),
+        })
+    }
+
     /// The tip of `branch`.
     pub(super) fn branch_head(&self, branch: &BranchName) -> Result<CommitId, PullError> {
         self.refs()
@@ -617,6 +636,13 @@ impl Repository {
 
     /// The writers of the commits that a pull request with the head `head` brings: those that
     /// `head` reaches and `main` does not.
+    ///
+    /// For a pull request of a hub, `hub` names its repository and, where the statement or the
+    /// merge goes to one, the remote. `main` is then also the tip of `main` on that hub as the
+    /// clone last fetched it: `remotes/<remote>/heads/main` of that remote, or of every remote
+    /// with the repository if none is named (STEMMA-418). The hub judges against its own `main`, and a
+    /// reviewer who only fetched has no local `main` that follows it: a commit of theirs that
+    /// reached `main` on the hub through another clone is no part of the pull request.
     ///
     /// A writer is the author of such a commit, and the actor of the entry of the log that first
     /// brought such a commit under a branch, a tag, or the working copy, whichever it was and
@@ -631,17 +657,40 @@ impl Repository {
     /// with the actor; the actor of the entry is the one that the authorizer let in (in open mode
     /// that is a claim as well, ADR-003). So a commit under a foreign author name still counts
     /// the actor that put it on a branch (ADR-004 rule 4, STEMMA-255).
-    pub(super) fn pull_authors(&self, head: &CommitId) -> Result<Vec<Actor>, PullError> {
+    pub(super) fn pull_authors(
+        &self,
+        head: &CommitId,
+        hub: Option<(RepositoryId, Option<&RemoteName>)>,
+    ) -> Result<Vec<Actor>, PullError> {
         let store = self.objects();
         let own = history::ancestors(store, *head, Parents::All, None)?;
         let main = BranchName::try_new(TARGET).expect("`main` is a branch name");
-        let known: HashSet<CommitId> = match self.refs().branch(&main).map_err(PullError::Refs)? {
+        let local = self.refs().branch(&main).map_err(PullError::Refs)?;
+        let mut remote_tips: Vec<CommitId> = Vec::new();
+        if let Some((repository, remote)) = hub {
+            for remote in self.remotes_of(repository, remote)? {
+                let name = RemoteRefName {
+                    remote,
+                    kind: RefKind::Branch,
+                    name: main.clone(),
+                };
+                if let Some(value) = self.refs().remote_ref(&name).map_err(PullError::Refs)? {
+                    remote_tips.push(value.commit);
+                }
+            }
+        }
+        let mut known: HashSet<CommitId> = match local {
             Some(tip) => history::ancestors(store, tip, Parents::All, None)?
                 .into_iter()
                 .map(|(id, _)| id)
                 .collect(),
             None => HashSet::new(),
         };
+        // A remote reference may name a commit that a purge removed (ADR-014): its walk ends
+        // there, as the walk of `reach` does.
+        for tip in remote_tips {
+            reach(store, &mut known, &HashSet::new(), tip)?;
+        }
         let mut authors: Vec<Actor> = Vec::new();
         for (id, commit) in &own {
             if !known.contains(id) && !authors.contains(commit.author()) {

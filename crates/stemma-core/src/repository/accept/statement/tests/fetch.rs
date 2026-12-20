@@ -1105,3 +1105,111 @@ fn a_pull_request_without_a_hub_takes_no_head_from_a_remote_reference() {
         Err(PullError::NoSuchBranch { .. })
     ));
 }
+
+/// A commit that reached `main` on the hub is no part of a pull request of that hub, even where
+/// the local `main` of the clone lacks it: its author may approve what the pull request brings on
+/// top of it (STEMMA-418). The `main` of a remote of another repository does not count.
+#[test]
+fn a_commit_in_main_of_the_hub_makes_its_author_no_writer_of_the_pull_request() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    // Daniel's commit on top of Ana's, as the new head of the pull request.
+    let objects = clone.objects();
+    let tree = objects
+        .get_commit(&started.feature)
+        .unwrap()
+        .unwrap()
+        .tree();
+    let commit = crate::object::Commit::try_new(
+        tree,
+        vec![started.feature],
+        crate::change::ChangeId::generate().unwrap(),
+        actor(),
+        2,
+        "more",
+    )
+    .unwrap();
+    let more = objects.put_commit(&commit).unwrap();
+    let meta = dir.path().join("clone").join(crate::object::METADATA_DIR);
+    let origin_ref = meta.join("refs/remotes/origin/heads/feature");
+    let mut value = crate::remote::RemoteRef::parse(&fs::read(&origin_ref).unwrap()).unwrap();
+    value.commit = more;
+    fs::write(&origin_ref, value.encode()).unwrap();
+    let ana = Actor::human("ana").unwrap();
+    let refused = |clone: &Repository| {
+        let error = clone
+            .approve_pull(held.hash(), &ana, None, None, &AllowAll)
+            .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                PullError::SelfApproval {
+                    reason: crate::allowed::SelfApproval::Author,
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    };
+    // Ana's commit is not in `main` anywhere the clone knows of: she wrote part of the head.
+    refused(&clone);
+
+    // `main` of a remote of another hub holds her commit; that hub judges no such statement.
+    let config = fs::read_to_string(meta.join("remotes/origin")).unwrap();
+    fs::write(
+        meta.join("remotes/foreign"),
+        config.replace(REPOSITORY, &"ff".repeat(16)),
+    )
+    .unwrap();
+    value.commit = started.feature;
+    let foreign_main = meta.join("refs/remotes/foreign/heads/main");
+    fs::create_dir_all(foreign_main.parent().unwrap()).unwrap();
+    fs::write(&foreign_main, value.encode()).unwrap();
+    refused(&clone);
+
+    // A second remote of the hub, `mirror`, has the same head, and its `main` names a commit that
+    // a purge removed (ADR-014): the walk ends there and refuses nothing for it.
+    fs::write(meta.join("remotes/mirror"), &config).unwrap();
+    let mirror_feature = meta.join("refs/remotes/mirror/heads/feature");
+    fs::create_dir_all(mirror_feature.parent().unwrap()).unwrap();
+    fs::write(&mirror_feature, fs::read(&origin_ref).unwrap()).unwrap();
+    let lost = crate::object::Commit::try_new(
+        tree,
+        vec![started.root],
+        crate::change::ChangeId::generate().unwrap(),
+        actor(),
+        3,
+        "lost",
+    )
+    .unwrap();
+    let lost = objects.put_commit(&lost).unwrap();
+    assert!(objects.remove(&lost.object_id()).unwrap());
+    value.commit = lost;
+    fs::write(meta.join("refs/remotes/mirror/heads/main"), value.encode()).unwrap();
+    refused(&clone);
+
+    // The fetch of `origin` shows her commit in `main` of the hub: the pull request brings only
+    // Daniel's commit. Named, `mirror` judges by its own `main`, which lacks her commit; unnamed,
+    // every remote of the hub counts, and Ana approves.
+    value.commit = started.feature;
+    fs::write(meta.join("refs/remotes/origin/heads/main"), value.encode()).unwrap();
+    let mirror = RemoteName::try_new("mirror").unwrap();
+    let error = clone
+        .approve_pull_from(held.hash(), Some(&mirror), &ana, None, None, &AllowAll)
+        .unwrap_err();
+    assert!(matches!(error, PullError::SelfApproval { .. }), "{error}");
+    let entry = clone
+        .approve_pull(held.hash(), &ana, None, None, &AllowAll)
+        .unwrap();
+    assert_eq!(entry.pull().unwrap().commit(), Some(&more));
+    assert_eq!(
+        clone.recount_approvals(held.hash(), None).unwrap().count(),
+        1
+    );
+    // Daniel wrote the head, so he still does not approve it.
+    let error = clone
+        .approve_pull(held.hash(), &actor(), None, None, &AllowAll)
+        .unwrap_err();
+    assert!(matches!(error, PullError::SelfApproval { .. }), "{error}");
+}

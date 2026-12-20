@@ -311,7 +311,7 @@ impl Repository {
             .collect();
         let writers = match register {
             Some(_) => self
-                .pull_authors(&head)
+                .pull_authors(&head, pull.repository().map(|id| (id, Some(remote))))
                 .map_err(|error| gate(GateError::Pull(error)))?,
             None => Vec::new(),
         };

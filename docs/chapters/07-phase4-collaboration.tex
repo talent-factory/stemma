@@ -387,6 +387,13 @@ keine Signatur und damit keinen Zeitraum, in dem sich der Kopf bewegen könnte.
 \item Niemand gibt seine eigene Arbeit frei: Der Reviewer ist weder der Eröffner noch der Autor
 eines Commits, den der Pull Request mitbringt (das sind die Commits, die der Kopf erreicht und
 \type{main} nicht).
+Bei einem Pull Request eines Hubs zählt neben dem lokalen \type{main} auch \type{main} des Hubs,
+wie der Klon es zuletzt geholt hat (\type{remotes/<remote>/heads/main}):
+das des Remotes, an das die Freigabe oder der Merge geht, sonst das aller Remotes des Hubs,
+denn der Hub urteilt nach seinem eigenen \type{main}.
+Ein Commit davon, den ein Purge entfernt hat, beendet nur den Weg durch die Geschichte.
+Wer nur geholt hat und dessen eigener Commit über einen anderen Klon schon in \type{main} des
+Hubs liegt, gilt deshalb nicht als Autor des Pull Request.
 Als Schreiber eines solchen Commits zählt auch der Akteur des Eintrags im Log, der den Commit
 als erster unter irgendeinen Branch, ein Tag oder die Working Copy gebracht hat; ein späterer
 Branch auf demselben Commit, etwa zum Ansehen, zählt nicht.
