@@ -123,7 +123,7 @@ skill in review mode on new or rewritten prose.
 ## Glossary and decisions
 
 The book has two appendices after the command line reference: the glossary
-(`chapters/13-glossary.tex`) and the decisions (`chapters/14-decisions.tex`).
+(`docs/chapters/13-glossary.tex`) and the decisions (`docs/chapters/14-decisions.tex`).
 The macros are defined in `docs/terms.tex`.
 
 - `\gl{key}` prints the term of a glossary entry and links it; `\gl[key]{form}` prints another
@@ -134,7 +134,7 @@ The macros are defined in `docs/terms.tex`.
   counted; use the macro where the reader is meant to follow the reference.
 - A glossary entry is declared in `docs/glossary.tex` with `\glossaryentry{key}{term}{definition}`,
   in the order of the German term. A decision is an entry `\decision[...]{summary}` in
-  `chapters/14-decisions.tex`, in the order of the number.
+  `docs/chapters/14-decisions.tex`, in the order of the number.
 - The full text of an ADR is linked on GitHub at the tag `v<version>`. The version comes from
   `Cargo.toml` through `STEMMA_VERSION`; never write it into the book.
 - A key without an entry is an unknown reference, and `just book` fails on it.

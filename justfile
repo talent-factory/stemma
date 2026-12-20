@@ -291,7 +291,7 @@ figures:
         rsvg-convert --format=pdf --output="{{docs_dir}}/images/$(basename "${svg%.svg}").pdf" "$svg"
     done
 
-# Build the book (ConTeXt → docs/main.pdf).
+# Build the book (ConTeXt → docs/main.pdf); fails on an unknown reference in main.log.
 [group('Documentation')]
 book: figures
     cd {{docs_dir}} && STEMMA_VERSION={{version}} context --nonstopmode main.tex

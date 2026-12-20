@@ -7,9 +7,10 @@
 %
 % A glossary entry is declared in `glossary.tex` with \glossaryentry{key}{term}{definition},
 % where the key is the English term of `GLOSSARY.md` in lower case, with hyphens for spaces.
-% A key without an entry or without a decision prints no term; it shows up as an unknown
-% reference in `main.log`, on which `just book` fails. A decision is written in
-% `chapters/14-decisions.tex` with \decision[...]{summary}.
+% A key without an entry, or a number without a decision, is an unresolved reference:
+% \gl{key} then prints nothing, while \gl[key]{form} and \adr{nnn} print their text without a
+% target. It shows up as an unknown reference in `main.log`, on which `just book` fails.
+% A decision is written in `chapters/14-decisions.tex` with \decision[...]{summary}.
 %
 % Every use records its page in the register `termpages`; an entry lists those pages as links,
 % each page once. The register itself is never placed.

@@ -7,7 +7,8 @@ und führt auf die Seiten zurück, die ihn nennen.
 \decision[number=010, file=ADR-010-working-copy.md,
   title={Die Arbeitskopie ist ein Commit},
   status={Umgesetzt}]
-  {Ein Repository hat einen Working-Copy-Commit, dessen Tree die Dateien im Verzeichnis sind.
+  {Ein Repository hat einen Working-Copy-Commit,
+  dessen Tree die verfolgten Dateien im Verzeichnis sind.
   Vor jedem Befehl baut Stemma den Tree des Arbeitsverzeichnisses;
   weicht er ab, ersetzt ein neuer Working-Copy-Commit den alten,
   mit denselben Eltern und derselben Change-ID.
@@ -33,6 +34,6 @@ und führt auf die Seiten zurück, die ihn nennen.
   Ein Prüfergebnis gilt für ein Paar aus geprüftem Commit und Spitze von \type{main};
   die Risikostufe der Änderung entscheidet, ob es nach einer Bewegung von \type{main} noch reicht.
   Das Gate schreibt die Objekte des Merges vor der Sperre
-  und bewegt \type{main} danach mit einem Vergleichen-und-Tauschen.
+  und bewegt \type{main} danach mit einem Compare-and-Swap.
   Schranken lassen eine Änderung warten: die Pause an einer roten Spitze,
   das Fenster ungeprüfter Commits und die Reservierung.}
