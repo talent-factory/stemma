@@ -27,11 +27,12 @@
 //! 2026-12-19, STEMMA-406): the purge on the hub moves or deletes every branch that reaches a
 //! removed commit, so the fetch that recorded it moved such a branch away from the commit that
 //! the clone held, and the entry `fetch` keeps that old commit. Where the clone still holds it,
-//! and neither the new history nor a remote reference after the fetch reaches it, the plan names
-//! that remote branch ([`FollowPurgePlan::moved_away`]), and the command warns instead of saying
-//! that there is nothing to purge. The reference widens neither history nor the guard of STEMMA-387: a branch
-//! that the hub rebased or deleted for another reason looks the same, so it is a hint, not a
-//! removed commit.
+//! and neither the new history nor a remote branch of the remote reaches it, after the fetch or
+//! today, the plan names that remote branch ([`FollowPurgePlan::moved_away`]), and the command
+//! warns instead of saying that there is nothing to purge. The branch widens neither history nor
+//! the guard of STEMMA-387: a branch that the hub rebased or deleted for another reason looks the
+//! same, so it is a hint, not a removed commit. Where the follow derives blobs, it looks for no
+//! such branch.
 //!
 //! If a rewrite does not match, the owner rewrote the history in another way than a purge does,
 //! and the command refuses: a new clone is the way out. The rewrite is the same as that of the
@@ -82,10 +83,9 @@ pub struct FollowPurgeCheck {
 }
 
 /// A remote branch other than `main` that an entry `fetch` which recorded a purge moved away from
-/// a commit that the clone still holds, and that neither the new history nor a remote reference
-/// after the fetch reaches (STEMMA-406). A commit of
-/// the clone that reached `main` on the hub through this branch may hold a purged blob that the
-/// follow does not see.
+/// a commit that the clone still holds, and that neither the new history nor a remote branch of
+/// the remote reaches, after the fetch or today (STEMMA-406). A commit of the clone that reached
+/// `main` on the hub through this branch may hold a purged blob that the follow does not see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MovedAway {
     /// The remote branch.
@@ -458,7 +458,15 @@ impl Repository {
             // removed only commits that its fetches never brought. A commit of its own that
             // reached `main` on the hub by another branch is not part of that history, but the
             // recording fetch moved that branch away from it (STEMMA-406).
-            plan.moved_away = moved_away(objects, remote, &of_remote, &cuts, &kept)?;
+            let today: Vec<CommitId> = self
+                .refs()
+                .remote_refs()
+                .map_err(|error| FollowPurgeError::Plan(PurgeError::Refs(error)))?
+                .into_iter()
+                .filter(|(name, _)| &name.remote == remote && name.kind == RefKind::Branch)
+                .map(|(_, reference)| reference.commit)
+                .collect();
+            plan.moved_away = moved_away(objects, remote, &of_remote, &cuts, &kept, &today)?;
             return Ok(plan);
         }
         plan.blobs = derive_blobs(objects, &kept, &removed).map_err(FollowPurgeError::Plan)?;
@@ -541,14 +549,17 @@ impl Repository {
 /// The remote branches of `remote` other than `main` that an entry of `entries` which recorded
 /// one of `cuts` moved away from a commit that `objects` holds, in the order of the log and
 /// without repeats. A branch is moved away from its old commit if neither `kept`, the new
-/// history, nor a remote reference of the remote after the entry reaches that commit: a branch
-/// that only moved forward, or one that was deleted after it was merged into another, is not.
+/// history, nor a remote branch of the remote reaches that commit, as the entry left it or as
+/// `today` names it: a branch that only moved forward, or one that was deleted after it was
+/// merged into another, is not. The entry lists only the references that it moved, so `today`
+/// stands in for the ones that it left alone.
 fn moved_away(
     objects: &FsObjectStore,
     remote: &RemoteName,
     entries: &[Entry],
     cuts: &[super::super::statements::RecordedCut],
     kept: &HashSet<CommitId>,
+    today: &[CommitId],
 ) -> Result<Vec<MovedAway>, FollowPurgeError> {
     let recording: BTreeSet<u64> = cuts.iter().map(|cut| cut.number).collect();
     let mut found: Vec<MovedAway> = Vec::new();
@@ -598,7 +609,9 @@ fn moved_away(
         // damage, as in the walk of the old history.
         let present = reached_from_all(
             objects,
-            of_remote().filter_map(|(_, moved)| moved.after().map(|reference| reference.commit)),
+            of_remote()
+                .filter_map(|(_, moved)| moved.after().map(|reference| reference.commit))
+                .chain(today.iter().copied()),
         )
         .map_err(|error| FollowPurgeError::Plan(PurgeError::History(error)))?;
         found.extend(

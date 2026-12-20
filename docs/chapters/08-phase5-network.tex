@@ -2269,8 +2269,9 @@ Der Purge auf dem Hub muss jeden Branch bewegen oder löschen, der einen entfern
 erreicht, und der Eintrag \type{fetch} der Aufzeichnung hält den alten Commit dieses Branches
 fest.
 Findet \type{--follow} nichts zu purgen, hält der Klon aber einen solchen alten Commit, den
-weder die neue Geschichte noch eine Remote-Referenz nach dem Fetch erreicht, warnt der Befehl,
-statt zu melden, es gebe nichts zu purgen.
+weder die neue Geschichte noch ein Remote-Branch des Remotes erreicht, nach dem Fetch oder heute,
+warnt der Befehl, statt zu melden, es gebe nichts zu purgen.
+Leitet \type{--follow} Blobs ab, sucht es nicht nach solchen Branches.
 Die Warnung nennt den Branch und \type{purge BLOB --apply}.
 Die alte und die neue Geschichte und der Schutz vor dem Mitbringen bleiben dabei, wie sie sind:
 Ein Branch, den der Hub aus einem anderen Grund neu aufgespielt oder gelöscht hat, sieht gleich

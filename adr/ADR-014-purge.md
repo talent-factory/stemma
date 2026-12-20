@@ -670,14 +670,16 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       third review of STEMMA-390). Decided by the author on 2026-12-19 and built in STEMMA-406:
       the rule stays, but the case is detected. Where the follow finds nothing to purge and the
       recording entry moved another remote branch of the remote away from a commit that the
-      clone holds, and neither the new history nor a remote reference after the entry reaches
-      that commit, the command warns, names that branch, and names
+      clone holds, and neither the new history nor a remote branch of the remote, after the entry
+      or today, reaches that commit, the command warns, names that branch, and names
       `stemma purge BLOB --apply` instead of saying that there is nothing to purge
       (`FollowPurgePlan::moved_away`). The guard of STEMMA-387 and every format stay as they
       are. Taking the old values into the old and the new history and the guard would make a
       branch that the hub rebased or deleted for another reason count as removed and refuse
       `--follow`, `push` and `merge` falsely; the warning has the same false hits, but only as a
-      hint. The wider rule can follow if the case turns out to be common.
+      hint. The detection covers only the case where the follow derives no blob: where it
+      derives one, a second blob that came by another branch goes unnamed. The wider rule can
+      follow if the case turns out to be common.
 - [ ] A secret blob whose file is damaged cannot be purged: the plan does not know that it is a
       blob. Deleting it needs no knowledge of its content, so a later version may allow it.
 

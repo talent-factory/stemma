@@ -327,6 +327,28 @@ fn a_branch_that_a_fetch_before_the_recording_one_deleted_is_not_named() {
 }
 
 #[test]
+fn a_branch_that_another_branch_still_reaches_is_not_named() {
+    let mut p = Purging::new();
+    let dir = TempDir::new();
+    let other = p.clone_at_merge(&dir);
+    let old = p.land_another_with(|p| {
+        // Mia also keeps the head of `second` on `release`, which the purge leaves alone, so the
+        // recording fetch does not move it.
+        let head = p.hub().branch("second").unwrap();
+        p.m.f.set("release", head);
+        let target = PushTarget::new(name("heads/release"), Some(head));
+        p.m.f.push_by(&mia(), &[target], PIECE_BYTES).unwrap();
+        p.fetch_from_hub(&other);
+    });
+    let second = p.move_to("heads/second", None);
+    p.send(vec![second], &mia()).unwrap();
+    p.purge_blobs(old, &[Blob::new("work\n").id()], &[]);
+    p.fetch_from_hub(&other);
+
+    assert_eq!(moved_away_names(&other), ["remotes/origin/heads/feature"]);
+}
+
+#[test]
 fn a_branch_that_only_moved_forward_is_not_named() {
     let mut p = Purging::new();
     let dir = TempDir::new();
