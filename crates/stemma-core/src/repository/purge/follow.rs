@@ -26,10 +26,10 @@
 //! The follow does detect the case where it finds nothing to purge (decided by the author on
 //! 2026-12-19, STEMMA-406): the purge on the hub moves or deletes every branch that reaches a
 //! removed commit, so the fetch that recorded it moved such a branch away from the commit that
-//! the clone held, and the entry `fetch` keeps that old commit. Where the clone still holds it
-//! and the new history lacks it, the plan names that remote reference
-//! ([`FollowPurgePlan::moved_away`]), and the command warns instead of saying that there is
-//! nothing to purge. The reference widens neither history nor the guard of STEMMA-387: a branch
+//! the clone held, and the entry `fetch` keeps that old commit. Where the clone still holds it,
+//! and neither the new history nor a remote reference after the fetch reaches it, the plan names
+//! that remote branch ([`FollowPurgePlan::moved_away`]), and the command warns instead of saying
+//! that there is nothing to purge. The reference widens neither history nor the guard of STEMMA-387: a branch
 //! that the hub rebased or deleted for another reason looks the same, so it is a hint, not a
 //! removed commit.
 //!
@@ -81,13 +81,14 @@ pub struct FollowPurgeCheck {
     pub expected: Option<CommitId>,
 }
 
-/// A remote reference other than `main` that an entry `fetch` which recorded a purge moved away
-/// from a commit that the clone still holds and the new history lacks (STEMMA-406). A commit of
+/// A remote branch other than `main` that an entry `fetch` which recorded a purge moved away from
+/// a commit that the clone still holds, and that neither the new history nor a remote reference
+/// after the fetch reaches (STEMMA-406). A commit of
 /// the clone that reached `main` on the hub through this branch may hold a purged blob that the
 /// follow does not see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MovedAway {
-    /// The remote reference.
+    /// The remote branch.
     pub name: RemoteRefName,
     /// The commit that it named before the fetch.
     pub old: CommitId,
@@ -141,8 +142,8 @@ impl FollowPurgePlan {
         self.plan.as_ref()
     }
 
-    /// The other remote references of the remote that a fetch which recorded a purge moved away
-    /// from a commit that the clone holds and the new history lacks, in the order of the log;
+    /// The other remote branches of the remote that a fetch which recorded a purge moved away
+    /// from a commit that the clone holds, in the order of the log;
     /// see [`MovedAway`]. Only looked for where the clone holds nothing of the old history that
     /// the new history lacks, so empty whenever [`blobs`](Self::blobs) is not.
     pub fn moved_away(&self) -> &[MovedAway] {
@@ -537,9 +538,11 @@ impl Repository {
     }
 }
 
-/// The remote references of `remote` other than the branch `main` that an entry of `entries` which
-/// recorded one of `cuts` moved away from a commit that `objects` holds and `kept`, the new
-/// history, lacks, in the order of the log and without repeats.
+/// The remote branches of `remote` other than `main` that an entry of `entries` which recorded
+/// one of `cuts` moved away from a commit that `objects` holds, in the order of the log and
+/// without repeats. A branch is moved away from its old commit if neither `kept`, the new
+/// history, nor a remote reference of the remote after the entry reaches that commit: a branch
+/// that only moved forward, or one that was deleted after it was merged into another, is not.
 fn moved_away(
     objects: &FsObjectStore,
     remote: &RemoteName,
@@ -556,20 +559,23 @@ fn moved_away(
         let Some(change) = entry.change() else {
             continue;
         };
-        for (name, moved) in change.remotes() {
-            let main = name.kind == RefKind::Branch && name.name.as_str() == "main";
-            if &name.remote != remote || main {
+        let of_remote = || {
+            change
+                .remotes()
+                .iter()
+                .filter(|(name, _)| &name.remote == remote)
+        };
+        let mut candidates: Vec<MovedAway> = Vec::new();
+        for (name, moved) in of_remote() {
+            if name.kind != RefKind::Branch || name.name.as_str() == "main" {
                 continue;
             }
             let Some(old) = moved.before().map(|reference| reference.commit) else {
                 continue;
             };
             let new = moved.after().map(|reference| reference.commit);
-            if new == Some(old)
-                || kept.contains(&old)
-                || found
-                    .iter()
-                    .any(|seen| &seen.name == name && seen.old == old)
+            let seen = |one: &MovedAway| &one.name == name && one.old == old;
+            if new == Some(old) || kept.contains(&old) || found.iter().chain(&candidates).any(seen)
             {
                 continue;
             }
@@ -577,13 +583,29 @@ fn moved_away(
                 .contains(&old.object_id())
                 .map_err(|error| FollowPurgeError::Plan(super::store(error)))?;
             if held {
-                found.push(MovedAway {
+                candidates.push(MovedAway {
                     name: name.clone(),
                     old,
                     new,
                 });
             }
         }
+        if candidates.is_empty() {
+            continue;
+        }
+        // Walked only where there is a candidate: what the remote references reach after the
+        // entry. A tip that the store lacks adds nothing; a missing parent of a held commit is
+        // damage, as in the walk of the old history.
+        let present = reached_from_all(
+            objects,
+            of_remote().filter_map(|(_, moved)| moved.after().map(|reference| reference.commit)),
+        )
+        .map_err(|error| FollowPurgeError::Plan(PurgeError::History(error)))?;
+        found.extend(
+            candidates
+                .into_iter()
+                .filter(|candidate| !present.contains(&candidate.old)),
+        );
     }
     Ok(found)
 }

@@ -669,8 +669,9 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       history that the fetches of `main` brought, so it does not see the commit (found in the
       third review of STEMMA-390). Decided by the author on 2026-12-19 and built in STEMMA-406:
       the rule stays, but the case is detected. Where the follow finds nothing to purge and the
-      recording entry moved another remote reference of the remote away from a commit that the
-      clone holds and the new history lacks, the command warns, names that reference, and names
+      recording entry moved another remote branch of the remote away from a commit that the
+      clone holds, and neither the new history nor a remote reference after the entry reaches
+      that commit, the command warns, names that branch, and names
       `stemma purge BLOB --apply` instead of saying that there is nothing to purge
       (`FollowPurgePlan::moved_away`). The guard of STEMMA-387 and every format stay as they
       are. Taking the old values into the old and the new history and the guard would make a

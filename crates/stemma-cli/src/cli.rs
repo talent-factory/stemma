@@ -2870,14 +2870,14 @@ fn nothing_to_follow(plan: &FollowPurgePlan) -> String {
         format!(
             "Nothing derived: this clone holds no commit that the purges of `main` on {} removed \
              from what its fetches of `main` brought, but see the warning about the other \
-             remote references; nothing is written",
+             remote branches; nothing is written",
             plan.remote()
         )
     }
 }
 
-/// Warns, on the standard error, of every other remote reference that the fetch which recorded
-/// a purge moved away from a commit that the clone still holds and the new history lacks: a
+/// Warns, on the standard error, of every other remote branch that the fetch which recorded a
+/// purge moved away from a commit that the clone still holds and nothing reaches any more: a
 /// commit of the clone that reached `main` on the hub through it may hold a purged blob that
 /// `--follow` does not see (STEMMA-406).
 fn warn_moved_away(plan: &FollowPurgePlan) {

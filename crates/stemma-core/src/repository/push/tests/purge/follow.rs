@@ -132,6 +132,12 @@ fn a_clone_follows_a_purge_of_one_blob_to_exactly_the_new_tip() {
         }]
     );
     assert_eq!(planned.plan().unwrap().purged_blobs(), [secret_a()]);
+    // The fetch deleted `feature`, but a plan with blobs looks for no other reference.
+    assert!(
+        planned.moved_away().is_empty(),
+        "{:?}",
+        planned.moved_away()
+    );
     // The plan writes nothing.
     assert_eq!(main_of(&clone), Some(merged));
     assert_eq!(clone.oplog().entries().unwrap().len(), entries);
@@ -287,6 +293,86 @@ fn a_clone_whose_secret_reached_main_through_another_branch_is_warned() {
     assert_eq!(followed.plan().moved_away(), planned.moved_away());
     assert!(holds(&other, work), "the follow purges nothing");
     assert_eq!(other.oplog().entries().unwrap().len(), entries);
+}
+
+/// The names of the remote references that the plan of `clone` names as moved away.
+fn moved_away_names(clone: &Repository) -> Vec<String> {
+    plan(clone, "ana")
+        .unwrap()
+        .moved_away()
+        .iter()
+        .map(|moved| moved.name.to_string())
+        .collect()
+}
+
+#[test]
+fn a_branch_that_a_fetch_before_the_recording_one_deleted_is_not_named() {
+    let mut p = Purging::new();
+    let dir = TempDir::new();
+    let other = p.clone_at_merge(&dir);
+    let old = p.land_another_with(|p| {
+        p.fetch_from_hub(&other);
+        // Mia deletes `feature`, and a fetch that records no purge deletes it in the clone,
+        // while `main` is still at the merge.
+        let feature = p.move_to("heads/feature", None);
+        p.send(vec![feature], &mia()).unwrap();
+        p.fetch_from_hub(&other);
+    });
+    let second = p.move_to("heads/second", None);
+    p.send(vec![second], &mia()).unwrap();
+    p.purge_blobs(old, &[Blob::new("work\n").id()], &[]);
+    p.fetch_from_hub(&other);
+
+    assert_eq!(moved_away_names(&other), ["remotes/origin/heads/second"]);
+}
+
+#[test]
+fn a_branch_that_only_moved_forward_is_not_named() {
+    let mut p = Purging::new();
+    let dir = TempDir::new();
+    let other = p.clone_at_merge(&dir);
+    let mut start = None;
+    let old = p.land_another_with(|p| {
+        // Mia starts `third`, and the clone fetches it with `second`, while `main` is still at
+        // the merge.
+        let commit = p.child_of("mia", p.merged, "docs/c.md");
+        p.m.f.set("third", commit);
+        let target = PushTarget::new(name("heads/third"), Some(commit));
+        p.m.f.push_by(&mia(), &[target], PIECE_BYTES).unwrap();
+        p.fetch_from_hub(&other);
+        start = Some(commit);
+    });
+    // Mia goes on with `third`; the recording fetch moves it forward, so its old commit stays
+    // in its history.
+    let next = p.child_of("mia", start.unwrap(), "docs/d.md");
+    p.m.f.set("third", next);
+    let target = PushTarget::new(name("heads/third"), Some(next));
+    p.m.f.push_by(&mia(), &[target], PIECE_BYTES).unwrap();
+    let second = p.move_to("heads/second", None);
+    p.send(vec![second], &mia()).unwrap();
+    p.purge_blobs(old, &[Blob::new("work\n").id()], &[]);
+    p.fetch_from_hub(&other);
+    let third = RemoteRefName {
+        remote: origin(),
+        kind: crate::refs::RefKind::Branch,
+        name: branch("third"),
+    };
+    assert_eq!(
+        other
+            .refs()
+            .remote_ref(&third)
+            .unwrap()
+            .map(|reference| reference.commit),
+        Some(next)
+    );
+
+    assert_eq!(
+        moved_away_names(&other),
+        [
+            "remotes/origin/heads/feature",
+            "remotes/origin/heads/second"
+        ]
+    );
 }
 
 #[test]
