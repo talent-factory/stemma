@@ -24,7 +24,7 @@ pub(crate) use follow::rewrite_into;
 pub(crate) use journal::fuzz as fuzz_journal;
 
 pub use apply::{Aborted, ApplyPurgeError, PurgeFailure, PurgeStep, Purged};
-pub use follow::{FollowPurgeCheck, FollowPurgeError, FollowPurgePlan, FollowedPurge};
+pub use follow::{FollowPurgeCheck, FollowPurgeError, FollowPurgePlan, FollowedPurge, MovedAway};
 pub use journal::JournalError;
 pub use remote::{HubBranch, LeftOut, RemotePurge, RemotePurgeError, RemotePurged};
 

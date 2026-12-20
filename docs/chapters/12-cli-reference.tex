@@ -4407,6 +4407,24 @@ Die alte Geschichte ist dabei die, die seine Abrufe von \type{main} gebracht hab
 Ein eigener Commit, der \type{main} auf dem Hub über einen anderen Branch erreicht hat,
 gehört nicht dazu; die Zeile nennt für ihn \type{stemma purge BLOB --apply} mit der ID des
 Blobs vom Owner.
+Hat der Fetch, der einen Purge aufgezeichnet hat, einen anderen Branch des Remotes von einem
+Commit weg bewegt oder gelöscht, den der Klon noch hält und den weder die neue Geschichte noch
+ein Remote-Branch des Remotes erreicht, nach dem Fetch oder heute, beginnt die Zeile stattdessen mit
+\type{Nothing derived}, und auf der Standardfehlerausgabe steht für jeden solchen Branch eine
+Warnung:
+
+\starttyping
+stemma: warning: the fetch that recorded the purge deleted
+  `remotes/origin/heads/second`, which named b3:39a0…; this clone still holds
+  that commit, and the new history of `main` lacks it. If a commit of this
+  clone reached `main` on the hub through that branch, its secret is not
+  purged by `--follow`: purge it with `stemma purge BLOB --apply` and the
+  blob ID from the owner
+\stoptyping
+
+Ein Branch, der nur weitergegangen ist, löst sie nicht aus.
+Ein Branch, den der Hub aus einem anderen Grund neu aufgespielt oder gelöscht hat, löst dieselbe
+Warnung aus; sie ist ein Hinweis und ändert den Exit-Code nicht.
 
 Mit Exit-Code 1 lehnt \type{--follow} ab, wenn kein Eintrag \type{fetch} des Remotes einen
 Purge aufgezeichnet hat, dem der Klon noch nicht gefolgt ist (\type{no fetch from `origin`

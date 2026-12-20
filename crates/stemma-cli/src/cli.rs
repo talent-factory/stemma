@@ -113,8 +113,8 @@ use stemma_core::register::{self, Bound, Identity, IdentityKind, Mode, Register,
 use stemma_core::repository::{
     normalize_path_in, ApplyPurgeError, Changes, CommitError, Committed, Comparison, Content, Diff,
     DiffError, Discovered, FollowPurgeError, FollowPurgePlan, Handled, InitError, InitOptions,
-    MergeBranchError, MergeKind, Merged, OpenError, Planned, PurgeError, PurgePlan, Purged,
-    RebaseError, Rebased, Repository, ReservedPrefix, RestoreError, RestorePlan, Revision,
+    MergeBranchError, MergeKind, Merged, MovedAway, OpenError, Planned, PurgeError, PurgePlan,
+    Purged, RebaseError, Rebased, Repository, ReservedPrefix, RestoreError, RestorePlan, Revision,
     RevisionError, SnapshotError, StatementsVerified, Status, StatusError, SwitchError, SwitchPlan,
     SwitchTarget, Switched, TagPolicy, TrackError, Tracking, UpdateError, WorktreeBranch,
     WorktreeError, BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
@@ -2808,6 +2808,9 @@ fn follow_purge(
         let plan = repository
             .plan_follow(remote, actor, &AllowAll, tags)
             .map_err(CliError::FollowPurge)?;
+        if plan.blobs().is_empty() {
+            warn_moved_away(&plan);
+        }
         let text = follow_text(&plan, tags == TagPolicy::Move);
         return match out.write_all(text.as_bytes()) {
             Ok(()) => Ok(()),
@@ -2827,6 +2830,7 @@ fn follow_purge(
     };
     let plan = followed.plan();
     let made = if plan.blobs().is_empty() {
+        warn_moved_away(plan);
         nothing_to_follow(plan)
     } else {
         let count = plan.blobs().len();
@@ -2850,13 +2854,50 @@ fn follow_purge(
 
 /// The line of a clone that holds none of the commits that the purges removed from the history
 /// that its fetches brought. A commit of its own that reached `main` on the hub by a push of
-/// another branch is not part of that history, so the line names the way out for it.
+/// another branch is not part of that history, so the line names the way out for it. Where the
+/// recording fetch moved another branch away from a commit that the clone still holds, the
+/// warnings of [`warn_moved_away`] name it, and the line does not claim that there is nothing
+/// to purge (STEMMA-406).
 fn nothing_to_follow(plan: &FollowPurgePlan) -> String {
+    if plan.moved_away().is_empty() {
+        format!(
+            "Nothing to purge: this clone holds no commit that the purges of `main` on {} \
+             removed from what its fetches brought; a commit of its own that reached `main` on \
+             the hub by another branch is purged with `stemma purge BLOB --apply`",
+            plan.remote()
+        )
+    } else {
+        format!(
+            "Nothing derived: this clone holds no commit that the purges of `main` on {} removed \
+             from what its fetches of `main` brought, but see the warning about the other \
+             remote branches; nothing is written",
+            plan.remote()
+        )
+    }
+}
+
+/// Warns, on the standard error, of every other remote branch that the fetch which recorded a
+/// purge moved away from a commit that the clone still holds and nothing reaches any more: a
+/// commit of the clone that reached `main` on the hub through it may hold a purged blob that
+/// `--follow` does not see (STEMMA-406).
+fn warn_moved_away(plan: &FollowPurgePlan) {
+    for moved in plan.moved_away() {
+        // A warning that cannot be written is dropped on purpose, as in `main`.
+        let _ = writeln!(io::stderr(), "{}", moved_away_warning(moved));
+    }
+}
+
+/// The warning of [`warn_moved_away`] for one remote reference.
+fn moved_away_warning(moved: &MovedAway) -> String {
+    let how = match moved.new {
+        Some(new) => format!("moved `{}` from {} to {new}", moved.name, moved.old),
+        None => format!("deleted `{}`, which named {}", moved.name, moved.old),
+    };
     format!(
-        "Nothing to purge: this clone holds no commit that the purges of `main` on {} removed \
-         from what its fetches brought; a commit of its own that reached `main` on the hub by \
-         another branch is purged with `stemma purge BLOB --apply`",
-        plan.remote()
+        "stemma: warning: the fetch that recorded the purge {how}; this clone still holds that \
+         commit, and the new history of `main` lacks it. If a commit of this clone reached \
+         `main` on the hub through that branch, its secret is not purged by `--follow`: purge \
+         it with `stemma purge BLOB --apply` and the blob ID from the owner"
     )
 }
 
@@ -5334,6 +5375,40 @@ mod tests {
     use super::*;
     use stemma_core::object::Commit;
     use stemma_core::repository::{ConflictedFile, SnapshotError, UpdateError};
+
+    #[test]
+    fn the_warning_of_a_moved_away_reference_names_it_and_the_purge_by_blob() {
+        let (_dir, old, _, new, _) = merge_commit("moved-away");
+        let name: stemma_core::remote::RemoteRefName =
+            "remotes/origin/heads/second".parse().unwrap();
+        let deleted = moved_away_warning(&MovedAway {
+            name: name.clone(),
+            old,
+            new: None,
+        });
+        assert!(
+            deleted.starts_with(&format!(
+                "stemma: warning: the fetch that recorded the purge deleted \
+                 `remotes/origin/heads/second`, which named {old};"
+            )),
+            "{deleted}"
+        );
+        assert!(
+            deleted.ends_with("`stemma purge BLOB --apply` and the blob ID from the owner"),
+            "{deleted}"
+        );
+        let moved = moved_away_warning(&MovedAway {
+            name,
+            old,
+            new: Some(new),
+        });
+        assert!(
+            moved.contains(&format!(
+                "moved `remotes/origin/heads/second` from {old} to {new};"
+            )),
+            "{moved}"
+        );
+    }
 
     /// A repository made by `init` below the temp directory, and its first entry.
     fn repository_with_entry(name: &str) -> (PathBuf, stemma_core::oplog::Entry) {
