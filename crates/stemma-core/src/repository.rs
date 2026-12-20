@@ -143,8 +143,8 @@ pub use pin::PinError;
 pub use pull::PullError;
 pub use purge::{
     Aborted, ApplyPurgeError, FollowPurgeCheck, FollowPurgeError, FollowPurgePlan, FollowedPurge,
-    HubBranch, JournalError, LeftOut, PurgeError, PurgeFailure, PurgePlan, PurgeStep, Purged,
-    RemotePurge, RemotePurgeError, RemotePurged, TagPolicy,
+    HubBranch, JournalError, LeftOut, MovedAway, PurgeError, PurgeFailure, PurgePlan, PurgeStep,
+    Purged, RemotePurge, RemotePurgeError, RemotePurged, TagPolicy,
 };
 pub use push::{
     AnchorFailure, PushError, PushTarget, Pushed, RemoteMerge, RemoteMergeError, Uploaded,

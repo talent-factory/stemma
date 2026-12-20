@@ -23,6 +23,16 @@
 //! `main` on the hub by a push of another branch is such a commit: the follow does not see it,
 //! and its blob is purged with `stemma purge BLOB --apply` (ADR-014, open items).
 //!
+//! The follow does detect the case where it finds nothing to purge (decided by the author on
+//! 2026-12-19, STEMMA-406): the purge on the hub moves or deletes every branch that reaches a
+//! removed commit, so the fetch that recorded it moved such a branch away from the commit that
+//! the clone held, and the entry `fetch` keeps that old commit. Where the clone still holds it
+//! and the new history lacks it, the plan names that remote reference
+//! ([`FollowPurgePlan::moved_away`]), and the command warns instead of saying that there is
+//! nothing to purge. The reference widens neither history nor the guard of STEMMA-387: a branch
+//! that the hub rebased or deleted for another reason looks the same, so it is a hint, not a
+//! removed commit.
+//!
 //! If a rewrite does not match, the owner rewrote the history in another way than a purge does,
 //! and the command refuses: a new clone is the way out. The rewrite is the same as that of the
 //! purges of the blobs one after another, as each takes only its blob out of the trees, so the
@@ -49,8 +59,8 @@ use super::{
 };
 use crate::object::{BlobId, CommitId, FileMode, ObjectId, TreeId};
 use crate::oplog::{Entry, ReceivedPurge};
-use crate::refs::RefError;
-use crate::remote::RemoteName;
+use crate::refs::{RefError, RefKind};
+use crate::remote::{RemoteName, RemoteRefName};
 use crate::repository::SnapshotError;
 use crate::store::{FsObjectStore, ObjectStore};
 use crate::{Actor, Authorizer};
@@ -71,6 +81,20 @@ pub struct FollowPurgeCheck {
     pub expected: Option<CommitId>,
 }
 
+/// A remote reference other than `main` that an entry `fetch` which recorded a purge moved away
+/// from a commit that the clone still holds and the new history lacks (STEMMA-406). A commit of
+/// the clone that reached `main` on the hub through this branch may hold a purged blob that the
+/// follow does not see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedAway {
+    /// The remote reference.
+    pub name: RemoteRefName,
+    /// The commit that it named before the fetch.
+    pub old: CommitId,
+    /// The commit that it named after the fetch; `None` if the fetch deleted it.
+    pub new: Option<CommitId>,
+}
+
 /// What `purge --follow` would do: the purges of the hub that it follows, the checks of the
 /// rewrite, the blobs that it derived, and the plan of the one purge of all of them as the
 /// repository is now.
@@ -81,6 +105,7 @@ pub struct FollowPurgePlan {
     checks: Vec<FollowPurgeCheck>,
     blobs: Vec<BlobId>,
     plan: Option<PurgePlan>,
+    moved_away: Vec<MovedAway>,
 }
 
 impl FollowPurgePlan {
@@ -114,6 +139,14 @@ impl FollowPurgePlan {
     /// plans again under its lock (ADR-014).
     pub fn plan(&self) -> Option<&PurgePlan> {
         self.plan.as_ref()
+    }
+
+    /// The other remote references of the remote that a fetch which recorded a purge moved away
+    /// from a commit that the clone holds and the new history lacks, in the order of the log;
+    /// see [`MovedAway`]. Only looked for where the clone holds nothing of the old history that
+    /// the new history lacks, so empty whenever [`blobs`](Self::blobs) is not.
+    pub fn moved_away(&self) -> &[MovedAway] {
+        &self.moved_away
     }
 }
 
@@ -412,6 +445,7 @@ impl Repository {
             checks: Vec::new(),
             blobs: Vec::new(),
             plan: None,
+            moved_away: Vec::new(),
         };
         let removed: Vec<CommitId> = old
             .iter()
@@ -421,7 +455,9 @@ impl Repository {
         if removed.is_empty() {
             // The clone holds nothing of the old history that the new one lacks: the purges
             // removed only commits that its fetches never brought. A commit of its own that
-            // reached `main` on the hub by another branch is not part of that history.
+            // reached `main` on the hub by another branch is not part of that history, but the
+            // recording fetch moved that branch away from it (STEMMA-406).
+            plan.moved_away = moved_away(objects, remote, &of_remote, &cuts, &kept)?;
             return Ok(plan);
         }
         plan.blobs = derive_blobs(objects, &kept, &removed).map_err(FollowPurgeError::Plan)?;
@@ -499,6 +535,57 @@ impl Repository {
             purged: Some(purged),
         }))
     }
+}
+
+/// The remote references of `remote` other than the branch `main` that an entry of `entries` which
+/// recorded one of `cuts` moved away from a commit that `objects` holds and `kept`, the new
+/// history, lacks, in the order of the log and without repeats.
+fn moved_away(
+    objects: &FsObjectStore,
+    remote: &RemoteName,
+    entries: &[Entry],
+    cuts: &[super::super::statements::RecordedCut],
+    kept: &HashSet<CommitId>,
+) -> Result<Vec<MovedAway>, FollowPurgeError> {
+    let recording: BTreeSet<u64> = cuts.iter().map(|cut| cut.number).collect();
+    let mut found: Vec<MovedAway> = Vec::new();
+    for entry in entries {
+        if !recording.contains(&entry.number()) {
+            continue;
+        }
+        let Some(change) = entry.change() else {
+            continue;
+        };
+        for (name, moved) in change.remotes() {
+            let main = name.kind == RefKind::Branch && name.name.as_str() == "main";
+            if &name.remote != remote || main {
+                continue;
+            }
+            let Some(old) = moved.before().map(|reference| reference.commit) else {
+                continue;
+            };
+            let new = moved.after().map(|reference| reference.commit);
+            if new == Some(old)
+                || kept.contains(&old)
+                || found
+                    .iter()
+                    .any(|seen| &seen.name == name && seen.old == old)
+            {
+                continue;
+            }
+            let held = objects
+                .contains(&old.object_id())
+                .map_err(|error| FollowPurgeError::Plan(super::store(error)))?;
+            if held {
+                found.push(MovedAway {
+                    name: name.clone(),
+                    old,
+                    new,
+                });
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The blobs that the trees of the commits `removed` name and no tree of the commits `kept`

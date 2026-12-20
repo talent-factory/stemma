@@ -6,9 +6,11 @@
 use super::*;
 use crate::failure::{Classify, FailureKind};
 use crate::object::{Blob, BlobId};
+use crate::remote::RemoteRefName;
 use crate::repository::purge::{rewrite_into, Stop};
 use crate::repository::{
-    ApplyPurgeError, FollowPurgeCheck, FollowPurgeError, PurgeError, SnapshotError, TagPolicy,
+    ApplyPurgeError, FollowPurgeCheck, FollowPurgeError, MovedAway, PurgeError, SnapshotError,
+    TagPolicy,
 };
 use crate::{Actor, Decision};
 
@@ -216,6 +218,14 @@ fn a_clone_that_holds_none_of_the_removed_commits_has_nothing_to_purge() {
 
     assert!(planned.blobs().is_empty(), "{:?}", planned.blobs());
     assert!(planned.checks().is_empty(), "{:?}", planned.checks());
+    // The clone never held `second`. It held `feature`, which Mia deleted before the purge, and
+    // a deleted branch looks like one that the purge moved: the warning is a hint (STEMMA-406).
+    let names: Vec<String> = planned
+        .moved_away()
+        .iter()
+        .map(|moved| moved.name.to_string())
+        .collect();
+    assert_eq!(names, ["remotes/origin/heads/feature"]);
     let followed = follow(&other, "ana").unwrap();
     assert!(followed.purged().is_none());
     assert_eq!(main_of(&other), Some(merged));
@@ -226,6 +236,57 @@ fn a_clone_that_holds_none_of_the_removed_commits_has_nothing_to_purge() {
     );
     // No stub is made, so the answer stays the same.
     assert!(plan(&other, "ana").unwrap().blobs().is_empty());
+}
+
+#[test]
+fn a_clone_whose_secret_reached_main_through_another_branch_is_warned() {
+    let mut p = Purging::new();
+    let merged = p.merged;
+    let dir = TempDir::new();
+    // Ana clones while `main` is at the merge. She fetches the branch `second` once it is on the
+    // hub, but not the `main` that merges it: the commit with the blob reached `main` on the hub
+    // through another branch (STEMMA-406).
+    let other = p.clone_at_merge(&dir);
+    let mut head = None;
+    let old = p.land_another_with(|p| {
+        p.fetch_from_hub(&other);
+        head = p.hub().branch("second");
+    });
+    let head = head.unwrap();
+    assert_eq!(main_of(&other), Some(merged));
+    let work = Blob::new("work\n").id();
+    assert!(holds(&other, work));
+    // Mia deletes `second`, whose head holds the blob; the owner then purges `main`.
+    let second = p.move_to("heads/second", None);
+    p.send(vec![second], &mia()).unwrap();
+    p.purge_blobs(old, &[work], &[]);
+    p.fetch_from_hub(&other);
+    let entries = other.oplog().entries().unwrap().len();
+
+    let planned = plan(&other, "ana").unwrap();
+
+    assert!(planned.blobs().is_empty(), "{:?}", planned.blobs());
+    // `feature`, deleted in the same fetch, is named as well (see the test above).
+    let [_, moved] = planned.moved_away() else {
+        panic!("{:?}", planned.moved_away());
+    };
+    assert_eq!(
+        moved,
+        &MovedAway {
+            name: RemoteRefName {
+                remote: origin(),
+                kind: crate::refs::RefKind::Branch,
+                name: branch("second"),
+            },
+            old: head,
+            new: None,
+        }
+    );
+    let followed = follow(&other, "ana").unwrap();
+    assert!(followed.purged().is_none());
+    assert_eq!(followed.plan().moved_away(), planned.moved_away());
+    assert!(holds(&other, work), "the follow purges nothing");
+    assert_eq!(other.oplog().entries().unwrap().len(), entries);
 }
 
 #[test]

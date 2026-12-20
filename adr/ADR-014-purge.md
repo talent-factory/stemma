@@ -268,7 +268,8 @@ Facts that bound the design:
     fetch and the purge, the rule on the new history is all. The
     commits between that tip and the old tip did not come to the clone by a fetch of `main`, so
     its purge touches nothing that it cannot check; a commit of its own that reached `main` on
-    the hub by another branch is the exception (open items). A mismatch is
+    the hub by another branch is the exception, which the command detects and warns of where it
+    finds nothing to purge (open items, STEMMA-406). A mismatch is
     `FollowPurgeError::Mismatch`, which names a new clone. All recorded purges of the remote are
     followed together, also two that one fetch recorded, as the clone then holds only the old tip
     of the first. The entry `push` of `purge --remote` counts like an entry `fetch` until its
@@ -663,13 +664,19 @@ purge that cannot finish (a missing object, an unreadable log) is left for a per
       serves only what a reference reaches (ADR-023). Decided by the author on 2026-12-13 and
       built in STEMMA-390: the rewrite of the tip that the clone held must be a commit of the new
       history (see "`purge --follow` as built").
-- [ ] A commit of a clone that reached `main` on the hub by a push of another branch, while the
+- [x] A commit of a clone that reached `main` on the hub by a push of another branch, while the
       clone never fetched the `main` that held it: `purge --follow` derives the blobs from the
-      history that the fetches of `main` brought, so it does not see the commit, says that there
-      is nothing to purge, and names `purge BLOB --apply` for it (found in the third review of
-      STEMMA-390). The old values of the other remote references of the remote that the recording
-      entry moved would show it; taking them in widens the old and the new history and the guard
-      of STEMMA-387 alike.
+      history that the fetches of `main` brought, so it does not see the commit (found in the
+      third review of STEMMA-390). Decided by the author on 2026-12-19 and built in STEMMA-406:
+      the rule stays, but the case is detected. Where the follow finds nothing to purge and the
+      recording entry moved another remote reference of the remote away from a commit that the
+      clone holds and the new history lacks, the command warns, names that reference, and names
+      `stemma purge BLOB --apply` instead of saying that there is nothing to purge
+      (`FollowPurgePlan::moved_away`). The guard of STEMMA-387 and every format stay as they
+      are. Taking the old values into the old and the new history and the guard would make a
+      branch that the hub rebased or deleted for another reason count as removed and refuse
+      `--follow`, `push` and `merge` falsely; the warning has the same false hits, but only as a
+      hint. The wider rule can follow if the case turns out to be common.
 - [ ] A secret blob whose file is damaged cannot be purged: the plan does not know that it is a
       blob. Deleting it needs no knowledge of its content, so a later version may allow it.
 
