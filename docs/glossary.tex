@@ -1,0 +1,25 @@
+% The entries of the glossary (appendix, chapters/13-glossary.tex). Keep them in the order of the
+% German term; \placeglossary places them in the order declared. The key is the English term of
+% `GLOSSARY.md` in lower case, with hyphens for spaces (`merge-gate`); the term is the German one
+% that `GLOSSARY.md` gives in parentheses at the end of its entry. See terms.tex for
+% \glossaryentry and \gl.
+
+\glossaryentry{merge-gate}{Merge-Gate}
+  {Die Regel, die entscheidet, ob eine Änderung auf \type{main} landet.
+  Sie liest die Spitze von \type{main}, führt die Änderung darauf zusammen,
+  wendet die Regel der Risikostufe auf die vorliegenden Prüfergebnisse an
+  und bewegt \type{main} mit einem Compare-and-Swap.
+  Ein Konflikt landet nie, und eine globale Sperre gibt es nicht.}
+
+\glossaryentry{operation-log}{Operation Log}
+  {Die lokale, fortlaufend nummerierte Aufzeichnung jeder Operation,
+  geführt ausserhalb des Verlaufs.
+  Ein Eintrag nennt den Akteur, die Zeit, den Namen der Operation
+  und für jeden Zeiger, den sie ändert, den alten und den neuen Wert.
+  Er wird geschrieben, bevor sich der Zeiger bewegt.}
+
+\glossaryentry{working-copy-commit}{Working-Copy-Commit}
+  {Der Commit, der den Zustand des Arbeitsverzeichnisses hält.
+  Jeder Befehl, der das Arbeitsverzeichnis liest oder ändert,
+  ersetzt ihn durch einen neuen, wenn sich eine verfolgte Datei geändert hat;
+  die Change-ID bleibt dabei dieselbe.}

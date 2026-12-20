@@ -28,7 +28,7 @@ Hub, den ein Hub ablehnt und kein Befehl einreicht.
 Die Befehle sind \type{remote}, \type{clone}, \type{fetch} und \type{push}, \type{pr merge} über
 den Hub, \type{pr submit}, \type{purge --remote} und \type{purge --follow}, \type{op anchor},
 \type{op verify --hub}, \type{activity}, \type{namespace} und \type{account}
-(\in{Kapitel}[chap:cli]).
+(\in{Anhang}[chap:cli]).
 Wie sie in einer Sitzung zusammenspielen und wie man nach einem Fehler weiterkommt, zeigt
 \in{Abschnitt}[sec:phase5-workflows].
 Commits und Merges auf dem Hub für Agenten ohne Klon gehören zu Phase~6
@@ -1186,7 +1186,7 @@ Sie entscheiden, was der Kern offen lässt: wie ein Remote ins Repository kommt 
 welcher lokale Branch einer Remote-Referenz folgt und welche Referenzen ein Push bewegt.
 Die Adresse eines Repositorys hat die Form \type{https://<Hub>/<Namespace>/<Repository>}
 (ADR-027); ohne Namespace und Repository lehnt der Parser sie ab.
-Synopsis, Optionen und Exit-Codes stehen in \in{Kapitel}[chap:cli].
+Synopsis, Optionen und Exit-Codes stehen in \in{Anhang}[chap:cli].
 
 \subsection{Remote hinzufügen und entfernen}
 
@@ -1376,7 +1376,7 @@ Ein Pull Request entsteht in einem Klon und wird in einem anderen freigegeben.
 Die Befehle von \in{Kapitel}[chap:phase4] bleiben dieselben; zwei Dinge kommen hinzu: Die
 Erklärungen nennen das Repository des Hubs und gehen an ihn, und der Pull Request hat einen
 Namen, der in beiden Klonen gilt (ADR-025).
-Synopsis, Ausgabe und Exit-Codes stehen in \in{Kapitel}[chap:cli].
+Synopsis, Ausgabe und Exit-Codes stehen in \in{Anhang}[chap:cli].
 
 \subsection{Der Name}
 
@@ -3422,7 +3422,7 @@ Eine Lehrperson legt einen Kurs als Namespace an, und die Studierenden legen dar
 Repositories an.
 Die Befehle unter \type{stemma namespace} tragen die Anfragen dieses Abschnitts und brauchen
 kein Repository; sie schreiben keine Konfiguration und keinen Eintrag eines Logs
-(\in{Kapitel}[chap:cli]).
+(\in{Anhang}[chap:cli]).
 Jede Erklärung signiert der Schlüssel von \type{--key}, mit dem sich der Befehl auch anmeldet.
 Der Ablauf eines Kurses \type{course} auf \type{https://hub.example} sieht so aus:
 
@@ -3872,7 +3872,7 @@ Nach einem Diebstahl wirkt der Widerruf ab dem Eintrag, der \type{main} auf ihn 
 Freigaben des Schlüssels verfallen.
 Der Bericht ändert nichts und schlägt nichts vor:
 Das Aufräumen bleibt bei den Menschen, mit einem Revert oder einem Purge.
-Den Vertrag des Befehls nennt \in{Kapitel}[chap:cli].
+Den Vertrag des Befehls nennt \in{Anhang}[chap:cli].
 
 \startwarnbox
 {\bf Grenzen, die bleiben.}

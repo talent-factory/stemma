@@ -559,7 +559,7 @@ dass die Objekte gesichert sind, bevor ein Eintrag im Log oder ein Zeiger sie ne
 
 \section{Arbeitskopie und Commits}
 
-Die Arbeitskopie ist in Stemma selbst ein Commit, der Working-Copy-Commit (ADR-010).
+Die Arbeitskopie ist in Stemma selbst ein Commit, der \gl{working-copy-commit} (\adr{010}).
 Einen Index wie bei Git gibt es nicht:
 Verfolgt sind genau die Dateien, die im Baum des Working-Copy-Commits stehen.
 Die Befehle, die den Stand der Arbeitskopie brauchen,
@@ -986,7 +986,7 @@ durch die Abläufe von Phase~4, vom Pull Request bis zur Hilfe nach einem Abstur
 \section{Das Operation Log}
 
 Jede Operation, die einen Zeiger ändert, schreibt einen Eintrag in das Verzeichnis
-\type{.stemma/oplog/} (ADR-011).
+\type{.stemma/oplog/} (\adr{011}).
 Ein Eintrag ist eine Textdatei, deren Name seine fortlaufende Nummer ist,
 zwölf Ziffern mit führenden Nullen (\type{000000000001});
 das Log hält damit höchstens 999'999'999'999 Einträge.

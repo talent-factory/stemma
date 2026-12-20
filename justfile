@@ -291,10 +291,26 @@ figures:
         rsvg-convert --format=pdf --output="{{docs_dir}}/images/$(basename "${svg%.svg}").pdf" "$svg"
     done
 
-# Build the book (ConTeXt → docs/main.pdf).
+# Build the book (ConTeXt → docs/main.pdf); fails on an unknown reference in main.log.
+# The ADR links of the book point to the tag `v<version>` when HEAD carries it (the build of a
+# release), and to `main` otherwise, where a new ADR has no tag yet. STEMMA_ADR_REF in the
+# environment overrides the choice. The recipe prints the ref it uses, and warns when the tag
+# is not known locally (a tag made on GitHub needs `git fetch --tags` first).
 [group('Documentation')]
 book: figures
-    cd {{docs_dir}} && STEMMA_VERSION={{version}} context --nonstopmode main.tex
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ref="${STEMMA_ADR_REF:-}"
+    if [ -z "$ref" ]; then
+        if git tag --points-at HEAD | grep -qxF "v{{version}}"; then ref="v{{version}}"; else ref=main; fi
+        if ! git rev-parse -q --verify "refs/tags/v{{version}}" >/dev/null; then
+            echo "book: warning: tag v{{version}} is not known locally; run 'git fetch --tags' before the book of a release" >&2
+        fi
+    fi
+    echo "book: the ADR links point to $ref"
+    cd {{docs_dir}}
+    STEMMA_VERSION={{version}} STEMMA_ADR_REF="$ref" context --nonstopmode main.tex
+    if grep -n "unknown reference" main.log; then echo "main.log: unknown references" >&2; exit 1; fi
 
 # Build the book and open the PDF.
 [group('Documentation')]

@@ -120,6 +120,32 @@ skill in review mode on new or rewritten prose.
 - Repeated hedged attributions (`laut dem Beitrag ... nach dem Beitrag ...`): cite once, then state.
 - Inflated significance, promotional words, and closing sentences without content.
 
+## Glossary and decisions
+
+The book has two appendices after the command line reference: the glossary
+(`docs/chapters/13-glossary.tex`) and the decisions (`docs/chapters/14-decisions.tex`).
+The macros are defined in `docs/terms.tex`.
+
+- `\gl{key}` prints the term of a glossary entry and links it; `\gl[key]{form}` prints another
+  form (case, plural) with the same link. The key is the English term of `GLOSSARY.md` in lower
+  case, with hyphens for spaces (`working-copy-commit`).
+- `\adr{011}` prints `ADR-011` and links its entry in the appendix of decisions.
+- Do not use `\gl` or `\adr` in a title or a caption: the table of contents, the lists, and the
+  running heads typeset it again, and every repetition shifts the page links of all entries.
+- Every entry lists the pages that use it, as links back. A plain `ADR-011` in the text is not
+  counted; use the macro where the reader is meant to follow the reference.
+- A glossary entry is declared in `docs/glossary.tex` with `\glossaryentry{key}{term}{definition}`,
+  in the order of the German term. A decision is an entry `\decision[...]{summary}` in
+  `docs/chapters/14-decisions.tex`, in the order of the number.
+- The full text of an ADR is linked on GitHub. `just book` links the tag `v<version>` when HEAD
+  carries it (the build of a release) and `main` otherwise, so a new ADR never links to a tag that
+  does not exist yet. The version comes from `Cargo.toml`; never write it into the book.
+- Refer to an appendix by its reference, such as `\in{Anhang}[chap:cli]`, not as \quotation{der
+  Anhang}: the book has more than one.
+- A key without an entry is an unknown reference, and `just book` fails on it.
+- A new ADR gets an entry in the appendix of decisions in the same pull request, and a changed
+  status changes the status of its entry.
+
 ## Terminology
 
 Use the term in the first column. Define a new term at its first use in a chapter and add it to

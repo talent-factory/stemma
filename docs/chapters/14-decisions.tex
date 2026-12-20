@@ -1,0 +1,44 @@
+\chapter[chap:decisions]{Architekturentscheidungen}
+
+Dieser Anhang fasst Entscheidungen zusammen, auf die sich das Buch beruft.
+Er wächst mit dem Buch: Noch hat nicht jedes ADR einen Eintrag,
+und ein ADR ohne Eintrag steht im Text ohne Verweis.
+Jeder Eintrag verweist auf den Volltext des ADR
+und führt auf die Seiten zurück, die ihn nennen.
+Im Buch einer Version führt der Verweis auf den Stand dieser Version,
+in einem Entwurf auf den neusten Stand.
+
+\decision[number=010, file=ADR-010-working-copy.md,
+  title={Die Arbeitskopie ist ein Commit},
+  status={Umgesetzt}]
+  {Jeder Worktree eines Repositories hat einen Working-Copy-Commit,
+  dessen Tree die verfolgten Dateien seines Verzeichnisses sind.
+  Vor jedem Befehl, der das Arbeitsverzeichnis liest oder ändert,
+  baut Stemma den Tree des Arbeitsverzeichnisses;
+  weicht er ab, ersetzt ein neuer Working-Copy-Commit den alten,
+  mit denselben Eltern und derselben Change-ID.
+  Einen Index zum Vormerken gibt es nicht.
+  Eine unverfolgte Datei wird erst gesichert, wenn \type{stemma track} sie bestätigt.
+  Das Operation Log hält jeden ersetzten Commit fest,
+  sonst wäre die Garantie leer, dass kein Zustand verloren geht.}
+
+\decision[number=011, file=ADR-011-operation-log.md,
+  title={Das Operation Log},
+  status={Angenommen}]
+  {Das Log ist das Verzeichnis \type{.stemma/oplog/} mit einer nummerierten Datei pro Eintrag.
+  Ein Eintrag nennt für jeden Zeiger, den eine Operation ändert, den alten und den neuen Wert.
+  Er wird unter der Sperre der Referenzen geschrieben und auf die Platte gebracht,
+  bevor sich der Zeiger bewegt.
+  Eine Hash-Kette verbindet die Einträge,
+  und ein Anker macht ein gekürztes oder umgeschriebenes Log erkennbar.}
+
+\decision[number=019, file=ADR-019-merge-gate-without-global-lock.md,
+  title={Das Merge-Gate ohne globale Sperre},
+  status={Angenommen}]
+  {Während eine Prüfung läuft, wird keine Sperre gehalten.
+  Ein Prüfergebnis gilt für ein Paar aus geprüftem Commit und Spitze von \type{main};
+  die Risikostufe der Änderung entscheidet, ob es nach einer Bewegung von \type{main} noch reicht.
+  Das Gate schreibt die Objekte des Merges vor der Sperre
+  und bewegt \type{main} danach mit einem Compare-and-Swap.
+  Schranken lassen eine Änderung warten: die Pause an einer roten Spitze,
+  das Fenster ungeprüfter Commits und die Reservierung.}

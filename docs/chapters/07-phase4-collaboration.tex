@@ -4,7 +4,7 @@
 
 Schreibhoheit, Pull Requests und Freigaben sollen im System erzwungen werden, nicht nur
 empfohlen.
-Dieses Kapitel setzt ADR-002 und ADR-004 um und stützt sich für das Merge-Gate auf ADR-019.
+Dieses Kapitel setzt ADR-002 und ADR-004 um und stützt sich für das \gl{merge-gate} auf \adr{019}.
 
 \section{Umfang}
 
@@ -14,7 +14,7 @@ Dieses Kapitel setzt ADR-002 und ADR-004 um und stützt sich für das Merge-Gate
 Eintrag im Operation Log, ohne Umgehung des Merge-Gates.
 \item Pull Request mit Reviewern, Prüfungen und Merge-Regeln; seine Belege sind signierte
 Erklärungen, und das Operation Log hält die Handlung fest (ADR-025).
-\item Ein Merge-Gate ohne globale Sperre (ADR-019).
+\item Ein \gl{merge-gate} ohne globale Sperre (\adr{019}).
 \item Freigaben mit Akteur, Modellversion, geprüftem Commit und Ergebnis, signiert.
 \item Verbot der Selbstfreigabe.
 \item Risikostufen 0 bis 3, festgelegt in einer Policy-Datei, die selbst Stufe 3 ist.
@@ -25,7 +25,7 @@ Die Phase ist abgeschlossen; einige Punkte sind dabei nur im Kern umgesetzt.
 Umgesetzt sind der Kern der Lease, die Einträge des Pull Requests, die Signaturen,
 das Akteursregister, die Policy-Datei mit der Eskalation und das Merge-Gate samt Schranken;
 die Befehle \type{lease}, \type{pr}, \type{check}, \type{register} und \type{enforce} bedienen
-sie (\in{Kapitel}[chap:cli]).
+sie (\in{Anhang}[chap:cli]).
 Als Folgearbeit bleiben die Anbindung der Lease an die übrigen schreibenden Befehle,
 die Regel für registrierte Autoren,
 die Ableitung der Stufe aus der Policy in \type{pr merge} für einen rein lokalen Pull Request

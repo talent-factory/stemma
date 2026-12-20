@@ -48,8 +48,8 @@ und was weder vorgemerkt noch committet wurde, steht in keinem Verlauf
 und lässt sich nicht zurückholen, wenn es überschrieben wird.
 
 Jujutsu betrachtet die Arbeitskopie selbst als Commit \cite[jujutsu],
-und Stemma folgt ihm (ADR-010).
-Jeder Worktree eines Repositories (ADR-009) hat einen Working-Copy-Commit,
+und Stemma folgt ihm (\adr{010}).
+Jeder Worktree eines Repositories (ADR-009) hat einen \gl{working-copy-commit},
 dessen Baum die verfolgten Dateien im Arbeitsverzeichnis sind.
 Vor jedem Befehl, der das Arbeitsverzeichnis liest oder ändert,
 etwa \type{track}, \type{commit} und \type{status},
@@ -87,7 +87,7 @@ Operationen. Beide Ideen passen zu Agenten, die viele Schritte ohne Aufsicht aus
 Ein Konflikt hält den Agenten nicht an,
 und jeder Schritt lässt sich danach nachvollziehen und zurücknehmen.
 
-In Stemma ist das Log lokal und gehört nicht zum Verlauf (ADR-005, ADR-011).
+In Stemma ist das \gl{operation-log} lokal und gehört nicht zum Verlauf (ADR-005, \adr{011}).
 Es hält fest, welche Zeiger eine Operation von welchem auf welchen Wert gesetzt hat, wer sie
 ausgeführt hat und wann. Damit bleibt jeder ersetzte Commit erreichbar, auch der
 Working-Copy-Commit, den ein Snapshot ablöst. Der Eintrag wird geschrieben, bevor der Zeiger sich
