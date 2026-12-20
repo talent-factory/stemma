@@ -132,8 +132,13 @@ The macros are defined in `docs/terms.tex`.
 - `\adr{011}` prints `ADR-011` and links its entry in the appendix of decisions.
 - Do not use `\gl` or `\adr` in a title or a caption: the table of contents, the lists, and the
   running heads typeset it again, and every repetition shifts the page links of all entries.
-- Every entry lists the pages that use it, as links back. A plain `ADR-011` in the text is not
-  counted; use the macro where the reader is meant to follow the reference.
+- Every entry lists the pages that use it, as links back. A chapter never writes a plain
+  `ADR-011`; it writes `\adr{011}`, or drops a citation that neither justifies nor applies a
+  decision. Verbatim text (`\type{...}`, `\starttyping`) is exempt.
+- Mark the first use of a glossary term in each chapter with `\gl`, where the word carries the
+  meaning of the entry; later uses in the same chapter stay plain.
+- Inside an appendix entry, link another decision with `\goto{ADR-019}[adr:019]`, not with `\adr`:
+  a use in the appendix would list the appendix among the pages of the text.
 - A glossary entry is declared in `docs/glossary.tex` with `\glossaryentry{key}{term}{definition}`,
   in the order of the German term. A decision is an entry `\decision[...]{summary}` in
   `docs/chapters/14-decisions.tex`, in the order of the number.
@@ -144,7 +149,13 @@ The macros are defined in `docs/terms.tex`.
   Anhang}: the book has more than one.
 - A key without an entry is an unknown reference, and `just book` fails on it.
 - A new ADR gets an entry in the appendix of decisions in the same pull request, and a changed
-  status changes the status of its entry.
+  status changes the status of its entry. A new term of `GLOSSARY.md` that the book uses gets a
+  glossary entry in the same pull request.
+- `just book-refs` (part of `just ci`) checks that every ADR has an entry, that every entry is
+  used in a chapter and thus lists its pages, that every `\gl` and `\adr` names an entry, that
+  the appendices use neither, and that no chapter writes an ADR as plain text.
+  The command line reference is an appendix of the book but counts as text: it uses `\gl` and
+  `\adr` like a chapter, and its pages appear in the lists of the entries.
 
 ## Terminology
 

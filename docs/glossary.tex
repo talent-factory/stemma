@@ -4,12 +4,354 @@
 % that `GLOSSARY.md` gives in parentheses at the end of its entry. See terms.tex for
 % \glossaryentry and \gl.
 
+\glossaryentry{derived-data}{Abgeleitete Daten}
+  {Ein Wert, der eine Funktion eines Commits und seiner Vorfahren ist,
+  etwa ein Blame oder ein Index des Log, abgelegt im Cache \type{.stemma/derived/}
+  ausserhalb des Objektmodells.
+  Er lässt sich löschen und neu berechnen, und ein Purge entfernt ihn.}
+
+\glossaryentry{agent}{Agent}
+  {Ein Akteur, der ein Programm ist, benannt mit seinem Modell, seiner Sitzung
+  und seinem Sponsor.}
+
+\glossaryentry{actor}{Akteur}
+  {Der Mensch oder Agent, in dessen Namen eine Operation läuft.}
+
+\glossaryentry{actor-register}{Akteursregister}
+  {Die Datei in einem Repository, die jede Identität eines Akteurs, Mensch oder Agent,
+  an ihre öffentlichen Schlüssel bindet.
+  Sie ist der Vertrauensanker für Beweise.}
+
+\glossaryentry{change-group}{Änderungsgruppe}
+  {Eine maximale Folge geänderter Zeilen auf einer Seite eines Diffs.
+  Der Verschiebeschritt bewegt eine Gruppe entlang der unveränderten Zeilen,
+  die ihren Randzeilen gleichen.}
+
+\glossaryentry{anchor}{Anker}
+  {Nummer und Hash eines Eintrags einer Kette, aufbewahrt von jemandem, der diese Kette
+  nicht schreibt, damit eine umgeschriebene Kette auffällt.
+  Ein Hub bestätigt den Anker der Spitze eines Operation Log,
+  und die Quittung eines Ref-Updates ist ein Anker der Aufzeichnung des Hubs, den der Klon hält.}
+
+\glossaryentry{sign-in}{Anmeldung}
+  {Die signierte Challenge, die ein Token ergibt, einmal pro Befehl.}
+
+\glossaryentry{accepting-operation}{Annehmende Operation}
+  {Die Operation des Kerns, die ein Ref-Update oder eine Erklärung auf einem Bare-Repository
+  beurteilt und die Reihenfolge der Prüfungen festlegt, sodass ein Hub keine selbst zusammensetzt.
+  Für ein Ref-Update schreibt sie den Eintrag der Aufzeichnung, bewegt die Referenzen,
+  alle oder keine, und gibt die Quittung oder eine typisierte Ablehnung zurück.}
+
+\glossaryentry{working-copy}{Arbeitskopie}
+  {Der bearbeitbare Zustand eines Repositorys, festgehalten als Commit.}
+
+\glossaryentry{working-directory}{Arbeitsverzeichnis}
+  {Das Verzeichnis auf dem Datenträger,
+  das die Dateien eines Repositorys und seinen Ordner \type{.stemma} enthält.}
+
+\glossaryentry{atomic-replacement}{Atomares Ersetzen}
+  {Eine Datei wird unter einem temporären Namen geschrieben und auf den Datenträger gebracht,
+  dann auf ihren Pfad umbenannt oder verlinkt, und zuletzt wird das Verzeichnis gesichert.
+  Der Pfad nennt so immer den vollständigen alten oder den vollständigen neuen Inhalt.}
+
+\glossaryentry{retention}{Aufbewahrung}
+  {Die Regel, wie viele Snapshot-Einträge das Operation Log behält.}
+
+\glossaryentry{record-of-ref-updates}{Aufzeichnung der Ref-Updates}
+  {Die Hash-Kette aller angenommenen Ref-Updates eines Repositorys,
+  geschrieben und signiert allein vom Hub.
+  Sie legt die Reihenfolge über alle Referenzen fest und hält keinen Commit am Leben.}
+
+\glossaryentry{outcome}{Ausgang}
+  {Ob die Zeigerbewegungen eines Eintrags wirksam wurden,
+  soweit das Log es erkennen kann.}
+
+\glossaryentry{retired-key}{Ausgemusterter Schlüssel}
+  {Ein Schlüssel, den das Akteursregister für neue Datensätze nicht mehr zulässt;
+  die Datensätze, die er vorher signiert hat, bleiben gültig.}
+
+\glossaryentry{exclusion-file}{Ausschlussdatei}
+  {Die Datei \type{.stemmaignore}, deren Muster Pfade von \type{track}
+  und von den unverfolgten Dateien in \type{status} fernhalten.}
+
+\glossaryentry{authorizer}{Autorisierer}
+  {Die Komponente, die entscheidet, ob ein Akteur eine Operation auf einem Ziel ausführen darf.
+  Der Kern fragt sie vor jeder Operation, die ein Repository ändert oder eine Änderung plant.}
+
+\glossaryentry{bare-repository}{Bare-Repository}
+  {Ein Repository ohne Arbeitskopie, \type{HEAD}, Index und Operation Log,
+  wie ein Hub es hält.}
+
+\glossaryentry{confirmation-of-an-anchor}{Bestätigung}
+  {Die signierte Antwort eines Hubs auf einen Anker eines Operation Log.
+  Sie nennt die Zeit des Hubs und die Nummer des letzten Eintrags der Aufzeichnung.}
+
+\glossaryentry{operator}{Betreiber}
+  {Wer einen Hub betreibt.
+  Der Betreiber kann einen Schlüssel sperren und Schranken setzen,
+  aber kein Register ändern.}
+
+\glossaryentry{proof}{Beweis}
+  {Eine Signatur eines Datensatzes mit dem Schlüssel,
+  den das Akteursregister an die handelnde Identität bindet.
+  Nur Operationen, deren Regel davon abhängt, wer handelt, brauchen einen.}
+
+\glossaryentry{blob}{Blob}
+  {Ein Objekt, das den Inhalt einer Datei hält.}
+
+\glossaryentry{branch}{Branch}
+  {Ein Zeiger auf einen Commit, der mit jedem \type{commit} vorwärts rückt.}
+
+\glossaryentry{challenge}{Challenge}
+  {Die Nachricht eines Hubs für eine Anmeldung: seine Adresse und eine Nonce.
+  Der Schlüssel des Absenders signiert beides einmal pro Befehl,
+  sodass die Signatur an die Adresse des Hubs gebunden ist.
+  Sie ergibt ein Token.}
+
+\glossaryentry{change-id}{Change-ID}
+  {Eine zufällige Kennung, die ein Commit behält,
+  wenn dieselbe Änderung neu geschrieben wird.}
+
+\glossaryentry{commit}{Commit}
+  {Ein Objekt, das einen Tree, seine Eltern, eine Change-ID, einen Akteur,
+  eine Zeit und eine Nachricht nennt.}
+
+\glossaryentry{commit-record}{Commit-Satz}
+  {In der Datenbank-Wiederherstellung der Log-Satz, der eine Transaktion abschliesst.
+  Bei einem Purge spielt der Eintrag \type{purge} diese Rolle.}
+
+\glossaryentry{criss-cross-merge}{Criss-Cross-Merge}
+  {Ein Verlauf, in dem zwei Merges jeweils die andere Seite aufnehmen,
+  sodass die beiden Commits mehrere Merge-Basen haben.}
+
+\glossaryentry{owner-of-the-working-copy}{Eigentümer der Arbeitskopie}
+  {Der eine Akteur, dessen Änderungen ein Snapshot sichert.
+  Ein anderer Akteur übernimmt die Arbeitskopie ausdrücklich.}
+
+\glossaryentry{freeze}{Einfrieren}
+  {Der Zustand, in dem ein Hub jedes Ref-Update und jede Erklärung an ein Repository ablehnt,
+  während das Lesen weitergeht.
+  Ein Owner des Namespace setzt und hebt ihn mit einer signierten Erklärung auf.}
+
+\glossaryentry{entry}{Eintrag}
+  {Ein Datensatz des Operation Log: die Operation, ihr Akteur und ihre Zeit
+  sowie der alte und der neue Wert jedes Zeigers, den sie bewegt.}
+
+\glossaryentry{record-entry}{Eintrag der Aufzeichnung}
+  {Ein Eintrag der Aufzeichnung der Ref-Updates:
+  das Ref-Update des Akteurs, wie empfangen, mit seiner Signatur,
+  die Zeilen des Hubs und die Signatur des Hubs.}
+
+\glossaryentry{fast-forward}{Fast-Forward}
+  {Ein Merge, bei dem der Branch auf die Spitze der anderen Seite rückt
+  und kein Commit entsteht.}
+
+\glossaryentry{unverified-window}{Fenster ungeprüfter Commits}
+  {Die Commits von \type{main} nach der geprüften Spitze.
+  Seine Grösse ist durch \type{max-unverified} der Policy (standardmässig 10) beschränkt,
+  zuzüglich dessen, was während einer Prüfung landet;
+  ist sie erreicht, warten alle Merges, bis eine Prüfung auf der Spitze begonnen hat,
+  ausgenommen die reparierende Änderung.}
+
+\glossaryentry{approval}{Freigabe}
+  {Ein Reviewer signiert den Kopf eines Pull Requests.
+  Die Freigabe bindet diesen Kopf, sodass ein neuer Commit auf dem Branch sie aufhebt,
+  und niemand gibt seine eigene Arbeit frei.
+  Signiert wird eine Erklärung, die den Pull Request über den Hash seiner Eröffnung nennt;
+  der Eintrag \type{pr-approve} nennt den Hash dieser Erklärung.}
+
+\glossaryentry{verified-tip}{Geprüfte Spitze}
+  {Der neueste Commit von \type{main}, den eine abgeschlossene Prüfung abgedeckt hat.
+  Die Commits danach bilden das Fenster ungeprüfter Commits.}
+
+\glossaryentry{grant}{Gewährung}
+  {Das Recht \type{create} oder \type{read}, das ein Owner eines Namespace
+  einem Konto mit einer signierten Erklärung gibt.
+  Die Owner des Namespace haben beide Rechte ohne Gewährung.}
+
+\glossaryentry{founding-commit}{Gründungs-Commit}
+  {Der Commit des ersten Push in ein Namespace-Repository, mit dem der Namespace entsteht.
+  Er hält das Akteursregister mit dem Schlüssel der Reservierung als Owner,
+  \type{.stemma-policy} und \type{.stemma-namespace-policy};
+  fehlt eines davon, lehnt der Hub den Push ab.}
+
+\glossaryentry{handle}{Handle}
+  {Der undurchsichtige Wert, den ein Hub für eine laufende Bindung oder Entfernung eines
+  Schlüssels ausgibt und mit dem der Client nachfragt.
+  Der Hub ordnet ihn im Speicher dem Device Code des Identitätsanbieters zu,
+  der den Hub nie verlässt.
+  Er beweist nichts und erscheint, wie das Token, in keiner Ausgabe.}
+
+\glossaryentry{token-key}{Hardware-Schlüssel}
+  {Ein Schlüssel des Typs \type{sk-ssh-ed25519@openssh.com},
+  des Typs für einen Schlüssel, dessen privater Teil auf einem Hardware-Token liegt.
+  Der Prüfer verlangt bei jeder Signatur das Flag \quotation{user present},
+  sodass ein Prozess den Schlüssel nicht ohne Berührung nutzen kann;
+  dass der Schlüssel tatsächlich auf Hardware liegt, beweist der Typ nicht.}
+
+\glossaryentry{hash-chain}{Hash-Kette}
+  {Die Verbindung jedes Eintrags mit dem Hash des Eintrags davor.}
+
+\glossaryentry{head}{HEAD}
+  {Der Zeiger, der den aktuellen Branch nennt.}
+
+\glossaryentry{hub}{Hub}
+  {Ein Server, der Repositorys speichert und ihre Regeln zusätzlich zur lokalen Durchsetzung
+  durchsetzt.
+  Er nimmt Ref-Updates an, schreibt ihre Aufzeichnung, hält die Erklärungen und die Anker,
+  führt aber nie zusammen und signiert nie für einen Akteur.
+  Ein Hub ist durch seine Adresse und seinen Schlüssel bekannt.}
+
+\glossaryentry{hunk}{Hunk}
+  {Eine Gruppe von Änderungen eines Edit-Skripts zusammen mit den unveränderten Zeilen darum.
+  Änderungen, deren Kontextzeilen sich überlappen oder berühren, teilen sich einen Hunk.}
+
+\glossaryentry{identity-provider}{Identitätsanbieter}
+  {Der OIDC-Dienst, der einem Hub den Menschen hinter einem Konto nachweist.
+  Der Hub ist sein Client und führt den Device Flow von RFC~8628 aus,
+  wenn ein Schlüssel an ein Konto gebunden oder davon entfernt wird;
+  der Client von Stemma spricht nie mit ihm und sieht keines seiner Tokens.}
+
+\glossaryentry{content-addressing}{Inhaltsadressierung}
+  {Ein Objekt wird unter dem Hash seiner Kodierung abgelegt.
+  Gleicher Inhalt wird so nur einmal gespeichert,
+  und ein verändertes Byte fällt beim Lesen auf.}
+
+\glossaryentry{journal}{Journal}
+  {Die Aufzeichnung eines laufenden Purge, von der aus er fortgesetzt oder abgebrochen wird,
+  und die Aufzeichnung eines laufenden Fetch, die die vollständig angekommenen Commits nennt,
+  damit der nächste Fetch dort weitermacht.
+  Nicht zu verwechseln mit dem Operation Log.}
+
+\glossaryentry{clone}{Klon}
+  {Ein Repository auf dem Rechner eines Akteurs,
+  mit dem vollständigen Objektspeicher und einer Arbeitskopie.
+  Er kann ein Remote kennen.}
+
+\glossaryentry{conflict}{Konflikt}
+  {Ein Zustand, in dem zwei oder mehr Änderungen dieselbe Stelle betreffen
+  und nichts darüber entschieden hat.
+  Er ist Daten im Commit, eine Summe von Trees, und keine Markierung in einer Datei.}
+
+\glossaryentry{conflict-view}{Konfliktansicht}
+  {Der eine Tree, der einen Commit mit offenem Konflikt dem Arbeitsverzeichnis,
+  \type{status}, \type{diff} und der Checkout-Schicht zeigt:
+  an jedem Pfad mit Konflikt eine Datei mit dem Text der Marker, an jedem anderen Pfad sein Wert.
+  Ein Snapshot behält einen Pfad mit Konflikt nur, wenn seine Datei genau diesem Text entspricht;
+  jeder andere Text löst den Pfad.}
+
+\glossaryentry{context-line}{Kontextzeile}
+  {Eine unveränderte Zeile, die ein Hunk vor oder nach einer Änderung zeigt.
+  Der Diff verwendet drei.}
+
+\glossaryentry{account}{Konto}
+  {Ein Name auf einem Hub mit einer Menge öffentlicher Schlüssel und ohne eigenes Geheimnis.
+  Es wird nur oberhalb eines Repositorys gebraucht: um eines anzulegen, für einen Namespace
+  und zum Lesen ohne Registereintrag.
+  Ein Agent hat keines.}
+
+\glossaryentry{head-of-a-pull-request}{Kopf}
+  {Der Commit an der Spitze des Branches, als der Pull Request eröffnet oder freigegeben wurde.
+  Ein Klon ohne Branch dieses Namens liest den Kopf eines Pull Requests eines Hubs
+  aus der Remote-Referenz \type{remotes/<remote>/heads/<branch>}.}
+
+\glossaryentry{lease}{Lease}
+  {Das zeitlich begrenzte Recht eines Akteurs, auf einen Branch zu schreiben.
+  Der Kern setzt sie durch, jede schreibende Operation erneuert sie,
+  und standardmässig dauert sie 60 Minuten.}
+
+\glossaryentry{last-green-tip}{Letzte grüne Spitze}
+  {Der neueste Commit von \type{main}, den eine abgeschlossene Prüfung ohne Basis
+  mit Erfolg abgedeckt hat.
+  Eine spätere gescheiterte Prüfung desselben Commits hebt das nicht auf;
+  das Gate sucht dann die erste rote Spitze.}
+
+\glossaryentry{log-id}{Log-ID}
+  {Die zufällige ID des Operation Log eines \type{.stemma}.
+  Ein Hub hält Anker pro Repository und Log-ID.}
+
+\glossaryentry{memo}{Memo}
+  {Die Hashtabelle, in der der Plan eines Purge die umgeschriebene Fassung
+  jedes gesehenen Trees und Commits hält, sodass jeder nur einmal umgeschrieben wird.}
+
+\glossaryentry{set-of-statements}{Menge der Erklärungen}
+  {Die Erklärungen, die ein Klon oder ein Hub hält, eine Datei pro Erklärung,
+  benannt nach ihrem Hash.
+  Sie hat keine eigene Ordnung: In einem Klon ordnen sie die Einträge des Log,
+  auf einem Hub die Zeilen des Hubs.}
+
+\glossaryentry{merge-base}{Merge-Basis}
+  {Ein bester gemeinsamer Vorfahre zweier Commits:
+  ein Commit, den beide als Vorfahren haben (jeder zählt als sein eigener),
+  und der kein Vorfahre eines anderen solchen Commits ist.
+  Es kann keine, eine oder mehrere geben.}
+
+\glossaryentry{merge-commit}{Merge-Commit}
+  {Ein Commit mit zwei Eltern, den \type{merge} erzeugt,
+  wenn keine Seite ein Vorfahre der anderen ist.}
+
 \glossaryentry{merge-gate}{Merge-Gate}
   {Die Regel, die entscheidet, ob eine Änderung auf \type{main} landet.
   Sie liest die Spitze von \type{main}, führt die Änderung darauf zusammen,
   wendet die Regel der Risikostufe auf die vorliegenden Prüfergebnisse an
   und bewegt \type{main} mit einem Compare-and-Swap.
-  Ein Konflikt landet nie, und eine globale Sperre gibt es nicht.}
+  Ein Konflikt landet nie, und während einer Prüfung wird keine Sperre gehalten.}
+
+\glossaryentry{merkle-graph}{Merkle-Graph}
+  {Der gerichtete azyklische Graph der Trees und Commits,
+  die ihre Teile über die Objekt-ID benennen.
+  Eine ID legt damit alles fest, was von ihr aus erreichbar ist.}
+
+\glossaryentry{policy-floor}{Mindeststufe}
+  {Eine minimale Risikostufe in der Policy, die sich nicht senken lässt.
+  Die Policy-Datei, die Registerdateien und die Datei einer Namespace-Policy
+  haben immer Stufe 3.}
+
+\glossaryentry{co-signature}{Mitzeichnung}
+  {Die Signatur eines Sponsors über den Registereintrag eines Agenten:
+  den Agenten, seine Rolle und den Sponsor.
+  Der Owner, der das Register ändert, signiert den Eintrag, indem er den Commit freigibt.}
+
+\glossaryentry{best-effort}{Nach bestem Bemühen}
+  {Ein Schritt, dessen Fehlschlag den Befehl nicht scheitern lässt;
+  der nächste Befehl versucht es erneut.}
+
+\glossaryentry{namespace}{Namespace}
+  {Eine flache Gruppe von Repositorys auf einem Hub mit einer ID, einem Namen
+  und einer Namespace-Policy, etwa eine Organisation, ein Kurs oder ein Projekt.
+  Die Adresse eines Repositorys ist \type{<hub>/<namespace>/<repository>}.}
+
+\glossaryentry{namespace-policy}{Namespace-Policy}
+  {Eine Policy-Datei im Namespace-Repository, die für jedes Repository des Namespace gilt.
+  Sie wird mit der Policy eines Repositorys über das Maximum verbunden,
+  kann also nur verschärfen, und hat immer Stufe 3.}
+
+\glossaryentry{namespace-repository}{Namespace-Repository}
+  {Das eine Stemma-Repository eines Namespace, das sein Register und die Namespace-Policy hält.
+  Die menschlichen Owner seines Registers sind die Owner des Namespace.
+  Es trägt den reservierten Namen \type{namespace}.}
+
+\glossaryentry{object}{Objekt}
+  {Ein unveränderliches Stück Inhalt im Speicher,
+  adressiert durch den Hash seiner Kodierung.
+  Ein Objekt ist ein Blob, ein Tree oder ein Commit.}
+
+\glossaryentry{object-id}{Objekt-ID}
+  {Der Hash der Kodierung eines Objekts, mit dem Algorithmus als Präfix,
+  etwa \type{b3:} für BLAKE3.}
+
+\glossaryentry{object-stream}{Objektstrom}
+  {Der Rumpf eines Fetch oder eines Uploads:
+  ganze Objekte in der Kodierung des Speichers, Vorfahren zuerst, ohne Deltas.}
+
+\glossaryentry{open-mode}{Offener Modus}
+  {Der Zustand eines Repositorys ohne Akteursregister:
+  Der Akteur ist eine Behauptung, die das Log festhält und niemand prüft.
+  Ein Repository verlässt ihn einmal und kann nicht zurück.}
+
+\glossaryentry{operation}{Operation}
+  {Die Änderung eines Befehls an den Zeigern eines Repositorys,
+  festgehalten als ein Eintrag.}
 
 \glossaryentry{operation-log}{Operation Log}
   {Die lokale, fortlaufend nummerierte Aufzeichnung jeder Operation,
@@ -18,8 +360,292 @@
   und für jeden Zeiger, den sie ändert, den alten und den neuen Wert.
   Er wird geschrieben, bevor sich der Zeiger bewegt.}
 
+\glossaryentry{order-of-the-hub}{Ordnung des Hubs}
+  {Die Reihenfolge, die die Nummern in den Zeilen des Hubs über Klone hinweg festlegen.
+  Ein Widerruf wirkt ab dem Eintrag der Aufzeichnung, der \type{main} auf ihn bewegt,
+  und eine Erklärung liegt davor, wenn ihre Zeilen eine kleinere Nummer nennen.}
+
+\glossaryentry{owner-override}{Owner-Override}
+  {Die Übernahme eines Branches, bevor seine Lease abläuft.
+  Nur ein Mensch mit der Rolle Owner darf das, signiert und mit Begründung;
+  es hinterlässt einen Eintrag im Operation Log, der keinen Commit nennt,
+  und umgeht nie das Merge-Gate.
+  Auf einem Hub ist es eine signierte Erklärung, die jeder Leser des Repositorys sieht.}
+
+\glossaryentry{pager}{Pager}
+  {Das Programm, das \type{PAGER} nennt und das die farbige Ausgabe von \type{diff}
+  seitenweise auf einem Terminal zeigt.}
+
+\glossaryentry{plan}{Plan}
+  {Was ein Befehl ändern würde, angezeigt, ohne etwas zu schreiben:
+  \type{purge} ohne \type{--apply} und \type{op restore --dry-run}.}
+
+\glossaryentry{policy}{Policy}
+  {Die Regeln eines Repositorys, darunter seine Risikostufen pro Pfad,
+  in der Datei \type{.stemma-policy} des Basis-Commits.
+  Gehört ein Repository zu einem Namespace, werden seine Policy und die Namespace-Policy
+  beide ausgewertet, und die strengere zählt.}
+
+\glossaryentry{protocol-version}{Protokollversion}
+  {Die Zahl \type{stemma-protocol <n>}, die erste Zeile jeder Nachricht zwischen Klon und Hub.
+  Sie ist vom Format des Repositorys unabhängig.
+  Die erste Zahl ist 1, und ab dem ersten Release mit dem Protokoll
+  ist jede Änderung einer Nachricht eine neue Zahl.}
+
+\glossaryentry{check-result}{Prüfergebnis}
+  {Die Aussage, dass der Tree eines Commits eine Menge von Tests bestanden hat oder nicht,
+  zusammen mit der Spitze von \type{main}, auf die der Commit für den Test zusammengeführt wurde.}
+
+\glossaryentry{check-run}{Prüfung}
+  {Eine Ausführung der Tests auf einem Commit, im Fliesstext auch Lauf.
+  Ihr festgehaltenes Ergebnis ist ein Prüfergebnis;
+  eine Prüfung auf der Spitze von \type{main} selbst hat keine Basis.}
+
+\glossaryentry{pull-request}{Pull Request}
+  {Die Bitte eines Schreibinhabers, einen Branch in \type{main} zusammenzuführen.
+  Er hat kein eigenes Objekt: Seine Belege sind signierte Erklärungen,
+  und sein Zustand (offen, zusammengeführt, geschlossen) ergibt sich aus ihnen
+  und dem Eintrag seines Merges.
+  Der Hash der signierten Eröffnung benennt ihn in jedem Klon und auf einem Hub,
+  die Nummer seines Eintrags \type{pr-open} im Log eines Klons.}
+
+\glossaryentry{purge}{Purge}
+  {Eine Operation, die einen Blob aus jedem Commit, der ihn hält, und aus dem Operation Log
+  entfernt.
+  Auf einem Hub ist sie die eine Bewegung von \type{main} am Gate vorbei:
+  Ein menschlicher Owner reicht eine Purge-Erklärung ein (alte Spitze, neue Spitze, Grund)
+  und sendet das Ref-Update, das ihren Hash nennt.}
+
+\glossaryentry{receipt}{Quittung}
+  {Der Eintrag der Aufzeichnung, den ein Hub für ein angenommenes Ref-Update zurückgibt.
+  Der Klon prüft ihn und bewegt erst dann seine Remote-Referenzen;
+  die Quittung ist ein Anker der Aufzeichnung.}
+
+\glossaryentry{rebase}{Rebase}
+  {Die Commits eines Branches werden auf einem neuen Ziel neu aufgespielt;
+  der Working-Copy-Commit wandert mit ihnen.
+  Als Verb sagt das Buch \quotation{neu aufspielen}.}
+
+\glossaryentry{ref-update}{Ref-Update}
+  {Die signierte Bitte eines Akteurs, eine oder mehrere Referenzen auf einem Hub
+  zu bewegen, anzulegen oder zu löschen, alle oder keine.
+  Es nennt pro Referenz den letzten Eintrag der Aufzeichnung zu diesem Namen,
+  sodass es nur einmal zählt.}
+
+\glossaryentry{remote}{Remote}
+  {Ein Repository auf einem Hub, wie ein Klon es kennt: ein Name, die Adresse,
+  die Repository-ID und der fixierte Schlüssel des Hubs,
+  abgelegt in einer Datei pro Remote, \type{.stemma/remotes/<name>}.
+  Ein Remote ist immer ein Hub; ein Klon nimmt nie einen Push an.}
+
+\glossaryentry{remote-reference}{Remote-Referenz}
+  {Der Zustand eines Branches oder Tags auf einem Hub, wie der Klon ihn zuletzt gesehen hat:
+  der Commit und der Eintrag der Aufzeichnung.
+  Nur \type{fetch} und \type{push} bewegen sie;
+  ihr qualifizierter Name ist \type{remotes/<remote>/heads/<name>}
+  oder \type{remotes/<remote>/tags/<name>}.}
+
+\glossaryentry{reservation}{Reservierung}
+  {Der Anspruch, den eine Änderung der Stufe 2 oder 3 nach \type{N} ungültig gewordenen Prüfungen
+  in Folge erhält (standardmässig 3):
+  Jede andere Änderung, ausser der Reparatur einer roten Spitze, wartet,
+  bis sie zusammengeführt, gescheitert oder geschlossen ist.
+  Eine Reservierung endet nach der doppelten Dauer ihrer letzten Prüfung,
+  höchstens nach einer Stunde, und es gibt höchstens eine.}
+
+\glossaryentry{restore}{Restore}
+  {Eine Operation, die die alten Werte der Zeiger eines Eintrags
+  und die passenden Dateien zurückbringt.}
+
+\glossaryentry{risk-level}{Risikostufe}
+  {Eine Stufe von 0 bis 3, die entscheidet,
+  wie viele unabhängige Reviews eine Änderung braucht.}
+
+\glossaryentry{red-tip}{Rote Spitze}
+  {Der älteste Commit nach der letzten grünen Spitze, den eine abgeschlossene Prüfung
+  mit Fehlschlag abgedeckt hat.
+  Solange der neueste geprüfte Commit rot ist, landet eine Änderung der Stufe 2 oder 3 nur,
+  wenn sie einen Commit nach der letzten grünen Spitze
+  bis und mit der roten Spitze repariert.}
+
+\glossaryentry{clean-merge}{Sauberer Merge}
+  {Ein Tree-Merge, der einen einzigen Tree zurückgibt und keine Summe mehrerer.}
+
+\glossaryentry{key-of-the-hub}{Schlüssel des Hubs}
+  {Der eine Ed25519-Schlüssel einer Hub-Instanz.
+  Er signiert nur, was der Hub selbst sagt, nie für einen Akteur;
+  ein Klon fixiert ihn in der Konfiguration des Remote.}
+
+\glossaryentry{bound}{Schranke}
+  {Eine Regel des Merge-Gates, die eine Änderung warten lässt:
+  die Pause bei einer roten Spitze, das Fenster ungeprüfter Commits und die Reservierung.
+  Die Policy legt die Werte der letzten beiden fest; sie zu ändern ist Stufe 3.}
+
+\glossaryentry{write-owner}{Schreibinhaber}
+  {Der eine Akteur, der die Lease eines Branches hält und auf ihn schreiben darf.
+  Auf einem Hub ist es der Akteur des letzten Eintrags der Aufzeichnung zu diesem Branchnamen,
+  mit einer Lease ab der Zeit des Hubs in diesem Eintrag;
+  ein gelöschter Branch hat keinen.}
+
+\glossaryentry{side-of-a-diff}{Seite eines Diffs}
+  {Eine der beiden verglichenen Fassungen, die alte oder die neue.
+  Eine Seite ist ein Commit oder der Working-Copy-Commit, wie er nach einem Snapshot steht.}
+
+\glossaryentry{semantic-conflict}{Semantischer Konflikt}
+  {Zwei Änderungen, die sich sauber zusammenführen lassen und einander dennoch brechen.
+  Nur eine Prüfung auf der zusammengeführten Spitze findet ihn.}
+
+\glossaryentry{statement}{Signierte Erklärung}
+  {Ein signierter Beweis, der für sich steht und ein Repository bindet, nicht das Log eines Klons:
+  die Eröffnung eines Pull Requests, eine Freigabe, ein Prüfergebnis, ein Schliessen,
+  ein Owner-Override, ein Purge von \type{main} und die Erklärungen eines Owners des Namespace.
+  Klon und Hub falten dieselben Erklärungen mit einer Funktion.
+  Im offenen Modus trägt eine Erklärung weder Schlüssel noch Signatur und zählt nur dort.}
+
+\glossaryentry{snapshot}{Snapshot}
+  {Das Festhalten der verfolgten Dateien des Arbeitsverzeichnisses
+  im Working-Copy-Commit.}
+
+\glossaryentry{reference-lock}{Sperre der Referenzen}
+  {Die Datei \type{refs.lock} mit einer Sperre des Betriebssystems auf \type{refs.lock.guard}.
+  Ein schreibender Befehl hält sie von seinem ersten Objekt bis zu seiner letzten Zeigerbewegung,
+  sodass immer nur ein Befehl schreibt.}
+
+\glossaryentry{sponsor}{Sponsor}
+  {Der Mensch, der für die Handlungen eines Agenten verantwortlich ist.
+  Er zeichnet den Registereintrag des Agenten mit,
+  und der Widerruf eines seiner Schlüssel widerruft die Schlüssel seiner Agenten.}
+
+\glossaryentry{stemmata}{Stemmata}
+  {Der Plural von Stemma, als Name für den Hub:
+  der Ort, an dem die Stammbäume vieler Projekte zusammenkommen.
+  Er erklärt nur den Namen; der gebräuchliche Begriff ist Hub.
+  Projekt und Programm heissen immer Stemma und \type{stemma}.}
+
+\glossaryentry{strict-reader}{Strenger Leser}
+  {Ein Leser, der nur annimmt, was der Schreiber geschrieben hätte,
+  sodass jedes Objekt genau eine Kodierung hat.}
+
+\glossaryentry{stub}{Stub}
+  {Ein Eintrag, dessen Operation und Objekt-IDs entfernt wurden;
+  er behält seine Nummer, seine Zeit und seinen Akteur.}
+
+\glossaryentry{sum-of-trees}{Summe von Trees}
+  {Die Liste der Trees eines Konflikts in der Folge hinzu, weg, hinzu und so fort:
+  Man nimmt den ersten Tree und wendet die Änderung von jedem entfernten Tree
+  auf den hinzugefügten Tree danach an.
+  Gleiche hinzugefügte und entfernte Terme heben sich auf,
+  sodass ein Konflikt nie verschachtelt ist; ein einzelner Tree ist kein Konflikt.}
+
+\glossaryentry{term}{Term}
+  {Ein Tree in einer Summe von Trees, hinzugefügt oder entfernt.}
+
+\glossaryentry{terminal-interface}{Terminal-Oberfläche}
+  {Die nur lesende Ansicht von \type{diff --tui} im Crate \type{stemma-tui},
+  die die Dateien und Hunks eines Diffs durchblättert.
+  Kurz TUI.}
+
+\glossaryentry{token}{Token}
+  {Ein kurzlebiger Berechtigungsnachweis eines Hubs, der sagt, welcher Schlüssel spricht.
+  Es gehört zum Transport: Es gelangt nie in ein Repository und ist kein Beweis.}
+
+\glossaryentry{transport}{Transport}
+  {Der Trait des Kerns, über den \type{fetch} und \type{push} Nachrichten austauschen.
+  Er ist reine Ein- und Ausgabe; der HTTP-Client in \type{stemma-remote}
+  und eine Variante im Speicher für Tests implementieren ihn.}
+
+\glossaryentry{tree}{Tree}
+  {Ein Objekt, das die Einträge eines Verzeichnisses mit Name, Modus und Objekt-ID auflistet.
+  Im Fliesstext heisst er auch Baum.}
+
+\glossaryentry{tree-merge}{Tree-Merge}
+  {Der Merge zweier Commits als Funktion auf ihren Trees.
+  Er summiert die Trees der beiden Commits und ihrer Merge-Basen, entscheidet jeden Pfad
+  und gibt eine Summe von Trees zurück, die ein einzelner Tree ist, wenn nichts in Konflikt steht.
+  Er schreibt Blobs und Trees, aber keinen Commit und keinen Zeiger.}
+
+\glossaryentry{undo-redo-of-a-purge}{Undo und Redo}
+  {Die Begriffe der Datenbank-Wiederherstellung für die beiden Richtungen des Journals
+  eines Purge: \type{--abort} entfernt die neuen Objekte vor dem Eintrag \type{purge} (Undo),
+  \type{--resume} führt die Schritte danach zu Ende (Redo).
+  Nur in diesem Sinn gebraucht, nie für ein Restore.}
+
+\glossaryentry{untracked-file}{Unverfolgte Datei}
+  {Eine Datei im Arbeitsverzeichnis, die der Tree des Working-Copy-Commits nicht auflistet
+  und die Ausschlussdatei nicht ausschliesst.
+  \type{status} zeigt sie mit \type{?} an.}
+
+\glossaryentry{upload}{Upload}
+  {Der erste Schritt eines Push: Der Objektstrom geht an den Hub,
+  der die Objekte unbenannt speichert, bis ein Ref-Update sie nennt.}
+
+\glossaryentry{tracked-file}{Verfolgte Datei}
+  {Eine Datei, die der Tree des Working-Copy-Commits auflistet
+  und die ein Snapshot deshalb sichert.}
+
+\glossaryentry{history}{Verlauf}
+  {Der Graph der Commits und ihrer Eltern.
+  \quotation{Geschichte} meint im Buch nur die Geschichte des Projekts.}
+
+\glossaryentry{orphaned-lock}{Verwaiste Sperre}
+  {Eine Sperre der Referenzen, deren Halter endete, ohne sie freizugeben
+  (\type{kill -9}, ein Absturz): \type{refs.lock} bleibt,
+  die Sperre des Betriebssystems auf \type{refs.lock.guard} ist aber frei.
+  Der nächste schreibende Befehl desselben Hosts übernimmt sie;
+  solange das Journal eines Purge besteht, tun das nur \type{purge --resume} und \type{--abort}.}
+
+\glossaryentry{preview-of-the-verdict}{Vorschau des Urteils}
+  {Was das Gate auf einem Hub jetzt für einen offenen Pull Request entscheiden würde:
+  den Tree, den der Merge-Commit haben muss, dass \type{main} die Änderung schon enthält,
+  oder den Grund der Ablehnung.
+  Sie schreibt nichts und ist keine Freigabe;
+  das Gate entscheidet neu, wenn die Bewegung von \type{main} eintrifft.}
+
+\glossaryentry{revoked-key}{Widerrufener Schlüssel}
+  {Ein Schlüssel, den das Akteursregister zurückzieht, weil er kompromittiert sein könnte.
+  Es zählen nur die Datensätze, die vor dem Widerruf im Operation Log stehen,
+  und seine Freigaben werden ungültig.}
+
 \glossaryentry{working-copy-commit}{Working-Copy-Commit}
   {Der Commit, der den Zustand des Arbeitsverzeichnisses hält.
   Jeder Befehl, der das Arbeitsverzeichnis liest oder ändert,
   ersetzt ihn durch einen neuen, wenn sich eine verfolgte Datei geändert hat;
   die Change-ID bleibt dabei dieselbe.}
+
+\glossaryentry{worktree}{Worktree}
+  {Ein weiteres Arbeitsverzeichnis eines Repositorys,
+  mit eigenem HEAD, eigenem Working-Copy-Commit und eigenem Eigentümer.
+  Das Arbeitsverzeichnis des Repositorys selbst ist der Haupt-Worktree.
+  Ein Git-Worktree ist etwas anderes.}
+
+\glossaryentry{write-ahead-rule}{Write-Ahead-Regel}
+  {Ein Eintrag wird geschrieben und auf den Datenträger gebracht,
+  bevor sich der Zeiger bewegt, den er nennt.
+  So ist jeder Wert, den ein Zeiger hatte, der alte oder neue Wert eines Eintrags,
+  solange nur der Kern Zeiger bewegt und kein Purge lief.}
+
+\glossaryentry{root-of-a-purge}{Wurzel}
+  {Ein Commit, von dem aus der Plan eines Purge seinen Durchlauf beginnt:
+  der Working-Copy-Commit, ein Branch, ein losgelöster HEAD
+  oder ein Commit, den ein Eintrag des Log nennt.}
+
+\glossaryentry{pointer}{Zeiger}
+  {Ein Name für einen Commit: ein Branch, HEAD, ein Tag (der sich nie bewegt)
+  oder die Referenz auf den Working-Copy-Commit.}
+
+\glossaryentry{move}{Zeigerbewegung}
+  {Das Setzen eines Zeigers von einem alten auf einen neuen Wert.}
+
+\glossaryentry{lines-of-the-hub}{Zeilen des Hubs}
+  {Was ein Hub hinzufügt, wenn er etwas annimmt, signiert mit dem Schlüssel des Hubs.
+  Für einen Eintrag der Aufzeichnung: laufende Nummer, Zeit, Register-Commit, Policy-Commits,
+  ob jede Bewegung ein Fast-Forward war, Akteur und Hash des vorigen Eintrags.
+  Für eine Erklärung: laufende Nummer, Zeit, Register-Commit,
+  Nummer des letzten Eintrags der Aufzeichnung und Akteur;
+  mit diesen Zeilen ist sie eine gehaltene Erklärung.}
+
+\glossaryentry{line-merge}{Zeilen-Merge}
+  {Der Merge des Inhalts einer Datei.
+  Die Zeilen der Basis, die jeder Vergleich mit der Basis findet (Fixzeilen),
+  teilen die Datei in Zwischenstücke, und jedes wird als eigene Summe entschieden.
+  Ein unentschiedenes Zwischenstück macht die ganze Datei zum Konflikt.}

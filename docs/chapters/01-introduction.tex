@@ -5,10 +5,10 @@
 Versionskontrollsysteme gehören zu den ältesten Werkzeugen der Softwareentwicklung.
 Sie speichern Änderungen, machen frühere Zustände wiederherstellbar und erlauben mehreren
 Personen, am selben Code zu arbeiten. Ihre heutige Form entstand für menschliche Arbeitsrhythmen:
-wenige Änderungen pro Tag, ein Branch pro Aufgabe, eine Person pro Branch und eine Prüfung durch
-einen Menschen vor dem Zusammenführen.
+wenige Änderungen pro Tag, ein \gl{branch} pro Aufgabe, eine Person pro Branch
+und eine Prüfung durch einen Menschen vor dem Zusammenführen.
 
-Diese Annahmen verschieben sich. Agenten erzeugen Änderungen in kurzer Folge,
+Diese Annahmen verschieben sich. \gl[agent]{Agenten} erzeugen Änderungen in kurzer Folge,
 parallel und in grosser Zahl. Sie arbeiten ohne Pausen,
 verwenden mehrere Branches gleichzeitig und hinterlassen Spuren,
 die sich nicht einfach einer Person zuordnen lassen. Die Werkzeuge müssen darauf reagieren,
@@ -28,8 +28,8 @@ Das Volumen wächst:
 Die Zahl der Änderungen steigt schneller als die Zahl der Menschen, die sie prüfen,
 und die Prüfung wird zum Engpass.
 
-Mehrere Akteure arbeiten parallel an überlappendem Code.
-Bevor sich die Frage stellt, wie ein Konflikt gelöst wird,
+Mehrere \gl[actor]{Akteure} arbeiten parallel an überlappendem Code.
+Bevor sich die Frage stellt, wie ein \gl{conflict} gelöst wird,
 stellt sich eine frühere: wer an einer Stelle überhaupt schreiben darf.
 
 Offen bleibt die Herkunft:
@@ -43,7 +43,8 @@ und welche Schichten neu gebaut werden müssen.
 \section{GitHub und verwandte Plattformen}
 
 Git wurde 2005 von Linus Torvalds entwickelt. Es ist ein verteiltes System:
-Jeder Klon enthält den vollständigen Verlauf, und Änderungen sind über ihren Inhalt adressiert.
+Jeder \gl{clone} enthält den vollständigen \gl{history},
+und Änderungen sind über ihren Inhalt adressiert.
 GitHub, GitLab, Bitbucket sowie Gitea und Forgejo ergänzen Git um Hosting, Pull Requests,
 Code-Reviews, Issue-Tracking, Continuous Integration, Berechtigungen und Suche.
 
@@ -107,8 +108,8 @@ nicht durch das Datenmodell. \stopxcell
 \stopxrow
 \startxrow
 \startxcell Herkunft \stopxcell
-\startxcell Commits tragen Autor und Zeitstempel, aber keine strukturierte Angabe zu Modell,
-Session und auftraggebendem Menschen. \stopxcell
+\startxcell \gl[commit]{Commits} tragen Autor und Zeitstempel,
+aber keine strukturierte Angabe zu Modell, Session und auftraggebendem Menschen. \stopxcell
 \stopxrow
 \startxrow
 \startxcell Konflikte \stopxcell
@@ -125,7 +126,7 @@ Ein Wechsel ist aufwendig. \stopxcell
 
 Die Grenzen sind teils Folgen des Datenmodells, etwa bei der Herkunft und den Konflikten.
 Teils sind sie Folgen der Plattform, etwa bei der Durchsetzung und der Abhängigkeit.
-Das Datenmodell ändert Stemma selbst, die Plattform ersetzt später der Hub aus Phase~5.
+Das Datenmodell ändert Stemma selbst, die Plattform ersetzt später der \gl{hub} aus Phase~5.
 
 \section{Kernaussagen}
 
@@ -139,9 +140,10 @@ Die Schwächen liegen in Arbeitsabläufen und Durchsetzung.
 (Schreibhoheit), und der Kern erzwingt das.
 Stille Überschreibungen sind damit ausgeschlossen.
 \item Herkunft gehört in die Daten. Akteur, Modellversion,
-Session und Sponsor tragen jede Änderung und jeden Eintrag im Operation Log.
-\item Freigaben prüfen Absicht und Wirkung, nicht nur einzelne Zeilen.
-Risikostufen bestimmen, wie viele unabhängige Prüfungen nötig sind.
+Session und \gl{sponsor} tragen jede Änderung
+und jeden \gl{entry} im \gl{operation-log}.
+\item \gl[approval]{Freigaben} prüfen Absicht und Wirkung, nicht nur einzelne Zeilen.
+\gl[risk-level]{Risikostufen} bestimmen, wie viele unabhängige Prüfungen nötig sind.
 \item Das Vorhaben beginnt mit einem lokalen, Git-artigen Kommandozeilenwerkzeug.
 Kompatibilität mit bestehenden Repositories ist kein Ziel.
 \stopitemize
@@ -154,7 +156,7 @@ Ein eigenes Versionskontrollsystem ist dafür ein konkreter Lerngegenstand,
 der Entscheidungen sichtbar macht.
 \item Dezentralität ist für die Talent Factory ein Grundprinzip.
 Die Praxis braucht aber durchsetzbare Regeln. Das Projekt verbindet beides über Risikostufen,
-Policies und den Ort der Berechtigungen.
+\gl[policy]{Policies} und den Ort der Berechtigungen.
 \item Die Lehre profitiert, weil Datenstrukturen, Algorithmen und Agenten-Workflows am selben
 Gegenstand gezeigt werden können.
 \item Der Umfang bleibt bewusst klein: zuerst ein Akteur, dann Mitarbeitende,
@@ -177,7 +179,7 @@ Stemma zeichnet sie auf, als Tatsache, und der Hash macht sie prüfbar.
 Auf Juvenals Frage {\em Stemmata quid faciunt?}, was nützen Stammbäume? \cite[juvenal-satire8],
 antwortet Stemma: Die Herkunft lässt sich belegen.
 \in{Abbildung}[fig:stemma-codicum] zeigt beide Bilder nebeneinander:
-Die kontaminierte Handschrift hat zwei Vorlagen wie ein Merge-Commit zwei Eltern.
+Die kontaminierte Handschrift hat zwei Vorlagen wie ein \gl{merge-commit} zwei Eltern.
 \in{Tabelle}[tab:name] stellt die Begriffe einander gegenüber.
 
 \startplacefigure[title={Stemma codicum mit Kontamination und Verlauf mit Merge},
@@ -205,7 +207,7 @@ Die kontaminierte Handschrift hat zwei Vorlagen wie ein Merge-Commit zwei Eltern
 \stopxrow
 \startxrow
 \startxcell Schreiber, dessen Hand man bestimmt \stopxcell
-\startxcell Akteur, Mensch oder Agent mit Auftraggeber (ADR-002) \stopxcell
+\startxcell Akteur, Mensch oder Agent mit Auftraggeber (\adr{002}) \stopxcell
 \stopxrow
 \startxrow[bottomframe=on]
 \startxcell Abstammung wird erschlossen \stopxcell
@@ -220,7 +222,7 @@ und das Programm heisst wie das Verzeichnis, in dem ein Repository seine Daten a
 
 Juvenal fragt im Plural, und auch der Plural hat im Projekt eine Bedeutung.
 Stemma ist das Werkzeug und zeichnet den Stammbaum eines Projekts auf.
-{\em Stemmata} steht für den Ort, an dem viele solche Stammbäume zusammenkommen:
+{\em \gl{stemmata}} steht für den Ort, an dem viele solche Stammbäume zusammenkommen:
 einen Hub, der die Repositories vieler Projekte speichert (\in{Kapitel}[chap:phase5]).
 Nach dem Plural ist auch die Domain des Projekts benannt, \type{stemmata.dev};
 ob und wo ein Hub läuft, sagt der Name nicht.
@@ -243,16 +245,16 @@ Das Programm heisst immer \type{stemma}, auch wenn es mit einem Hub spricht.
 \startitemize
 \item Kompatibilität mit bestehenden Git-Repositories.
 Die Befehle sind an Git angelehnt, das Format nicht:
-Eine Objekt-ID ist ein BLAKE3-Hash mit dem Algorithmus als Präfix,
-und jeder Commit hat eine Change-ID und einen Akteur.
+Eine \gl{object-id} ist ein BLAKE3-Hash mit dem Algorithmus als Präfix,
+und jeder Commit hat eine \gl{change-id} und einen Akteur.
 Ein Git-Repository liesse sich deshalb nur übernehmen,
-indem jedes Objekt neu kodiert, jede ID neu berechnet
+indem jedes \gl{object} neu kodiert, jede ID neu berechnet
 und jedem Commit eine Change-ID und ein Akteur gegeben wird.
 Das Projekt nimmt das in Kauf, damit es das Format frei nach den Bedürfnissen von Agenten
 wählen kann.
 \item Eine Weboberfläche für Code-Reviews. Administrative Oberflächen sind später denkbar.
-\item Ein Blockchain-Konsens für Versionskontrolle. Inhaltsadressierung und signierte Einträge
-decken den Nutzen weitgehend ab.
+\item Ein Blockchain-Konsens für Versionskontrolle.
+\gl{content-addressing} und signierte Einträge decken den Nutzen weitgehend ab.
 \item Ein Ersatz für GitHub im Alltag, bevor der Hub aus Phase 5 steht.
 \stopitemize
 

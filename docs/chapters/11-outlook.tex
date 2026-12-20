@@ -7,91 +7,99 @@ Sie werden bei jeder Phase neu bewertet.
 
 \section{Nach Phase 1}
 
-Aufbewahrung und Garbage Collection kommen in einem Schritt,
-sobald eine echte Sitzung eines Agenten gemessen ist (ADR-007, ADR-011);
+\gl{retention} und Garbage Collection kommen in einem Schritt,
+sobald eine echte Sitzung eines \gl[agent]{Agenten} gemessen ist (\adr{007}, \adr{011});
 bis dahin wächst der Speicher nur.
-Ein Purge braucht die ID des Blobs; ein Befehl, der sie zu einem Pfad nennt,
+Ein \gl{purge} braucht die ID des \gl[blob]{Blobs}; ein Befehl, der sie zu einem Pfad nennt,
 fehlt noch, ebenso eine dauerhafte Liste der entfernten Blobs, die \type{track} und
-\type{status} prüfen (ADR-014).
+\type{status} prüfen (\adr{014}).
 Einen Blob, dessen Datei beschädigt ist, kann der Purge nicht entfernen.
-Einen Anker, den der Akteur nicht ändern kann, liefert nur ein Hub (ADR-026),
-und einen Befehl, der eine gebrochene Hash-Kette repariert, gibt es nicht (ADR-011).
+Einen \gl{anchor}, den der \gl{actor} nicht ändern kann, liefert nur ein \gl{hub} (\adr{026}),
+und einen Befehl, der eine gebrochene \gl{hash-chain} repariert, gibt es nicht (\adr{011}).
 
-Die Arbeitskopie gehört einem Akteur; das Programm erzwingt diese Regel seit Format 5 (ADR-010).
+Die \gl{working-copy} gehört einem Akteur;
+das Programm erzwingt diese Regel seit Format 5 (\adr{010}).
 Ein Repository ohne die Datei \type{working-copy} lässt sich nicht reparieren,
-und eine verfolgte Datei, die zu einer Spezialdatei wurde, blockiert jeden Snapshot.
+und eine \gl[tracked-file]{verfolgte Datei}, die zu einer Spezialdatei wurde,
+blockiert jeden \gl{snapshot}.
 Die Prüfung des Besitzers von \type{.stemma} ist unter Windows nicht frei von Wettläufen,
 unter Unix arbeiten die Speicher nach dem Öffnen wieder über den Pfad,
-was bewusst so bleibt (ADR-009),
-und eine Liste vertrauenswürdiger Verzeichnisse wie bei Git fehlt (ADR-009).
-Die Ausschlussdatei vergleicht Namen ohne Rücksicht darauf,
+was bewusst so bleibt (\adr{009}),
+und eine Liste vertrauenswürdiger Verzeichnisse wie bei Git fehlt.
+Die \gl{exclusion-file} vergleicht Namen ohne Rücksicht darauf,
 ob das Dateisystem Gross- und Kleinschreibung oder Unicode-Formen gleichsetzt,
 und ob ihre Grenzen von 1024 Bytes je Zeile und 64~KiB je Datei passen,
-zeigt erst der Gebrauch (ADR-012).
-Der Plan eines Restore (\type{--dry-run}) macht keinen Snapshot, und ein Restore warnt nicht,
-wenn ein Zeiger seit dem Eintrag weitergezogen ist (ADR-013).
+zeigt erst der Gebrauch (\adr{012}).
+Der \gl{plan} eines \gl{restore} (\type{--dry-run}) macht keinen Snapshot,
+und ein Restore warnt nicht,
+wenn ein \gl{pointer} seit dem \gl{entry} weitergezogen ist (\adr{013}).
 
 \section{Nach Phase 2}
 
-Für den Diff ist eine JSON-Form offen (\in{Kapitel}[chap:phase2], ADR-018).
+Für den Diff ist eine JSON-Form offen (\in{Kapitel}[chap:phase2], \adr{018}).
 Ein eigener Exit-Code für \quotation{nichts zu committen} und einer für eine Sperre einer anderen
-Maschine fehlen ebenfalls (ADR-018).
-Unter Windows gibt es weder Farbe noch Pager noch \type{diff --tui}, bis die Konsole
-geprüft ist (ADR-016). Der Pager liest nur \type{PAGER}, nicht \type{GIT_PAGER} oder die
+Maschine fehlen ebenfalls.
+Unter Windows gibt es weder Farbe noch \gl{pager} noch \type{diff --tui},
+bis die Konsole geprüft ist (\adr{016}).
+Der Pager liest nur \type{PAGER}, nicht \type{GIT_PAGER} oder die
 Einstellungen von Git, und Farbe und Pager lassen sich auf einem Terminal nicht abschalten.
 
 \section{Nach Phase 3}
 
-Phase 3 hat das Konfliktmodell entschieden, Daten im Commit statt klassischer Markierung;
-einen Rebase gibt es (\in{Kapitel}[chap:phase3]). Ein Branch ist in einem Worktree
-ausgecheckt und sonst in keinem; das ist entschieden und gilt ohne Ausnahme.
-Abgeleitete Daten wie Indizes für \type{log} und Blame liegen nach ADR-017 in einem Cache
-unter \type{.stemma/derived/}; offen sind die erste Art, die gespeichert wird, und die
-Bereinigung alter Einträge.
+Phase 3 hat das Konfliktmodell entschieden, Daten im \gl{commit} statt klassischer Markierung;
+einen \gl{rebase} gibt es (\in{Kapitel}[chap:phase3]).
+Ein \gl{branch} ist in einem \gl{worktree} ausgecheckt und sonst in keinem;
+das ist entschieden und gilt ohne Ausnahme.
+\gl[derived-data]{Abgeleitete Daten} wie Indizes für \type{log} und Blame
+liegen nach \adr{017} in einem Cache unter \type{.stemma/derived/};
+offen sind die erste Art, die gespeichert wird, und die Bereinigung alter Einträge.
 Offen bleiben auch ein Log je Worktree, ein \type{worktree repair} für einen verschobenen
 Worktree, \type{--json} für \type{worktree list}, die Rücknahme von \type{worktree remove} mit
-\type{op restore} (ADR-009), ein Tag als Ziel von \type{merge} (ADR-008)
-und ein Rebase über Merge-Commits, den der Befehl heute ablehnt.
+\type{op restore} (\adr{009}), ein Tag als Ziel von \type{merge} (\adr{008})
+und ein Rebase über \gl[merge-commit]{Merge-Commits}, den der Befehl heute ablehnt.
 
 \section{Zusammenarbeit}
 
-ADR-004 und ADR-003 sind für Phase~4 angenommen
+\adr{004} und \adr{003} sind für Phase~4 angenommen
 (\in{Kapitel}[chap:phase4]).
-Sie legen die Dauer der Lease, die Identität der Agenten und die Pfade je Risikostufe fest;
-umgesetzt sind der Kern der Lease, das Akteursregister, die Signaturen und die Policy-Datei,
+Sie legen die Dauer der \gl{lease}, die Identität der Agenten
+und die Pfade je \gl{risk-level} fest;
+umgesetzt sind der Kern der Lease, das \gl{actor-register}, die Signaturen und die Policy-Datei,
 dazu die Befehle \type{lease}, \type{pr}, \type{check}, \type{register} und \type{enforce}.
 Offen bleibt, wer den Schnellweg für triviale Änderungen nutzen darf.
 Die schreibenden Befehle erwerben und erneuern noch keine Lease,
-und die Befehle übergeben den Autorisierer des Registers noch nicht
+und die Befehle übergeben den \gl{authorizer} des Registers noch nicht
 und prüfen den Akteur im durchsetzenden Modus noch nicht.
 Die Policy-Datei dieses Repositorys ist ein Entwurf ohne Signatur des Owners,
-und für eine ungültige Policy auf der Spitze von \type{main} gibt es keinen Reparaturweg.
-Das Merge-Gate ohne globale Sperre (ADR-019) ist umgesetzt, samt der Pause bei roter Spitze und
-den Schranken.
-Für einen Pull Request auf einem Hub nimmt \type{pr merge} die Stufe aus der Policy und zählt die
-Freigaben (\in{Abschnitt}[sec:main-moves]).
+und für eine ungültige \gl{policy} auf der Spitze von \type{main} gibt es keinen Reparaturweg.
+Das \gl{merge-gate} ohne globale Sperre (\adr{019}) ist umgesetzt,
+samt der Pause bei \gl[red-tip]{roter Spitze} und den \gl[bound]{Schranken}.
+Für einen \gl{pull-request} auf einem Hub nimmt \type{pr merge} die Stufe aus der Policy
+und zählt die \gl[approval]{Freigaben} (\in{Abschnitt}[sec:main-moves]).
 Für einen rein lokalen Pull Request tut der Befehl beides noch nicht: Die Stufe kommt aus
 \type{--level}, und die Freigaben prüft er nicht.
 Auch die Regel für registrierte Autoren fehlt.
-Offen ist dort, ob ein Ergebnis eine Menge getesteter Basis-Commits nennen darf
+Offen ist dort, ob ein \gl[check-result]{Ergebnis} eine Menge getesteter Basis-Commits nennen darf
 (\in{Kapitel}[chap:phase4]).
-Strengere Mindeststufen für Firmenkunden werden erst mit konkreten Kunden relevant;
+Strengere \gl[policy-floor]{Mindeststufen} für Firmenkunden
+werden erst mit konkreten Kunden relevant;
 sie gehören zum getrennten Projekt stemma-hub.
 
 \section{Netzwerk und Agenten-Schnittstellen}
 
-Phase 5 hat das Übertragungsprotokoll, die Anmeldung, die Durchsetzung auf dem Hub, die Anker und
-die Namespaces im Kern und in der Kommandozeile umgesetzt (\in{Kapitel}[chap:phase5]);
+Phase 5 hat das Übertragungsprotokoll, die \gl{sign-in}, die Durchsetzung auf dem Hub,
+die Anker und die \gl[namespace]{Namespaces} im Kern und in der Kommandozeile umgesetzt
+(\in{Kapitel}[chap:phase5]);
 den Hub selbst baut das Projekt stemma-hub.
-Ein Klon ist nie die Autorität über einen geteilten Branch; der Austausch zwischen zwei Klonen
-ohne Hub wird nicht gebaut (ADR-003).
-Merges für Agenten ohne Klon führt der Hub in Phase 5 nicht aus (ADR-015).
+Ein \gl{clone} ist nie die Autorität über einen geteilten Branch;
+der Austausch zwischen zwei Klonen ohne Hub wird nicht gebaut (\adr{003}).
+Merges für Agenten ohne Klon führt der Hub in Phase 5 nicht aus (\adr{015}).
 Offen bleiben die Folgen eines Purge auf dem Hub für die Klone,
 die Antwort auf die gemessenen Schwellen für ein Pack-Format,
-der erste Push eines grossen Verlaufs, der länger dauert, als ein Token gilt,
+der erste Push eines grossen \gl[history]{Verlaufs}, der länger dauert, als ein \gl{token} gilt,
 und die Weitergabe des Hubs an Dritte.
 Die vollständige Liste steht in \in{Abschnitt}[sec:phase5-open].
-Policies und Signaturen liegen nach ADR-003 im Repository, nicht auf dem Hub.
+Policies und Signaturen liegen nach \adr{003} im Repository, nicht auf dem Hub.
 Für die Agenten-Schnittstellen sind die Körnung der Werkzeuge, die Authentifizierung und der
 Ablauf von Zugriffstoken, das Verhalten bei Konflikten paralleler Agenten und Commits auf dem
 Server offen (\in{Kapitel}[chap:phase6]).

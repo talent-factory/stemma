@@ -1,12 +1,127 @@
 \chapter[chap:decisions]{Architekturentscheidungen}
 
-Dieser Anhang fasst Entscheidungen zusammen, auf die sich das Buch beruft.
-Er wächst mit dem Buch: Noch hat nicht jedes ADR einen Eintrag,
-und ein ADR ohne Eintrag steht im Text ohne Verweis.
-Jeder Eintrag verweist auf den Volltext des ADR
+Dieser Anhang fasst die Architekturentscheidungen des Projekts zusammen,
+mit einem Eintrag für jedes ADR, in der Reihenfolge der Nummer.
+Jeder Eintrag nennt den Status der Entscheidung, verweist auf den Volltext des ADR
 und führt auf die Seiten zurück, die ihn nennen.
 Im Buch einer Version führt der Verweis auf den Stand dieser Version,
 in einem Entwurf auf den neusten Stand.
+
+\decision[number=001, file=ADR-001-hash-function.md,
+  title={Hashfunktion und Hash-Agilität},
+  status={Umgesetzt}]
+  {BLAKE3 ist die Hashfunktion von Stemma.
+  Jede Objekt-ID trägt das Verfahren als Präfix, etwa \type{b3:},
+  sodass später ein zweites Verfahren ohne Mehrdeutigkeit hinzukommen kann.
+  SHA-1 wird nicht verwendet.
+  SHA-256 bleibt die Reserve, falls eine Normierung oder Zertifizierung es verlangt;
+  ein Wechsel bringt ein neues Präfix und ein eigenes ADR, und bestehende IDs bleiben gültig.}
+
+\decision[number=002, file=ADR-002-actors.md,
+  title={Akteure und der Autorisierer},
+  status={Umgesetzt}]
+  {Ein Akteur ist ein Mensch oder ein Agent; ein Agent nennt Modell, Sitzung und Sponsor.
+  Jeder Commit und jeder Eintrag des Operation Logs hält den Akteur fest.
+  Jede Operation, die ein Repository ändert oder eine Änderung plant,
+  fragt den Autorisierer mit \type{authorize(actor, operation, target)},
+  und ohne seine Antwort \type{Allowed} kann kein Schreiben beginnen;
+  für die Schreibpfade des Repositories prüft das der Compiler.
+  Rollen gehören ins Modell der Policy, mit einer Ausnahme im Kern:
+  Nur ein Mensch darf einen Purge ausführen.
+  Die Kommandozeile nimmt den Akteur aus \type{--actor} oder einer Umgebungsvariablen
+  und kennt keinen Standardwert.}
+
+\decision[number=003, file=ADR-003-permissions.md,
+  title={Der Ort der Berechtigungen},
+  status={Umgesetzt}]
+  {Rollen und Policy liegen im Repository und nicht auf einem Server:
+  die Rollen im Akteursregister, das jede Identität an einen Schlüssel bindet,
+  die Policy in der Datei \type{.stemma-policy}, gelesen in der Fassung des Basis-Commits.
+  Der Kern setzt beide vor jeder ändernden Operation durch den Autorisierer durch.
+  Freigaben und die Einträge, deren Regel vom Akteur abhängt, tragen eine SSHSIG-Signatur
+  mit Ed25519, die gegen das Register des Basis-Commits zählt; Commits werden nicht signiert.
+  Ein Repository ohne Register ist im offenen Modus, in dem niemand den Akteur prüft,
+  und der Schritt zu einem durchsetzenden Repository ist endgültig.}
+
+\decision[number=004, file=ADR-004-branch-ownership-review.md,
+  title={Schreibinhaber, Freigabe und Risikostufen},
+  status={Angenommen}]
+  {Jeder Branch hat genau einen Schreibinhaber, dem die Lease gehört;
+  jede schreibende Operation erneuert sie.
+  Vor ihrem Ablauf übernimmt nur ein Mensch mit der Rolle Owner den Branch,
+  mit einem Owner-Override, der signiert und begründet ist und im Operation Log steht.
+  Geschützte Branches wie \type{main} ändern sich nur über Pull Requests.
+  Agenten dürfen prüfen und freigeben, aber nie die eigene Änderung;
+  eine Freigabe ist an den Kopf gebunden, den sie nennt, und jeder neue Commit hebt sie auf.
+  Die Risikostufe von 0 bis 3 folgt aus allen berührten Pfaden,
+  und die Policy-Datei und das Akteursregister haben immer Stufe 3.}
+
+\decision[number=005, file=ADR-005-object-encoding-names.md,
+  title={Kodierung der Objekte, Namen und Zeichen der Identität},
+  status={Umgesetzt}]
+  {Die Felder eines Akteurs bestehen aus sichtbarem ASCII,
+  damit sich keine Identität mit unsichtbaren oder ähnlich aussehenden Zeichen fälschen lässt.
+  Ein Name im Tree ist UTF-8, wird weder normalisiert noch umkodiert
+  und enthält weder \type{/} noch Steuerzeichen oder unsichtbare Zeichen,
+  bis auf einen Variantenselektor nach einem Zeichen ausserhalb von ASCII;
+  der Name \type{.stemma} ist reserviert.
+  Die Einträge eines Trees sind nach den Bytes ihres Namens sortiert,
+  und ein Commit trägt einen Zeitstempel und eine Change-ID.
+  Ein Commit mit einem offenen Konflikt ist ein \type{commit2} mit einer Summe von Trees.
+  Ein strenger Leser nimmt nur die eine kanonische Kodierung an.}
+
+\decision[number=006, file=ADR-006-trunk-based-development.md,
+  title={Trunk-basierte Entwicklung},
+  status={Angenommen}]
+  {\type{main} ist der Trunk: geschützt, nur über Pull Requests geändert
+  (\goto{ADR-004}[adr:004]) und immer grün.
+  Gearbeitet wird auf kurzlebigen Branches, einer für jeden Arbeitsschritt,
+  die idealerweise nach einem oder zwei Tagen gemergt sind.
+  Nach drei Arbeitstagen gilt ein Branch als zu lang:
+  Er wird in kleinere Schritte aufgeteilt,
+  oder sein unfertiger Teil landet inaktiv hinter einem Feature-Flag auf \type{main}.
+  Jeder Merge nach \type{main} ist ein Squash-Merge,
+  sodass ein Arbeitsschritt ein Commit auf \type{main} ist.}
+
+\decision[number=007, file=ADR-007-object-storage.md,
+  title={Die Ablage der Objekte},
+  status={Umgesetzt}]
+  {Jedes Objekt liegt als eigene Datei unter \type{objects/<algorithm>/},
+  aufgefächert nach den ersten zwei Hex-Ziffern seiner ID.
+  Die Datei enthält genau die gehashte Kodierung, ohne Kompression;
+  eine Kompression oder Pack-Dateien wären ein neues Format und brauchten ein ADR.
+  Ein Lesen nimmt nur eine reguläre Datei an, prüft den Header und hasht den Inhalt erneut;
+  jede Abweichung ist ein Fehler \type{Corrupt}.
+  Geschrieben wird durch atomares Ersetzen,
+  und die Verzeichnisse darüber werden ebenfalls auf die Platte gebracht.}
+
+\decision[number=008, file=ADR-008-references.md,
+  title={Referenzen: Branches, Tags und HEAD},
+  status={Umgesetzt}]
+  {Ein Branch ist eine Datei unter \type{refs/heads/} mit der ID eines Commits,
+  und \type{HEAD} nennt einen Branch oder einen Commit.
+  Die Namen der Branches sind eng begrenzt, damit ein Name auf jedem Dateisystem gilt,
+  und zwei Namen, die sich nur in Gross- und Kleinschreibung unterscheiden, sind verboten.
+  Jede Änderung ist ein Compare-and-Swap unter der Sperre der Referenzen \type{refs.lock};
+  eine verwaiste Sperre übernimmt der nächste Schreiber desselben Rechners.
+  Ein Tag ist ein Zeiger, der sich nie bewegt.
+  Eine Remote-Referenz hält den Stand eines Branches oder Tags auf einem Hub fest,
+  wie der Klon ihn zuletzt gesehen hat.}
+
+\decision[number=009, file=ADR-009-repository-layout.md,
+  title={Der Aufbau eines Repositories und \type{init}},
+  status={Angenommen}]
+  {Ein Repository ist ein Verzeichnis mit \type{.stemma/},
+  das unter anderem \type{format}, \type{HEAD}, den Working-Copy-Commit,
+  die Objekte, die Referenzen und das Operation Log enthält;
+  der Typ \type{Repository} bündelt diese Speicher, und die Kommandozeile ruft nur ihn auf.
+  \type{init} baut das Verzeichnis unter einem temporären Namen
+  und bringt es mit einem einzigen Umbenennen an seinen Platz;
+  der erste Branch heisst \type{main}, wenn \type{--initial-branch} nichts anderes sagt.
+  Ein weiterer Worktree hat nur seinen eigenen \type{HEAD} und Working-Copy-Commit
+  und teilt alles andere mit dem Haupt-Worktree;
+  ein Branch ist in höchstens einem Worktree ausgecheckt.
+  Ein Hub öffnet ein Bare-Repository, denselben Aufbau ohne Arbeitskopie.}
 
 \decision[number=010, file=ADR-010-working-copy.md,
   title={Die Arbeitskopie ist ein Commit},
@@ -32,6 +147,91 @@ in einem Entwurf auf den neusten Stand.
   Eine Hash-Kette verbindet die Einträge,
   und ein Anker macht ein gekürztes oder umgeschriebenes Log erkennbar.}
 
+\decision[number=012, file=ADR-012-exclusion-file.md,
+  title={Die Ausschlussdatei \type{.stemmaignore}},
+  status={Umgesetzt}]
+  {Eine einzige Ausschlussdatei \type{.stemmaignore} neben \type{.stemma} bestimmt,
+  welche Pfade unverfolgt bleiben; verschachtelte Dateien werden nicht gelesen.
+  Ihre Mustersprache ist klein: \type{*}, \type{?} und \type{**},
+  ein führender \type{/} verankert ein Muster,
+  und ein abschliessender \type{/} trifft nur Verzeichnisse.
+  Namen werden Byte für Byte verglichen, mit Unterscheidung von Gross- und Kleinschreibung.
+  Escapes, Zeichenklassen und Negation gibt es nicht, und ein Muster, das sie braucht,
+  wird abgelehnt; die Reihenfolge der Zeilen spielt darum keine Rolle.}
+
+\decision[number=013, file=ADR-013-restore.md,
+  title={Den Zustand vor einem Eintrag wiederherstellen},
+  status={Umgesetzt}]
+  {\type{stemma op restore} setzt jeden Zeiger, den ein Eintrag nennt,
+  auf den Wert vor diesem Eintrag zurück; Zeiger, die er nicht nennt, und Tags bleiben.
+  Der Restore schreibt einen eigenen Eintrag und schreibt das Log nie um,
+  sodass sich auch ein Restore wiederherstellen lässt;
+  nur ein Purge ersetzt Einträge (\goto{ADR-014}[adr:014]).
+  Vorher sichert ein Snapshot das Arbeitsverzeichnis.
+  Ein Restore setzt nur \type{HEAD} und den Working-Copy-Commit des eigenen Worktrees zurück,
+  und eine Schicht für den Checkout plant das Arbeitsverzeichnis, bevor sie es schreibt.}
+
+\decision[number=014, file=ADR-014-purge.md,
+  title={Ein Geheimnis aus Verlauf und Operation Log entfernen},
+  status={Umgesetzt}]
+  {Ein Purge entfernt einen Blob: Jeder Commit, dessen Tree ihn enthält,
+  erhält einen neuen Tree ohne den Eintrag und behält Autor, Zeit, Nachricht und Change-ID,
+  und seine Nachfahren erhalten neue IDs.
+  Branches, \type{HEAD} und die Working-Copy-Commits aller Worktrees
+  werden auf die neuen Commits gesetzt.
+  Jeder Eintrag des Operation Logs, der einen umgeschriebenen Commit nennt,
+  wird zu einem Stub mit derselben Nummer.
+  Ein Journal hält den laufenden Purge fest, sodass er nach einem Abbruch
+  mit \type{--resume} beendet oder mit \type{--abort} aufgegeben werden kann.
+  Nur ein Mensch darf einen Purge ausführen, denn er lässt sich nicht rückgängig machen.}
+
+\decision[number=015, file=ADR-015-relation-to-scion.md,
+  title={Das Verhältnis zu Scion},
+  status={Angenommen}]
+  {Stemma zielt auf kleine Teams: ein Repository mit einem Verlauf von einigen Gigabyte,
+  Dutzende Akteure und Hunderte Merges am Tag; die Grösse eines Monorepos ist kein Ziel.
+  Jeder Klon hält den ganzen Objektspeicher, und jeder Befehl arbeitet ohne Server.
+  Der erste Hub speichert und setzt Regeln durch, mergt aber nicht;
+  Commits und Merges entstehen im Klon.
+  Von Scion übernommen sind die Parität von API und Kommandozeile
+  und abgeleitete Daten, die nie die Quelle der Wahrheit sind.
+  Commits ohne globale Sperre bleiben ein Ziel und nicht der heutige Stand.}
+
+\decision[number=016, file=ADR-016-tui-library.md,
+  title={Die Bibliothek der Terminal-Oberfläche},
+  status={Umgesetzt}]
+  {Die Terminal-Oberfläche von \type{diff --tui} baut auf ratatui,
+  nur mit dem Feature \type{crossterm}.
+  Sie liegt im eigenen Crate \type{stemma-tui}, und \type{stemma-core} hängt von keiner
+  Bibliothek für das Terminal ab.
+  Der Zustand der Oberfläche ist ein einfacher Wert, der sich durch Tastenereignisse ändert,
+  sodass Tests ohne Terminal auskommen.
+  Die Lizenz \type{Zlib} ist nur für \type{foldhash} zugelassen.}
+
+\decision[number=017, file=ADR-017-derived-data.md,
+  title={Abgeleitete Daten},
+  status={Angenommen}]
+  {Abgeleitete Daten sind ein Cache in \type{.stemma/derived/}, ausserhalb des Objektmodells:
+  Kein Objekt, keine Referenz und kein Eintrag des Operation Logs verweist auf sie,
+  und ein Repository ohne das Verzeichnis ist vollständig.
+  Ein Eintrag ist durch die Art, ihre Version und den Commit bestimmt;
+  da sich Commits nie ändern, braucht er keine andere Invalidierung.
+  Berechnet wird erst bei einer Abfrage, aus den Werten der Eltern.
+  Gespeichert wird der Wert jedes Commits ausser dem Working-Copy-Commit,
+  unter der Sperre der Referenzen, und ein Purge entfernt den Cache.}
+
+\decision[number=018, file=ADR-018-machine-readable-output.md,
+  title={Der maschinenlesbare Vertrag der Ausgabe},
+  status={Umgesetzt}]
+  {Drei Dinge sind ein Vertrag: die JSON-Ausgabe von \type{--json},
+  die Zeile \type{anchor N:hash} und die Exit-Codes;
+  die Textzeilen dürfen sich in jeder Version ändern.
+  Jedes JSON-Objekt trägt das Feld \type{schema}, eine Zahl,
+  die bei jedem entfernten, umbenannten oder umgetypten Feld steigt, bei einem neuen Feld nicht.
+  Exit-Code 5 meldet einen Schaden, den eine Person ansehen muss,
+  und Exit-Code 6 eine gehaltene Sperre, nach der ein späterer Versuch gelingen kann.
+  Exit-Code 1 bleibt für jeden anderen Fehler.}
+
 \decision[number=019, file=ADR-019-merge-gate-without-global-lock.md,
   title={Das Merge-Gate ohne globale Sperre},
   status={Angenommen}]
@@ -43,6 +243,145 @@ in einem Entwurf auf den neusten Stand.
   Schranken lassen eine Änderung warten: die Pause an einer roten Spitze,
   das Fenster ungeprüfter Commits und die Reservierung.}
 
+\decision[number=020, file=ADR-020-ssh-key-crate.md,
+  title={Das Crate \type{ssh-key} für SSHSIG-Signaturen},
+  status={Umgesetzt}]
+  {\type{stemma-core} prüft SSHSIG-Signaturen im eigenen Prozess mit dem Crate \type{ssh-key},
+  ohne Standardfeatures und nur mit \type{alloc} und \type{ed25519}.
+  Signiert wird über \type{ssh-keygen -Y sign},
+  sodass der Kern nie einen privaten Schlüssel hält.
+  Zugelassen sind nur Ed25519-Schlüssel und Hardware-Schlüssel
+  vom Typ \type{sk-ssh-ed25519@openssh.com}, mit SHA-512 in der Signatur.
+  Ein Wechsel der Minor-Version des Crates braucht eine neue Entscheidung;
+  den Wechsel auf 0.7 hält das ADR fest.}
+
+\decision[number=021, file=ADR-021-tui-syntax-highlighting.md,
+  title={Syntaxhervorhebung und Themes von \type{diff --tui}},
+  status={Umgesetzt}]
+  {Die Terminal-Oberfläche hebt die Syntax mit \type{tree-sitter-highlight} hervor,
+  mit den Grammatiken von Rust, TOML, Bash, JSON und Markdown;
+  \type{stemma-core} und die Textausgabe von \type{diff} bleiben frei davon
+  (\goto{ADR-016}[adr:016]).
+  Die Grammatik folgt der Endung des Pfades, und jede Seite des Diffs wird als Ganzes geparst.
+  Die Hervorhebung ändert nur die Vordergrundfarbe der Zeichen.
+  Die Taste \type{t} wechselt zwischen den drei Themes \type{dark}, \type{light} und \type{plain}.
+  Eine weitere Grammatik braucht ein neues ADR oder eine Ergänzung dieses ADR.}
+
+\decision[number=022, file=ADR-022-remotes-and-the-split-with-stemma-hub.md,
+  title={Remotes und die Trennung von stemma und stemma-hub},
+  status={Umgesetzt}]
+  {Zustand und Logik der Remotes liegen in \type{stemma-core}:
+  die Konfiguration, die Remote-Referenzen, die Berechnung und Prüfung der fehlenden Objekte
+  und die Einträge von \type{fetch} und \type{push}.
+  Das Crate \type{stemma-remote} enthält nur den HTTP-Client, der den Transport umsetzt;
+  der Kern bekommt keine Abhängigkeit vom Netzwerk.
+  Die Typen des Protokolls liegen mit einer Protokollversion im Kern,
+  mit einem Encoder und einem Parser für beide Seiten.
+  Der Hub öffnet ein Bare-Repository und ruft dieselbe annehmende Operation des Kerns auf,
+  ohne selbst Prüfungen zusammenzusetzen.}
+
+\decision[number=023, file=ADR-023-transfer-protocol.md,
+  title={Das Übertragungsprotokoll},
+  status={Angenommen}]
+  {Eine Anfrage trägt einen Objektstrom aus ganzen Objekten in ihrer gespeicherten Kodierung,
+  ohne Deltas, und der ganze Strom wird komprimiert (\goto{ADR-029}[adr:029]).
+  Ein Fetch liest die Liste der Referenzen
+  und nennt dann in einer einzigen Runde die Commits, die er will, und die, die er hat.
+  Ein Push ist ein idempotenter Upload, gefolgt von einem kleinen Ref-Update.
+  Der Empfänger prüft Hash, strenges Lesen und die vollständige Verbindung der Objekte;
+  weil Vorfahren im Strom zuerst kommen,
+  lässt sich eine unterbrochene Übertragung fortsetzen.
+  Eine Protokollversion gilt für alle Nachrichten.}
+
+\decision[number=024, file=ADR-024-authentication-towards-a-hub.md,
+  title={Die Anmeldung an einem Hub},
+  status={Umgesetzt}]
+  {Der Absender einer Anfrage ist der Eintrag des Akteursregisters,
+  der den Schlüssel der Anfrage hält.
+  Ein Konto ist ein Name mit Ed25519-Schlüsseln und ohne eigenes Geheimnis;
+  es wird nur oberhalb eines Repositories gebraucht
+  und gewährt in einem Repository nichts, was das Register nicht gewährt.
+  Für alles, was ein Repository ändert, zählt allein das Register an der Spitze von \type{main}
+  auf dem Hub.
+  Den Menschen hinter einem Konto weist ein Identitätsanbieter über OIDC nach.
+  Den ersten Push in ein leeres Repository nimmt der Hub nur an,
+  wenn das mitgebrachte Register den Schlüssel der Anfrage als Owner enthält.}
+
+\decision[number=025, file=ADR-025-ref-updates-statements-and-acceptance.md,
+  title={Ref-Updates, signierte Erklärungen und die Annahme auf einem Hub},
+  status={Angenommen}]
+  {Ein Ref-Update ist ein signierter Beweis, der einmal zählt:
+  Er nennt je Referenz den letzten Eintrag der Aufzeichnung dieses Namens,
+  den alten und den neuen Wert.
+  Der Hub schreibt und signiert die Aufzeichnung der Ref-Updates
+  und gibt für ein angenommenes Ref-Update eine Quittung zurück.
+  Die Belege eines Pull Requests sind signierte Erklärungen,
+  die Klon und Hub mit derselben Funktion auswerten;
+  das Operation Log hält die Handlung fest und nennt den Hash der Erklärung.
+  Den Merge-Commit baut der Klon,
+  und der Hub prüft ihn mit der annehmenden Operation des Kerns erneut.}
+
+\decision[number=026, file=ADR-026-hub-key-and-anchors.md,
+  title={Der Schlüssel eines Hubs und die Anker},
+  status={Umgesetzt}]
+  {Jede Instanz eines Hubs hat einen Ed25519-Schlüssel, der nur für den Hub spricht:
+  Er signiert jeden Eintrag der Aufzeichnung und die Bestätigung eines Ankers.
+  Ein Klon pinnt den Schlüssel beim ersten Kontakt in der Konfiguration des Remotes;
+  ein anderer Schlüssel ist später ein Fehler, und nichts bewegt sich.
+  Ein Anker gilt in beide Richtungen: Die Quittung ist ein Anker der Aufzeichnung,
+  und der Hub bestätigt Anker des Operation Logs eines Klons.
+  Ein widersprechender Anker wird festgehalten und blockiert nichts,
+  und ein Purge lässt einen bestätigten Anker gültig.}
+
+\decision[number=027, file=ADR-027-namespaces.md,
+  title={Namespaces},
+  status={Angenommen}]
+  {Ein Namespace ist flach: Jedes Repository gehört zu genau einem,
+  und seine Adresse ist immer \type{<hub>/<namespace>/<repository>}.
+  Jeder Namespace hat ein Namespace-Repository mit der Namespace-Policy und einem Register,
+  dessen menschliche Owner die Owner des Namespaces sind.
+  Das Akteursregister bleibt die einzige Quelle der Rollen in einem Repository;
+  von \type{.stemma-policy} und der Namespace-Policy zählt jeweils die strengere.
+  Ein Konto gewährt in einem Repository nichts,
+  und ein Namespace-Repository ist nie öffentlich.}
+
+\decision[number=028, file=ADR-028-http-client-ureq-rustls.md,
+  title={\type{ureq} mit rustls als HTTP-Client},
+  status={Umgesetzt}]
+  {\type{stemma-remote} nutzt \type{ureq} 3, blockierend und ohne asynchrone Laufzeit,
+  sodass der Kern synchron bleibt.
+  Die Körper werden in beiden Richtungen als Strom gelesen,
+  und der Client setzt eigene Timeouts.
+  TLS läuft über rustls mit \type{ring} und den eingebauten Wurzeln von Mozilla;
+  ein Remote kann eine eigene CA-Datei nennen.
+  \type{http://} ist nur zu einer Loopback-Adresse erlaubt,
+  und der Client folgt keiner Umleitung.}
+
+\decision[number=029, file=ADR-029-zstd-stream-compression.md,
+  title={\type{zstd} für die Kompression des Objektstroms},
+  status={Umgesetzt}]
+  {\type{stemma-remote} komprimiert den Objektstrom mit \type{zstd};
+  der Kern hängt nicht davon ab.
+  Ein unkomprimierter Körper muss immer angenommen werden, und gzip wird nicht gebaut.
+  Der Sender komprimiert mit Kompressionsstufe 3, einem Fenster von $2^{27}$ Bytes
+  und Long-Distance-Matching.
+  Der Empfänger lehnt ein grösseres Fenster mit einem typisierten Fehler ab;
+  die Grenze ist eine feste Regel des Protokolls (\goto{ADR-023}[adr:023]).}
+
+\decision[number=030, file=ADR-030-requests-above-the-repository.md,
+  title={Anfragen oberhalb des Repositories},
+  status={Umgesetzt}]
+  {Anfragen an den ganzen Hub liegen unter \type{<hub>/api/},
+  Anfragen an einen Namespace unter \type{<hub>/<namespace>/api/};
+  \type{api} ist als Name für Namespaces und Repositories reserviert.
+  Ein Pfad nennt Namespace und Repository nur beim Namen, die IDs stehen im signierten Körper,
+  und der Hub prüft, dass beide übereinstimmen.
+  Die Anmeldung gibt es unter jedem Präfix.
+  Eine abgelehnte Anfrage erhält \type{namespace-refused} oder \type{account-refused}
+  mit einem Grund.
+  Über diese Anfragen reserviert ein Konto einen Namespace, legt Repositories an
+  und bindet Schlüssel an das Konto oder entfernt sie.}
+
 \decision[number=031, file=ADR-031-preview-of-the-verdict-about-main.md,
   title={Eine Vorschau des Urteils über main},
   status={Umgesetzt}]
@@ -53,4 +392,4 @@ in einem Entwurf auf den neusten Stand.
   nimmt keine Sperre und schreibt nichts;
   der Tree-Merge hält seine Objekte im Arbeitsspeicher.
   Die Vorschau ist keine Freigabe: Das Gate entscheidet bei der Bewegung von \type{main} neu.
-  Das ADR ergänzt ADR-025.}
+  Das ADR ergänzt \goto{ADR-025}[adr:025].}

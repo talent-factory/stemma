@@ -2,28 +2,30 @@
 
 \section{Ziel}
 
-Repositories werden zwischen Klonen und einem Hub synchronisiert.
+Repositories werden zwischen \gl[clone]{Klonen} und einem \gl{hub} synchronisiert.
 Der Hub setzt die Berechtigungen durch, zusätzlich zur lokalen Durchsetzung aus
 \in{Kapitel}[chap:phase4].
-Was er dabei hinzufügt, ist eine Ordnung, die jemand schreibt, der nicht selbst der Akteur ist.
+Was er dabei hinzufügt, ist eine Ordnung, die jemand schreibt, der nicht selbst der \gl{actor} ist.
 
 \section{Umfang}
 
 \startitemize
-\item Remotes, \type{clone}, \type{fetch} und \type{push} im Kern, hinter einer Schnittstelle für
-den Transport (ADR-022).
-\item Ein Übertragungsprotokoll über HTTP, das ganze Objekte als Strom überträgt (ADR-023).
-\item Anmeldung am Hub mit dem Schlüssel aus dem Akteursregister (ADR-024).
-\item Remote-Referenzen und das signierte Ref-Update mit seiner Aufzeichnung auf dem Hub
-(ADR-008, ADR-025).
-\item Durchsetzung von Schreibhoheit, Merge-Gate und Eskalation auf dem Hub, mit denselben
-Operationen des Kerns wie lokal (ADR-025).
-\item Der Anker des Operation Log auf dem Hub und der Schlüssel des Hubs (ADR-026).
-\item Namespaces für Organisationen, Kurse und Projekte, mit einer Namespace-Policy (ADR-027).
-\item Der Schlüssel auf einem Hardware-Token als zweiter Schlüsseltyp des Registers (ADR-020).
+\item \gl[remote]{Remotes}, \type{clone}, \type{fetch} und \type{push} im Kern,
+hinter einer Schnittstelle für den \gl{transport} (\adr{022}).
+\item Ein Übertragungsprotokoll über HTTP, das ganze \gl[object]{Objekte} als Strom überträgt
+(\adr{023}).
+\item \gl{sign-in} am Hub mit dem Schlüssel aus dem \gl{actor-register} (\adr{024}).
+\item \gl[remote-reference]{Remote-Referenzen} und das signierte \gl{ref-update}
+mit seiner \gl[record-of-ref-updates]{Aufzeichnung} auf dem Hub (\adr{008}, \adr{025}).
+\item Durchsetzung von Schreibhoheit, \gl{merge-gate} und Eskalation auf dem Hub, mit denselben
+\gl[operation]{Operationen} des Kerns wie lokal (\adr{025}).
+\item Der \gl{anchor} des \gl{operation-log} auf dem Hub und der \gl{key-of-the-hub} (\adr{026}).
+\item \gl[namespace]{Namespaces} für Organisationen, Kurse und Projekte,
+mit einer \gl{namespace-policy} (\adr{027}).
+\item Der Schlüssel auf einem Hardware-Token als zweiter Schlüsseltyp des Registers (\adr{020}).
 \stopitemize
 
-Der Umfang ist im Kern und an der Kommandozeile umgesetzt, bis auf den Owner-Override auf dem
+Der Umfang ist im Kern und an der Kommandozeile umgesetzt, bis auf den \gl{owner-override} auf dem
 Hub, den ein Hub ablehnt und kein Befehl einreicht.
 Die Befehle sind \type{remote}, \type{clone}, \type{fetch} und \type{push}, \type{pr merge} über
 den Hub, \type{pr submit}, \type{purge --remote} und \type{purge --follow}, \type{op anchor},
@@ -31,11 +33,11 @@ den Hub, \type{pr submit}, \type{purge --remote} und \type{purge --follow}, \typ
 (\in{Anhang}[chap:cli]).
 Wie sie in einer Sitzung zusammenspielen und wie man nach einem Fehler weiterkommt, zeigt
 \in{Abschnitt}[sec:phase5-workflows].
-Commits und Merges auf dem Hub für Agenten ohne Klon gehören zu Phase~6
+\gl[commit]{Commits} und Merges auf dem Hub für \gl[agent]{Agenten} ohne Klon gehören zu Phase~6
 (\in{Kapitel}[chap:phase6]).
 Was sonst offen ist, sammelt \in{Abschnitt}[sec:phase5-open].
 
-Der Hub selbst gehört zum getrennten Projekt stemma-hub (ADR-003).
+Der Hub selbst gehört zum getrennten Projekt stemma-hub (\adr{003}).
 Das Kapitel beschreibt deshalb das Protokoll und die Regeln, die ein Klon kennt und nachrechnet;
 wie der Hub seine Daten ablegt und betrieben wird, steht hier nicht,
 sondern im Buch \quotation{Stemma Hub} des Projekts stemma-hub, das nicht öffentlich ist.
@@ -44,32 +46,33 @@ sondern im Buch \quotation{Stemma Hub} des Projekts stemma-hub, das nicht öffen
 
 Phase 4 setzt die Regeln auf der Maschine des Akteurs durch, für die Prozesse, die durch den Kern
 gehen.
-Ein Hub ist ein zweiter Ort, der dieselben Beweise noch einmal prüft, bevor sich eine geteilte
-Referenz bewegt.
+Ein Hub ist ein zweiter Ort, der dieselben \gl[proof]{Beweise} noch einmal prüft,
+bevor sich eine geteilte Referenz bewegt.
 Damit beide Orte zum selben Urteil kommen, gibt es die Prüfungen nur einmal, im Kern.
 
 Der Schnitt auf der Seite des Klons verläuft entlang der Ein- und Ausgabe.
 Zustand und Logik liegen im Kern: die Konfiguration der Remotes, die Remote-Referenzen, die
-Berechnung der fehlenden Objekte, die Prüfung empfangener Objekte und die Einträge von
+Berechnung der fehlenden Objekte, die Prüfung empfangener Objekte und die \gl[entry]{Einträge} von
 \type{fetch} und \type{push} im Operation Log.
 Der Kern spricht mit der Gegenseite über eine Schnittstelle (\type{Transport}), die nur Nachrichten
 überträgt und nichts über HTTP annimmt.
 Sie hat eine Methode pro Anfrage des Protokolls, unter anderem für die Liste der Referenzen,
-für \type{fetch}, für den Upload, für das Ref-Update, für den Anker und für die zwei Anfragen
-der Anmeldung, und sie überträgt Bytes: Eine Nachricht schreibt und liest der Kern, nicht der
-Transport.
-Die eine Ausnahme ist die Nachricht mit dem Token (\in{Abschnitt}[sec:hub-auth]).
-Jeder Body ist ein Strom, sodass ein Objektstrom nie als Ganzes im Speicher liegen muss.
+für \type{fetch}, für den \gl{upload}, für das Ref-Update, für den Anker
+und für die zwei Anfragen der Anmeldung, und sie überträgt Bytes:
+Eine Nachricht schreibt und liest der Kern, nicht der Transport.
+Die eine Ausnahme ist die Nachricht mit dem \gl{token} (\in{Abschnitt}[sec:hub-auth]).
+Jeder Body ist ein Strom, sodass ein \gl{object-stream} nie als Ganzes im Speicher liegen muss.
 Der Transport sagt zu einer Antwort nur, ob sie die verlangte Nachricht ist oder ein Fehler an
 ihrer Stelle; danach wählt der Kern den Leser.
 Ein eigenes Crate (\type{stemma-remote}) enthält den HTTP-Client, der sie umsetzt; der Kern selbst
 bekommt keine Netzwerk-Abhängigkeit.
 
 Die Nachrichten, auf die sich Klon und Hub einigen müssen, sind Typen des Kerns
-(\type{stemma_core::protocol}), mit einem Schreiber und einem strengen Leser für beide Seiten.
+(\type{stemma_core::protocol}),
+mit einem Schreiber und einem \gl[strict-reader]{strengen Leser} für beide Seiten.
 Jede Nachricht beginnt mit der Zeile \type{stemma-protocol <n>}.
-Diese Protokollversion ist unabhängig von der Version des Repository-Formats (ADR-009) und von
-der Version des Programms.
+Diese \gl{protocol-version} ist unabhängig von der Version des Repository-Formats (\adr{009})
+und von der Version des Programms.
 Ein Hub kann mehrere Versionen bedienen, ein Klon spricht eine.
 Die erste Protokollversion ist 1.
 Bis zur ersten Veröffentlichung, die das Protokoll trägt, kommen die Nachrichten und Zeilen der
@@ -80,14 +83,14 @@ die erste Zeile folgt, und die Antwort an den Absender nennt die Versionen, die 
 spricht.
 Ausgenommen ist nur diese Antwort selbst: Der Leser eines Fehlers liest sie unter jeder Nummer.
 
-Der Hub öffnet jedes Repository als Bare-Repository, also ohne Arbeitskopie, und ruft die
+Der Hub öffnet jedes Repository als \gl{bare-repository}, also ohne \gl{working-copy}, und ruft die
 Operationen des Kerns auf.
 Eine einzige Operation nimmt ein Ref-Update an und legt die Reihenfolge der Prüfungen fest
 (\in{Abschnitt}[sec:hub-enforcement]).
 Der Hub liefert ihr die Belege und wendet ihr Ergebnis an; er setzt keine Prüfung selbst
 zusammen und kann deshalb keine auslassen.
 
-Das Verzeichnis eines Bare-Repositorys (ADR-009) enthält direkt,
+Das Verzeichnis eines Bare-Repositorys (\adr{009}) enthält direkt,
 was sonst in \type{.stemma} liegt, und kein \type{.stemma}
 darin, sodass die Suche der Befehlszeile es nie findet:
 
@@ -107,8 +110,8 @@ darin, sodass die Suche der Befehlszeile es nie findet:
                   nach einem älteren (ADR-025)
 \stoptyping
 
-Es fehlen \type{HEAD}, der Working-Copy-Commit, das Operation Log, die Leases und die
-Zustandsverzeichnisse der Worktrees.
+Es fehlen \type{HEAD}, der \gl{working-copy-commit}, das Operation Log,
+die \gl[lease]{Leases} und die Zustandsverzeichnisse der \gl[worktree]{Worktrees}.
 Die Datei \type{bare} unterscheidet die beiden Layouts; ein fehlendes \type{HEAD} taugt nicht
 als Zeichen, weil es auch ein Schaden sein kann.
 Das Bare-Repository kam mit der Version 15 des Formats, damit ein älteres Programm es an der
@@ -118,13 +121,14 @@ Version.
 Eine Operation, die eine Arbeitskopie oder das Operation Log braucht, lehnt auf einem
 Bare-Repository mit einem eigenen Fehler ab (\type{RefError::Bare}).
 Der Fehler nennt das Verzeichnis, die Operation und was fehlt, und er kommt, bevor der
-Autorisierer gefragt und bevor etwas gelesen oder geschrieben wird.
-Ohne Arbeitskopie und ohne Sperre der Referenzen laufen dagegen die Prüfungen, die der Hub
-braucht: das Register und die Policy eines Basis-Commits, die Stufe einer Änderung mit der
-Eskalation bei abgeschwächten Tests, der Tree-Merge und die Prüfung von Objekten, Branches und
-Tags.
+\gl{authorizer} gefragt und bevor etwas gelesen oder geschrieben wird.
+Ohne Arbeitskopie und ohne \gl{reference-lock} laufen dagegen die Prüfungen, die der Hub
+braucht: das Register und die \gl{policy} eines Basis-Commits, die Stufe einer Änderung mit der
+Eskalation bei abgeschwächten Tests, der \gl{tree-merge}
+und die Prüfung von Objekten, \gl[branch]{Branches} und Tags.
 Sie lesen nur den Objektspeicher, die Branches und Tags und ihre Argumente.
-Eine Referenz bewegt auf einem Bare-Repository nur die annehmende Operation
+Eine Referenz bewegt auf einem Bare-Repository
+nur die \gl[accepting-operation]{annehmende Operation}
 (\in{Abschnitt}[sec:accept-ref-update]).
 
 \startinfobox
@@ -142,7 +146,7 @@ Tests mit echtem HTTP liegen beim Hub.
 
 Ein Klon und ein Hub müssen herausfinden, welche Objekte der anderen Seite fehlen, und sie
 übertragen.
-Der Entwurf nutzt dafür eine Voraussetzung aus ADR-015: Jeder Klon hält den vollen
+Der Entwurf nutzt dafür eine Voraussetzung aus \adr{015}: Jeder Klon hält den vollen
 Objektspeicher.
 Wer einen Commit hat, hat alles, was von ihm aus erreichbar ist.
 
@@ -155,10 +159,10 @@ Speicherformat.
 Das Objekt bleibt die Einheit, die ihr Hash adressiert, aber es ist nicht die Einheit einer
 Anfrage.
 Ein Objekt je Anfrage würde für einen Klon dieses Repositorys etwa 4500 Anfragen kosten, bei
-einem Verlauf von einigen Gigabyte $10^5$ bis $10^6$.
+einem \gl{history} von einigen Gigabyte $10^5$ bis $10^6$.
 
-Der ganze Strom wird komprimiert, als Eigenschaft des Transports und mit zstd (ADR-029); der
-Speicher bleibt, wie ADR-007 ihn festlegt.
+Der ganze Strom wird komprimiert, als Eigenschaft des Transports und mit zstd (\adr{029}); der
+Speicher bleibt, wie \adr{007} ihn festlegt.
 Eine Messung am Git-Verlauf dieses Repositorys gab die Richtung: 4483 Objekte sind roh
 103,3 MB, mit zstd und einem Fenster über den ganzen Verlauf 2,4 MB, als Git-Pack mit Deltas
 7,4 MB.
@@ -166,7 +170,7 @@ Das lange Fenster findet die Wiederholungen zwischen den Versionen einer Datei s
 kommt das Format ohne Deltas aus.
 Die Zahlen stammen von einem einzigen Verlauf und sind kein Schwellenwert.
 
-Stufe und Fenster sind an einem Stemma-Speicher gemessen und festgelegt (ADR-029).
+Stufe und Fenster sind an einem Stemma-Speicher gemessen und festgelegt (\adr{029}).
 Die 349 Commits, die der Verlauf von \type{main} dieses Repositorys im November 2026 hatte,
 als Stemma-Commits eingelesen, ergeben für einen ganzen Klon einen Strom von 4548 Objekten
 und 125,9 MB.
@@ -180,7 +184,7 @@ sie ein, ohne nachzufragen.
 
 Eine zweite Messung prüft die Wahl an Stemma-Speichern über einen Hub auf der
 Loopback-Adresse, am kurzen Stemma-Verlauf dieses Repositorys und an einem synthetischen Verlauf
-nahe der Zielgrösse von ADR-015.
+nahe der Zielgrösse von \adr{015}.
 Die Notiz dazu ist
 \type{docs/research/store-measurement.md}.
 Der synthetische Verlauf hat 1503 Commits und 46\,439 Objekte, roh 1,06 GB.
@@ -191,7 +195,7 @@ Ein Klon dieses Verlaufs dauerte gut sechs Minuten.
 Die Arbeit des Hubs, Lauf und Kompression, beträgt etwa sieben Sekunden.
 Den Takt gab der Klon vor, der die Objekte ablegte, etwa 7~ms je Objekt auf macOS.
 Das liegt wohl vor allem daran, dass jede Objektdatei einzeln auf die Platte geschrieben wird;
-die Verzeichnisse schreibt ein Batch einmal (ADR-007).
+die Verzeichnisse schreibt ein Batch einmal (\adr{007}).
 Ein Fetch eines Commits kostete den Hub 42~ms und den Klon eine Drittelsekunde.
 
 \subsection{Fetch und Klon}
@@ -210,8 +214,9 @@ Eine zweite Runde gibt es nicht.
 Ein \type{have}, das der Hub nicht kennt, übergeht er; er sendet dann zu viel, nie zu wenig, und
 ein doppeltes Objekt schadet nicht, weil sein Hash es adressiert.
 Fetch und Klon eines öffentlichen Repositorys kosten damit zwei Anfragen für die Objekte,
-unabhängig von der Grösse des Verlaufs; zwei weitere lesen die Erklärungen und die Aufzeichnung
-des Hubs (\in{Abschnitt}[sec:fetch-statements]).
+unabhängig von der Grösse des Verlaufs;
+zwei weitere lesen die \gl[statement]{Erklärungen} und die Aufzeichnung des Hubs
+(\in{Abschnitt}[sec:fetch-statements]).
 
 Was der Klon dabei prüft, festhält und bewegt, beschreibt der Abschnitt des Befehls
 (\in{Abschnitt}[sec:fetch-command]).
@@ -227,12 +232,12 @@ Sonst bekäme jeder, der eine ID kennt, auch die Objekte eines abgelehnten Push.
 Beide Antworten eines Fetch sind Operationen des Kerns: die Liste der Referenzen und der
 Objektstrom zu einer Fetch-Anfrage.
 Sie laufen auf jedem Repository, auf einem Bare-Repository im Hub wie auf einem mit Arbeitskopie
-(ADR-022).
+(\adr{022}).
 Sie nehmen keine Sperre, halten keinen Zustand zwischen zwei Anfragen und hinterlassen keine
 Datei.
 Die Liste nennt die Branches und die Tags des Repositorys.
 Was sie darüber hinaus trägt, also die ID des Repositorys, die Schlüssel des Hubs und je
-Referenz den Eintrag der Aufzeichnung, steht in keinem Speicher; der Aufrufer gibt es mit.
+Referenz den \gl{record-entry}, steht in keinem Speicher; der Aufrufer gibt es mit.
 
 Den Strom berechnet die Operation in vier Schritten:
 
@@ -244,8 +249,9 @@ erreicht.
 Einen Commit, den der Speicher nicht hat oder nur unbenannt hält, übergeht sie.
 \item Sie sammelt die Commits, die ein \type{want} erreicht und kein bekanntes \type{have},
 und ordnet sie so, dass jeder Commit nach seinen Eltern steht.
-\item Für jeden dieser Commits schreibt sie die Trees und Blobs, die kein Tree eines Elternteils am
-selben Pfad mit derselben ID hat, einen Tree nach dem, was er nennt, und danach den Commit.
+\item Für jeden dieser Commits schreibt sie die \gl[tree]{Trees} und \gl[blob]{Blobs},
+die kein Tree eines Elternteils am selben Pfad mit derselben ID hat,
+einen Tree nach dem, was er nennt, und danach den Commit.
 Jedes Objekt steht im Strom nur einmal.
 \stopitemize
 
@@ -290,14 +296,14 @@ Ein Klon hat kein \type{have} und kostet nur die $n$ Commits.
 Beim Schreiben liest die Antwort jeden gesendeten Commit und seine Eltern noch einmal, dazu die
 neuen Trees und Blobs und die Trees der Eltern an den geänderten Pfaden, wie beim Empfänger.
 Was den Lauf abkürzen könnte, etwa eine Generationsnummer je Commit, ist ein offener Punkt von
-ADR-023.
+\adr{023}.
 
 Erreichbarkeit in gerichteten Graphen, die Tiefensuche und ihre Postorder stehen in
 Abschnitt~4.2 von Sedgewick und Wayne \cite[sedgewick2011algorithms].
 Git berechnet dieselbe Differenz, verhandelt sie aber in mehreren Runden: Der Client nennt seine
 \type{have} in Gruppen, der Server bestätigt die bekannten mit \type{ACK}, und am Ende kommt ein
 Pack mit Deltas \cite[git-pack-protocol].
-Stemma kommt mit einer Runde aus, weil jeder Klon den vollen Objektspeicher hält (ADR-015) und
+Stemma kommt mit einer Runde aus, weil jeder Klon den vollen Objektspeicher hält (\adr{015}) und
 deshalb jede seiner Spitzen ein \type{have} sein kann.
 Das Verfahren steht mit der Stelle im Code in \in{Tabelle}[tab:algorithms].
 
@@ -314,7 +320,7 @@ Den ganzen Verlauf unter den Referenzen kosten ein \type{have}, das der Speicher
 hält, und ein \type{want}, das abgelehnt wird.
 \item Sind alle \type{want} schon unter einem bekannten \type{have}, besteht der Strom aus der
 ersten Zeile allein.
-\item Entfernt ein Purge ein Objekt, das die Antwort gerade senden will, bricht der Strom ab.
+\item Entfernt ein \gl{purge} ein Objekt, das die Antwort gerade senden will, bricht der Strom ab.
 Der Empfänger behält, was ganz ankam, und nimmt den Fetch wieder auf
 (\in{Abschnitt}[sec:fetch-resume]).
 Fehlt ein Commit schon beim Lauf über den Graphen, scheitert die Antwort vor dem ersten Byte.
@@ -347,7 +353,7 @@ beiden Stellen, an denen ein Absturz etwas offen lässt.
 Der Upload ist idempotent: Er kann wiederholt und an Commit-Grenzen in mehrere Anfragen geteilt
 werden.
 Ein abgelehnter Push hinterlässt unbenannte Objekte auf dem Hub, die er nie ausliefert.
-Von Zeit zu Zeit entfernt der Hub, was kein Branch und kein Tag erreicht (ADR-007).
+Von Zeit zu Zeit entfernt der Hub, was kein Branch und kein Tag erreicht (\adr{007}).
 Die Aufzeichnung der Ref-Updates ist keine Wurzel; was ein Rewrite oder das Löschen einer
 Referenz zurücklässt, geht mit.
 Der Hub schont ausserdem die neuen Commits und das Register des letzten Eintrags, solange eine
@@ -367,7 +373,7 @@ Der Klon lädt sie dann noch einmal hoch und sendet das Ref-Update erneut.
 Eine zu kurze Frist kostet also einen zweiten Upload und nie Daten.
 Ist die Remote-Referenz des Klons veraltet, scheitert das Compare-and-Swap (\type{Stale}), und der
 Klon holt zuerst den neuen Stand.
-Wie der Klon das Ref-Update baut, die Quittung prüft und seine Remote-Referenzen bewegt,
+Wie der Klon das Ref-Update baut, die \gl{receipt} prüft und seine Remote-Referenzen bewegt,
 beschreibt der Abschnitt des Befehls (\in{Abschnitt}[sec:push-command]).
 
 \subsection{Was der Empfänger prüft}
@@ -397,7 +403,7 @@ Den Verlauf unter den eigenen Referenzen liest er, bis er einen Commit darin fin
 Commit, auf den eine Referenz zeigt, kostet das nichts.
 Dass ein neuer Commit nicht dazugehört, weiss er aber erst, wenn er diesen Verlauf ganz gelesen
 hat: Das kostet je Prüfung einmal $O(m)$ für die $m$ Commits unter den eigenen Referenzen und
-ist ein offener Punkt von ADR-023.
+ist ein offener Punkt von \adr{023}.
 
 Die Invariante dahinter: Eine Referenz zeigt nur auf einen Commit, dessen ganzer Verlauf im
 Speicher liegt und lesbar ist.
@@ -416,7 +422,7 @@ Ein Teilbaum, den der Lauf überspringt, hat dieselbe ID wie ein Teilbaum eines 
 weil die ID den ganzen Inhalt darunter festlegt, liegt er schon vollständig im Speicher.
 Der Lauf überspringt auch ein Objekt, das er schon für einen anderen Commit geprüft hat;
 das ist richtig, weil jener Commit die Prüfung bestanden hat, das Objekt also vollständig ist.
-Diesen Schluss trägt der Merkle-Graph \cite[merkle1987]: Er verlangt eine kollisionsresistente
+Diesen Schluss trägt der \gl{merkle-graph} \cite[merkle1987]: Er verlangt eine kollisionsresistente
 Hashfunktion und einen Empfänger, der jede ID selbst berechnet, wie es hier geschieht.
 Die Suche selbst ist die Tiefensuche aus Abschnitt~4.2 von Sedgewick und Wayne
 \cite[sedgewick2011algorithms], und \in{Tabelle}[tab:algorithms] nennt die Stelle im Code.
@@ -428,7 +434,7 @@ Die Suche selbst ist die Tiefensuche aus Abschnitt~4.2 von Sedgewick und Wayne
 einen Strom, gezählt ohne die Kompression des Transports; wer den Empfang aufruft, kann andere
 Werte nennen.
 Ein grösseres Objekt lehnt er ab, bevor er dessen Inhalt liest, einen längeren Strom an der
-Grenze, beides mit einem eigenen Fehler (ADR-023).
+Grenze, beides mit einem eigenen Fehler (\adr{023}).
 \item Was vor der Ablehnung oder vor einem Abbruch ganz ankam, bleibt unbenannt im Speicher.
 \item Der Empfang hält die Sperre der Referenzen nicht.
 Seine temporären Dateien liegen deshalb in einem eigenen Verzeichnis
@@ -457,7 +463,7 @@ Die Wiederaufnahme ist ein gewöhnlicher Fetch, und der Hub hält keinen Zustand
 Eine Grenze bleibt: Ein einzelner Commit, der grösser ist, als eine Verbindung trägt, lässt sich
 nicht wiederaufnehmen.
 
-Der Klon hält die Commits im Journal des Fetch fest, in \type{.stemma/fetch-pending}:
+Der Klon hält die Commits im \gl{journal} des Fetch fest, in \type{.stemma/fetch-pending}:
 
 \starttyping
 stemma-fetch 1
@@ -471,7 +477,7 @@ Ist die Sperre belegt, versucht er es bis zu 250 Millisekunden lang erneut, bevo
 Ein gescheiterter Fetch behält sein Journal, und ein Kindprozess,
 den ein anderer Thread desselben Prozesses gestartet hat, teilt die Datei bis zu seinem \type{exec}.
 Wer endet, entfernt den Namen des Journals unter der Sperre; eine Sperre auf einer Datei, zu der
-der Name nicht mehr führt, zählt deshalb nicht, und der Fetch öffnet das Journal neu (ADR-023).
+der Name nicht mehr führt, zählt deshalb nicht, und der Fetch öffnet das Journal neu (\adr{023}).
 Auf einem Dateisystem ohne solche Sperren laufen beide.
 Dann kann eine Zeile verloren gehen oder das Journal des anderen entfernt werden, was eine
 zweite Übertragung der betroffenen Commits kostet; eine zerrissene Zeile lehnt der nächste Fetch
@@ -546,13 +552,13 @@ anderen Version sie lesen kann.
 Die weiteren Arten sind \type{malformed} für eine Nachricht, die der Leser ablehnt,
 \type{unknown-want} für die abgelehnte Fetch-Anfrage (\in{Abschnitt}[sec:fetch-answer])
 und \type{renamed} mit einer Zeile \type{name <Namespace>/<Repository>}, mit der der alte Name
-eines umbenannten Repositorys antwortet (ADR-027).
+eines umbenannten Repositorys antwortet (\adr{027}).
 Der Leser lehnt einen Namen ab, der nicht aus zwei gültigen Namen mit einem Schrägstrich besteht.
 Eine Anfrage über einer Grenze des Empfängers beantwortet \type{too-large} mit den Zeilen
 \type{bound}, die die Grenze nennt (\type{object}, \type{request}, \type{quota} oder
 \type{namespace}), und \type{limit} mit ihrem Wert in Bytes.
-Einen Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat, beantwortet
-\type{key-blocked} ohne weitere Zeile (ADR-024).
+Einen Schlüssel, den der \gl{operator} auf dem ganzen Hub gesperrt hat, beantwortet
+\type{key-blocked} ohne weitere Zeile (\adr{024}).
 Ein abgelehntes Ref-Update beantworten \type{stale} und \type{refused}
 (\in{Abschnitt}[sec:accept-ref-update]), eine abgelehnte Erklärung \type{statement-refused},
 einen abgelehnten Anker \type{anchor-refused} und ein Repository, das fehlt oder nicht
@@ -564,7 +570,7 @@ Für jede Nachricht gilt die Regel der strengen Leser (\in{Abschnitt}[sec:strict
 Der Leser nimmt nur an, was der Schreiber schreibt.
 Listen stehen deshalb in fester Reihenfolge, die Referenzen nach ihrem Namen und die Commits einer
 Fetch-Anfrage nach ihrer ID, und eine Nachricht hat genau eine Schreibweise.
-Die genauen Formate stehen in ADR-023; die Beispielnachrichten liegen im Kern
+Die genauen Formate stehen in \adr{023}; die Beispielnachrichten liegen im Kern
 (\type{protocol-examples/}) und sind zugleich die Startwerte des Fuzzers.
 
 Alle Endpunkte eines Repositorys liegen unter seiner Adresse, die auch die des Remote ist:
@@ -590,7 +596,7 @@ reference=tab:hub-requests,location=split]
 \stopxtablenext
 \startxrow
 \startxcell \type{POST challenge} \stopxcell
-\startxcell Der Hub antwortet mit einer Challenge. \stopxcell
+\startxcell Der Hub antwortet mit einer \gl{challenge}. \stopxcell
 \stopxrow
 \startxrow
 \startxcell \type{POST token} \stopxcell
@@ -632,7 +638,7 @@ reference=tab:hub-requests,location=split]
 \stopxrow
 \startxrow[bottomframe=on]
 \startxcell \type{POST anchors/log} \stopxcell
-\startxcell Eine Log-ID; die Antwort sind die Anker, die der Hub für das Log hält. \stopxcell
+\startxcell Eine \gl{log-id}; die Antwort sind die Anker, die der Hub für das Log hält. \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
@@ -669,9 +675,9 @@ Die Namespace-Policy steht in der Liste der Referenzen und kostet keine.
 
 \startinfobox
 {\bf Wann ein Pack-Format nötig wird.}
-ADR-023 nennt vier Auslöser: Die Kompression des Stroms trägt nicht mehr, weil der
+\adr{023} nennt vier Auslöser: Die Kompression des Stroms trägt nicht mehr, weil der
 Verlauf grösser ist als das Fenster; der Hub wird zum Engpass eines Klons; ein einzelner Commit ist
-grösser, als eine Verbindung trägt; oder der Speicher selbst braucht Packs (ADR-007).
+grösser, als eine Verbindung trägt; oder der Speicher selbst braucht Packs (\adr{007}).
 Die Messung an Stemma-Speichern schlägt für jeden eine Schwelle vor.
 Der erste ist am synthetischen Verlauf von 1,06 GB erreicht: Der Strom ist 1,6-mal so gross wie
 mit dem grössten Fenster.
@@ -679,12 +685,12 @@ Der vierte ist am synthetischen Verlauf auf dem gemessenen Rechner erreicht, woh
 jeder Objektdatei; ein Flush je empfangenem Stück würde ihn ebenso beantworten.
 Der Hub arbeitete höchstens 2\,\% der Dauer eines Klons, und kein Commit kam einer Grenze
 einer Anfrage nahe.
-In jedem Fall ändert sich keine Objekt-ID.
+In jedem Fall ändert sich keine \gl{object-id}.
 \stopinfobox
 
 \subsection[sec:http-client]{Der HTTP-Client}
 
-Ein eigenes Crate (\type{stemma-remote}) trägt die Anfragen über HTTP/1.1 zum Hub (ADR-028).
+Ein eigenes Crate (\type{stemma-remote}) trägt die Anfragen über HTTP/1.1 zum Hub (\adr{028}).
 Der Client arbeitet blockierend und ohne asynchrone Laufzeit, wie der Kern, die Befehlszeile und
 die Oberfläche im Terminal.
 Er liest keine Nachricht ausser der Antwort mit dem Token: Der Kern schreibt die Anfrage und
@@ -746,7 +752,7 @@ Ihre Zertifikate ersetzen dann für dieses Remote die eingebauten Wurzeln, statt
 ein Zertifikat, das ein Administrator dem Vertrauensspeicher des Systems hinzufügt, zählt nicht.
 Die Tests des Clients brauchen keinen Hub: Ein Responder auf einem Loopback-Socket beantwortet jede
 Anfrage mit Bytes, die der Test vorgibt, und spricht mit einer Test-CA auch TLS.
-Die Tests gegen einen echten Hub liegen in stemma-hub (ADR-022).
+Die Tests gegen einen echten Hub liegen in stemma-hub (\adr{022}).
 Den Upload eines Push sendet der Client an \type{objects}, den Anker an \type{anchors};
 die Anker eines Log liest er mit \type{anchors/log}.
 Eine Anfrage, die der Hub wegen Auslastung ablehnt, wiederholt der Client nicht
@@ -775,7 +781,7 @@ Schlüssel spricht.
 Was dieser Schlüssel darf, prüft der Hub bei jeder Anfrage gegen das Register an der Spitze von
 \type{main}; ein Widerruf wirkt deshalb sofort.
 Die Bindung an die Adresse verhindert, dass ein fremder Hub eine Challenge weiterreicht.
-TLS ist für jede Adresse Pflicht, die ein Netz überquert (ADR-028).
+TLS ist für jede Adresse Pflicht, die ein Netz überquert (\adr{028}).
 
 Der Kern enthält die drei Nachrichten, den Typ des Beweises und die Prüfungen; der Hub mit
 seiner Nonce und seinem Token gehört zu stemma-hub.
@@ -799,7 +805,7 @@ Die Antwort wiederholt beide, weil der Hub zwischen den zwei Anfragen keinen Zus
 und fügt den öffentlichen Schlüssel und die Signatur an.
 Signiert sind die Zeilen von \type{hub} bis \type{key}, mit dem Typ \type{challenge} in der
 Kopfzeile der signierten Bytes (\in{Abschnitt}[sec:signatures]).
-Die Signatur gilt deshalb weder als Log-Eintrag noch als Freigabe oder Ref-Update, und keiner
+Die Signatur gilt deshalb weder als Log-Eintrag noch als \gl{approval} oder Ref-Update, und keiner
 dieser Beweise gilt als Anmeldung.
 Die dritte Nachricht trägt das Token und seine Lebensdauer in Sekunden:
 
@@ -820,7 +826,8 @@ Die Nonce kann der Kern nicht beurteilen, denn nur der Hub kennt sein Geheimnis 
 die Prüfung des Kerns verlangt deshalb sein Urteil als Argument, sodass es nicht fehlen kann.
 Für einen Aufrufer, der sofort die Identität hinter einem Schlüssel braucht, fragt eine dritte
 Prüfung des Kerns zusätzlich, ob ein Register den Schlüssel als aktiven Schlüssel führt.
-Sie lehnt einen unbekannten, einen ausgemusterten und einen widerrufenen Schlüssel gleich ab;
+Sie lehnt einen unbekannten, einen \gl[retired-key]{ausgemusterten}
+und einen \gl[revoked-key]{widerrufenen Schlüssel} gleich ab;
 bei der Anmeldung verwendet der Hub sie nicht.
 \item Das Token erscheint in keiner Ausgabe.
 Sein Typ lässt sich nicht als Text ausgeben, und kein Fehler eines Lesers zitiert es.
@@ -867,21 +874,21 @@ Eine signierte Challenge, die er nicht lesen kann, beantwortet er mit 400 und de
 \type{malformed}.
 Dazu zählt auch eine Signatur, die ein anderer Schlüssel gemacht hat oder deren Prüfung
 fehlschlägt, denn der Kern prüft die Signatur schon beim Lesen.
-Für die abgelehnte Anmeldung hat das Protokoll keine eigene Fehlerart (ADR-024):
+Für die abgelehnte Anmeldung hat das Protokoll keine eigene Fehlerart (\adr{024}):
 Die andere Adresse fängt schon der Klon ab, bevor er signiert, und auf eine abgelaufene Nonce
 hilft nur eine neue Anmeldung.
 Der Klon weiss, welche Anfrage er gesendet hat, und erfährt aus dem Status, dass der Hub die
 Anmeldung abgelehnt hat; mehr braucht er nicht, um zu handeln.
 
-Auf dem Hub hat ein Mensch ein Konto: einen Namen mit öffentlichen Schlüsseln, ohne eigenes
+Auf dem Hub hat ein Mensch ein \gl{account}: einen Namen mit öffentlichen Schlüsseln, ohne eigenes
 Geheimnis.
 Das Konto und der Eintrag im Register sind über denselben Schlüssel verbunden, eine Tabelle, die
 nur der Hub kennt, gibt es nicht.
 Für alles, was ein Repository ändert, zählt allein das Register.
 Das Konto braucht es nur oberhalb des Repositorys: um eines anzulegen, für einen Namespace und um
 ohne Eintrag im Register zu lesen.
-Den Menschen hinter einem Konto weist ein Identitätsanbieter nach, bei dem sich der Hub als Client
-anmeldet.
+Den Menschen hinter einem Konto weist ein \gl{identity-provider} nach,
+bei dem sich der Hub als Client anmeldet.
 Ein Schlüssel kommt mit \type{stemma account bind} an ein Konto und geht mit
 \type{stemma account remove-key} davon weg; beide bestätigt der Mensch beim Identitätsanbieter
 (\in{Abschnitt}[sec:account-keys]).
@@ -892,7 +899,7 @@ der CI ist ein Agent mit einem Eintrag im Register.
 Ob ein Repository öffentlich ist, gilt je Repository, und die Voreinstellung ist privat.
 Ein öffentliches Repository wird ohne Anmeldung gelesen, ein privates von den Akteuren seines
 Registers und von den Konten, denen der Namespace das Lesen gewährt.
-Eine Ausnahme ist das Namespace-Repository, das auch aktive Schlüssel aus den Registern der
+Eine Ausnahme ist das \gl{namespace-repository}, das auch aktive Schlüssel aus den Registern der
 anderen Repositories des Namespace lesen (\in{Abschnitt}[sec:namespaces]).
 Auf eine Anfrage ohne Leserecht antwortet ein privates Repository wie eines, das es nicht gibt.
 Die Sichtbarkeit ändert ein menschlicher Owner des Registers an der Spitze von \type{main} mit
@@ -901,9 +908,10 @@ Das Recht zu lesen prüft der Hub zu Beginn jeder Anfrage: Eine Antwort, die sch
 zu Ende, und erst die nächste Anfrage eines Absenders ohne Recht erhält 401 oder 404 mit
 \type{not-readable}, ohne Hinweis auf die Änderung.
 Schreiben ist immer angemeldet.
-Der Hub nimmt nur Repositories mit Register an: Der offene Modus bleibt ein lokaler Zustand, und
-der erste Push muss ein Register bringen, das den Schlüssel der Anfrage als Owner führt, und eine
-Policy, die sich verwenden lässt (\in{Tabelle}[tab:refusal-reasons]).
+Der Hub nimmt nur Repositories mit Register an:
+Der \gl[open-mode]{offene Modus} bleibt ein lokaler Zustand,
+und der erste Push muss ein Register bringen, das den Schlüssel der Anfrage als Owner führt,
+und eine Policy, die sich verwenden lässt (\in{Tabelle}[tab:refusal-reasons]).
 
 \startinfobox
 {\bf Eine Anmeldung ersetzt nie einen Beweis.}
@@ -921,8 +929,8 @@ eine Freigabe noch einen Eintrag des Operation Log fälschen.
 
 \section[sec:ref-update]{Ref-Update und Aufzeichnung}
 
-Lokal sagt das Operation Log, wer einen Zeiger bewegt hat.
-Dieses Log verlässt den Klon nicht (ADR-011).
+Lokal sagt das Operation Log, wer einen \gl{pointer} bewegt hat.
+Dieses Log verlässt den Klon nicht (\adr{011}).
 Für eine geteilte Referenz braucht es deshalb einen eigenen Beleg, den alle Leser prüfen können:
 das signierte Ref-Update und die Aufzeichnung, in die der Hub es einträgt.
 
@@ -938,8 +946,9 @@ den öffentlichen Schlüssel und je Referenz:
 \type{-} für einen Namen, den der Hub nie gesehen hat;
 \item \type{old} und \type{new}, je ein Commit oder \type{-}, sodass Anlegen und Löschen
 dasselbe Ref-Update sind;
-\item den Beleg, auf dem die Bewegung beruht: den Hash der Eröffnung eines Pull Requests, einer
-Purge-Erklärung oder eines Owner-Override, sonst \type{-}.
+\item den Beleg, auf dem die Bewegung beruht:
+den Hash der Eröffnung eines \gl[pull-request]{Pull Requests}, einer Purge-Erklärung
+oder eines Owner-Override, sonst \type{-}.
 \stopitemize
 
 Der Text enthält keine Zeit und keinen Namen des Akteurs.
@@ -959,16 +968,16 @@ Ein Ref-Update zählt deshalb genau einmal, und die Kette eines Namens überlebt
 
 \subsection{Die Aufzeichnung}
 
-Die Aufzeichnung der Ref-Updates ist eine Hash-Kette über alle angenommenen Ref-Updates eines
+Die Aufzeichnung der Ref-Updates ist eine \gl{hash-chain} über alle angenommenen Ref-Updates eines
 Repositorys, die der Hub allein schreibt.
 Ein Eintrag hat zwei Teile und eine Signatur.
 
 \startitemize[n]
 \item Das Ref-Update des Akteurs mit seiner Signatur, Byte für Byte wie empfangen.
-\item Die Zeilen des Hubs: eine laufende Nummer, die Zeit des Hubs, der Commit von \type{main},
-dessen Register er verwendet hat, die Commits der Policies, je Referenz die Angabe, ob die
-Bewegung ein Fast-Forward war, die Identität des Akteurs aus dem Register und der Hash des
-vorherigen Eintrags.
+\item Die \gl{lines-of-the-hub}: eine laufende Nummer, die Zeit des Hubs,
+der Commit von \type{main}, dessen Register er verwendet hat, die Commits der Policies,
+je Referenz die Angabe, ob die Bewegung ein \gl{fast-forward} war,
+die Identität des Akteurs aus dem Register und der Hash des vorherigen Eintrags.
 \item Die Signatur des Hubs über den Hash des Eintrags.
 \stopitemize
 
@@ -976,7 +985,7 @@ Der Hash eines Eintrags deckt beide Teile, die Signatur des Hubs steht ausserhal
 Die Kette legt die Reihenfolge über alle Referenzen fest, wie die Hash-Kette des Operation Log
 die Reihenfolge der Einträge festlegt (\in{Abschnitt}[sec:oplog-tip]).
 Ein Eintrag entsteht genau dann, wenn sich Referenzen bewegen, und er wird vor der ersten
-Bewegung geschrieben (Write-Ahead-Regel).
+Bewegung geschrieben (\gl{write-ahead-rule}).
 Abgelehnte Anfragen stehen nicht darin; ein Absender kann die Aufzeichnung also nicht füllen.
 
 Die Antwort auf ein angenommenes Ref-Update ist der ganze Eintrag, die Quittung.
@@ -990,7 +999,7 @@ später nicht mehr berechnen lässt.
 
 \subsection{Format und Prüfung}
 
-Beide Formate haben einen Schreiber und einen strengen Leser im Kern (ADR-025).
+Beide Formate haben einen Schreiber und einen strengen Leser im Kern (\adr{025}).
 Ein Ref-Update, das \type{main} nach einem Merge bewegt und einen Tag setzt, sieht so aus, mit
 gekürzten Werten:
 
@@ -1107,7 +1116,7 @@ oder die Registerdatei selbst, meldet der Leser den Eintrag als nicht mehr prüf
 beschädigt: Ketten und Signaturen gelten weiter.
 Ein Commit, der vorhanden ist und kein Register enthält, ist dagegen ein Fehler, ebenso ein
 Register, das sich nicht lesen lässt oder an dessen Stelle keine Datei steht, und ein Commit mit
-offenem Konflikt, den \type{main} nie hält (ADR-019).
+offenem \gl{conflict}, den \type{main} nie hält (\adr{019}).
 Ein Leser, der mit einer Quittung mitten in der Aufzeichnung beginnt, kennt die Namen davor
 nicht und prüft bei jedem Namen erst das zweite Ref-Update gegen das erste.
 Schreiben kann nur, wer die Aufzeichnung vom ersten Eintrag an gelesen hat.
@@ -1137,7 +1146,7 @@ Der Name eines Remote ist eine einzelne Komponente nach den Regeln eines Branch-
 Die zweite Zeile einer Remote-Referenz lautet \type{entry} und der Hash des Eintrags.
 Für beide Dateien gilt die Regel der Objekte: Der Leser nimmt an, was der Schreiber schreibt,
 und alles andere ist ein Schaden mit dem Pfad der Datei.
-Mit den neuen Dateien steigt das Repository-Format auf Version 14 (ADR-009), und ein älteres
+Mit den neuen Dateien steigt das Repository-Format auf Version 14 (\adr{009}), und ein älteres
 Programm lehnt ein solches Repository ab.
 
 Wo ein Befehl eine Revision annimmt, nennt \type{remotes/<Remote>/heads/<Name>} oder
@@ -1160,11 +1169,11 @@ Bewegt der Hub einen Branch weg und wieder zurück, ändert sich nur der Eintrag
 und auch das bewegt die Remote-Referenz.
 \type{op restore} eines solchen Eintrags setzt die alten Stände zurück und schreibt die Zeilen
 in seinen eigenen Eintrag.
-Mit der Zeile \type{remote} steigt das Repository-Format auf Version 17 (ADR-009).
+Mit der Zeile \type{remote} steigt das Repository-Format auf Version 17 (\adr{009}).
 
 \startinfobox
 {\bf Purge und Remote-Referenzen.}
-Der Plan eines Purge geht von den Remote-Referenzen aus wie von einem Branch.
+Der \gl{plan} eines Purge geht von den Remote-Referenzen aus wie von einem Branch.
 Er bewegt und entfernt aber keine: Zeigt eine auf einen Commit, den der Purge umschreiben würde,
 lehnt er ab und nennt jede solche Referenz.
 Die Prüfung läuft unter der Sperre noch einmal und trifft dann auch einen Commit, den der Plan
@@ -1185,7 +1194,7 @@ Die Befehle \type{remote}, \type{clone}, \type{fetch} und \type{push} verbinden 
 Sie entscheiden, was der Kern offen lässt: wie ein Remote ins Repository kommt und wieder geht,
 welcher lokale Branch einer Remote-Referenz folgt und welche Referenzen ein Push bewegt.
 Die Adresse eines Repositorys hat die Form \type{https://<Hub>/<Namespace>/<Repository>}
-(ADR-027); ohne Namespace und Repository lehnt der Parser sie ab.
+(\adr{027}); ohne Namespace und Repository lehnt der Parser sie ab.
 Synopsis, Optionen und Exit-Codes stehen in \in{Anhang}[chap:cli].
 
 \subsection{Remote hinzufügen und entfernen}
@@ -1215,7 +1224,7 @@ Ein \type{fetch}, der während eines \type{remote remove} empfängt, liest die K
 unter der Sperre noch einmal; ist sie weg oder anders, bewegt er nichts, und die Entfernung
 bleibt bestehen.
 Die beiden Einträge kamen mit Version 20 des Repository-Formats; ein Repository, das einen
-schreibt, steigt auf die aktuelle Version (ADR-009).
+schreibt, steigt auf die aktuelle Version (\adr{009}).
 
 \subsection[sec:fetch-command]{Fetch und Klon an der Kommandozeile}
 
@@ -1248,7 +1257,7 @@ Im Kern sind das \type{Repository::fetch} und \type{Repository::clone_remote}.
 
 Der Kern legt keinen lokalen Branch an.
 \type{clone} legt nach dem Fetch den Branch \type{main} auf \type{remotes/origin/heads/main} an
-und holt dessen Dateien ins Arbeitsverzeichnis, mit dem Mechanismus von \type{switch -c}.
+und holt dessen Dateien ins \gl{working-directory}, mit dem Mechanismus von \type{switch -c}.
 Hat der Hub kein \type{main}, bleibt der Branch ohne Commit, und die Ausgabe sagt es.
 Danach bewegt \type{fetch} nur Remote-Referenzen, nie einen lokalen Branch.
 Den eigenen Branch bringt \type{rebase remotes/origin/heads/main} nach, oder ein Branch, der mit
@@ -1269,7 +1278,7 @@ Eine Umleitung (3xx) folgt der Client nie; die Meldung nennt die neue Adresse.
 Liefert der Hub das Repository nicht (404), sagt die Meldung, dass es fehlt oder nicht gelesen
 werden darf.
 Wurde es umbenannt, antwortet der alte Name ebenfalls mit 404, aber mit dem Fehler
-\type{renamed}, der den neuen Namen nennt (ADR-023, ADR-027).
+\type{renamed}, der den neuen Namen nennt (\adr{023}, \adr{027}).
 Die Meldung nennt die neue Adresse; der Klon ändert seine Konfiguration nicht von sich aus, und
 ein Mensch folgt der Umbenennung mit \type{remote remove} und \type{remote add}.
 Lehnt der Hub einen gewollten Commit mit 404 und dem Fehler \type{unknown-want} ab, hat sich eine
@@ -1287,15 +1296,15 @@ Exit-Code 3 (\in{Abschnitt}[sec:workflow-clone-cut]).
 \subsection[sec:push-command]{Push an der Kommandozeile}
 
 Ein Aufruf von \type{push} nennt eine oder mehrere Referenzen, und alle gehen unter einer
-Signatur in ein Ref-Update (ADR-023, ADR-025): \type{push origin feat tags/v0.5.0} legt den
+Signatur in ein Ref-Update (\adr{023}, \adr{025}): \type{push origin feat tags/v0.5.0} legt den
 Branch und den Tag an, ein zweiter \type{push origin feat} bewegt den Branch, und
 \type{--delete feat} löscht ihn.
 Ein blosser Name gilt, wenn ihn nur ein Branch oder nur ein Tag hat; sonst braucht er
 \type{heads/} oder \type{tags/}.
 Bei \type{--delete} entscheiden die Remote-Referenzen des Remote; einen Namen, den keine nennt,
 lässt der Push als schon gelöscht weg.
-Einen Branch ohne Vorlauf zu bewegen, etwa nach einem \type{rebase}, darf sein Schreibinhaber
-auf dem Hub (ADR-025); der Befehl braucht dafür keine eigene Option, und seine Ausgabe nennt
+Einen Branch ohne Vorlauf zu bewegen, etwa nach einem \type{rebase}, darf sein \gl{write-owner}
+auf dem Hub (\adr{025}); der Befehl braucht dafür keine eigene Option, und seine Ausgabe nennt
 die Bewegung mit \type{(no fast-forward)}, wie die Aufzeichnung sie festhält.
 \type{main} bewegt sich nach dem ersten Push nur über \type{pr merge}
 (\in{Abschnitt}[sec:main-moves]) und über einen Purge (\in{Abschnitt}[sec:purge-remote]).
@@ -1333,7 +1342,7 @@ Er wiederholt nicht von selbst: Er müsste neu signieren, und zuerst entscheidet
 er seinen Branch neu aufspielt oder einen Merge macht (\in{Abschnitt}[sec:workflow-no-answer]).
 Im Kern ist das \type{Repository::push}.
 Der Eintrag \type{push} kam mit Version 21 des Repository-Formats; ein Repository, das ihn
-schreibt, steigt auf die aktuelle Version (ADR-009).
+schreibt, steigt auf die aktuelle Version (\adr{009}).
 
 Nach dem Eintrag gilt: Jede Remote-Referenz, die der Push bewegt hat, nennt einen Commit und einen
 Eintrag der Aufzeichnung, die der Hub mit seiner Signatur bestätigt hat.
@@ -1344,7 +1353,7 @@ Ein Absturz nach der Quittung und vor dem Eintrag lässt denselben Zustand zurü
 Scheitert nur der Anker, hat der Push trotzdem stattgefunden.
 
 \type{push} liest die Referenzen des Hubs nicht vorher, um einen veralteten Stand früh zu melden
-(ADR-023): Der Hub beantwortet ein veraltetes Ref-Update mit dem Stand jeder
+(\adr{023}): Der Hub beantwortet ein veraltetes Ref-Update mit dem Stand jeder
 betroffenen Referenz (409), also mit derselben Auskunft, und zwischen einem Lesen und dem
 Ref-Update kann ein anderer Schreiber die Referenz trotzdem bewegen.
 Das Lesen würde eine Anfrage kosten und vor nichts schützen.
@@ -1362,8 +1371,9 @@ Exit-Code 3, wenn der Hub den Push vielleicht oder sicher hält und der Klon ihn
 aufgezeichnet hat, auch nach einem Schaden nach der Quittung und nach einem 502 ohne
 Fehlermeldung des Protokolls auf das Ref-Update; ein \type{fetch} klärt es.
 Scheitert nur der Anker nach dem Eintrag, ist das eine Warnung: Der Push hat stattgefunden.
-Die Warnung nennt den nächsten Schritt: Hält die Bestätigung des Hubs nicht, traut man dem Hub
-nicht, bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,
+Die Warnung nennt den nächsten Schritt:
+Hält die \gl{confirmation-of-an-anchor} des Hubs nicht, traut man dem Hub nicht,
+bis \type{op verify} und ein \type{fetch} übereinstimmen; scheiterte der Anker im Klon,
 prüft \type{op verify} das Log; hat der Hub den Schlüssel gesperrt, hilft nur sein Betreiber;
 sonst sendet der nächste Push den Anker seiner eigenen Spitze.
 Einen Purge von \type{main} sendet \type{push} nicht; das tut \type{purge --remote}
@@ -1375,7 +1385,7 @@ Einen Purge von \type{main} sendet \type{push} nicht; das tut \type{purge --remo
 Ein Pull Request entsteht in einem Klon und wird in einem anderen freigegeben.
 Die Befehle von \in{Kapitel}[chap:phase4] bleiben dieselben; zwei Dinge kommen hinzu: Die
 Erklärungen nennen das Repository des Hubs und gehen an ihn, und der Pull Request hat einen
-Namen, der in beiden Klonen gilt (ADR-025).
+Namen, der in beiden Klonen gilt (\adr{025}).
 Synopsis, Ausgabe und Exit-Codes stehen in \in{Anhang}[chap:cli].
 
 \subsection{Der Name}
@@ -1427,7 +1437,7 @@ mit \type{--offline}, und der Befehl versucht es gar nicht.
 \type{pr submit} reicht später alle Erklärungen des Pull Requests ein, in der Reihenfolge ihrer
 Einträge. Eine Erklärung, die der Hub schon hält, beantwortet er mit ihren alten Zeilen; darum
 darf ein Klon immer alles noch einmal senden und muss sich nicht merken, was schon draussen ist.
-Eine Ablehnung nennt ihren Grund mit dem Wort aus ADR-025, etwa \type{self-approval}; die
+Eine Ablehnung nennt ihren Grund mit dem Wort aus \adr{025}, etwa \type{self-approval}; die
 Erklärung zählt im Klon weiter, und das Gate des Hubs zählt sie nicht.
 Nach einer Rotation des Schlüssels kommt eine alte Erklärung mit der Signatur des früheren
 Schlüssels zurück; sie gilt, wenn die Referenzliste diesen Schlüssel für ihre Zeit nennt.
@@ -1451,7 +1461,7 @@ Ein Klon zählt eine Erklärung nur, wenn ein Eintrag seines Log sie platziert: 
 ihr Nummer, Zeit und Akteur (\in{Kapitel}[chap:phase4], \quotation{Erklärungen und Einträge}).
 Die Erklärungen eines anderen Klons hat kein eigener Eintrag gemacht.
 Ein Fetch holt sie deshalb vom Hub und nennt sie in seinem einen Eintrag \type{fetch}, zusammen
-mit den Merges, die der Hub aufgezeichnet hat (ADR-011, ADR-025).
+mit den Merges, die der Hub aufgezeichnet hat (\adr{011}, \adr{025}).
 
 \subsection{Der Ablauf}
 
@@ -1466,11 +1476,13 @@ Signatur des Hub-Schlüssels ihrer Zeit, des festgehaltenen oder eines früheren
 Referenzliste für ihren Bereich nennt. Die Aufzeichnung hält ihre Ketten und die Signaturen der
 Schlüssel des Hubs.
 \item Er wählt aus, was der Klon für ein Urteil braucht: die Eröffnungen der offenen Pull
-Requests, ihre Freigaben, die Prüfergebnisse ihrer Köpfe und jedes Schliessen, dazu die Merges
-der Aufzeichnung. Die Akteure nennt das Register an der Spitze von \type{main} der Liste.
+Requests, ihre Freigaben,
+die \gl[check-result]{Prüfergebnisse} ihrer \gl[head-of-a-pull-request]{Köpfe}
+und jedes Schliessen, dazu die Merges der Aufzeichnung.
+Die Akteure nennt das Register an der Spitze von \type{main} der Liste.
 \item Unter der Sperre der Referenzen legt er jede ausgewählte Erklärung, die noch kein Eintrag
 nennt, in die Menge und schreibt den Eintrag \type{fetch}. Er nennt nach den Remote-Referenzen
-diese Erklärungen in der Ordnung des Hubs und danach jeden Merge eines Pull Requests, den der
+diese Erklärungen in der \gl{order-of-the-hub} und danach jeden Merge eines Pull Requests, den der
 Klon offen hält. Fehlt die Datei einer ausgewählten Erklärung oder ist sie beschädigt, legt er
 sie aus der geprüften Antwort neu ab, ohne sie ein zweites Mal zu nennen.
 \stopitemize
@@ -1504,7 +1516,7 @@ Bringt ein Fetch mehrere Eröffnungen, teilen sie die Nummer seines Eintrags.
 Die Erklärung einer Freigabe und eines Schliessens nennt ihre Eröffnung, ein Merge aber hat keine
 Erklärung, und der Ersatz für ein verlorenes Schliessen kennt nur die Zeilen seines Eintrags.
 Deshalb nennen die Einträge \type{pr-close}, \type{pr-approve} und \type{pr-merge} seit Version 24
-des Repository-Formats nach der Nummer auch die Eröffnung (ADR-011):
+des Repository-Formats nach der Nummer auch die Eröffnung (\adr{011}):
 
 \starttyping
 operation pr-merge
@@ -1524,7 +1536,7 @@ Freigabe oder ein Schliessen, das ein Fetch brachte, ist keine.
 Ein Merge, dessen Zeile nicht passt, hält nichts fest, und \type{op verify} meldet jede solche
 Zeile.
 Der Ersatz für ein Schliessen folgt der signierten Erklärung, nicht der Zeile, und auch die
-Reservierung des Merge-Gates unterscheidet die Pull Requests eines Fetch an ihrem Hash.
+\gl{reservation} des Merge-Gates unterscheidet die Pull Requests eines Fetch an ihrem Hash.
 Ein Eintrag eines älteren Formats ohne die Zeile wird gelesen wie bisher.
 
 \subsection{Garantien}
@@ -1559,7 +1571,7 @@ Commits aus der Menge (\in{Abschnitt}[sec:follow-purge]).
 Ersetzt er einen Merge, den ein Fetch nannte, ersetzt er den Eintrag \type{fetch} der Eröffnung
 mit.
 Mit den Zeilen \type{statement} und \type{merge} steigt das Repository-Format auf Version 23,
-mit der Zeile \type{opening} auf Version 24 (ADR-009).
+mit der Zeile \type{opening} auf Version 24 (\adr{009}).
 \stopinfobox
 
 \section[sec:hub-enforcement]{Durchsetzung auf dem Hub}
@@ -1592,7 +1604,7 @@ erzeugt haben.
 Ein Klon und der Hub halten je eine Menge von Erklärungen und falten sie mit derselben Funktion.
 Ein Fetch bringt die Erklärungen offener Pull Requests in den Klon, sodass das lokale Gate
 Freigaben und Prüfergebnisse einer Änderung gleich zählt wie der Hub.
-Einen Lauf auf einer Spitze von \type{main} ohne Basis bringt er nicht mit
+Einen \gl[check-run]{Lauf} auf einer Spitze von \type{main} ohne Basis bringt er nicht mit
 (\in{Abschnitt}[sec:phase5-open]).
 Diese Form ersetzt die Einträge aus Phase 4 als Quelle des Gates und kostet eine neue Version des
 Formats, die Version 16.
@@ -1683,12 +1695,12 @@ nimmt der Hub trotzdem an; beim Merge zählt das Gate alles noch einmal.
 Dieselbe Eröffnung nimmt er nicht zweimal an: Nach dem Ende eines Pull Requests braucht der
 nächste einen neuen Kopf oder andere Reviewer.
 Zählt ein Hardware-Token seine Signaturen mit, ergibt dieselbe Angabe, neu signiert, eine andere
-Eröffnung (ADR-025).
+Eröffnung (\adr{025}).
 Einen Owner-Override lehnt der Hub ab (\in{Abschnitt}[sec:phase5-open]).
 Die Zeit einer gehaltenen Erklärung liegt nie vor der Zeit der letzten Erklärung oder des
 letzten Eintrags der Aufzeichnung; ein Hub, dessen Uhr zurückgesprungen ist, wartet.
 Eine Ablehnung nennt einen Grund, etwa \type{head} mit dem Stand des Branch auf dem Hub oder
-\type{self-approval}; die Liste steht in ADR-025.
+\type{self-approval}; die Liste steht in \adr{025}.
 \stopinfobox
 
 \subsection[sec:main-moves]{Wie sich main bewegt}
@@ -1696,7 +1708,7 @@ Eine Ablehnung nennt einen Grund, etwa \type{head} mit dem Stand des Branch auf 
 Nennt die Eröffnung eines Pull Requests das Repository eines Hubs, führt \type{pr merge} ihn nie
 mit dem lokalen Gate allein zusammen, denn das lokale \type{main} bekäme einen Commit, den der Hub
 nicht hat.
-Der Klon baut den Merge-Commit, und der Hub rechnet ihn nach.
+Der Klon baut den \gl{merge-commit}, und der Hub rechnet ihn nach.
 
 \startitemize[n]
 \item \type{pr merge} wählt das Remote mit dem Repository der Eröffnung und holt.
@@ -1704,14 +1716,14 @@ Der Klon baut den Merge-Commit, und der Hub rechnet ihn nach.
 dem Hub, ohne etwas zu bewegen.
 \item Der Klon lädt die Objekte hoch und sendet ein Ref-Update von $T$ nach $M$, das den Hash der
 Eröffnung als Beleg nennt.
-\item Der Hub prüft: $M$ hat den einzigen Elternteil $T$, und sein Tree ist der saubere Merge des
-Kopfs auf $T$.
-\item Er berechnet die Risikostufe aus der Policy von $T$, aus den Pfaden der Änderung und aus
+\item Der Hub prüft: $M$ hat den einzigen Elternteil $T$,
+und sein Tree ist der \gl[clean-merge]{saubere Merge} des Kopfs auf $T$.
+\item Er berechnet die \gl{risk-level} aus der Policy von $T$, aus den Pfaden der Änderung und aus
 der Eskalation bei abgeschwächten Tests (\in{Abschnitt}[sec:policy-file]).
 \item Er faltet die Erklärungen und zählt Freigaben und Prüfergebnisse gegen das Register von
 $T$.
-\item Er prüft die Schranken des Gates: die Pause bei roter Spitze, die Reservierung und das
-Fenster ungeprüfter Commits.
+\item Er prüft die \gl[bound]{Schranken} des Gates: die Pause bei \gl[red-tip]{roter Spitze},
+die Reservierung und das \gl{unverified-window}.
 \item Er schreibt den Eintrag der Aufzeichnung, bewegt \type{main} und antwortet mit der Quittung.
 \item Erst nach der Quittung bewegt ein Eintrag \type{push} das lokale \type{main} und seine
 Remote-Referenz auf $M$, danach folgt \type{pr-merge}.
@@ -1726,7 +1738,7 @@ Der Klon urteilt mit derselben Funktion wie das lokale Gate (\in{Abschnitt}[sec:
 und mit seinen eigenen Erklärungen.
 Weil der Hub erneut mit den Erklärungen urteilt, die er hält, müssen Eröffnung, Freigaben und
 Prüfergebnisse auch auf dem Hub liegen, etwa mit \type{pr submit}.
-Der Hub führt keinen Merge aus und erzeugt keinen Commit (ADR-015); er führt auch keinen fremden
+Der Hub führt keinen Merge aus und erzeugt keinen Commit (\adr{015}); er führt auch keinen fremden
 Code aus.
 Ein Prüfergebnis ist die Erklärung eines Akteurs aus dem Register, und niemand beweist den Lauf.
 Im Kern ist das \type{Repository::merge_gate_remote}.
@@ -1747,7 +1759,7 @@ Starten $k$ Merges im selben Moment, landet der $i$-te im Versuch $i$; so gemess
 Schreibern, und jede Wiederholung kostete 0,5 Sekunden am kurzen und 1,8 Sekunden am langen
 Verlauf.
 Erst der neunte von neun gleichzeitigen Merges scheitert an der Schranke, was bei der Last der
-Zielgrösse kaum vorkommt (ADR-015).
+Zielgrösse kaum vorkommt (\adr{015}).
 Hält der Hub die Änderung schon, weil ein früherer Aufruf nach der Quittung stehen blieb oder
 die Antwort verlor, holt der Kern das lokale \type{main} mit einem Eintrag \type{gate-merge} auf
 die Spitze des Hubs.
@@ -2072,7 +2084,7 @@ hat einem Plan für eine andere Spitze zugestimmt, und die Erklärung ist an sie
 \startinfobox
 {\bf Grenzen.}
 \startitemize
-\item Ein offener Konflikt hält den Befehl nicht auf, anders als ADR-025 es nennt: Der lokale
+\item Ein offener Konflikt hält den Befehl nicht auf, anders als \adr{025} es nennt: Der lokale
 Purge schreibt einen Commit mit Konflikt um wie jeden anderen.
 \item \type{main} des Hubs muss den Blob enthalten. Liegt er nur in einem Branch oder einem Tag
 des Hubs, bewegt oder löscht ihn ein gewöhnlicher \type{push}.
@@ -2105,12 +2117,12 @@ Die Remote-Referenzen bewegen sich wie sonst.
 Der nächste Fetch findet den Purge vor dem Eintrag der Remote-Referenz \type{main} und meldet ihn
 nicht noch einmal.
 Das Log muss die alte Spitze also nie wieder nennen.
-Das zählt, weil der Klon sie entfernt, wenn er sich selbst purgt (ADR-014), und weil ein Klon, der
-erst später klont, sie nie hatte.
-Die Spitzen der Zeile sind darum auch keine Wurzeln eines lokalen Purge.
+Das zählt, weil der Klon sie entfernt, wenn er sich selbst purgt (\adr{014}),
+und weil ein Klon, der erst später klont, sie nie hatte.
+Die Spitzen der Zeile sind darum auch keine \gl[root-of-a-purge]{Wurzeln} eines lokalen Purge.
 \type{op restore} des Eintrags setzt die Remote-Referenzen zurück und schreibt keine Zeile
 \type{purge}; der nächste Fetch meldet den Purge dann wieder.
-Mit der Zeile \type{purge} steigt das Repository-Format auf Version 26 (ADR-009), und ein
+Mit der Zeile \type{purge} steigt das Repository-Format auf Version 26 (\adr{009}), und ein
 Programm, das nur Version 25 kennt, lehnt das Repository ab.
 
 {\bf Erklärungen über entfernte Commits.}
@@ -2156,7 +2168,7 @@ Auf dem Hub bleibt ein fehlender Elternteil ein Schaden, denn sein Speicher häl
 Geschichte seiner Referenzen.
 
 {\bf Der Klon bleibt gesperrt, bis er sich selbst gepurgt hat.}
-Der Fetch bewegt keinen lokalen Branch (ADR-008), und der Klon hält die alten Objekte weiter.
+Der Fetch bewegt keinen lokalen Branch (\adr{008}), und der Klon hält die alten Objekte weiter.
 Darum lehnen \type{merge}, \type{rebase}, \type{pr merge} und \type{push} ab, solange sie entfernte
 Commits mitbrächten.
 Ein \type{rebase} des alten \type{main} auf das neue spielte sonst die entfernten Commits neu auf
@@ -2192,7 +2204,7 @@ Die Ablehnung endet mit Exit-Code 1 und nennt den Commit, den Purge mit alter un
 und seinem Owner und den Weg weiter: einen Purge des Klons, den ein Mensch ausführt, mit
 \type{purge --follow} (\in{Abschnitt}[sec:follow-purge]) oder mit der ID des Blobs vom Owner.
 Danach nennen die Branches die umgeschriebenen Commits, und die Einträge \type{fetch} mit der
-alten Geschichte sind Stubs; alle vier Befehle arbeiten wieder.
+alten Geschichte sind \gl[stub]{Stubs}; alle vier Befehle arbeiten wieder.
 Ein Befehl, der keinen entfernten Commit mitbringt, arbeitet schon vorher wie bisher, etwa ein
 Push eines Branch auf der neuen Geschichte.
 Die Regel des Hubs über frühere Spitzen und entfernte Commits bleibt dahinter die zweite Linie
@@ -2207,7 +2219,7 @@ den keine Referenz mehr erreicht und der keinen entfernten Commit erreicht, etwa
 gelöschten Branch.
 Ein Klon ohne diesen Commit lässt sie weg; er urteilt strenger, bis der Hub die Objekte entfernt.
 \item Eine Erklärung, die der Klon nach dem Fetch des Purge und vor seinem eigenen Purge macht,
-liegt nach dem Purge und zählt weiter (ADR-025).
+liegt nach dem Purge und zählt weiter (\adr{025}).
 \item Der Fetch schreibt keinen Branch um.
 Mit \type{purge --follow} folgt der Klon dem Purge (\in{Abschnitt}[sec:follow-purge]).
 \item Die Sperre kennt Commits und nicht den Blob: Ein Branch, der den Blob nur in eigenen
@@ -2216,7 +2228,7 @@ Commits hält, bringt ihn mit, wie auf dem Hub.
 Einen \type{push} aus einem Klon, der seit dem Purge nicht geholt hat, beurteilt allein der Hub.
 \item Die Sperre endet mit dem Eintrag \type{fetch}, der den Purge aufgezeichnet hat.
 Ein lokaler Purge eines anderen Blobs macht diesen Eintrag ebenfalls zum Stub und hebt die
-Sperre auf, obwohl der Klon entfernte Commits noch hält (ADR-025, offene Punkte).
+Sperre auf, obwohl der Klon entfernte Commits noch hält (\adr{025}, offene Punkte).
 \stopitemize
 \stopinfobox
 
@@ -2254,7 +2266,7 @@ dabei die Nummer seines eigenen Eintrags.
 Die Dateien der Menge bleiben; solange kein Eintrag sie nennt, zählen sie nicht.
 
 Die ID des Blobs nennt die Erklärung des Purge nicht, denn jeder Leser sähe sie für immer.
-Wer sie nicht vom Owner hat, folgt mit \type{stemma purge --follow <name>} (ADR-014).
+Wer sie nicht vom Owner hat, folgt mit \type{stemma purge --follow <name>} (\adr{014}).
 Der Befehl leitet die Blobs aus der alten und der neuen Geschichte ab, die der Klon hält.
 Die alte Geschichte ist, was die alten Spitzen der aufgezeichneten Purges des Remotes erreichen,
 und was die Remote-Referenz \type{main} vor jedem dieser Fetches erreichte.
@@ -2318,10 +2330,10 @@ Solange das Journal besteht, lehnt auch ein zweites \type{--follow} ab, mit und 
 \type{--apply}; ist sein Eintrag geschrieben, nennt die Meldung nur \type{--resume}.
 Bleibt der Purge stehen und sein Journal liegen, nennt der Befehl vor der Meldung die Pfade, an
 denen das Geheimnis lag, denn das Journal hält keine, und \type{--resume} kann sie nicht nennen.
-Die Pfade stammen aus dem Plan nach dem Snapshot des Purge, also auch der Pfad einer Datei, die
+Die Pfade stammen aus dem Plan nach dem \gl{snapshot} des Purge, also auch der Pfad einer Datei, die
 erst dieser Snapshot gesichert hat.
 Das Journal eines Purge mehrerer Blobs hat den Kopf \type{stemma-purge 4}.
-Mit ihm steigt das Repository-Format auf Version 27 (ADR-009), und ein Programm, das nur
+Mit ihm steigt das Repository-Format auf Version 27 (\adr{009}), und ein Programm, das nur
 Version 26 kennt, lehnt das Repository ab, statt das Journal für beschädigt zu halten.
 Ohne \type{--apply} zeigt der Befehl den Plan, und nur ein Mensch darf ihn ausführen.
 
@@ -2330,12 +2342,12 @@ Ohne \type{--apply} zeigt der Befehl den Plan, und nur ein Mensch darf ihn ausf�
 \startitemize
 \item Wer einen der abgeleiteten Blobs von Hand mit \type{stemma purge BLOB --apply} purgt,
 macht die Einträge \type{fetch} zu Stubs, und die Sperre endet auch für die anderen Blobs
-(ADR-025).
+(\adr{025}).
 \type{purge --follow} purgt sie alle in einem Purge und lässt diese Lücke nicht offen.
 \item Wie jeder lokale Purge macht \type{purge --follow} jeden Eintrag zum Stub, der einen
 umgeschriebenen Commit nennt, auch einen Eintrag \type{fetch} eines anderen Remotes mit einem
 Purge seines Hubs.
-Dieser Purge ist danach nicht mehr aufgezeichnet, und seine Sperre endet (ADR-025).
+Dieser Purge ist danach nicht mehr aufgezeichnet, und seine Sperre endet (\adr{025}).
 \item Ein Eintrag \type{fetch} kann die Grenze eines Schlüssels gebracht haben, den ein anderes
 Log ausgemustert oder widerrufen hat (\in{Abschnitt}[sec:register]).
 Wird er ein Stub, rückte die Grenze ohne Ausgleich zum nächsten Eintrag \type{fetch}, der sie
@@ -2375,7 +2387,7 @@ Sie nimmt Bewegungen von Branches und Tags an, über \type{main} urteilt das Gat
 Vom Repository liest sie dabei nichts; die Signatur ist schon beim Lesen des Ref-Updates geprüft.
 \item Sie nimmt die Sperre der Referenzen, ohne auf einen Halter zu warten,
 zunächst als Sperre, die kein Schreiben öffnet.
-Schreiben darf sie erst mit dem Beleg des Autorisierers (ADR-002), und den fragt sie unter der
+Schreiben darf sie erst mit dem Beleg des Autorisierers (\adr{002}), und den fragt sie unter der
 Sperre.
 \item Sie liest die Aufzeichnung und prüft deren Ketten.
 Ein Ref-Update, dessen Eintrag geschrieben ist und dessen Bewegungen fehlen, vollendet sie jetzt;
@@ -2411,7 +2423,7 @@ Eine Ablehnung (\type{error refused}) nennt jede abgelehnte Referenz mit ihrem G
 oder ein anderes Repository, das Register führt seinen Schlüssel nicht, oder das Repository hat
 noch kein \type{main}.
 Als Ganzes lehnt der Hub ein Ref-Update auch ab, bevor er den Kern aufruft, wenn das Repository
-eingefroren ist oder sich die Regeln seines Namespace nicht bestimmen lassen
+\gl[freeze]{eingefroren} ist oder sich die Regeln seines Namespace nicht bestimmen lassen
 (\in{Abschnitt}[sec:namespaces], \in{Abschnitt}[sec:namespace-requests]).
 
 \starttyping
@@ -2444,7 +2456,7 @@ Die Operation liest bei jedem Aufruf die ganze Aufzeichnung unter der Sperre.
 Bei $k$ Einträgen kostet ein Ref-Update deshalb $O(k)$ Schritte und zwei Signaturprüfungen je
 Eintrag.
 Der Auslöser dafür, den Stand der Ketten zwischen zwei Aufrufen zu halten, ist die gemessene
-Haltezeit der Sperre (ADR-025).
+Haltezeit der Sperre (\adr{025}).
 Gemessen kostet jeder Eintrag etwa 0,1~ms, neben einem festen Teil von etwa 20~ms.
 Bei der Last der Zielgrösse wächst die Aufzeichnung um etwa 1500 Einträge am Tag, die Haltezeit
 also um 0,15 Sekunden.
@@ -2612,7 +2624,7 @@ letzten Eintrags der Aufzeichnung nennt.
 \stopitemize
 
 Der Hub sieht dabei keinen Eintrag und kein Geheimnis.
-Die Aussage aus ADR-011 lautet genauer: Ein Hub sieht nie einen Eintrag des Logs, er bestätigt
+Die Aussage aus \adr{011} lautet genauer: Ein Hub sieht nie einen Eintrag des Logs, er bestätigt
 Nummer und Hash der Spitze.
 Ein Push sendet den Anker nach der Quittung, als eigene Anfrage.
 Der Anker deckt so den Eintrag \type{push}, der die Quittung nennt, und Log und Aufzeichnung
@@ -2691,7 +2703,7 @@ Schlüssel führt.
 Ein Agent kann das erneute Festhalten nicht auslösen; es gehört einem Menschen.
 Der Eintrag \type{remote-pin} nennt keinen Commit, ein Purge berührt ihn also nie, und
 \type{op restore} lehnt ihn ab, weil er keinen Zeiger bewegt hat.
-Mit ihm steigt das Repository-Format auf Version 18 (ADR-009): Ein älteres Programm läse ihn als
+Mit ihm steigt das Repository-Format auf Version 18 (\adr{009}): Ein älteres Programm läse ihn als
 Änderung ohne Zeiger, also als Schaden.
 \stopinfobox
 
@@ -2734,7 +2746,7 @@ Ein Repository von früher bekommt sie, wenn sie zum ersten Mal gebraucht wird, 
 der Referenzen.
 Alle Worktrees teilen das Log und damit die ID.
 Mit der Datei und dem Verzeichnis \type{anchors/} steigt das Repository-Format auf Version 19
-(ADR-009).
+(\adr{009}).
 
 {\bf Der Anker.}
 Der Klon signiert mit dem Schlüssel des Akteurs eine Nachricht mit Adresse des Hubs, Repository,
@@ -2914,8 +2926,8 @@ Für ein Repository werden beide Policies ausgewertet, und die strengere zählt.
 Die annehmende Operation liest die Policy von $T$ und die Namespace-Policy an der Spitze von
 \type{main} des Namespace-Repositorys und nimmt je Änderung das Maximum: die Stufe über die
 berührten Pfade, die Zahl der Freigaben, die engeren Schranken.
-Eine Namespace-Policy kann deshalb nur anheben, und die Mindeststufen des Kerns bleiben, weil ein
-Maximum nie unter sie fällt.
+Eine Namespace-Policy kann deshalb nur anheben,
+und die \gl[policy-floor]{Mindeststufen} des Kerns bleiben, weil ein Maximum nie unter sie fällt.
 Die Datei der Namespace-Policy heisst \type{.stemma-namespace-policy}, liegt in der Wurzel des
 Namespace-Repositorys und ist in jedem Repository immer Stufe 3; die \type{.stemma-policy} des
 Namespace-Repositorys regelt nur dieses selbst.
@@ -2973,7 +2985,7 @@ Ein Fetch hält sie unter der Sperre der Referenzen in \type{namespaces/<Remote>
 Remote-Referenzen sich bewegen, und entfernt die Datei, wenn die Liste keine nennt.
 \type{remote add} tut dasselbe mit der Liste, die es für den ersten Kontakt liest, bevor es die
 Konfiguration schreibt; so urteilt das Gate schon vor dem ersten Fetch mit der Namespace-Policy.
-Mit dem Verzeichnis \type{namespaces/} steigt das Repository-Format auf Version 22 (ADR-009),
+Mit dem Verzeichnis \type{namespaces/} steigt das Repository-Format auf Version 22 (\adr{009}),
 denn ein Programm, das es nicht kennt, würde ohne die Namespace-Policy mergen.
 Das Gate nach der Policy wertet die festgehaltenen Namespace-Policies aller eingerichteten
 Remotes neben der Policy von $T$ aus, liest sie bei jedem Versuch neu und kommt damit zum selben
@@ -2999,7 +3011,7 @@ nicht sperrt.
 Verlangt die Namespace-Policy die Owner des Namespace, stehen sie mit ihren aktiven Schlüsseln
 allerdings in jedem Register, auch in dem eines öffentlichen Repositorys;
 dort verbirgt sie nur \quotation{nur privat}.
-Weitere Grenzen nennt ADR-027.
+Weitere Grenzen nennt \adr{027}.
 Die Grenze der Regel: Wer ein öffentliches Repository liest, aber in keinem Register des Namespace
 steht und kein Recht \type{read} hat, muss dem Hub die Herkunft der Policy glauben.
 
@@ -3073,8 +3085,8 @@ Owners, der weder die Änderung eröffnet noch einen ihrer Commits geschrieben h
 In einem Kurs mit einer Lehrperson als einzigem Owner geht das mit der Regel von Phase 4
 unverändert:
 Ein Agent der Lehrperson schreibt und eröffnet die Änderung, die Lehrperson gibt sie frei, und ein
-zweiter Agent der Lehrperson hält die Prüfung fest; ein Agent zählt dafür, solange sein Sponsor
-nicht der Eröffner ist.
+zweiter Agent der Lehrperson hält die Prüfung fest;
+ein Agent zählt dafür, solange sein \gl{sponsor} nicht der Eröffner ist.
 Schreibt die Lehrperson die Änderung selbst, nimmt der Hub ihre Freigabe nicht an, und auch die
 Prüfung ihrer Agenten zählt nicht; dann braucht es einen zweiten Owner.
 \stopinfobox
@@ -3160,7 +3172,7 @@ dass jede Erklärung auf den Zustand signiert wurde, auf den sie angewendet wird
 \startinfobox
 {\bf Wiederholte und veraltete Erklärungen.}
 Die Zeile \type{after} macht jede Erklärung zu einer Änderung genau eines Standes.
-Eine alte Gewährung, die jemand nach ihrem Entzug noch einmal einreicht, nennt einen alten Stand
+Eine alte \gl{grant}, die jemand nach ihrem Entzug noch einmal einreicht, nennt einen alten Stand
 und wird abgelehnt, ebenso die Erklärung eines Owners, der die eines zweiten Owners noch nicht
 gesehen hat; er liest die Liste und signiert neu.
 Eine Erklärung, die nichts ändert, lehnt der Hub ab, etwa eine zweite Gewährung desselben Rechts.
@@ -3177,7 +3189,7 @@ Solange der Namespace einer gehaltenen Reservierung besteht, beantwortet der Hub
 Wiederholung mit der gehaltenen, damit ein Klon nach einem Abbruch neu senden kann; ist der
 Namespace verfallen, lehnt er sie mit \type{lapsed} ab.
 Ein wiederhergestelltes Repository bleibt eingefroren, bis ein Owner die Sperre aufhebt.
-Was der Hub selbst führt, steht nicht in der Liste; ADR-027 zählt es auf, darunter die Konten
+Was der Hub selbst führt, steht nicht in der Liste; \adr{027} zählt es auf, darunter die Konten
 und die Repositories mit ihren Namen und ihrer Sichtbarkeit beim Anlegen.
 Dass ein genanntes Repository im Namespace existiert, prüft der Hub selbst.
 \stopinfobox
@@ -3188,7 +3200,7 @@ Ein Owner reicht seine Erklärungen beim Hub ein, eine Lehrperson legt die Repos
 Kurses an, und alle Beteiligten wollen wissen, welche Repositories sie lesen dürfen.
 Dafür hat ein Namespace eigene Anfragen unter \type{<Hub>/<Namespace>/api/}, und die Reservierung
 geht an \type{<Hub>/api/namespaces}, weil der Namespace vor ihr keinen Namen auf dem Hub hat
-(\in{Abschnitt}[sec:above-repository], ADR-030).
+(\in{Abschnitt}[sec:above-repository], \adr{030}).
 Der Kern schreibt und liest die Nachrichten und trägt sie über HTTP und im Speicher; ob eine
 Anfrage erlaubt ist, entscheidet der Hub.
 
@@ -3217,7 +3229,7 @@ Namen geordnet und jeden Namen einmal; direkt nach einem eingefrorenen Repositor
 Gelöschte Repositories, alte Namen und das Namespace-Repository fehlen, und eine leere Liste ist
 die erste Zeile allein.
 Die Liste der Owner-Overrides ist kein neues Format: Sie besteht aus den gehaltenen Erklärungen
-von ADR-025 hintereinander, geordnet nach der ID des Repositorys und dann nach der Nummer; die ID
+von \adr{025} hintereinander, geordnet nach der ID des Repositorys und dann nach der Nummer; die ID
 jedes Eintrags steht in der Zeile \type{repository} seiner Erklärung.
 Der strenge Leser beider Listen lehnt eine falsche Ordnung und eine Wiederholung ab und die
 Overrides-Liste zudem jede Erklärung, die kein Owner-Override eines Repositorys ist.
@@ -3334,7 +3346,7 @@ der alten Adresse den Weg finden.
 Irgendwann soll der Name wieder frei sein, und ein Repository, das privat angelegt wurde, soll
 öffentlich werden oder umgekehrt.
 Beides ist eine signierte Erklärung: das Freigeben eine Erklärung des Namespace, die
-Sichtbarkeit eine Erklärung des Repositorys (ADR-030, Entscheide 20 bis 23).
+Sichtbarkeit eine Erklärung des Repositorys (\adr{030}, Entscheide 20 bis 23).
 
 {\bf Einen alten Namen freigeben.}
 
@@ -3381,7 +3393,7 @@ Die Sichtbarkeit ist eine Einstellung des Repositorys auf dem Hub
 Ändern darf sie nur ein menschlicher Owner des Registers an der Spitze von \type{main}, kein
 Agent, innerhalb eines Namespace und ausserhalb.
 Eine Ausnahme ist das Namespace-Repository: Es ist nie öffentlich, und der Wechsel zu
-öffentlich wird abgelehnt, wer ihn auch signiert (ADR-027).
+öffentlich wird abgelehnt, wer ihn auch signiert (\adr{027}).
 Der Client lehnt ihn ab, bevor er etwas sendet.
 Die annehmende Operation lehnt ihn ebenfalls ab, mit dem Grund \type{namespace-repository},
 auch für einen Client, der diese Prüfung nicht kennt, sobald der Hub ihr sagt, dass das
@@ -3451,7 +3463,7 @@ Der Ablauf eines Kurses \type{course} auf \type{https://hub.example} sieht so au
 Namespace.
 \item Sie gründet den Namespace mit dem ersten Push des Namespace-Repositorys an
 \type{https://hub.example/course/namespace}.
-Dessen Gründungs-Commit hält das Register mit dem Schlüssel der Reservierung als Owner, die
+Dessen \gl{founding-commit} hält das Register mit dem Schlüssel der Reservierung als Owner, die
 \type{.stemma-policy} und die Namespace-Policy (\in{Abschnitt}[sec:namespaces]).
 \item Sie gibt jedem Konto der Studierenden das Recht \type{create}.
 \item Jede Studentin legt ihr Repository an, fügt es mit \type{stemma remote add} als Remote
@@ -3520,7 +3532,7 @@ Adresse, auch die Anmeldung.
 Einen Namespace reservieren, darin ein Repository anlegen, seine Erklärungen lesen oder einen
 Schlüssel an ein Konto des Hubs binden betrifft aber kein einzelnes Repository.
 Für diese Anfragen gibt es zwei weitere Adressen, eine für den Hub als Ganzes und eine je
-Namespace, jede mit ihrer eigenen Anmeldung (ADR-030).
+Namespace, jede mit ihrer eigenen Anmeldung (\adr{030}).
 Der Kern enthält die beiden Präfixe der Pfade, die Anmeldung unter jeder Adresse,
 den Rahmen der Fehler, die Anfragen eines Kontos und die eines Namespace, jeweils mit ihren
 Gründen der Ablehnung (\in{Abschnitt}[sec:namespace-requests]); die Seite des Hubs gehört zu
@@ -3623,7 +3635,7 @@ Eine Anfrage, die nicht zur Rolle gehört, etwa die Liste der Referenzen über e
 den Hub, scheitert, bevor etwas gesendet wird, über HTTP wie im Speicher.
 Der Transport im Speicher, mit dem die Tests den Hub nachbilden, behält den Schlüssel, der die
 Challenge signiert hat; jede Anfrage, die das Token trägt, gibt ihn der Gegenseite mit, nie das
-Token (ADR-022).
+Token (\adr{022}).
 Damit sieht sie dasselbe wie ein Hub über HTTP, der das Token nur liest, um den Schlüssel zu
 finden.
 
@@ -3674,7 +3686,7 @@ Das Erste zeigt die Anmeldung, das Zweite der Identitätsanbieter des Hubs.
 Ein Befehl auf der Kommandozeile hat keinen Browser und keine Adresse, an die der Anbieter
 zurückleiten könnte.
 Deshalb läuft die Bindung über den Ablauf für Geräte ohne Browser (Device Authorization Grant,
-RFC 8628), den der Hub als Client seines Anbieters führt (ADR-024).
+RFC 8628), den der Hub als Client seines Anbieters führt (\adr{024}).
 Der Klon spricht nie mit dem Anbieter und sieht nie eines seiner Tokens.
 
 \startitemize[n]
@@ -3682,7 +3694,7 @@ Der Klon spricht nie mit dem Anbieter und sieht nie eines seiner Tokens.
 \type{<Hub>/api/account/bind}.
 Gebunden wird der Schlüssel des Tokens.
 \item Der Hub beginnt den Ablauf beim Anbieter und antwortet mit einer Adresse, einem Code, der
-Wartezeit bis zur ersten Frage, der Gültigkeit des Codes und einem Handle.
+Wartezeit bis zur ersten Frage, der Gültigkeit des Codes und einem \gl{handle}.
 \item Der Klon zeigt Adresse und Code auf der Standardfehlerausgabe.
 Der Mensch öffnet die Adresse in einem Browser, meldet sich beim Anbieter an und gibt den Code
 ein.
@@ -3853,11 +3865,11 @@ Für den Hub ist er dann der Akteur. \stopxcell
 \stopplacetable
 
 Gegen den benutzten Schlüssel stellt Phase 5 einen zweiten Schlüsseltyp und einen Bericht.
-Das Register nimmt neben Ed25519 den Hardware-Schlüssel an.
+Das Register nimmt neben Ed25519 den \gl{token-key} an.
 Sein Typ \type{sk-ssh-ed25519@openssh.com} ist für Schlüssel auf einem Hardware-Token bestimmt.
 Das Signieren über \type{ssh-keygen} und die Prüfung sind mit einem nachgebildeten Token in
 Software erprobt (\type{sk-dummy} aus den Tests von OpenSSH)
-und von Hand mit einem echten YubiKey (ADR-020):
+und von Hand mit einem echten YubiKey (\adr{020}):
 Er signiert über \type{ssh-keygen}, verlangt eine Berührung,
 und ein Schlüssel mit \type{no-touch-required} liefert eine Signatur ohne das Merkmal.
 Die automatischen Tests verwenden weiter \type{sk-dummy}.
@@ -4105,10 +4117,10 @@ Submitted to `origin`:
 In Anas Klon heisst der Pull Request 4, nach dem Eintrag \type{fetch}, der die Eröffnung brachte.
 Eintrag 5 (\type{check}) legt das Prüfergebnis als Erklärung ab, und \type{--remote} reicht es
 sofort ein; der Hub hält es als Erklärung 2.
-Eintrag 6 (\type{switch}) legt \type{feat} an der Remote-Referenz an und setzt HEAD und den
+Eintrag 6 (\type{switch}) legt \type{feat} an der Remote-Referenz an und setzt \gl{head} und den
 Working-Copy-Commit darauf.
 Daniels Commit macht Ana dabei nicht zu seiner Schreiberin, denn eine Remote-Referenz hat ihn
-erreicht, bevor ihr Branch ihn nannte (ADR-004, Regel 4); sonst lehnte \type{pr approve} die
+erreicht, bevor ihr Branch ihn nannte (\adr{004}, Regel 4); sonst lehnte \type{pr approve} die
 Freigabe als Freigabe der eigenen Arbeit ab.
 Eintrag 7 (\type{pr-approve}) legt die Freigabe ab, und die Einreichung nennt jede Erklärung
 des Pull Request mit ihrer Nummer auf dem Hub; die Eröffnung und die Prüfung hielt er schon.
@@ -4181,7 +4193,7 @@ Rebased main onto remotes/origin/heads/main as entry 15:
 To undo it: stemma op restore 15
 \stoptyping
 
-Ihr \type{main} hat keinen eigenen Commit, also hat der Rebase nichts aufzuspielen, und
+Ihr \type{main} hat keinen eigenen Commit, also hat der \gl{rebase} nichts aufzuspielen, und
 Eintrag 15 bewegt \type{main} und den Working-Copy-Commit auf die Spitze des Hubs.
 Danach wechselt Ana mit Eintrag 16 zurück auf \type{termine}.
 Hätte ihr \type{main} einen Commit, den der Hub nicht kennt, lehnte \type{pr merge} in ihrem
@@ -4532,7 +4544,7 @@ In Daniels Klon nennt Eintrag 8 (\type{push}) die Remote-Referenz und den Purge,
 ist der lokale Purge: Er schreibt die Commits um, die der Hub schon hält, setzt \type{main} und
 den Working-Copy-Commit auf die neuen Commits, macht die Einträge mit den alten Commits zu Stubs,
 auch Eintrag 8, und löscht die alten Objekte (\in{Abschnitt}[sec:purge-remote]).
-Die Datei \type{zugang.txt} bleibt im Arbeitsverzeichnis, jetzt unverfolgt.
+Die Datei \type{zugang.txt} bleibt im Arbeitsverzeichnis, jetzt \gl[untracked-file]{unverfolgt}.
 
 Ana erfährt den Purge mit ihrem nächsten \type{fetch}.
 Ihr Branch \type{notiz} zweigt von der alten Geschichte ab, also lehnt der Klon jeden Befehl
@@ -4603,34 +4615,34 @@ alten Geschichte abzweigt, lehnt er nicht ab, darum prüft der Klon selbst.
 
 \startitemize
 \item Ein beschäftigter Hub (503) endet mit Exit-Code 6; die begrenzte Zahl von Wiederholungen,
-die ADR-023 vorsieht, fehlt dem Client, und ein Skript wiederholt selbst.
+die \adr{023} vorsieht, fehlt dem Client, und ein Skript wiederholt selbst.
 \item Dauert der Upload eines Push länger, als das Token gilt, meldet sich der Befehl nicht neu an
-und scheitert mit 401; das traf in der Messung den ersten Push eines Verlaufs von 1~GB (ADR-023).
+und scheitert mit 401; das traf in der Messung den ersten Push eines Verlaufs von 1~GB (\adr{023}).
 \item Antwortet ein Hub mit 413, bevor er den Upload ganz gelesen hat, und schliesst die
 Verbindung, geht der Fehler \type{too-large} verloren, und \type{push} sendet das Stück noch
-einmal (ADR-023).
+einmal (\adr{023}).
 \item Ein Lauf ohne Basis (\type{check record} auf einer Spitze von \type{main}), den ein Klon
 einreicht, erreicht keinen anderen Klon.
 Dessen Gate zählt dann den ganzen Verlauf als ungeprüft, und bei einem langen Verlauf wartet dort
-jeder \type{pr merge} (ADR-025).
+jeder \type{pr merge} (\adr{025}).
 \item Ob die Liste der Referenzen eine letzte Zeile oder eine Zahl braucht, damit ihr Leser eine
-nach einer ganzen Zeile abgeschnittene Liste erkennt (ADR-023).
+nach einer ganzen Zeile abgeschnittene Liste erkennt (\adr{023}).
 \item Der Owner-Override auf dem Hub: Erklärung und Regel sind entschieden,
-die annehmende Operation lehnt ihn noch ab (ADR-025).
+die annehmende Operation lehnt ihn noch ab (\adr{025}).
 \item Der Hardware-Schlüssel ist von Hand mit einem echten YubiKey erprobt, die Tests laufen mit
 einem nachgebildeten Token.
 Offen bleiben eine PIN (Merkmal \quotation{Benutzer geprüft}), ein Schlüssel im \type{ssh-agent},
-ein Lauf über das Programm \type{stemma} und andere Token (ADR-020).
+ein Lauf über das Programm \type{stemma} und andere Token (\adr{020}).
 \item Purge auf dem Hub: Jeder Klon behält die alten Objekte, bis ein Mensch dort
 \type{purge --follow} oder \type{purge BLOB --apply} ausführt,
 und ein Geheimnis, das auf einem Hub lag, muss in jedem Fall ersetzt werden
 (\in{Abschnitt}[sec:follow-purge]).
 Die Sperre eines Klons kennt Commits und nicht den Blob, und ein lokaler Purge eines anderen
 Blobs hebt sie auf, obwohl der Klon entfernte Commits noch hält (\in{Abschnitt}[sec:fetch-purge],
-ADR-025).
+\adr{025}).
 \item Messung: Die Schwellen für ein Pack-Format, die Haltezeit der Sperre der Referenzen auf dem
 Hub und die Zahl der Wiederholungen eines Merges wegen \type{Stale} sind gemessen und als
-Vorschläge in ADR-015 und ADR-023 eingetragen
+Vorschläge in \adr{015} und \adr{023} eingetragen
 (\type{docs/research/store-measurement.md}).
 Offen ist, welche Antwort ein erreichter Auslöser bekommt: ein grösseres Fenster, ein Flush je
 Stück statt je Objekt, ein Stand der Ketten zwischen zwei Aufrufen, ein Urteil vor der Sperre.
@@ -4638,14 +4650,14 @@ Gemessen ist nur auf einem Rechner mit macOS, über die Loopback-Adresse.
 \item Einträge aus der Zeit vor der Hash-Kette des Operation Log deckt kein Anker des Hubs.
 \item Ein Repository kann seinen Namespace nicht wechseln.
 \item Ob ein Konto, das nicht Owner ist, die Erklärungen eines Namespace sehen darf, die es selbst
-betreffen (ADR-030).
-\item Strengere Mindeststufen für Firmenkunden bleiben ausserhalb des Umfangs; ADR-027 hält fest,
-was das Modell dafür offen lässt.
+betreffen (\adr{030}).
+\item Strengere Mindeststufen für Firmenkunden bleiben ausserhalb des Umfangs;
+\adr{027} hält fest, was das Modell dafür offen lässt.
 \item Ob und wie der Hub an Dritte weitergegeben wird;
 davon hängt ab, was \quotation{ein eigener Hub} für sie bedeutet.
 Vorläufig wird er nicht weitergegeben, und Dritte arbeiten nicht ohne den zentralen Hub:
 Ein eigener Hub ist für sie ein Namespace auf dem Hub von Talent Factory
-oder ein Hub, der nach Absprache mit Talent Factory betrieben wird, von Fall zu Fall (ADR-022).
+oder ein Hub, der nach Absprache mit Talent Factory betrieben wird, von Fall zu Fall (\adr{022}).
 Entschieden wird, sobald jemand konkret danach fragt oder Stemma mit einem Hub als Produkt
 angeboten werden soll.
 Dieses Buch beschreibt das Protokoll; den Hub nur so weit, wie das Protokoll seine Antworten

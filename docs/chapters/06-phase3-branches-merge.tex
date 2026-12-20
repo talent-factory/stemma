@@ -2,8 +2,9 @@
 
 \section{Ziel}
 
-Parallele Arbeit ist lokal möglich. Branches lassen sich anlegen, wechseln und zusammenführen
-oder neu aufspielen, und ein zweiter Akteur bekommt eine zweite Arbeitskopie.
+Parallele Arbeit ist lokal möglich.
+\gl[branch]{Branches} lassen sich anlegen, wechseln und zusammenführen oder neu aufspielen,
+und ein zweiter \gl{actor} bekommt eine zweite \gl{working-copy}.
 Die Phase ist umgesetzt; das Programm trägt seither die Version 0.3.0.
 
 \section{Umfang}
@@ -13,21 +14,22 @@ Die Phase ist umgesetzt; das Programm trägt seither die Version 0.3.0.
 Der Befehl \type{branch} legt Branches an, benennt sie um, löscht sie und listet sie;
 \in{Abschnitt}[sec:branch-commands] beschreibt ihn.
 Der Befehl \type{switch} wechselt den Branch (nächster Abschnitt).
-Der Befehl \type{log} zeigt die Vorfahren des Working-Copy-Commits ohne Cache,
-jeden Commit vor seinen Eltern, mit \type{-n}, \type{--first-parent} und \type{--json}.
-\item Drei-Wege-Merge über die Merge-Basis, den besten gemeinsamen Vorfahren der beiden Seiten.
+Der Befehl \type{log} zeigt die Vorfahren des \gl[working-copy-commit]{Working-Copy-Commits}
+ohne Cache, jeden \gl{commit} vor seinen Eltern,
+mit \type{-n}, \type{--first-parent} und \type{--json}.
+\item Drei-Wege-Merge über die \gl{merge-base}, den besten gemeinsamen Vorfahren der beiden Seiten.
 Die Funktion \type{merge_bases} liefert alle Merge-Basen zweier Commits.
-Nach einem Criss-Cross-Merge, bei dem sich zwei Seiten gegenseitig einmischen,
+Nach einem \gl{criss-cross-merge}, bei dem sich zwei Seiten gegenseitig einmischen,
 sind es mehrere, und der Merge muss sie zusammenführen.
 Die Funktion geht die ganze Vorfahrenmenge beider Seiten durch und liest kein Commit-Datum.
-Der Kern führt die Trees zweier Commits über ihre Merge-Basen zusammen
-(\in{Abschnitt}[sec:tree-merge]); der Befehl \type{merge} macht daraus einen Fast-Forward
-oder einen Merge-Commit (\in{Abschnitt}[sec:merge-command]).
-\item Konflikte als Daten im Commit, nicht als Markierung in der Arbeitskopie.
+Der Kern führt die \gl[tree]{Trees} zweier Commits über ihre Merge-Basen zusammen
+(\in{Abschnitt}[sec:tree-merge]); der Befehl \type{merge} macht daraus einen \gl{fast-forward}
+oder einen \gl{merge-commit} (\in{Abschnitt}[sec:merge-command]).
+\item \gl[conflict]{Konflikte} als Daten im Commit, nicht als Markierung in der Arbeitskopie.
 \in{Kapitel}[chap:foundations] beschreibt das Vorbild Jujutsu.
-Ein Konflikt ist eine Summe von Trees: Der erste Tree wird genommen, und die Änderung von jedem
+Ein Konflikt ist eine \gl{sum-of-trees}: Der erste Tree wird genommen, und die Änderung von jedem
 entfernten Tree zum hinzugefügten danach wird angewandt.
-Gleiche hinzugefügte und entfernte Terme heben sich auf.
+Gleiche hinzugefügte und entfernte \gl[term]{Terme} heben sich auf.
 Deshalb verschachtelt sich ein Konflikt nie: Ein zweiter Branch, der auf einen offenen Konflikt
 trifft, verlängert die Summe.
 Bleibt ein Tree übrig, ist der Zustand ein gewöhnlicher Commit mit unverändertem Format und
@@ -36,7 +38,7 @@ Alle Pfade eines Commits teilen die Zahl der Seiten; ein kleinerer Konflikt wird
 aufhebenden Paaren aufgefüllt.
 Der Text mit Markierungen entsteht aus einer einzigen Funktion der Summe.
 Er erscheint in der Arbeitskopie, in \type{status} und im \type{diff};
-der Snapshot vergleicht Bytes und
+der \gl{snapshot} vergleicht Bytes und
 liest keine Markierungen (\in{Abschnitt}[sec:conflict-commands]).
 Die Algebra der Summe kennt nur eine Regel: Gleiche Terme mit entgegengesetztem Vorzeichen heben
 sich auf. Dass zwei Seiten mit gleicher Änderung sofort als gelöst gelten, gehört nicht zu ihr,
@@ -46,13 +48,13 @@ Der Befehl \type{merge} schreibt einen solchen Commit, wenn die beiden Seiten si
 lesen ihn, und \type{snapshot} und \type{commit} führen ihn weiter.
 \item Der Befehl \type{rebase} spielt die Commits des Branchs auf einem Ziel neu auf
 (\in{Abschnitt}[sec:rebase]).
-\item Berechnung des Merges ist Risikostufe 2 nach ADR-004.
+\item Berechnung des Merges ist \gl{risk-level} 2 nach \adr{004}.
 Ein Fehler im Merge fällt nicht von selbst auf:
 Das Ergebnis sieht wie eine gelungene Zusammenführung
 aus und ändert doch Inhalt, der auf \type{main} landet.
-Ein Agent, der diesen Code ändert, kann sein eigenes Urteil darüber nicht prüfen.
+Ein \gl{agent}, der diesen Code ändert, kann sein eigenes Urteil darüber nicht prüfen.
 Die Stufe verlangt deshalb zwei unabhängige Agenten und einen Menschen.
-\item Eigentümer der Arbeitskopie (Format 5, ADR-010): Ein Snapshot speichert nur die
+\item \gl{owner-of-the-working-copy} (Format 5, \adr{010}): Ein Snapshot speichert nur die
 Änderungen des Akteurs, dem die Arbeitskopie gehört; ein anderer übernimmt sie ausdrücklich
 mit \type{--take-over} (Risikostufe 3).
 Das Problem der Arbeit mit Agenten: Ohne diese Regel schreibt ein Snapshot die Dateien eines
@@ -61,11 +63,12 @@ Die Übernahme entscheidet, wessen Änderungen gelten; deshalb darf sie nur ein 
 (\in{Kapitel}[chap:architecture] nennt die Gründe).
 Umgesetzt; \in{Kapitel}[chap:phase1] beschreibt die Regel, \in{Anhang}[chap:cli] die Befehle.
 Die zweite Arbeitskopie baut darauf auf.
-\item Eine zweite Arbeitskopie desselben Repositories: ein Worktree mit eigenem HEAD, eigenem
-Working-Copy-Commit und eigenem Eigentümer, auf einem Branch, den sonst kein Worktree ausgecheckt
-hat. Umgesetzt; \in{Abschnitt}[sec:worktree] beschreibt ihn.
+\item Eine zweite Arbeitskopie desselben Repositories:
+ein \gl{worktree} mit eigenem \gl{head}, eigenem Working-Copy-Commit und eigenem Eigentümer,
+auf einem Branch, den sonst kein Worktree ausgecheckt hat.
+Umgesetzt; \in{Abschnitt}[sec:worktree] beschreibt ihn.
 \item \type{switch}, \type{rebase} und \type{merge} lösen nur Branch-Namen auf, nie Tags.
-Dass ein Name auf einen Tag zeigen darf, ist ein offener Punkt von ADR-008.
+Dass ein Name auf einen Tag zeigen darf, ist ein offener Punkt von \adr{008}.
 \stopitemize
 
 \section{Den Branch wechseln: switch}
@@ -76,29 +79,30 @@ mit \type{switch -c NAME [START]} legt er den Branch an und wechselt dorthin;
 mit \type{switch --detach NAME} nennt HEAD den Commit, den NAME bezeichnet (ein Branch oder ein
 Commit), und keinen Branch.
 Ein unbekannter Name ohne \type{-c} ist ein Fehler.
-Hat der Working-Copy-Commit Änderungen, nimmt der Befehl sie mit (ADR-010):
+Hat der Working-Copy-Commit Änderungen, nimmt der Befehl sie mit (\adr{010}):
 Sie stehen danach auf der Spitze des Ziels und bleiben nicht auf dem alten Branch zurück.
 Mit \type{--discard} lässt er sie stattdessen zurück, und mit \type{--dry-run} zeigt er nur,
 was er täte.
 
 \startitemize[n]
 \item Der Befehl löst das Ziel auf und prüft alles, was nichts schreibt: ob der Name besteht
-oder frei ist, ob der Commit im Objektspeicher liegt, und ob eine Datei im Arbeitsverzeichnis im
+oder frei ist, ob der Commit im Objektspeicher liegt, und ob eine Datei im \gl{working-directory} im
 Weg steht, die kein Commit verfolgt.
 Ein solcher Konflikt fällt hier auf, bevor die erste Datei geschrieben ist.
-\item Er nimmt die Sperre der Referenzen und speichert die verfolgten Dateien in einem Snapshot
-(Operation \type{snapshot}, eigener Eintrag).
+\item Er nimmt die \gl{reference-lock}
+und speichert die \gl[tracked-file]{verfolgten Dateien} in einem Snapshot
+(\gl{operation} \type{snapshot}, eigener \gl{entry}).
 \item Der neue Working-Copy-Commit entsteht auf der Spitze des Ziels.
 Ist der alte leer, sein Baum also der seines ersten Elternteils, ist der neue ebenfalls leer:
-mit dem Baum der Spitze, leerer Nachricht und einer neuen Change-ID.
+mit dem Baum der Spitze, leerer Nachricht und einer neuen \gl{change-id}.
 Hat der alte Änderungen, nimmt der Befehl sie mit, und der neue entsteht wie beim Umschreiben
 (\in{Abschnitt}[sec:rewrite-wc]): Er behält Change-ID, Autor, Zeit und Beschreibung, und sein
 Baum ist $T + (W - P)$.
 Ein Konflikt dabei ist Daten des neuen Commits und bricht den Wechsel nicht ab.
 Mit \type{--discard} ist der neue Commit auch dann leer; die Änderungen bleiben dann nur im Log.
 \item Der Eintrag \type{switch} wird geschrieben und gesichert, dann bringt die Checkout-Schicht
-das Arbeitsverzeichnis auf den Baum des Ziels (ADR-013).
-Sind die Bäume gleich, bewegen sich nur die Zeiger.
+das Arbeitsverzeichnis auf den Baum des Ziels (\adr{013}).
+Sind die Bäume gleich, bewegen sich nur die \gl[pointer]{Zeiger}.
 \item Zuletzt bewegen sich die Zeiger: der neue Branch, der Working-Copy-Commit und HEAD.
 \stopitemize
 
@@ -110,7 +114,7 @@ Absturzes.
 \externalfigure[images/switch-order.pdf][width=0.9\textwidth]
 \stopplacefigure
 
-Der Befehl schreibt einen Eintrag für alle Bewegungen.
+Der Befehl schreibt einen Eintrag für alle \gl[move]{Bewegungen}.
 Dieselbe Reihenfolge wie beim \type{op restore} gilt nach einem Absturz:
 Bricht der Befehl nach dem Eintrag ab, steht der alte Stand in den Zeigern, und der Eintrag
 gilt im Log als nicht übernommen.
@@ -126,12 +130,12 @@ Die Wiederholung eines abgebrochenen Wechsels beendet ihn so, wie er begann:
 Sie nimmt den Commit des Eintrags weiter, und \type{--discard} ändert daran nichts.
 
 Mit \type{--dry-run} schreibt der Befehl keinen Eintrag und keinen Snapshot und bewegt nichts;
-nur Objekte, die kein Commit nennt, kann er speichern.
+nur \gl[object]{Objekte}, die kein Commit nennt, kann er speichern.
 Er zeigt die Zeiger, die sich bewegen würden,
 was aus den Änderungen würde (mitgenommen, mit den Pfaden im Konflikt, oder zurückgelassen)
 und welche Dateien sich ändern.
-Der Plan geht vom gesicherten Working-Copy-Commit aus; ein echter Wechsel sichert zuerst, was im
-Verzeichnis noch ungesichert steht.
+Der \gl{plan} geht vom gesicherten Working-Copy-Commit aus;
+ein echter Wechsel sichert zuerst, was im Verzeichnis noch ungesichert steht.
 
 \startinfobox
 {\bf Grenzfälle von \type{switch}.}
@@ -139,7 +143,7 @@ Verzeichnis noch ungesichert steht.
 \item Ein Wechsel zum Branch, auf den HEAD schon zeigt, endet mit Exit-Code 0 und der Zeile
 \type{Already on NAME}; es entsteht kein Eintrag und kein Snapshot.
 Eine Ausnahme ist eine Arbeitskopie, die hinter ihrem Branch zurückgeblieben ist,
-weil das Merge-Gate \type{main} bewegt hat:
+weil das \gl{merge-gate} \type{main} bewegt hat:
 Dann zieht der Wechsel sie auf die Spitze nach (\in{Kapitel}[chap:phase4]).
 \item Hat der Branch von HEAD noch keinen Commit, hat \type{switch -c} ohne START keinen
 Anfang und lehnt ab.
@@ -160,7 +164,7 @@ Der Befehl \type{log} zeigt den Working-Copy-Commit und seine Vorfahren.
 Die Commits bilden einen gerichteten azyklischen Graphen, und eine Liste braucht eine Ordnung,
 in der jeder Commit vor allen seinen Eltern steht.
 Eine Ordnung nach dem Datum allein reicht nicht, denn das Datum stammt vom Autor
-und kann falsch sein (ADR-005).
+und kann falsch sein (\adr{005}).
 
 {\bf Definition.} Die Liste ist eine topologische Ordnung der erreichbaren Commits
 (Abschnitt 4.2 bei \cite[sedgewick2011algorithms]).
@@ -173,7 +177,7 @@ bei gleichem Datum den mit der grösseren ID (\type{topological}).
 stehen, und er kommt in den Heap, wenn sein Zähler null erreicht.
 Das Datum wählt also nur unter Commits, die einander nicht bedingen;
 ein falsches Datum stellt nie ein Kind hinter sein Elternteil.
-Die Reihenfolge hängt nur vom Verlauf ab, nicht von der Reihenfolge der Eltern,
+Die Reihenfolge hängt nur vom \gl{history} ab, nicht von der Reihenfolge der Eltern,
 und die ID als zweites Kriterium macht sie bei gleichem Datum eindeutig.
 
 {\bf Kosten.} Mit $V$ erreichbaren Commits und $E$ Elternkanten liest der erste Durchlauf jeden
@@ -194,7 +198,7 @@ erreichbaren Commits.
 \item Mit \type{--first-parent} folgt der Befehl nur dem ersten Elternteil. Das Ergebnis ist eine
 Kette und kostet mit \type{-n} höchstens so viele Lesevorgänge, wie \type{-n} nennt.
 \item Ein Commit mit offenem Konflikt trägt in der Kopfzeile \type{conflict (N sides)}.
-\item Der Befehl führt keinen Cache. Ein Index für schnellere Abfragen ist Sache von ADR-017.
+\item Der Befehl führt keinen Cache. Ein Index für schnellere Abfragen ist Sache von \adr{017}.
 \stopitemize
 \stopinfobox
 
@@ -212,7 +216,7 @@ Sie liest nur und schreibt nichts.
 Sei $A(x)$ die Menge der Vorfahren von $x$.
 Die gemeinsamen Vorfahren von $a$ und $b$ sind $A(a) \cap A(b)$.
 Eine Merge-Basis ist ein gemeinsamer Vorfahr, der kein echter Vorfahr eines anderen
-gemeinsamen Vorfahren ist (ADR-017; Git nennt ihn \quotation{best common ancestor}).
+gemeinsamen Vorfahren ist (\adr{017}; Git nennt ihn \quotation{best common ancestor}).
 Die Funktion gibt alle Merge-Basen zurück, nach ID sortiert;
 wie der Merge sie zu einem Bezug zusammenfasst, steht in \in{Abschnitt}[sec:tree-merge].
 
@@ -231,7 +235,7 @@ Das Ergebnis hängt nur vom Graphen ab, nicht von der Reihenfolge der Argumente:
 \type{merge_bases(a, b)} und \type{merge_bases(b, a)} liefern dieselbe Liste.
 
 {\bf Warum nicht das Datum.} Das Datum eines Commits nennt sein Autor, und es kann falsch sein
-(ADR-005).
+(\adr{005}).
 Ein Verfahren, das den Verlauf nur nach dem Datum durchläuft und beim ersten gemeinsamen Commit
 hält, besucht bei einem falschen Datum einen Commit vor seinem Kind.
 Es kann dann einen Vorfahren als Basis wählen, der nicht der beste ist, oder eine Basis übersehen.
@@ -249,7 +253,7 @@ Mit Hashtabellen kostet das im Mittel $O(V+E)$, dazu kommt die Sortierung in $O(
 Der Speicher wächst mit $O(V)$.
 Die Suche geht durch den ganzen Verlauf, nicht nur durch den Teil seit der Gabelung.
 Eine Generationsnummer würde sie früher beenden; sie kommt erst, wenn eine Messung sie verlangt
-(ADR-017).
+(\adr{017}).
 
 {\bf Korrektheit.} Die Schnittmenge der beiden Durchläufe ist die Menge der gemeinsamen
 Vorfahren.
@@ -284,12 +288,13 @@ Der Merge zweier Commits ist eine Funktion auf ihren Trees
 Sie findet die Merge-Basen (\in{Abschnitt}[sec:merge-base]), bildet aus den Trees eine Summe
 und führt diese Pfad für Pfad zusammen.
 Das Ergebnis ist wieder eine Summe von Trees: ein einzelner Tree, wenn nichts in Konflikt steht,
-sonst die Trees eines Commits mit Konflikt (Summe von Trees, ADR-005).
+sonst die Trees eines Commits mit Konflikt (Summe von Trees, \adr{005}).
 Für eine Basis ist der Ansatz der Drei-Wege-Merge, den Khanna, Kunal und Pierce
 \cite[khanna2007diff3] als Verfahren von \type{diff3} beschreiben und formal untersuchen:
 Er misst beide Seiten an der Basis; ist eine Seite gleich der Basis, ist das Ergebnis die andere.
 Für mehrere Basen dient die flache Summe des nächsten Unterabschnitts.
-Die Funktion schreibt Blobs und Trees in den Speicher, aber weder einen Commit noch einen Zeiger.
+Die Funktion schreibt \gl[blob]{Blobs} und Trees in den Speicher,
+aber weder einen Commit noch einen Zeiger.
 Wer sie aufruft, entscheidet also allein, was aus dem Ergebnis wird.
 Ein Absturz mitten im Merge lässt höchstens unerreichbare Objekte zurück,
 und ein zweiter Aufruf mit denselben Commits schreibt dieselben Objekte noch einmal.
@@ -375,7 +380,7 @@ Löst sich der ganze Merge auf, ist das Ergebnis ein einziger Tree
 mit der ID eines Trees, der nie einen Konflikt hatte.
 
 {\bf Invariante.} Der Wert jedes Pfades im Ergebnis ist die vereinfachte Summe der Werte, die der
-Pfad in den Termen hat, soweit nicht die Gleichheit der Seiten oder der Zeilen-Merge ihn zu
+Pfad in den Termen hat, soweit nicht die Gleichheit der Seiten oder der \gl{line-merge} ihn zu
 einem Wert entscheidet; alle Pfade eines Ergebnisses haben dieselbe Zahl von Seiten.
 Bei gegebener Summe hängt das Ergebnis von den Trees und ihrer Reihenfolge ab, und die Basen
 liefert \type{merge_bases} nach ID sortiert; ein Datum geht nicht ein.
@@ -452,7 +457,7 @@ Ein Fuzz-Ziel (\type{merge_lines}) prüft die Regeln auf beliebigen Eingaben.
 Der Merge liest je Term einen Diff gegen die Basis, der $O((N+M)\,D)$ kostet
 (\in{Abschnitt}[sec:myers]), und geht dann einmal linear durch die Zeilen;
 das Aufheben jedes Zwischenstücks ist quadratisch in der Zahl $t$ der Terme.
-Die Kosten des Tree-Merges und der Suche nach den Merge-Basen stehen in
+Die Kosten des \gl[tree-merge]{Tree-Merges} und der Suche nach den Merge-Basen stehen in
 \in{Abschnitt}[sec:tree-merge].
 
 \startinfobox
@@ -472,14 +477,16 @@ Merges ein.
 
 \section[sec:branch-commands]{Branches anlegen, umbenennen und löschen}
 
-Ein Branch ist ein Zeiger auf einen Commit (ADR-008). Der Befehl \type{branch} bewegt nur solche
+Ein Branch ist ein Zeiger auf einen Commit (\adr{008}). Der Befehl \type{branch} bewegt nur solche
 Zeiger: Er legt einen Branch an, benennt einen um oder löscht einen und listet die Branches, wenn
 kein Argument folgt. Arbeitsverzeichnis und Working-Copy-Commit bleiben unberührt, und der Befehl
-macht keinen Snapshot. Jede Änderung ist ein Aufruf mit einem einzigen Eintrag im Operation Log,
+macht keinen Snapshot.
+Jede Änderung ist ein Aufruf mit einem einzigen Eintrag im \gl{operation-log},
 der Operation \type{branch}. Wer einen Branch angelegt, umbenannt oder gelöscht hat und wann,
 steht also im Log. \in{Anhang}[chap:cli] beschreibt Aufruf, Ausgabe und Exit-Codes.
 
-Alle drei Änderungen folgen der Write-Ahead-Regel der Zeigerbewegung (\in{Kapitel}[chap:phase1]):
+Alle drei Änderungen folgen der \gl{write-ahead-rule} der Zeigerbewegung
+(\in{Kapitel}[chap:phase1]):
 Unter der Sperre der Referenzen prüft der Kern den Namen und den erwarteten Wert,
 schreibt dann den Eintrag und bewegt erst danach die Zeiger.
 Das Anlegen erwartet, dass es den Namen nicht gibt, und startet
@@ -489,7 +496,7 @@ Ein Branch, der inzwischen weitergerückt ist, wird nicht gelöscht.
 Das Löschen kennt weder eine Prüfung auf Zusammenführung noch eine Option zum Erzwingen,
 denn es ist umkehrbar:
 Der Eintrag nennt die Spitze als alten Wert, und \type{op restore} mit seiner Nummer
-bringt den Branch zurück (ADR-013). Den Branch, den HEAD nennt, löscht der Befehl nie; die Regel
+bringt den Branch zurück (\adr{013}). Den Branch, den HEAD nennt, löscht der Befehl nie; die Regel
 prüft der Kern unter derselben Sperre wie die Löschung, damit kein anderer Befehl HEAD dazwischen
 auf den Branch setzt.
 
@@ -520,13 +527,13 @@ neuen im Weg, bis sie gelöscht ist.
 \item Auf einem Dateisystem, das die Gross- und Kleinschreibung nicht unterscheidet, ist
 \type{main} in \type{Main} umzubenennen ein Namenskonflikt; der Befehl lehnt es ab, statt die
 Datei zu überschreiben.
-\item Besteht das Journal eines Purge, lehnt der Befehl jede Änderung ab (ADR-014).
+\item Besteht das \gl{journal} eines \gl{purge}, lehnt der Befehl jede Änderung ab (\adr{014}).
 \stopitemize
 \stopinfobox
 
 \section[sec:worktree]{Eine zweite Arbeitskopie: worktree}
 
-Zwei Akteure sollen nicht im selben Verzeichnis arbeiten (ADR-010): Ein Snapshot speichert, was im
+Zwei Akteure sollen nicht im selben Verzeichnis arbeiten (\adr{010}): Ein Snapshot speichert, was im
 Verzeichnis liegt, und der Eintrag nennt den Akteur des Befehls, nicht den der Änderung.
 Ein Worktree ist ein weiteres Arbeitsverzeichnis desselben Repositories mit eigenem HEAD,
 eigenem Working-Copy-Commit und eigenem Eigentümer; das Arbeitsverzeichnis der Wurzel ist der
@@ -541,12 +548,12 @@ Für die Arbeit mit Agenten löst der Worktree ein Problem der gleichzeitigen Ar
 Zwei Agenten im selben Verzeichnis überschreiben die Dateien des anderen,
 und der nächste Snapshot schreibt beide Änderungen dem Akteur zu, der ihn auslöst.
 Mit einem Worktree je Agent hat jeder Agent einen eigenen Working-Copy-Commit und einen eigenen
-Eigentümer, und die Herkunft jeder Änderung bleibt am Commit erkennbar (ADR-010).
+Eigentümer, und die Herkunft jeder Änderung bleibt am Commit erkennbar (\adr{010}).
 Die Agenten teilen sich die Objekte, die Branches und das Operation Log;
-HEAD und Working-Copy-Commit hat jeder Worktree für sich (ADR-009).
+HEAD und Working-Copy-Commit hat jeder Worktree für sich (\adr{009}).
 Einen Branch bewegt ein Befehl nur unter der Sperre der Referenzen.
 
-Das Layout (ADR-009) legt neben die Dateien des Repositories der Wurzel ein Zustandsverzeichnis
+Das Layout (\adr{009}) legt neben die Dateien des Repositories der Wurzel ein Zustandsverzeichnis
 je Worktree und eine Zeigerdatei im Worktree selbst:
 
 \starttyping
@@ -565,10 +572,10 @@ dem Verzeichnis, in dem die Zeigerdatei liegt. Stimmen beide nicht überein, wur
 verschoben oder kopiert, und der Befehl bricht mit einer Meldung ab, die das sagt; er arbeitet
 nie im Zustand eines Worktrees, der woanders liegt. Die Suche nach dem Repository
 prüft zusätzlich den Besitzer der Zeigerdatei und des gemeinsamen \type{.stemma}, wie sie es für
-ein \type{.stemma}-Verzeichnis tut (ADR-009).
+ein \type{.stemma}-Verzeichnis tut (\adr{009}).
 
 \startitemize[n]
-\item Der Befehl fragt den Autorisierer nach der Operation \type{worktree-add} und macht den Pfad
+\item Der Befehl fragt den \gl{authorizer} nach der Operation \type{worktree-add} und macht den Pfad
 absolut. Er verlangt, dass der Pfad frei ist: Er besteht nicht oder ist ein leeres Verzeichnis,
 und er ist kein Worktree, liegt in keinem und enthält keinen, den Worktree der Wurzel
 eingeschlossen. Ein Worktree in einem anderen würde dessen Snapshot die Dateien des inneren
@@ -614,7 +621,7 @@ verschwindet unter dem Aufruf.
 \item Das Verzeichnis muss die Zeigerdatei dieses Worktrees enthalten, also die Datei, die sein
 Zustandsverzeichnis nennt. Sonst ist es ein anderes Verzeichnis, und der Befehl rührt keine Datei
 darin an. Ein Verzeichnis, das ohne Stemma gelöscht wurde, fehlt einfach; dann entfallen
-diese Prüfung, der Snapshot und die Suche nach nicht verfolgten Dateien.
+diese Prüfung, der Snapshot und die Suche nach \gl[untracked-file]{nicht verfolgten Dateien}.
 Den Eigentümer prüft der Befehl auch dann.
 \item Die Dateien gehen zuerst in einen Snapshot des Worktrees. Der Eigentümer der Arbeitskopie
 wird wie bei jedem Snapshot geprüft, ein Agent kann den Worktree eines Menschen also nicht
@@ -675,27 +682,28 @@ und sein Branch bleibt belegt, bis \type{worktree remove} sein Zustandsverzeichn
 Er hat kein Zustandsverzeichnis von Stemma.
 \item Das Log ist eines für alle Worktrees, HEAD und der Working-Copy-Commit gehören aber je
 einem. Ein Eintrag, der nicht im Worktree der Wurzel entstand, trägt darum den Namen seines
-Worktrees (eine Zeile \type{worktree}, ADR-011); die Einträge der Wurzel bleiben, wie sie waren.
+Worktrees (eine Zeile \type{worktree}, \adr{011}); die Einträge der Wurzel bleiben, wie sie waren.
 \type{op log} beurteilt HEAD und den Working-Copy-Commit eines Eintrags am nächsten Eintrag
 desselben Worktrees; der neueste Eintrag eines anderen Worktrees ist dort unbekannt.
 Ein \type{op restore} setzt die Zeiger des Worktrees zurück, in dem er läuft, und lehnt einen
 Eintrag ab, der HEAD oder den Working-Copy-Commit eines anderen bewegte; man ruft ihn dann in
 jenem Worktree auf.
 Die Einträge von \type{worktree add} und \type{worktree remove} setzt er nicht zurück.
-\item Ein Purge nimmt HEAD und den Working-Copy-Commit jedes Worktrees als Wurzeln und bewegt,
-was er umschreibt, in jedem von ihnen. Die Verzeichnisse der anderen Worktrees liest und
+\item Ein Purge nimmt HEAD und den Working-Copy-Commit jedes Worktrees
+als \gl[root-of-a-purge]{Wurzeln} und bewegt, was er umschreibt, in jedem von ihnen.
+Die Verzeichnisse der anderen Worktrees liest und
 schreibt er nicht; eine Datei mit dem Geheimnis darin bleibt dort liegen, bis sie jemand entfernt.
 \stopitemize
 \stopinfobox
 
 \section[sec:conflict-commands]{Konflikte in den Befehlen}
 
-Ein Konflikt liegt als Summe von Trees im Commit (ADR-005), das Arbeitsverzeichnis aber besteht
+Ein Konflikt liegt als Summe von Trees im Commit (\adr{005}), das Arbeitsverzeichnis aber besteht
 aus Dateien. Die Befehle, die einen Commit lesen oder zeigen, brauchen deshalb eine Umwandlung:
 Aus der Summe entsteht ein einzelner Tree, der den Konflikt zeigt, und aus den Dateien kommt
 wieder eine Summe zurück. Diese Umwandlung ist die einzige Stelle, die Konflikte kennt;
 \type{status}, \type{diff} und die Checkout-Schicht arbeiten danach wie immer auf einem Tree
-(ADR-010).
+(\adr{010}).
 
 Für die Arbeit mit Agenten ist das der Unterschied zu einem Merge, der das Arbeitsverzeichnis
 halb geschrieben zurücklässt.
@@ -708,7 +716,8 @@ Ein halb bearbeiteter Text gilt dagegen als Lösung.
 
 {\bf Definition.} Ein Pfad ist {\em im Konflikt}, wenn die Werte seines Namens in den Termen der
 vereinfachten Summe sich nicht aufheben und nicht alle Verzeichnisse sind. Verzeichnisse betritt
-die Umwandlung, sie zeigt sie nicht; die Namen darunter sind eigene Pfade. Der Tree der Ansicht
+die Umwandlung, sie zeigt sie nicht; die Namen darunter sind eigene Pfade.
+Der Tree der \gl[conflict-view]{Ansicht}
 enthält an jedem Pfad im Konflikt eine Datei mit dem Text der Markierungen und sonst den Wert
 des Pfades. Steht an einem Pfad ein Verzeichnis gegen eine Datei, hat das Verzeichnis keinen
 Inhalt und erscheint im Text als Zeile \type{(directory ID)} mit der ID seines Trees, damit zwei
@@ -753,14 +762,14 @@ Ansicht aus dem Objektspeicher, darum legt die Ansicht den Text mit Markierungen
 Trees bis zu ihm als Trees ab. Kein Commit nennt sie; sie sind abgeleitet und entstehen beim
 nächsten Befehl neu. Der Text enthält aber den Inhalt jeder Seite. Ein \type{purge} löscht darum
 den Blob, den man ihm nennt, und dazu die Texte und Trees der Ansichten aller
-Commits, die er umschreibt (ADR-014); der Plan berechnet sie, ohne etwas zu schreiben.
+Commits, die er umschreibt (\adr{014}); der Plan berechnet sie, ohne etwas zu schreiben.
 Eine verfolgte Datei mit denselben Bytes wie ein solcher Text bleibt, denn sie gehört dann
 einem Commit, der bleibt.
 
 {\bf Eltern, die zu einem werden.} Unterscheiden sich zwei Eltern eines Merge-Commits nur im
 Geheimnis, werden sie beim Purge ein und derselbe Commit. Der umgeschriebene Merge nennt diesen
 Elternteil dann nur einmal, an der Stelle seines ersten Vorkommens, denn ein Commit führt kein
-Elternteil doppelt (ADR-014). Das gilt auch für einen Konflikt-Commit.
+Elternteil doppelt (\adr{014}). Das gilt auch für einen Konflikt-Commit.
 
 {\bf Korrektheit.} Der Snapshot behält einen Pfad, wenn seine Datei Byte für Byte der Text ist,
 den die Ansicht dieser Summe schreibt (\type{marker_text}).
@@ -815,7 +824,7 @@ Es steht dann keine Datei an diesem Pfad.
 
 \section[sec:rewrite-wc]{Die Arbeitskopie auf eine neue Basis umschreiben}
 Wenn der Branch eine neue Spitze bekommt, muss die Arbeitskopie mitgehen.
-Das gilt nach einem Merge, nach einem Rebase und für einen \type{switch},
+Das gilt nach einem Merge, nach einem \gl{rebase} und für einen \type{switch},
 der Änderungen mitnimmt.
 Alle drei brauchen denselben Schritt: Der Working-Copy-Commit $W$ mit dem alten Elternteil $P$
 wird durch einen Commit $W'$ auf der neuen Spitze $T$ ersetzt.
@@ -839,7 +848,7 @@ und nimmt die Sperre der Referenzen.
 \item Er bildet $W'$ und schreibt den Commit in den Speicher.
 $W'$ hat $T$ als einzigen Elternteil und behält Change-ID, Autor, Zeit und Beschreibung von $W$.
 \item Er plant die Dateien, schreibt den Eintrag ins Log, bringt das Verzeichnis auf den Tree von
-$W'$ und bewegt zuletzt den Zeiger des Working-Copy-Commits (ADR-013).
+$W'$ und bewegt zuletzt den Zeiger des Working-Copy-Commits (\adr{013}).
 \stopitemize
 
 \in{Abbildung}[fig:rewrite-working-copy-order] zeigt den Verlauf vor und nach dem Schritt
@@ -870,7 +879,7 @@ HEAD und die Branches bleiben, wo sie sind.
 Der Befehl \type{merge} bewegt den Branch zugleich und schreibt einen Eintrag für beide
 Bewegungen (\in{Abschnitt}[sec:merge-command]);
 \type{rebase} tut es ebenso (\in{Abschnitt}[sec:rebase]).
-Die ersetzten Commits bleiben im Log (ADR-011),
+Die ersetzten Commits bleiben im Log (\adr{011}),
 und \type{op restore} macht den Schritt rückgängig.
 
 Ein Working-Copy-Commit ohne Änderung wird nicht mitgenommen.
@@ -921,7 +930,7 @@ nur seine ID ist neu, weil sich der Elternteil ändert.
 So findet ein Review dieselbe Änderung wieder, obwohl der Commit ein anderer Wert ist.
 
 Ein Konflikt hält das Aufspielen nicht an.
-Er ist Daten des neuen Commits (ADR-005), und ein Commit darüber trägt ihn weiter,
+Er ist Daten des neuen Commits (\adr{005}), und ein Commit darüber trägt ihn weiter,
 solange er den Pfad nicht auflöst.
 Trägt ein Commit des Bereichs schon einen offenen Konflikt, läuft er durch dieselbe Summe.
 Es gibt deshalb weder \type{--continue} noch \type{--abort}:
@@ -938,7 +947,7 @@ ein anderes Ziel lehnt der Befehl ab.
 Die Change-ID führt jede Änderung durch alle Aufspielungen,
 und \type{op restore} nimmt einen ungewollten Lauf zurück.
 
-Die Reihenfolge ist die von ADR-013: Snapshot, Plan der Dateien, Eintrag, Dateien, Zeiger.
+Die Reihenfolge ist die von \adr{013}: Snapshot, Plan der Dateien, Eintrag, Dateien, Zeiger.
 Der Branch bewegt sich vor dem Working-Copy-Commit, damit ein Abbruch dazwischen
 keinen Commit unerreichbar macht.
 Nach einem Abbruch nach den Dateien verlangt die Fehlermeldung denselben Aufruf noch einmal;
@@ -980,7 +989,7 @@ bevor er etwas schreibt.
 Jeder Schritt ist der Merge aus \in{Abschnitt}[sec:tree-merge] mit dem Ergebnis des vorigen
 Schritts als Elternteil, also gilt dort die Aussage über Konflikte als Daten.
 Der Eintrag steht vor den Zeigern (Write-Ahead-Regel),
-und der Branch bewegt sich vor dem Working-Copy-Commit (ADR-013).
+und der Branch bewegt sich vor dem Working-Copy-Commit (\adr{013}).
 Ein Absturz nach dem Eintrag lässt jeden neuen Commit erreichbar;
 davor sind sie unerreichbare Objekte, und derselbe Aufruf schreibt sie neu.
 Derselbe Aufruf mit demselben Ziel beendet den Lauf.
@@ -996,7 +1005,7 @@ oder keinen, lehnt der Befehl ab.
 \item Zeigt HEAD auf einen Commit und nicht auf einen Branch, gibt es nichts zu bewegen.
 Der Befehl lehnt ab.
 \item Andere Branches und Tags behalten die alten Commits.
-Die ersetzten Commits bleiben im Log (ADR-011).
+Die ersetzten Commits bleiben im Log (\adr{011}).
 \stopitemize
 \stopinfobox
 
@@ -1022,7 +1031,7 @@ bei mehreren Basen die flache Summe aus \in{Abschnitt}[sec:tree-merge].
 \stopitemize
 
 Ein Konflikt hält den Merge nicht an.
-$M$ speichert ihn als Daten (ADR-005), und der Befehl nennt die Pfade in der Ausgabe.
+$M$ speichert ihn als Daten (\adr{005}), und der Befehl nennt die Pfade in der Ausgabe.
 Wer ihn lösen will, bearbeitet die Datei im Verzeichnis; der Snapshot macht daraus einen
 Commit ohne Konflikt, sobald der Text nicht mehr der ist, den Stemma geschrieben hat.
 Der Merge-Commit bekommt eine neue Change-ID, weil er keine Änderung eines anderen Commits ist;
@@ -1036,7 +1045,7 @@ Autor und Zeit sind die des Aufrufs.
 \item Er bildet den neuen Working-Copy-Commit $W'$ auf der neuen Spitze nach der Rechnung
 $T + (W - P)$ aus \in{Abschnitt}[sec:rewrite-wc].
 \item Er plant die Dateien, schreibt \emph{einen} Eintrag ins Log, bringt das Verzeichnis auf den
-Tree von $W'$ und bewegt zuerst den Branch, dann den Working-Copy-Commit (ADR-013).
+Tree von $W'$ und bewegt zuerst den Branch, dann den Working-Copy-Commit (\adr{013}).
 \stopitemize
 
 Der Branch bewegt sich nur, wenn er noch auf $A$ steht (Compare-and-Swap unter der Sperre);
@@ -1079,7 +1088,7 @@ Sie steht im Snapshot und im Log, auch wenn der Merge scheitert.
 Die Abschnitte dieses Kapitels beschreiben jeden Befehl für sich.
 Dieser Abschnitt setzt sie zu einer Sitzung zusammen.
 Sie geht vom Stand der Sitzung aus \in{Kapitel}[chap:phase1] nach dem zweiten Commit aus
-(Eintrag 5), ohne das Restore, das \in{Kapitel}[chap:phase1] anschliessend zeigt:
+(Eintrag 5), ohne das \gl{restore}, das \in{Kapitel}[chap:phase1] anschliessend zeigt:
 Das Repository \type{notizen} hat zwei Commits auf \type{main}, \quotation{Erste Fassung} und
 \quotation{Gruss erweitern}, und \type{README.md} enthält die Zeile \type{Hallo Welt}.
 Daniel arbeitet im Verzeichnis der Wurzel, ein Agent in einem zweiten Worktree.
@@ -1170,7 +1179,7 @@ Hallo Welt, hier spricht der Agent
 
 Der Merge macht einen Merge-Commit \type{b3:62c4…b29b} mit den Eltern \type{b3:c9e6…cac3} und
 \type{b3:867b…8636}, in dieser Reihenfolge.
-Der Commit trägt den Konflikt als Daten (ADR-005); \type{log} zeigt ihn mit
+Der Commit trägt den Konflikt als Daten (\adr{005}); \type{log} zeigt ihn mit
 \type{conflict (2 sides)}.
 Im Arbeitsverzeichnis steht \type{src/lib.rs} neu da, und \type{README.md} enthält den Text mit
 Markierungen.
@@ -1285,7 +1294,7 @@ Der Verlauf ist linear, und der Eintrag 18 ist der einzige, den der Fast-Forward
 
 Die Arbeit des Agenten ist eingeführt, und Daniel schliesst die Sitzung ab.
 Er setzt einen Tag auf den Stand und sieht sich die Zeiger an.
-Ein Tag benennt einen Commit und bewegt sich nie (ADR-008);
+Ein Tag benennt einen Commit und bewegt sich nie (\adr{008});
 ohne Angabe nimmt der Befehl den Commit an der Spitze des Branchs, auf den HEAD zeigt:
 
 \starttyping
@@ -1316,7 +1325,7 @@ this command cannot take over a working copy whose directory exists, so run
 \stoptyping
 
 Nur der Eigentümer einer Arbeitskopie entfernt sie, und der Befehl sichert vorher ihre Dateien
-mit einem Snapshot (ADR-010).
+mit einem Snapshot (\adr{010}).
 Fehlt das Verzeichnis, gibt es nichts zu sichern, und ein Mensch entfernt den Zustand mit
 \type{worktree remove --take-over}; die Befehlsreferenz beschreibt das.
 Daniel übernimmt sie deshalb zuerst, in der Arbeitskopie des Agenten;
@@ -1389,7 +1398,7 @@ M src/main.rs
 
 Als Start nimmt \type{switch -c} einen Branch, einen Tag oder einen Commit.
 Die Regeln für einen Namen, der Branch und Tag zugleich ist,
-stehen in \in{Anhang}[chap:cli] (ADR-008).
+stehen in \in{Anhang}[chap:cli] (\adr{008}).
 Der Eintrag 23 legt den Branch an, setzt HEAD darauf und ersetzt den Working-Copy-Commit
 durch einen leeren Commit auf dem Tag.
 Die Dateien ändern sich nicht, denn der Tree des Tags ist der von \type{main}.
@@ -1603,8 +1612,8 @@ und im Log beschrieben, und derselbe Aufruf führt den Wechsel zu Ende
 
 Jeder Befehl der Sitzung kann mitten in der Arbeit enden, etwa durch einen Absturz oder ein
 volles Dateisystem.
-Für \type{switch}, \type{merge} und \type{rebase} gilt die Reihenfolge von ADR-013: Snapshot, Plan
-der Dateien, Eintrag, Dateien, Zeiger.
+Für \type{switch}, \type{merge} und \type{rebase} gilt die Reihenfolge von \adr{013}:
+Snapshot, Plan der Dateien, Eintrag, Dateien, Zeiger.
 Beim \type{op restore} geht der Plan dem Snapshot voraus, damit ein fehlender Commit auffällt,
 bevor etwas geschrieben ist.
 Wo der Abbruch fällt, bestimmt, was der Aufruf danach tut.
@@ -1663,7 +1672,7 @@ Ein \type{op restore} lehnt die Einträge beider Befehle ab.
 \item Ein Log je Worktree statt eines gemeinsamen, und ein \type{op restore}, der die Zeiger
 eines anderen Worktrees versteht; heute gilt er nur für den Worktree, in dem er läuft.
 \item Abgeleitete Daten, etwa Indizes für \type{log} oder später Blame.
-ADR-017 legt einen Cache unter \type{.stemma/derived/} fest, der nie zum
+\adr{017} legt einen Cache unter \type{.stemma/derived/} fest, der nie zum
 Objektmodell gehört. Er wird bei der ersten Abfrage aus den Werten der Eltern gefüllt, ein
 Löschen kostet nur Zeit, und ein Purge entfernt ihn. Offen bleiben die erste Art, die
 gespeichert wird, und die Bereinigung alter Einträge.

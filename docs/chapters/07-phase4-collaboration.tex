@@ -2,43 +2,46 @@
 
 \section{Ziel}
 
-Schreibhoheit, Pull Requests und Freigaben sollen im System erzwungen werden, nicht nur
-empfohlen.
-Dieses Kapitel setzt ADR-002 und ADR-004 um und stützt sich für das \gl{merge-gate} auf \adr{019}.
+Schreibhoheit, \gl[pull-request]{Pull Requests} und \gl[approval]{Freigaben} sollen im System
+erzwungen werden, nicht nur empfohlen.
+Dieses Kapitel setzt \adr{002} und \adr{004} um
+und stützt sich für das \gl{merge-gate} auf \adr{019}.
 
 \section{Umfang}
 
 \startitemize
-\item Lease pro Branch, die jede schreibende Operation erneuert, mit Ablaufzeit.
-\item Owner-Override nur durch einen Menschen mit der Rolle Owner, signiert, mit Begründung und
-Eintrag im Operation Log, ohne Umgehung des Merge-Gates.
-\item Pull Request mit Reviewern, Prüfungen und Merge-Regeln; seine Belege sind signierte
-Erklärungen, und das Operation Log hält die Handlung fest (ADR-025).
-\item Ein \gl{merge-gate} ohne globale Sperre (\adr{019}).
-\item Freigaben mit Akteur, Modellversion, geprüftem Commit und Ergebnis, signiert.
+\item \gl{lease} pro \gl{branch}, die jede schreibende \gl{operation} erneuert, mit Ablaufzeit.
+\item \gl{owner-override} nur durch einen Menschen mit der Rolle Owner, signiert,
+mit Begründung und \gl{entry} im \gl{operation-log}, ohne Umgehung des Merge-Gates.
+\item Pull Request mit Reviewern, \gl[check-run]{Prüfungen} und Merge-Regeln; seine Belege sind
+\gl[statement]{signierte Erklärungen}, und das Operation Log hält die Handlung fest (\adr{025}).
+\item Ein Merge-Gate ohne globale Sperre (\adr{019}).
+\item Freigaben mit \gl{actor}, Modellversion, geprüftem \gl{commit} und Ergebnis, signiert.
 \item Verbot der Selbstfreigabe.
-\item Risikostufen 0 bis 3, festgelegt in einer Policy-Datei, die selbst Stufe 3 ist.
+\item \gl[risk-level]{Risikostufen} 0 bis 3, festgelegt in einer Policy-Datei,
+die selbst Stufe 3 ist.
 \item Automatische Eskalation bei Lockerung bestehender Tests.
 \stopitemize
 
 Die Phase ist abgeschlossen; einige Punkte sind dabei nur im Kern umgesetzt.
 Umgesetzt sind der Kern der Lease, die Einträge des Pull Requests, die Signaturen,
-das Akteursregister, die Policy-Datei mit der Eskalation und das Merge-Gate samt Schranken;
+das \gl{actor-register}, die Policy-Datei mit der Eskalation
+und das Merge-Gate samt \gl[bound]{Schranken};
 die Befehle \type{lease}, \type{pr}, \type{check}, \type{register} und \type{enforce} bedienen
 sie (\in{Anhang}[chap:cli]).
 Als Folgearbeit bleiben die Anbindung der Lease an die übrigen schreibenden Befehle,
 die Regel für registrierte Autoren,
-die Ableitung der Stufe aus der Policy in \type{pr merge} für einen rein lokalen Pull Request
+die Ableitung der Stufe aus der \gl{policy} in \type{pr merge} für einen rein lokalen Pull Request
 und die Policy-Datei dieses Repositorys selbst.
 Die Prüfung der Freigaben im Gate ist mit Phase 5 dazugekommen
-(\in{Abschnitt}[sec:main-verdict]); \type{pr merge} ruft sie für einen Pull Request auf einem Hub
-auf, für einen rein lokalen noch nicht.
+(\in{Abschnitt}[sec:main-verdict]); \type{pr merge} ruft sie für einen Pull Request
+auf einem \gl{hub} auf, für einen rein lokalen noch nicht.
 Das Kapitel kennzeichnet an jeder Stelle, was davon noch fehlt, und Kapitel
 \in{}[chap:outlook] sammelt es.
 
 \section{Schreibhoheit und Pull Request}
 
-Dieser Abschnitt beschreibt ADR-004, das für Phase 4 angenommen ist.
+Dieser Abschnitt beschreibt \adr{004}, das für Phase 4 angenommen ist.
 Die Lease und die Einträge des Pull Requests sind im Kern umgesetzt (siehe unten), und die
 Befehle \type{lease} und \type{pr} bedienen sie.
 Noch nicht umgesetzt ist die Anbindung an die übrigen schreibenden Befehle: \type{commit},
@@ -49,7 +52,7 @@ Was die folgenden Absätze über das stille Erwerben und Verlängern sagen, besc
 Zielzustand; heute erwerben und erneuern nur \type{lease take} und \type{lease override} eine Lease.
 Der Kern des Merge-Gates ist umgesetzt (\in{Abschnitt}[sec:merge-gate]).
 Der Weg einer Änderung auf \type{main} folgt zwei Regeln des ADR:
-Jeder Branch hat genau einen Schreibinhaber, und \type{main} ändert sich nur durch einen Pull
+Jeder Branch hat genau einen \gl{write-owner}, und \type{main} ändert sich nur durch einen Pull
 Request.
 
 {\bf Die Lease.}
@@ -67,10 +70,10 @@ die nach einer Ablaufzeit endet (\in{Abbildung}[fig:branch-lease]).
 Schreibt ein zweiter Akteur, solange die Lease gilt, lehnt der Kern das ab.
 Wer nicht auf den Ablauf warten will, braucht einen Owner-Override.
 Ihn darf nur ein Mensch mit der Rolle Owner auslösen, signiert und mit einer Begründung.
-Er hinterlässt einen Eintrag im Operation Log, den der Purge nie anfasst,
+Er hinterlässt einen Eintrag im Operation Log, den der \gl{purge} nie anfasst,
 weil er keinen Commit nennt, und er umgeht das Merge-Gate nie.
 Die Lease ist Zustand, kein Ereignis: eine Datei je Branch im gemeinsamen Verzeichnis
-\type{.stemma/leases/}, die alle Worktrees sehen.
+\type{.stemma/leases/}, die alle \gl[worktree]{Worktrees} sehen.
 Sie nennt den Inhaber, den Zeitpunkt des Erwerbs und das Ablaufdatum
 und wird als Ganzes durch ein Umbenennen ersetzt.
 Die Verlängerung ist träge: Es gibt keinen Hintergrundprozess, sondern jede schreibende Operation
@@ -79,7 +82,8 @@ Eine Verlängerung schreibt keinen eigenen Eintrag.
 Erworben wird die Lease still, mit der ersten schreibenden Operation auf einem Branch ohne gültige
 Lease.
 Hält ein anderer Akteur eine gültige Lease, scheitert die Operation und nennt Inhaber und Ablauf.
-Die Prüfung der Lease und das Bewegen des Zeigers sind ein Schritt unter \type{refs.lock};
+Die Prüfung der Lease und das Bewegen des \gl[pointer]{Zeigers}
+sind ein Schritt unter \type{refs.lock};
 zwei Akteure schreiben also nie gleichzeitig.
 
 Die folgende Tabelle (\in{Tabelle}[tab:lease-rule]) zeigt, was ein Akteur tut.
@@ -87,7 +91,7 @@ Vier Einträge halten die Änderungen der Lease im Operation Log fest:
 \type{lease-acquire}, \type{lease-release}, \type{lease-takeover} und \type{lease-override}.
 Sie nennen einen Branch und Akteure, aber keinen Commit.
 Deshalb kann der Purge sie nie anfassen, und \type{op restore} lehnt sie ab.
-Ihre Zeilen stehen nach \type{previous}, sie sind also immer Teil der Hash-Kette.
+Ihre Zeilen stehen nach \type{previous}, sie sind also immer Teil der \gl{hash-chain}.
 Die Repository-Version steigt mit dem ersten Eintrag auf 8, damit ein älteres Programm das Log
 klar ablehnt, statt es als beschädigt zu melden.
 
@@ -124,7 +128,7 @@ reference=tab:lease-rule]
 
 Stürzt ein Akteur zwischen dem Eintrag und dem Ersetzen der Datei ab, bleibt die alte Datei ganz
 zurück, und das Log nennt eine Lease, die nicht galt.
-Wie bei einer Zeigerbewegung kommt der Eintrag vor der Wirkung (ADR-011);
+Wie bei einer \gl{move} kommt der Eintrag vor der Wirkung (\adr{011});
 die nächste schreibende Operation liest die Datei neu und entscheidet von vorn.
 Der Owner-Override schreibt \type{lease-override} mit dem bisherigen Inhaber und der Begründung
 von höchstens 1 KiB.
@@ -141,8 +145,9 @@ an jeder Stelle.
 
 Die Lease dauert standardmässig 60 Minuten; die Policy kann sie ändern, innerhalb fester Grenzen
 von 5 Minuten bis 24 Stunden.
-Nach dem Ablauf darf jeder mit Schreibrecht sie übernehmen, auch nach dem Absturz eines Agenten.
-Im offenen Modus und auf geschützten Branches gibt es keine Lease;
+Nach dem Ablauf darf jeder mit Schreibrecht sie übernehmen,
+auch nach dem Absturz eines \gl[agent]{Agenten}.
+Im \gl[open-mode]{offenen Modus} und auf geschützten Branches gibt es keine Lease;
 sie entsteht mit der ersten schreibenden Operation, sobald das Register mehr als einen Akteur nennt.
 
 \startplacefigure[title={Zeitachse einer Branch-Lease},
@@ -170,7 +175,7 @@ Zustand ändert, ersetzen.
 Die träge Verlängerung spart die Einträge, das Log wächst nicht mit jedem Schreiben;
 der Preis ist, dass es nicht zeigt, wie lange der Inhaber geschrieben hat.
 Das Verfahren steht nicht im Kursbuch; es ist ein gegenseitiger Ausschluss mit Frist, verwandt
-mit der Sperre der Referenzen (\in{Tabelle}[tab:algorithms]).
+mit der \gl{reference-lock} (\in{Tabelle}[tab:algorithms]).
 
 {\bf Der Pull Request.}
 Der Schreibinhaber eröffnet den Pull Request (\in{Abbildung}[fig:pull-request-flow]).
@@ -178,18 +183,19 @@ Die Risikostufe folgt aus allen Pfaden, die die Änderung berührt, und der höc
 Sie bestimmt, wer freigeben muss, und kein Akteur gibt seine eigene Änderung frei.
 Ist die Freigabe vollständig, wendet das Merge-Gate die Regel an (\in{Abschnitt}[sec:merge-gate])
 und bewegt \type{main}.
-Ein Konflikt schickt die Änderung an ihren Autor zurück.
+Ein \gl{conflict} schickt die Änderung an ihren Autor zurück.
 Hat sich \type{main} inzwischen bewegt, wiederholt das Gate den Merge und die Regel
 auf der neuen Spitze.
 
-Ein Pull Request hat kein Objekt und keine Referenz.
-Seine Belege sind signierte Erklärungen (ADR-025): die Eröffnung, jede Freigabe, jedes
-Prüfergebnis und das Schliessen.
+Ein Pull Request hat kein \gl{object} und keine Referenz.
+Seine Belege sind signierte Erklärungen (\adr{025}): die Eröffnung, jede Freigabe, jedes
+\gl{check-result} und das Schliessen.
 Das Operation Log hält die Handlung fest.
 Die Einträge \type{pr-open}, \type{pr-close}, \type{pr-approve} und \type{check} nennen den Hash
 der Erklärung, die sie erzeugt haben, und \type{pr-merge} hält den Merge fest, für den es keine
 Erklärung gibt.
-Der Hash der signierten Eröffnung ist der Name des Pull Requests, in jedem Klon und auf einem Hub.
+Der Hash der signierten Eröffnung ist der Name des Pull Requests,
+in jedem \gl{clone} und auf einem Hub.
 In einem Log heisst er nach der Nummer seines Eintrags \type{pr-open}, und diese Nummer zeigen
 die Befehle.
 Für Menschen, die über zwei Klone hinweg vom selben Pull Request sprechen, nehmen die Befehle
@@ -204,12 +210,13 @@ Ein Pull Request ist \type{open}, solange er weder geschlossen noch gemergt ist,
 \type{closed} und \type{merged} sind endgültig; die nächste Änderung eines Branches ist ein neuer
 Pull Request mit neuer Nummer.
 Dieselbe Eröffnung nimmt der Kern kein zweites Mal an, der nächste Pull Request eines Branches
-braucht also einen neuen Kopf, andere Reviewer oder eine andere Angabe bei \type{repairs}.
-Die Signatur eines Hardware-Schlüssels enthält einen Zähler:
+braucht also einen neuen \gl{head-of-a-pull-request}, andere Reviewer
+oder eine andere Angabe bei \type{repairs}.
+Die Signatur eines \gl[token-key]{Hardware-Schlüssels} enthält einen Zähler:
 Zählt das Hardware-Token mit, ergibt dieselbe Angabe,
-neu signiert, eine andere Eröffnung (ADR-025).
+neu signiert, eine andere Eröffnung (\adr{025}).
 Ob ein offener Pull Request freigegeben ist, ist kein Zustand; es folgt aus den Freigaben
-auf dem aktuellen Kopf (ADR-004, Regel 4).
+auf dem aktuellen Kopf (\adr{004}, Regel 4).
 Jede Freigabe ist eine eigene Erklärung mit ihrem Eintrag \type{pr-approve}; sie ändert den
 Zustand nicht.
 Die Neuzählung entscheidet, welche Freigaben zählen (siehe unten).
@@ -224,13 +231,13 @@ ihnen wechseln.
 Die Einträge folgen denen der Lease: Sie nennen keinen Zeiger, stehen immer in der Hash-Kette,
 und die Format-Version des Repositories steigt mit dem ersten von ihnen auf 9. Der Eintrag
 \type{pr-approve} ist der Grund für die Version 10, auf die das Repository mit dem nächsten
-Eintrag oder Purge steigt (ADR-009, ADR-011).
+Eintrag oder Purge steigt (\adr{009}, \adr{011}).
 Der Eintrag \type{check} hebt sie später auf 11,
-und die Art im Stub (siehe unten) auf 12.
+und die Art im \gl{stub} (siehe unten) auf 12.
 Mit den signierten Erklärungen steigt sie auf 16 (siehe \quotation{Erklärungen und Einträge}).
 Der Eintrag \type{pr-open} nennt den Branch, den Commit an seiner Spitze, die Reviewer und
 optional \type{repairs <commit>}, den roten Commit, den der Pull Request zu beheben erklärt
-(ADR-019).
+(\adr{019}).
 \type{pr-close} nennt nur die Nummer; \type{pr-merge} nennt die Nummer und den Kopf, der
 gemergt wurde.
 Bis auf \type{pr-merge} endet jeder dieser Einträge mit der Zeile \type{statement <Hash>}.
@@ -258,7 +265,7 @@ Wer den Pull Request schliesst oder mergt, kann den Purge danach wiederholen.
 Ersetzte der Purge nur \type{pr-merge} und liesse \type{pr-open} stehen, wäre der Pull Request
 wieder offen; deshalb ersetzt er in diesem Fall auch das \type{pr-open}.
 Die Erklärung eines ersetzten Eintrags rührt der Purge nicht an.
-Sie bleibt in der Menge der Erklärungen liegen und zählt nicht mehr, weil kein Eintrag sie nennt.
+Sie bleibt in der \gl{set-of-statements} liegen und zählt nicht mehr, weil kein Eintrag sie nennt.
 Lässt sich die Erklärung eines \type{pr-open} nicht lesen, weiss der Purge nicht, ob der Pull
 Request offen ist, und lehnt ab, bis sie wiederhergestellt ist; \type{op verify} nennt den
 Schaden.
@@ -268,7 +275,7 @@ Bis zur Format-Version 15 waren die Einträge selbst der Beleg.
 Ein Hub sieht aber keinen Eintrag eines Operation Logs, und die Nummer eines Eintrags gilt nur
 in einem Klon (\in{Abschnitt}[sec:hub-enforcement]).
 Der Beleg hat deshalb eine Form, die ohne das Log gilt: die signierte Erklärung.
-Sie ist ein kurzer Text mit festen Zeilen, den ein strenger Leser liest:
+Sie ist ein kurzer Text mit festen Zeilen, den ein \gl[strict-reader]{strenger Leser} liest:
 
 \starttyping
 stemma-protocol 1
@@ -298,8 +305,8 @@ Der Ablauf ist für alle vier Befehle derselbe:
 Schlüssel mit Passphrase fragt einen Menschen.
 \item Er prüft die Signatur gegen das Register: Der Schlüssel gehört dem Akteur und ist aktiv.
 \item Er nimmt \type{refs.lock} und prüft die Regeln des Befehls noch einmal.
-\item Er legt die Erklärung als Datei \type{.stemma/statements/<Hash>} ab, durch atomares
-Ersetzen.
+\item Er legt die Erklärung als Datei \type{.stemma/statements/<Hash>} ab,
+durch \gl[atomic-replacement]{atomares Ersetzen}.
 \item Er schreibt den Eintrag, der den Hash nennt.
 \stopitemize
 
@@ -326,7 +333,8 @@ Ein Eintrag, dessen Erklärung fehlt, beschädigt ist oder etwas anderes sagt al
 ordnet nichts ein, und was er belegen sollte, zählt nicht; \type{op verify} meldet ihn.
 Ausgenommen ist, was eine Änderung nur aufhält: Ein Schliessen und ein fehlgeschlagener Lauf
 gelten dann aus den Zeilen ihres Eintrags, ohne Signatur.
-Der Verlust einer Datei öffnet so keinen Pull Request wieder und nimmt keine rote Spitze weg,
+Der Verlust einer Datei öffnet so keinen Pull Request wieder
+und nimmt keine \gl[red-tip]{rote Spitze} weg,
 auch nicht in einem durchsetzenden Repository.
 Die Kosten sind linear in der Zahl der Einträge, dazu kommt das Lesen einer Datei je Erklärung.
 
@@ -342,10 +350,10 @@ Ein Schliessen gilt mit jeder Signatur und auch ohne, denn es beendet einen Pull
 \type{op verify} meldet eines, das das Register nicht annimmt.
 Ein solches Schliessen und jeder Ersatz aus den Zeilen eines Eintrags darf aber nur strenger
 machen, denn jeder, der das Log schreiben kann, kann ihn erzeugen: Das Gate behält die
-Reservierung des so beendeten Pull Requests, und ein Ersatz für einen fehlgeschlagenen Lauf
+\gl{reservation} des so beendeten Pull Requests, und ein Ersatz für einen fehlgeschlagenen Lauf
 macht seinen Commit nur rot.
-Er verschiebt keine geprüfte Spitze und öffnet keiner Behebung die Ausnahme; eine Behebung wartet,
-bis die Erklärung wiederhergestellt oder ein signierter Lauf geschrieben ist.
+Er verschiebt keine \gl[verified-tip]{geprüfte Spitze} und öffnet keiner Behebung die Ausnahme;
+eine Behebung wartet, bis die Erklärung wiederhergestellt oder ein signierter Lauf geschrieben ist.
 \item Ein Repository einer älteren Format-Version bleibt lesbar. Seine Einträge eines Pull
 Requests und einer Prüfung stehen weiter in der Hash-Kette, und \type{op verify} prüft ihre
 Beweisdateien wie bisher. Sie nennen aber keine Erklärung und sind kein Beleg mehr: Ein Pull
@@ -354,7 +362,7 @@ Umgerechnet wird nichts, denn eine Erklärung signiert nur der Schlüssel ihres 
 \item Die Zeilen des Eintrags wiederholen, was die Erklärung sagt, damit \type{op log} ohne die
 Menge lesbar bleibt und ein Purge die Commits eines Eintrags findet. Der Beleg ist die Erklärung.
 \item Die Art \type{owner-override} hat ihr Format, aber noch keinen Eintrag, der sie nennt;
-sie belegt später die Übernahme eines Branches auf einem Hub (ADR-025).
+sie belegt später die Übernahme eines Branches auf einem Hub (\adr{025}).
 \stopitemize
 \stopinfobox
 
@@ -368,8 +376,8 @@ anderer, und jede Freigabe des alten zählt nicht mehr.
 Wer den neuen Kopf geprüft hat, gibt ihn neu frei.
 Den aktuellen Kopf liest der Kern aus dem Branch des Klons.
 Hat der Klon keinen Branch dieses Namens und nennt die Eröffnung das Repository eines Hubs,
-liest er ihn aus der Remote-Referenz \type{remotes/<remote>/heads/<branch>}:
-aus der des Remotes, an das die Freigabe geht, oder, wenn keins genannt ist,
+liest er ihn aus der \gl{remote-reference} \type{remotes/<remote>/heads/<branch>}:
+aus der des \gl[remote]{Remotes}, an das die Freigabe geht, oder, wenn keins genannt ist,
 aus denen aller Remotes, die dieses Repository haben.
 Wer einen Pull Request mit \type{fetch} geholt hat, gibt ihn also frei,
 ohne zuerst einen Branch anzulegen; \type{pr list} zählt seine Freigaben ebenso.
@@ -404,12 +412,12 @@ Wer einen Commit in einem anderen Klon geschrieben und gepusht hat,
 den zählt der Hub, der den Push in seinem Record als Bewegung eines Branch führt.
 Das Feld \type{author} ist eine Angabe dessen, der den Commit gemacht hat,
 und nichts vergleicht es mit dem Akteur; der Akteur des Eintrags ist der,
-den der Autorisierer zugelassen hat.
+den der \gl{authorizer} zugelassen hat.
 Wer einen Commit unter fremdem Namen auf den Branch bringt, kann ihn deshalb nicht freigeben.
 Die Regel gilt für die Identität, also gelten Modell und Session eines Agenten nicht als anderer
 Reviewer.
-Zwei Agenten desselben Sponsors zählen als zwei Freigaben; die strengere Regel für den Schreiber
-eines \type{check} steht in ADR-019.
+Zwei Agenten desselben \gl[sponsor]{Sponsors} zählen als zwei Freigaben;
+die strengere Regel für den Schreiber eines \type{check} steht in \adr{019}.
 \item Wo das Repository ein Register hat, ist die Freigabe signiert: Der Reviewer signiert die
 Erklärung mit einem aktiven Schlüssel, den das Register für ihn führt.
 Die Signatur wird geprüft, bevor etwas geschrieben wird.
@@ -434,9 +442,10 @@ ihr Reviewer weder Eröffner noch Autor ist, die Signatur ihrer Erklärung gegen
 und ihre Identität noch keine andere Freigabe hat, die zählt.
 Ein Eintrag oder eine Erklärung von fremder Hand besteht also nur, wenn sie dieselben Fragen
 besteht wie eine des Kerns.
-Ein widerrufener Schlüssel macht seine Freigaben ungültig. Bei einem ausgemusterten zählen die
-Freigaben, die vor der Ausmusterung geschrieben wurden; eine Freigabe mit einer späteren
-Nummer zählt nicht (siehe \in{Abschnitt}[sec:register]).
+Ein \gl[revoked-key]{widerrufener Schlüssel} macht seine Freigaben ungültig.
+Bei einem \gl[retired-key]{ausgemusterten} zählen die Freigaben,
+die vor der Ausmusterung geschrieben wurden;
+eine Freigabe mit einer späteren Nummer zählt nicht (siehe \in{Abschnitt}[sec:register]).
 Die Neuzählung nennt zu jeder Freigabe, die nicht zählt, den Grund.
 
 Die Neuzählung ist eine reine Funktion des Pull Requests, des aktuellen Kopfes, der Schreiber,
@@ -448,13 +457,13 @@ oder Schreiber, hält die Signatur, und zählt die Identität schon?
 Die erste Frage, die eine Freigabe nicht besteht, liefert den Grund.
 Die Invariante lautet: Die zählenden Freigaben nennen alle den aktuellen Kopf, kein Reviewer ist
 Eröffner oder Schreiber, und keine Identität kommt zweimal vor.
-Weil sie nur das Log, den Verlauf, das Register des Basis-Commits und die Erklärungen liest,
+Weil sie nur das Log, den \gl{history}, das Register des Basis-Commits und die Erklärungen liest,
 ergibt eine Wiederholung bei gleichem Kopf dasselbe, gleichgültig, wer die Einträge schrieb.
 Die Folge der Fragen legt auch fest, welche Freigabe einer Identität zählt:
 Eine frühere Freigabe mit ungültiger Signatur nimmt der späteren den Platz nicht,
 denn nur zählende Freigaben schliessen eine Wiederholung aus.
 Der Kopf ist der Hash des Commits, und der Hash bestimmt den ganzen Verlauf darunter
-(Inhaltsadressierung); eine Freigabe gilt darum für genau diese Änderung.
+(\gl{content-addressing}); eine Freigabe gilt darum für genau diese Änderung.
 Die Schreiber findet ein Durchlauf über das Log, der jeden Commit einmal liest.
 Die Kosten sind $O(a\,(w+a))$ für $a$ Freigaben und $w$ Schreiber,
 dazu eine Prüfung der Signatur je Freigabe, die bis zu ihr kommt.
@@ -471,7 +480,7 @@ Das Verfahren steht nicht im Kursbuch; es braucht Mengen und Hashtabellen
 Eine Merge-Queue mit globaler Sperre hält jede Änderung an, solange eine andere getestet wird.
 Bei vielen Schreibern, Menschen wie Agenten, wächst die Wartezeit mit ihrer Zahl und mit der
 Dauer einer Prüfung.
-Das Gate (ADR-019) verzichtet auf die globale Sperre:
+Das Gate (\adr{019}) verzichtet auf die globale Sperre:
 Prüfungen laufen nebeneinander, und die einzige Serialisierung ist die Zeigerbewegung von
 \type{main}.
 Dafür muss es klären, was ein grünes Prüfergebnis noch heisst, wenn während des Laufs andere
@@ -479,8 +488,8 @@ Dafür muss es klären, was ein grünes Prüfergebnis noch heisst, wenn während
 
 Der Kern des Gates ist umgesetzt: die Regel nach Stufe, der optimistische Tausch, die Objekte vor
 der Sperre und die Schranken (Pause bei roter Spitze mit der Ausnahme für eine erklärte Behebung,
-Reservierung und Fenster ungeprüfter Commits).
-Seit Phase 5 prüft das Gate nach der Policy auch die Freigaben (ADR-004) und die Eskalation bei
+Reservierung und \gl{unverified-window}).
+Seit Phase 5 prüft das Gate nach der Policy auch die Freigaben (\adr{004}) und die Eskalation bei
 abgeschwächten Tests, mit derselben Funktion, die ein Hub aufruft
 (\in{Abschnitt}[sec:main-verdict]).
 Noch nicht umgesetzt ist die Regel, dass die Autoren einer Änderung registrierte Akteure sind;
@@ -491,7 +500,7 @@ angeschlossen;
 mit einer eigenen Stufe fragt das Gate keine Freigaben ab.
 Folgt \type{main} einem Remote, läuft der optimistische Tausch seit Phase 5 über das Netz
 (\in{Abschnitt}[sec:main-moves]): Der Kern baut $M$ auf der Spitze des Hubs, ohne etwas zu
-bewegen, und das lokale \type{main} folgt erst der Quittung des Hubs.
+bewegen, und das lokale \type{main} folgt erst der \gl{receipt} des Hubs.
 Ein \type{Stale} des Hubs startet den nächsten Versuch wie ein \type{Stale} der lokalen Sperre,
 mit derselben Obergrenze von acht Versuchen.
 \type{pr merge} geht diesen Weg, sobald die Eröffnung das Repository eines Hubs nennt.
@@ -500,13 +509,15 @@ mit derselben Obergrenze von acht Versuchen.
 
 Ob eine Änderung auf \type{main} darf, entscheidet eine einzige Funktion
 (\type{judge_main}).
-Das lokale Gate ruft sie in jedem Versuch auf, und ein Hub ruft sie für ein Ref-Update auf, das
-\type{main} bewegt (\in{Abschnitt}[sec:hub-gate]).
+Das lokale Gate ruft sie in jedem Versuch auf,
+und ein Hub ruft sie für ein \gl{ref-update} auf, das \type{main} bewegt
+(\in{Abschnitt}[sec:hub-gate]).
 Sie liest nur den Objektspeicher und das, was ihr Aufrufer übergibt: die Faltung der
 Erklärungen, die Reihenfolge, in der er sie hält, die Köpfe seiner Branches, das Register und die
 Policy der Spitze $T$ und seine Zeit.
-Ein Log, eine Aufzeichnung, eine Sperre oder eine Arbeitskopie braucht sie nicht, und sie
-erzeugt keinen Commit; nur der Tree-Merge schreibt Blobs und Trees.
+Ein Log, eine \gl[record-of-ref-updates]{Aufzeichnung}, eine Sperre
+oder eine \gl[working-copy]{Arbeitskopie} braucht sie nicht, und sie erzeugt keinen Commit;
+nur der \gl{tree-merge} schreibt \gl[blob]{Blobs} und \gl[tree]{Trees}.
 
 \startitemize[n]
 \item Der Branch steht auf dem Kopf, den die Eröffnung nennt.
@@ -534,10 +545,10 @@ des Eintrags, der eine Erklärung platziert, der Hub nach ihrem Platz in seiner 
 
 Ein Leser ohne Klon möchte wissen, ob ein Pull Request jetzt landen würde und warum nicht.
 Ein Agent ohne Klon baut den Merge-Commit $M$ selbst und braucht vorher den Tree, den $M$ haben
-muss (ADR-015).
+muss (\adr{015}).
 Das Urteil über \type{main} schreibt aber die Blobs und Trees seines Merges in den Speicher, und
 auf dem Hub fragt es nur die annehmende Operation, wenn $M$ schon da ist.
-Die Vorschau des Urteils (\adr{031}) beantwortet die Frage vorher und schreibt nichts.
+Die \gl{preview-of-the-verdict} (\adr{031}) beantwortet die Frage vorher und schreibt nichts.
 
 \startitemize[n]
 \item Der Hub prüft, ob der Anfragende das Repository lesen darf.
@@ -584,10 +595,10 @@ Ref-Update auf (\type{Repository::preview_main}).
 \startitemize[n]
 \item Das Gate liest die Spitze \type{T} von \type{main} und führt die Änderung darauf zusammen.
 Das Ergebnis ist der Commit \type{M}, der Squash-Commit der Änderung auf \type{T}
-(ADR-006); \type{main} bleibt linear.
+(\adr{006}); \type{main} bleibt linear.
 \item Es wendet die Regel nach Risikostufe (\in{Tabelle}[tab:gate-rule])
 auf die vorhandenen Prüfergebnisse an.
-\item Es setzt \type{main} von \type{T} auf \type{M}, per Compare-and-swap (ADR-008).
+\item Es setzt \type{main} von \type{T} auf \type{M}, per Compare-and-swap (\adr{008}).
 Hat eine andere Änderung \type{main} inzwischen bewegt, oder hält sie noch die Sperre,
 scheitert die Zeigerbewegung, und das Gate beginnt bei Schritt 1 mit der neuen Spitze.
 \stopitemize
@@ -596,7 +607,7 @@ Während eine Prüfung läuft, hält niemand eine Sperre.
 Die Sperre der Referenzen gilt für eine Änderung, nie für eine Prüfung.
 Das Gate schreibt die Objekte des Merges vor der Sperre.
 Unter der Sperre bleiben die Prüfung der Spitze, der Eintrag des Operation Logs und die
-Zeigerbewegung (ADR-008, ADR-011).
+Zeigerbewegung (\adr{008}, \adr{011}).
 Ein Purge könnte unreferenzierte Objekte löschen; deshalb prüft das Gate unter der Sperre,
 ob \type{M} im Speicher liegt, und beginnt sonst von vorn.
 \type{track}, \type{commit}, \type{status} und \type{op restore} nehmen die Sperre weiterhin
@@ -619,7 +630,7 @@ beginnt das Gate bei Schritt 1 von vorn, höchstens achtmal;
 nach einer gehaltenen Sperre wartet es kurz.
 Danach meldet es, dass die Änderung umkämpft ist, und nennt den Grund des letzten Versuchs.
 Jeder gescheiterte Versuch lässt die Objekte seines Merges im Speicher zurück; keine Referenz
-erreicht sie, und ein Purge räumt sie ab (ADR-014).
+erreicht sie, und ein Purge räumt sie ab (\adr{014}).
 Diese Grenze ist technisch und nicht die Reservierung gegen Aushungern (siehe unten).
 \in{Abbildung}[fig:gate-crash] zeigt die Absturzpunkte des Gates,
 \in{Abbildung}[fig:gate-pointers] die Zeiger vor dem Gate, nach ihm und nach einem Absturz
@@ -645,7 +656,7 @@ Ein Prüfergebnis hält deshalb zwei Commits fest, den geprüften und die Basis,
 Ein Ergebnis hat genau eine Basis; ein Lauf gegen eine andere Spitze ist ein anderes Ergebnis.
 Ein Lauf auf der Spitze von \type{main} selbst, wie ihn die Prüfung nach dem Merge macht
 (siehe \quotation{Die rote Spitze und die Schranken}), hat keine Basis.
-Ob ein Ergebnis nach einer Bewegung von \type{main} genügt, bestimmt die Risikostufe aus ADR-004
+Ob ein Ergebnis nach einer Bewegung von \type{main} genügt, bestimmt die Risikostufe aus \adr{004}
 (\in{Tabelle}[tab:gate-rule]).
 
 \startplacetable[title={Welches Prüfergebnis zählt, und wie lange es nach einer Bewegung von main
@@ -696,12 +707,12 @@ eröffnet und keinen Commit in \type{tip..head} geschrieben hat (das sind die Co
 Änderung gegenüber der Spitze, auf die der Merge läuft).
 Dasselbe gilt für Sponsoren: Kein Agent zählt, dessen Sponsor eröffnet oder einen Commit
 geschrieben hat, und kein Sponsor eines Agenten, der das getan hat.
-\quotation{Unabhängig} heisst in ADR-004 also: verschiedene Akteur-IDs, zusammen mit dem Verbot
+\quotation{Unabhängig} heisst in \adr{004} also: verschiedene Akteur-IDs, zusammen mit dem Verbot
 der Selbstfreigabe.
 Es zählt die Identität; \type{model} und \type{session} beschreiben nur, daher lässt sich eine
 stärkere Unabhängigkeit nicht prüfen,
 und zwei Agenten desselben Sponsors zählen als zwei Prüfungen und zwei Freigaben.
-Der Mensch bei den Stufen 2 und 3 bleibt der Anker (ADR-004, ADR-019).
+Der Mensch bei den Stufen 2 und 3 bleibt die letzte Instanz (\adr{004}, \adr{019}).
 
 In einem Repository mit Register zählt ein Ergebnis ausserdem nur mit einer Signatur:
 Der Schreiber signiert die Erklärung mit einem Schlüssel, den das Register für ihn führt,
@@ -718,15 +729,16 @@ Er macht seinen Commit aber nur rot und lockert keine Schranke (siehe
 
 Ein Konflikt gelangt nie nach \type{main}.
 Hat der Merge in Schritt 1 einen, lehnt das Gate ab und gibt die Änderung an ihren Autor zurück.
-Der Autor, der Schreibinhaber des Branches (ADR-004), spielt ihn mit \type{rebase} auf die neue
+Der Autor, der Schreibinhaber des Branches (\adr{004}), spielt ihn mit \type{rebase} auf die neue
 Spitze neu auf; die umgeschriebenen Commits tragen den Konflikt als Daten
 (\in{Kapitel}[chap:phase3]).
 Er löst ihn und pusht erneut.
-Lehnt \type{rebase} ab, etwa bei einem Merge-Commit im Bereich, ist das ein gewöhnlicher Fehler,
-und der Autor entscheidet von Hand.
+Lehnt \type{rebase} ab, etwa bei einem \gl{merge-commit} im Bereich,
+ist das ein gewöhnlicher Fehler, und der Autor entscheidet von Hand.
 Das Konfliktmodell der Phase 3 ist die Voraussetzung: Mit Markierungen in den Dateien liesse sich
 ein Konflikt nicht als Commit zurückgeben.
-\in{Abbildung}[fig:conflict-gate] zeigt den Konflikt im Merge und den semantischen Konflikt,
+\in{Abbildung}[fig:conflict-gate] zeigt den Konflikt im Merge
+und den \gl[semantic-conflict]{semantischen Konflikt},
 die das Gate an verschiedenen Stellen erkennt.
 
 \startplacefigure[title={Konflikte am Merge-Gate: im Merge und auf der Spitze von main},
@@ -741,9 +753,9 @@ Konflikt.
 Nur ein Lauf auf der Spitze von \type{main} erkennt ihn.
 Der Lauf deckt die Spitze zum Zeitpunkt seines Starts ab; was währenddessen landet, deckt der
 nächste Lauf ab.
-Die letzte grüne Spitze ist der neueste Commit von \type{main}, den ein beendeter Lauf ohne
-Basis erfolgreich abdeckte; ein Lauf auf einem Commit ausserhalb von \type{main} oder mit Basis
-zählt nicht.
+Die \gl[last-green-tip]{letzte grüne Spitze} ist der neueste Commit von \type{main},
+den ein beendeter Lauf ohne Basis erfolgreich abdeckte;
+ein Lauf auf einem Commit ausserhalb von \type{main} oder mit Basis zählt nicht.
 Die erste rote Spitze ist der älteste Commit danach, den ein beendeter Lauf mit Fehler abdeckte.
 Ein späterer fehlgeschlagener Lauf auf demselben Commit nimmt einen erfolgreichen nicht zurück;
 er bleibt im Log, und das Gate sucht danach die erste rote Spitze.
@@ -782,7 +794,7 @@ Lauf, dessen Erklärung sein Schreiber signiert hat, ein fehlgeschlagener ebenso
 erfolgreicher.
 Eine Änderung, die warten muss, endet mit einer Meldung; das Gate schreibt dafür keinen Eintrag,
 keinen Commit \type{M} und bewegt keine Referenz (die Blobs und Trees des Merges können im
-Speicher bleiben, ADR-014).
+Speicher bleiben, \adr{014}).
 
 {\bf Die Pause.}
 Solange die letzte geprüfte Spitze rot ist, landen keine Änderungen der Stufen 2 und 3; die
@@ -805,7 +817,7 @@ Das rechnet das Gate als reine Funktion über die beiden Diffs, niemand muss es 
 eine Änderung, die nur eine Behebung erklärt, erhält keine Ausnahme.
 Die Prüfungen der Behebung folgen der Regeltabelle:
 Die Stufen 2 und 3 brauchen ein Ergebnis mit der aktuellen Spitze als Basis,
-die Stufen 0 und 1 einen sauberen Merge darauf.
+die Stufen 0 und 1 einen \gl[clean-merge]{sauberen Merge} darauf.
 
 {\bf Das Fenster ungeprüfter Commits.}
 Die Policy kennt \type{max-unverified} (Standard 10).
@@ -878,7 +890,7 @@ Dafür treten rote Spitzen auf, im Verhältnis zur Rate der semantischen Konflik
 Änderungen muss repariert werden, statt dass alle warten.
 Verworfen sind eine Queue mit globaler Sperre, eine Queue mit spekulativen Batches, die Prüfung
 jeder Änderung bei jeder Bewegung von \type{main} und der Verzicht auf die Prüfung nach dem Merge;
-die Gründe stehen in ADR-019.
+die Gründe stehen in \adr{019}.
 
 \startinfobox
 {\bf Namen im Code.}
@@ -899,11 +911,11 @@ ruft es auf.
 
 \section[sec:signatures]{Signaturen}
 
-Dieser Abschnitt beschreibt, wie der Kern Beweise signiert und prüft.
-Das Verfahren steht in ADR-003 fest: SSHSIG mit Ed25519, und die Wahl der Bibliothek in ADR-020.
+Dieser Abschnitt beschreibt, wie der Kern \gl[proof]{Beweise} signiert und prüft.
+Das Verfahren steht in \adr{003} fest: SSHSIG mit Ed25519, und die Wahl der Bibliothek in \adr{020}.
 Commits sind nicht signiert.
 Ein Beweis signiert einen Eintrag des Operation Logs, eine signierte Erklärung oder die
-Mitzeichnung eines Sponsors.
+\gl{co-signature} eines Sponsors.
 
 {\bf Was signiert wird.}
 Signiert wird nicht die Nutzlast allein.
@@ -973,7 +985,7 @@ einem Hardware-Token liegt und es nie verlässt.
 Das Hardware-Token signiert ausser der Nachricht ein Byte mit Merkmalen und einen Zähler, und
 eines der Merkmale sagt, dass jemand es berührt hat (\quotation{Benutzer anwesend}).
 Der Kern verlangt dieses Merkmal bei jeder Signatur eines solchen Schlüssels, ohne Ausnahme nach
-Typ des Beweises (ADR-020).
+Typ des Beweises (\adr{020}).
 Er liest es erst, nachdem die Signatur gilt: Die Merkmale sind mitsigniert, also kann niemand
 eines nachträglich setzen, ohne die Signatur zu zerstören.
 Weder \type{ssh-keygen -Y verify} noch die Bibliothek \type{ssh-key} prüft es; diese Prüfung
@@ -989,7 +1001,7 @@ Ein Schlüssel, der mit \type{ssh-keygen -O no-touch-required} entstand, verlang
 Seinem öffentlichen Teil sieht man das nicht an, das Register nimmt ihn also auf.
 Eine Signatur ohne das Merkmal zählt nie, und mit \type{sk-dummy} trägt keine seiner Signaturen
 das Merkmal; der erprobte YubiKey liefert für einen solchen Schlüssel ebenfalls Signaturen ohne
-das Merkmal (Lauf von Hand, ADR-020).
+das Merkmal (Lauf von Hand, \adr{020}).
 Wer ein Repository mit einem solchen Schlüssel als einzigem Owner-Schlüssel in den durchsetzenden
 Modus führt, kann mit ihm dort nichts beweisen und muss zuerst einen anderen Schlüssel ins
 Register bringen; der Schritt in den Modus hat keinen Weg zurück.
@@ -1003,10 +1015,11 @@ Hardware-Token ohne Aufforderung.
 Ist die Datei da, aber unbrauchbar, nennt eine Warnung den Grund und bittet für den Fall eines
 Hardware-Tokens um die Berührung.
 Wer eine spätere Berührung auslässt, macht nicht rückgängig, was vorher geschah.
-Wo eine Berührung auf etwas Geschriebenes folgt, sagt Stemma das deshalb vorher: vor dem Anker,
-dass der Push schon geschehen ist, vor der zweiten Berührung von \type{lease override},
-dass die Lease schon übernommen ist, und vor der Anmeldung, mit der ein Befehl seine Erklärung an
-einen Hub übermittelt, dass der Eintrag schon geschrieben ist.
+Wo eine Berührung auf etwas Geschriebenes folgt, sagt Stemma das deshalb vorher:
+vor dem \gl{anchor}, dass der Push schon geschehen ist,
+vor der zweiten Berührung von \type{lease override}, dass die Lease schon übernommen ist,
+und vor der \gl{sign-in}, mit der ein Befehl seine Erklärung an einen Hub übermittelt,
+dass der Eintrag schon geschrieben ist.
 Das geht nur, wo die Datei des öffentlichen Schlüssels da ist.
 
 {\bf Tests.}
@@ -1019,16 +1032,16 @@ schlägt ein solcher Test stattdessen fehl,
 damit ein Lauf ohne \type{ssh-keygen} nicht unbemerkt nichts prüft.
 Die Signaturen eines Hardware-Schlüssels stammen in den Tests aus einem Nachbau im Prozess und aus
 \type{sk-dummy}, dem nachgebildeten Hardware-Token von OpenSSH;
-mit einem echten YubiKey lief von Hand nur \type{ssh-keygen}, kein Befehl von Stemma (ADR-020).
+mit einem echten YubiKey lief von Hand nur \type{ssh-keygen}, kein Befehl von Stemma (\adr{020}).
 
 \section[sec:policy-file]{Die Policy-Datei}
 
-Die Risikostufen von ADR-004 stehen in der Datei \type{.stemma-policy} im Wurzelverzeichnis.
+Die Risikostufen von \adr{004} stehen in der Datei \type{.stemma-policy} im Wurzelverzeichnis.
 Der Leser in \type{stemma-core} (\type{policy.rs}) ist umgesetzt;
 er liest die Bytes der Datei, und \type{Repository::policy_at} wählt die Fassung des
 Basis-Commits.
 Die Datei ist zeilenweise aufgebaut und ohne neue Abhängigkeit lesbar.
-Sie ist so streng wie die Ausschlussdatei \type{.stemmaignore} (ADR-012):
+Sie ist so streng wie die \gl{exclusion-file} \type{.stemmaignore} (\adr{012}):
 gleiche Grenzen für Zeilen und Datei, ein einheitliches Zeilenende, keine wiederholte Zeile,
 und eine Zeile, die der Leser nicht kennt, ist ein Fehler mit ihrer Nummer.
 
@@ -1079,7 +1092,7 @@ Wo ein Fehler die Regeln selbst trifft, soll ein Mensch ihn verantworten.
 
 {\bf Auch der Code der Rechte hat Stufe 3.}
 Die Policy-Datei und das Akteursregister haben Stufe 3, und der Kern senkt sie nie.
-ADR-004 setzt auch Signaturen, Schlüssel und Rechte auf Stufe 3,
+\adr{004} setzt auch Signaturen, Schlüssel und Rechte auf Stufe 3,
 und der Entwurf der Policy dieses Repositorys führt \type{actor.rs} und \type{allowed.rs} auf.
 Der Grund ist derselbe:
 Wer diesen Code ändern darf, könnte die Prüfung schwächen,
@@ -1140,7 +1153,7 @@ Eine andere Version oder ein fehlender Kopf macht die Datei ungültig.
 Leere Zeilen und Kommentare mit \type{\#} sind erlaubt.
 Jede weitere Zeile hat eine der neun Formen von \in{Tabelle}[tab:policy-lines].
 Version 2 fügt die Zeile \type{demand-namespace-owners} hinzu, die nur in einer
-Namespace-Policy wirkt (\in{Abschnitt}[sec:namespaces]).
+\gl{namespace-policy} wirkt (\in{Abschnitt}[sec:namespaces]).
 In einer Datei der Version 1 ist sie ungültig, und ein Programm, das nur Version 1 kennt, lehnt
 schon den Kopf der Version 2 ab:
 Keine Datei mit der neuen Zeile wird je ohne sie gelesen.
@@ -1191,21 +1204,23 @@ Zusicherung; ein letzter Name, der mit \type{debug_} beginnt, zählt nur im Debu
 \stopxrow
 \startxrow[bottomframe=on]
 \startxcell \type{demand-namespace-owners} \stopxcell
-\startxcell Nur Version 2: Das Register jedes Repositorys des Namespace führt die menschlichen
-Owner des Namespace-Repositorys als Owner (nur in einer Namespace-Policy wirksam). \stopxcell
+\startxcell Nur Version 2: Das Register jedes Repositorys des \gl{namespace} führt die menschlichen
+Owner des \gl[namespace-repository]{Namespace-Repositorys} als Owner
+(nur in einer Namespace-Policy wirksam). \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
 
-Das Muster hat die Sprache von ADR-012, mit einer Ausnahme:
-Der Name \type{.stemmaignore} ist erlaubt, denn ADR-004 gibt der Datei die Stufe 2.
+Das Muster hat die Sprache von \adr{012}, mit einer Ausnahme:
+Der Name \type{.stemmaignore} ist erlaubt, denn \adr{004} gibt der Datei die Stufe 2.
 \type{lease}, \type{reservation}, \type{max-unverified} und \type{weakened-level} stehen
 höchstens einmal, \type{approvals} einmal je Stufe,
 \type{operation} einmal je Name und \type{assertion} einmal je Pfad (höchstens 64 Zeilen).
 
 {\bf Welche Policy gilt.}
 Das Gate und die Lease lesen die Policy des Basis-Commits, also der Spitze von \type{main},
-nie die des Arbeitsverzeichnisses und nie die des Branches, der geprüft wird.
+nie die des \gl[working-directory]{Arbeitsverzeichnisses}
+und nie die des Branches, der geprüft wird.
 Wer die Policy ändert, steht damit noch unter der Policy davor.
 Hat ein Fetch eine Namespace-Policy gebracht, wertet das Gate sie neben der Policy der Spitze
 aus und nimmt das Maximum, wie der Hub (\in{Abschnitt}[sec:namespaces]).
@@ -1236,7 +1251,7 @@ Schranken anwendet (\in{Abschnitt}[sec:merge-gate]), und in der Zeile \type{leas
 Lease (im Code \type{claim_lease_by_policy}).
 
 Ein Auszug aus dem Entwurf der \type{.stemma-policy} dieses Repositorys
-(er folgt der Tabelle der Pfade von ADR-004, den Regeln 7 und 8 und ADR-014;
+(er folgt der Tabelle der Pfade von \adr{004}, den Regeln 7 und 8 und \adr{014};
 der Owner hat ihn noch nicht signiert, und er gilt noch nicht):
 
 \starttyping
@@ -1266,7 +1281,7 @@ Ein Pfad, den keine Zeile nennt, hat Stufe 2; ein neues Verzeichnis senkt die St
 aus Versehen.
 Nennen mehrere Zeilen einen Pfad, gilt die höchste Stufe, und die Reihenfolge der Zeilen
 spielt keine Rolle.
-Ein Muster trifft wie in ADR-012 auch ein Verzeichnis und damit alles darunter;
+Ein Muster trifft wie in \adr{012} auch ein Verzeichnis und damit alles darunter;
 eine Zeile für Verzeichnisse endet mit \type{/}.
 Die Zeit einer Auswertung ist begrenzt:
 höchstens 1024 \type{level}-Zeilen und Pfade bis 128 Teile;
@@ -1295,12 +1310,12 @@ Die Zahl der Freigaben von Agenten je Stufe (1, 2, 2 und 0) und die Stufe der Op
 \type{restore}, \type{snapshot}, \type{tag} und \type{untag} (je 2) sind der Boden des Kerns;
 eine Zeile darunter macht die Policy ungültig.
 Eine andere Operation steht nie unter Stufe 2, und die Freigaben je Stufe nie über 8.
-Die Operation \type{purge} bleibt allein dem Menschen vorbehalten (ADR-014), auch wenn die Policy
+Die Operation \type{purge} bleibt allein dem Menschen vorbehalten (\adr{014}), auch wenn die Policy
 nichts über sie sagt.
 Die Lease dauert ohne Zeile 60 Minuten; die Grenzen von 5 Minuten und 24 Stunden liegen im Code.
 
 {\bf Abgeschwächte Tests.}
-Regel 10 von ADR-004 hebt eine Änderung auf Stufe 2 an, wenn sie bestehende Zusicherungen
+Regel 10 von \adr{004} hebt eine Änderung auf Stufe 2 an, wenn sie bestehende Zusicherungen
 lockert oder löscht.
 Das ist nötig, weil Dateien unter \type{tests/} Stufe 0 haben:
 Ohne die Regel könnte eine Änderung der Stufe 0 das Sicherheitsnetz entfernen.
@@ -1383,7 +1398,7 @@ eine abgelehnte hat eine Meldung mit endender Ursachenkette.
 \section[sec:register]{Das Akteursregister}
 
 Das Akteursregister bindet jede Identität, einen Menschen oder einen Agenten, an Schlüssel
-(ADR-003, ADR-004).
+(\adr{003}, \adr{004}).
 Es liegt als Datei \type{.stemma-actors/register} im Repository und hat Stufe~3.
 Eine Signatur gilt nur gegen das Register des Basis-Commits, und eine Uhr kommt nirgends vor:
 Der Zeitpunkt eines Schlüssels ist eine Position im Operation Log, die Nummer eines Eintrags.
@@ -1435,7 +1450,7 @@ Datei mit einem an der ersten Zeile ab, statt den Schlüssel für einen Schaden 
 Ein Hardware-Schlüssel in einer Datei der Version~1 oder~2 ist ebenso ein Fehler wie eine Version~3
 ohne einen.
 Das Format des Repositorys steigt aus demselben Grund auf Version~25, beim nächsten Eintrag des
-Logs (ADR-009).
+Logs (\adr{009}).
 
 {\bf Agenten.}
 Ein Agent hat einen eigenen Eintrag mit eigenem Schlüssel und eigener Rolle.
@@ -1495,7 +1510,8 @@ die Nummer, die der nächste Eintrag erhält.
 
 Diese Nummer gilt nur in dem Log, das sie geschrieben hat, denn jeder Klon zählt seine Einträge
 selbst.
-Seit Phase~5 nennt die Grenze deshalb die ID dieses Logs, und die Datei steigt auf Version~2:
+Seit Phase~5 nennt die Grenze deshalb die \gl[log-id]{ID dieses Logs},
+und die Datei steigt auf Version~2:
 
 \starttyping
 stemma-register 2
@@ -1536,7 +1552,7 @@ Dann ist das Repository durchsetzend, und der Schritt hat keinen Weg zurück:
 Die Datei \type{.stemma/enforcing} hält ihn fest, und ein durchsetzendes Repository,
 dessen Basis kein Register hat, ist beschädigt und nicht offen (Exit-Code 5 bei \type{op verify}).
 Vor dem ersten Commit liest der Kern die Datei des Arbeitsverzeichnisses,
-danach die Fassung des Commits, auf den HEAD zeigt.
+danach die Fassung des Commits, auf den \gl{head} zeigt.
 
 {\bf Der verifizierte Akteur.}
 Der Kern nimmt für ein durchsetzendes Repository einen Akteur, dessen Beweis das Register
@@ -1576,7 +1592,7 @@ Darum prüft \type{op verify} den Beweis eines Stubs, der keine Freigabe ersetzt
 gegen den Hash;
 nur der Beweis des Stubs einer Freigabe und der eines älteren Stubs ohne Art
 bleibt ungeprüft.
-Die Art steht im Stub, aber nicht im Hash des Eintrags (ADR-011).
+Die Art steht im Stub, aber nicht im Hash des Eintrags (\adr{011}).
 Eine Beweisdatei schreibt der Owner-Override;
 die weiteren Operationen, deren Regel vom Akteur abhängt, folgen mit den restlichen Teilen von
 Phase~4.
@@ -1676,10 +1692,11 @@ Die Grenzen sammelt \in{Kapitel}[chap:outlook].
 Der Agent arbeitet im Worktree \type{notizen-agent} auf dem Branch \type{agent-arbeit}.
 Die Änderung soll auf \type{main}, und \type{main} ändert sich nur durch einen Pull Request.
 Weil der Agent sie geschrieben hat, darf er sie weder freigeben noch prüfen;
-für die Prüfung gilt das auch für seinen Sponsor (ADR-019).
+für die Prüfung gilt das auch für seinen Sponsor (\adr{019}).
 
 {\bf Die Befehle.}
-Daniel legt den Worktree an und macht den Agenten zu seinem Eigentümer.
+Daniel legt den Worktree an
+und macht den Agenten zu seinem \gl[owner-of-the-working-copy]{Eigentümer}.
 Der Agent nimmt die Lease, schreibt eine Datei und committet sie, und eröffnet den Pull Request:
 
 \starttyping
@@ -1713,8 +1730,8 @@ expires 1796592295
 \stoptyping
 
 Das Log hält fest, was ein Befehl geändert hat.
-Der Eintrag 10 (\type{worktree-add}) bewegt \type{agent-arbeit}, HEAD und den Working-Copy-Commit
-des Worktrees.
+Der Eintrag 10 (\type{worktree-add}) bewegt \type{agent-arbeit}, HEAD
+und den \gl{working-copy-commit} des Worktrees.
 Der Eintrag 11 (\type{lease-acquire}) nennt Branch und Ablauf, aber keinen Commit und keinen Zeiger.
 Die Einträge 12 und 13 sind \type{track} und \type{commit} des Agenten mit der Zeile
 \type{worktree notizen-agent};
@@ -1747,7 +1764,7 @@ Die erste Ablehnung ist das Verbot, die eigene Arbeit freizugeben; es gilt auf j
 Die zweite folgt aus der Unabhängigkeit der Prüfung:
 Auf den Stufen 2 und 3 zählt eine Prüfung nur, wenn ihr Schreiber weder den Pull Request
 eröffnet noch einen Commit der Änderung geschrieben hat und kein Sponsor eines dieser Akteure ist
-(ADR-019).
+(\adr{019}).
 Das Ergebnis des Agenten zählt also nicht, und ein Ergebnis von Daniel als Sponsor ebenso wenig.
 Ein \type{check} und ein \type{pr-approve} legen eine Erklärung in \type{.stemma/statements/} ab,
 und die Ablehnungen schreiben nichts: Das Log bleibt bei Eintrag 15.
@@ -1776,18 +1793,18 @@ lib.rs  main.rs
 
 Der Eintrag 17 ist die Freigabe, der Eintrag 18 \type{gate-merge} mit der Bewegung von \type{main}
 von \type{b3:11ff…015e} nach \type{b3:db0a…bfb4}, der Eintrag 19 \type{pr-merge}.
-Die Änderung landet als Squash-Commit auf der Spitze (ADR-006);
+Die Änderung landet als Squash-Commit auf der Spitze (\adr{006});
 \type{pr list} zeigt den Pull Request nun als \type{merged}.
 
 Das Gate bewegt nur \type{main}: Es hält keine Sperre, während es arbeitet,
-und wartet auf kein Arbeitsverzeichnis (ADR-019).
+und wartet auf kein Arbeitsverzeichnis (\adr{019}).
 Nach \type{pr-merge} steht der Haupt-Worktree deshalb zunächst auf dem alten Stand.
 Der Elternteil seines Working-Copy-Commits ist nicht mehr die Spitze, \type{src/lib.rs} fehlt,
 und ein \type{commit} würde ablehnen, weil \type{main} und der Elternteil auseinanderlaufen.
 Darum zieht \type{pr merge} in einem zweiten Schritt den Worktree nach, der \type{main}
 ausgecheckt hat (\in{Abbildung}[fig:gate-catch-up]).
 Der Schritt ist ein \type{switch} auf \type{main} in diesem Worktree:
-Ein Snapshot sichert ungesicherte Änderungen, auf der Spitze entsteht ein neuer
+Ein \gl{snapshot} sichert ungesicherte Änderungen, auf der Spitze entsteht ein neuer
 Working-Copy-Commit, und die Checkout-Schicht bringt das Arbeitsverzeichnis auf dessen Baum.
 Der Eintrag 20 (\type{switch}) nennt nur die Bewegung des Working-Copy-Commits; HEAD bleibt.
 \type{op restore 20} nimmt den Schritt zurück und lässt den Merge, wie er ist.
@@ -1807,13 +1824,14 @@ Der Merge gilt in jedem dieser Fälle;
 \startitemize
 \item Die Arbeitskopie gehört einem anderen Akteur, etwa wenn ein Agent mergt,
 während Daniel auf \type{main} steht.
-Nur der Eigentümer sichert eine Arbeitskopie (ADR-010), und \type{pr merge} übernimmt keine.
+Nur der Eigentümer sichert eine Arbeitskopie (\adr{010}), und \type{pr merge} übernimmt keine.
 Der Worktree bleibt stehen, die Ausgabe nennt ihn und seinen Eigentümer,
 und der Befehl endet mit Exit-Code 0.
 \item Das Verzeichnis des Worktrees fehlt oder wurde verschoben.
 Auch dann bleibt er stehen, und der Befehl endet mit Exit-Code 0.
-\item Der Wechsel lehnt ab, bevor er schreibt: Eine unverfolgte Datei steht im Weg einer Datei der
-neuen Spitze, die Sperre der Referenzen ist gehalten,
+\item Der Wechsel lehnt ab, bevor er schreibt:
+Eine \gl[untracked-file]{unverfolgte Datei} steht im Weg einer Datei der neuen Spitze,
+die Sperre der Referenzen ist gehalten,
 oder im Worktree ist ein Befehl nach dem Schreiben seiner Dateien abgebrochen.
 Die Ausgabe nennt den Grund, und der Befehl endet mit Exit-Code 0.
 \item Der Wechsel scheitert, nachdem sein Eintrag im Log steht.
@@ -1946,7 +1964,7 @@ Brought the working copy of the worktree main to the tip of main as entry 36
 To undo it: stemma op restore 36
 \stoptyping
 
-Das Gate schreibt den Eintrag 33 vor der Bewegung (Write-Ahead-Regel, ADR-011).
+Das Gate schreibt den Eintrag 33 vor der Bewegung (\gl{write-ahead-rule}, \adr{011}).
 Die Bewegung scheitert, also bleibt \type{main} stehen, der Pull Request offen,
 und der Eintrag trägt die Zeile \type{! the move did not take effect}.
 Exit-Code 3 meldet einen Eintrag, der geschrieben ist, während der Rest nicht gelang.
@@ -1955,7 +1973,7 @@ mit der Bewegung und den Eintrag 35 mit \type{pr-merge}.
 Daniel steht auf \type{main}, also zieht der Eintrag 36 (\type{switch}) seinen Worktree nach.
 Der Squash-Commit hat eine andere ID als der des gescheiterten Versuchs;
 dessen Commit bleibt im Speicher, erreichbar vom Eintrag 33,
-denn es gibt keine Garbage Collection (ADR-007).
+denn es gibt keine Garbage Collection (\adr{007}).
 \in{Abbildung}[fig:gate-crash] und \in{Abbildung}[fig:gate-pointers] zeigen die Absturzpunkte
 und den Reparaturweg, wenn der Prozess erst nach der Bewegung von \type{main} endet.
 
@@ -1992,7 +2010,7 @@ und lässt sich wiederholen, sobald die Spitze grün ist.
 Der Pull Request 51 nennt mit \type{--repairs main} die rote Spitze als den Commit, den er behebt.
 Eine Behebung landet nur, wenn ihr Merge die Dateien des roten Commits berührt
 und ein unabhängiger Schreiber das rote Ergebnis geschrieben hat;
-eine Behebung, die nur ihren Namen trägt, wartet wie jede andere Änderung (ADR-019).
+eine Behebung, die nur ihren Namen trägt, wartet wie jede andere Änderung (\adr{019}).
 Hier ändert \type{reparatur} die Datei \type{README.md}, die auch \type{ergaenzung} geändert hat.
 Der Eintrag 51 (\type{pr-open}) nennt \type{repairs <Commit>}; die Einträge 52 und 53 sind Prüfung
 und Freigabe von Ana, die Einträge 54 und 55 \type{gate-merge} und \type{pr-merge},
@@ -2101,6 +2119,6 @@ Zwei Fragen des Entwurfs sind selbst offen.
 \startitemize
 \item Schnellweg für triviale Änderungen: Wer darf ihn nutzen?
 \item Merge-Gate: Darf ein Prüfergebnis eine Menge getesteter Basis-Commits nennen
-(offener Punkt in ADR-019)?
+(offener Punkt in \adr{019})?
 Ein billigerer Test als der saubere Merge ist ausserhalb des Umfangs der ersten Version.
 \stopitemize

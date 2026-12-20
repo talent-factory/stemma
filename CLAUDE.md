@@ -14,7 +14,7 @@ Version control system in Rust. See `README.md` for the project overview and `ad
 
 All routine tasks run through `just` (see `justfile`, list with `just`):
 
-- `just ci`: format check, clippy (`-D warnings`), the build of the documentation (`-D warnings`), the line length of the documentation sources (`just doc-lines`), tracked leftovers such as `*.bak` (`just stray-files`), tests. Must pass before every commit. It runs longer than the ten minutes of a foreground
+- `just ci`: format check, clippy (`-D warnings`), the build of the documentation (`-D warnings`), the line length of the documentation sources (`just doc-lines`), the references of the book to its glossary and decisions (`just book-refs`), tracked leftovers such as `*.bak` (`just stray-files`), tests. Must pass before every commit. It runs longer than the ten minutes of a foreground
   call (the tests of `stemma-core` alone take about six): start it with `run_in_background`.
 - `just coverage`: test coverage summary (needs `cargo install cargo-llvm-cov --locked`). Informational, not part of `just ci`.
 - `just deps`: `cargo audit` and `cargo deny check` (configured in `deny.toml`) over the dependency tree (needs `cargo install cargo-audit cargo-deny --locked`). Run it when a dependency is added or updated; not part of `just ci`, because it fetches the advisory database.
@@ -47,7 +47,7 @@ The book (`docs/`) is developed in step with the implementation, not after it.
 - A slice that changes behaviour, a format, or a decision described in a chapter updates that chapter in the same PR. If the update is larger than the slice, the PR links a Plane issue with the `docs` label instead.
 - A new or changed ADR is reflected in the chapter that covers its topic, and in its entry of
   the appendix of decisions (`docs/chapters/14-decisions.tex`; see `docs/agents/book-style.md`,
-  section "Glossary and decisions"). A new ADR gets an entry; the older ADRs get theirs over time.
+  section "Glossary and decisions"). Every ADR has an entry; `just book-refs` checks it.
 - The command line reference (`docs/chapters/12-cli-reference.tex`) is updated with every command or option that is added, renamed, or removed: its synopsis, its arguments, its exit codes, and an example. The help text of the program is the machine-readable source, the appendix explains purpose, behaviour, and failures.
 - Figures are kept as SVG sources and converted for the book; see the figure issue in Plane.
 - Run `just book` whenever a chapter changes. Tick the book item in the PR template, or state why it does not apply.

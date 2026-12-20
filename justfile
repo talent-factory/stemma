@@ -148,9 +148,15 @@ stray-files:
         exit 1
     fi
 
-# All CI checks: format, lint, documentation, line length, stray files, tests.
+# Check the references of the book to its glossary and decisions: every ADR has an entry, every
+# entry is used, every \gl and \adr names an entry, and no chapter writes an ADR as plain text.
 [group('Quality')]
-ci: format-check lint doc-check doc-lines stray-files test
+book-refs:
+    python3 scripts/check-book-refs.py
+
+# All CI checks: format, lint, documentation, line length, book references, stray files, tests.
+[group('Quality')]
+ci: format-check lint doc-check doc-lines book-refs stray-files test
 
 # Fuzz one strict reader, or the line merge, for SECONDS seconds: tree, commit, commit2, actor, index,
 # entry, journal, policy, protocol, or merge_lines.
