@@ -594,6 +594,13 @@
   Der nächste schreibende Befehl desselben Hosts übernimmt sie;
   solange das Journal eines Purge besteht, tun das nur \type{purge --resume} und \type{--abort}.}
 
+\glossaryentry{preview-of-the-verdict}{Vorschau des Urteils}
+  {Was das Gate auf einem Hub jetzt für einen offenen Pull Request entscheiden würde:
+  den Tree, den der Merge-Commit haben muss, dass \type{main} die Änderung schon enthält,
+  oder den Grund der Ablehnung.
+  Sie schreibt nichts und ist keine Freigabe;
+  das Gate entscheidet neu, wenn die Bewegung von \type{main} eintrifft.}
+
 \glossaryentry{revoked-key}{Widerrufener Schlüssel}
   {Ein Schlüssel, den das Akteursregister zurückzieht, weil er kompromittiert sein könnte.
   Es zählen nur die Datensätze, die vor dem Widerruf im Operation Log stehen,

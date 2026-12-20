@@ -545,10 +545,10 @@ des Eintrags, der eine Erklärung platziert, der Hub nach ihrem Platz in seiner 
 
 Ein Leser ohne Klon möchte wissen, ob ein Pull Request jetzt landen würde und warum nicht.
 Ein Agent ohne Klon baut den Merge-Commit $M$ selbst und braucht vorher den Tree, den $M$ haben
-muss (ADR-015).
+muss (\adr{015}).
 Das Urteil über \type{main} schreibt aber die Blobs und Trees seines Merges in den Speicher, und
 auf dem Hub fragt es nur die annehmende Operation, wenn $M$ schon da ist.
-Die Vorschau des Urteils (\adr{031}) beantwortet die Frage vorher und schreibt nichts.
+Die \gl{preview-of-the-verdict} (\adr{031}) beantwortet die Frage vorher und schreibt nichts.
 
 \startitemize[n]
 \item Der Hub prüft, ob der Anfragende das Repository lesen darf.
