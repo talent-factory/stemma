@@ -212,8 +212,14 @@ impl Repository {
                 young += 1;
                 continue;
             }
-            if objects.remove(&id).map_err(failed(&removed))? {
-                removed.push(id);
+            match objects.remove(&id) {
+                Ok(true) => removed.push(id),
+                Ok(false) => {}
+                Err(error) => {
+                    // What was removed loses its entries in the cache all the same.
+                    derived::remove_objects(&self.metadata_dir(), &removed);
+                    return Err(failed(&removed)(error));
+                }
             }
         }
         // An entry of the cache outlives no commit that it is for (ADR-017).

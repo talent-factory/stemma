@@ -37,9 +37,14 @@ pub(super) const BLAME: DerivedKind = DerivedKind::new("blame", 1);
 /// The first line of an entry of [`BLAME`].
 const HEADER: &str = "stemma-blame 1";
 
-/// The largest entry of [`BLAME`] that is read. A file of [`crate::diff::DIFF_SIZE_LIMIT`] bytes
-/// has at most that many lines, and a line of the encoding takes less than 40 bytes.
-const ENTRY_LIMIT: u64 = 64 * crate::diff::DIFF_SIZE_LIMIT as u64;
+/// The most bytes that one line of the file adds to an entry of [`BLAME`]: an origin of its own
+/// (`b3:`, 64 hexadecimal digits, and a newline) and a run of its own (three numbers of at most
+/// ten digits, two spaces, and a newline).
+const BYTES_PER_LINE: u64 = 68 + 33;
+
+/// The bytes of an entry of [`BLAME`] besides its lines: the four lines of its head with the
+/// path.
+const HEAD_BYTES: u64 = 64;
 
 /// The blame of one file at one commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,7 +155,7 @@ impl Repository {
         let Some(parent) = walk.start(commit)?.parents().first().copied() else {
             return Ok(None);
         };
-        if walk.node(parent)?.file.is_none() {
+        if walk.node(parent, Some(commit))?.file.is_none() {
             return Ok(None);
         }
         walk.blame(parent).map(Some)
@@ -187,14 +192,18 @@ impl<'a> Walk<'a> {
     /// Reads the commit where the walk starts; an absent one is [`BlameError::UnknownCommit`].
     fn start(&mut self, commit: CommitId) -> Result<AnyCommit, BlameError> {
         match read_commit(&self.objects, commit, None) {
+            // The caller named the commit: an object of another kind is no commit either.
             Err(HistoryError::Missing { .. }) => Err(BlameError::UnknownCommit { commit }),
+            Err(error) if matches!(error.store_error(), Some(StoreError::KindMismatch { .. })) => {
+                Err(BlameError::UnknownCommit { commit })
+            }
             other => other.map_err(BlameError::History),
         }
     }
 
     fn blame(mut self, commit: CommitId) -> Result<Blame, BlameError> {
         self.start(commit)?;
-        let Some(blob) = self.node(commit)?.file else {
+        let Some(blob) = self.node(commit, None)?.file else {
             return Err(BlameError::NoSuchFile {
                 commit,
                 path: self.path.to_owned(),
@@ -244,7 +253,7 @@ impl<'a> Walk<'a> {
                 stack.pop();
                 continue;
             }
-            let node = self.node(commit)?;
+            let node = self.node(commit, None)?;
             let blob = node
                 .file
                 .expect("the walk visits only commits with the file");
@@ -259,7 +268,7 @@ impl<'a> Walk<'a> {
             // A parent with the same blob: the commit changed nothing at the path.
             let mut same = None;
             for parent in &node.parents {
-                if self.node(*parent)?.file == Some(blob) {
+                if self.node(*parent, Some(commit))?.file == Some(blob) {
                     same = Some(*parent);
                     break;
                 }
@@ -276,7 +285,7 @@ impl<'a> Walk<'a> {
             }
             let mut sources = Vec::new();
             for parent in &node.parents {
-                if let Some(file) = self.node(*parent)?.file {
+                if let Some(file) = self.node(*parent, Some(commit))?.file {
                     if self.is_text(file)? {
                         sources.push((*parent, file));
                     }
@@ -352,29 +361,28 @@ impl<'a> Walk<'a> {
             .collect())
     }
 
-    /// The value of `commit` from the cache, if its entry decodes and fits the file `blob`.
+    /// The value of `commit` from the cache, if its entry decodes and fits the file `blob`. The
+    /// entry must have one origin per line of the file, so the number of lines bounds the bytes
+    /// that are read and what the decoder allocates; anything else is computed again.
     fn cached(
         &mut self,
         commit: CommitId,
         blob: ObjectId,
     ) -> Result<Option<Rc<[Origin]>>, BlameError> {
+        let count = split_lines(&self.blob(blob)?).len();
+        let limit = HEAD_BYTES + self.path.len() as u64 + BYTES_PER_LINE * count as u64;
         let Some(bytes) = derived::read(
             &self.repository.metadata_dir(),
             BLAME,
             commit,
             Some(self.path.as_bytes()),
-            ENTRY_LIMIT,
+            limit,
         ) else {
             return Ok(None);
         };
-        let Some(lines) = decode(self.path, &bytes) else {
+        let Some(lines) = decode(self.path, count, &bytes) else {
             return Ok(None);
         };
-        // The entry must have one origin per line of the file; anything else is computed again.
-        let content = self.blob(blob)?;
-        if lines.len() != split_lines(&content).len() {
-            return Ok(None);
-        }
         let mut value = Vec::with_capacity(lines.len());
         for (origin, line) in lines {
             value.push(Origin {
@@ -402,12 +410,14 @@ impl<'a> Walk<'a> {
             .collect()
     }
 
-    /// Reads a commit and the blob at the path in the tree that shows it.
-    fn node(&mut self, commit: CommitId) -> Result<Rc<Node>, BlameError> {
+    /// Reads a commit and the blob at the path in the tree that shows it. `child` is the commit
+    /// that names it as a parent, for the error of an absent parent; a commit that was read
+    /// before is not read again.
+    fn node(&mut self, commit: CommitId, child: Option<CommitId>) -> Result<Rc<Node>, BlameError> {
         if let Some(node) = self.nodes.get(&commit) {
             return Ok(Rc::clone(node));
         }
-        let read = read_commit(&self.objects, commit, None).map_err(BlameError::History)?;
+        let read = read_commit(&self.objects, commit, child).map_err(BlameError::History)?;
         let view = conflicted::view(&self.objects, &read.tree_sum()).map_err(|source| {
             BlameError::View {
                 commit,
@@ -527,10 +537,12 @@ fn encode(path: &str, lines: &[(CommitId, u32)]) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// Decodes an entry that [`encode`] wrote for `path`. Returns `None` for anything else: another
-/// path, a number out of range, or bytes that are not in the form that `encode` gives for the
-/// value they hold. The last check encodes the value again and compares.
-fn decode(path: &str, bytes: &[u8]) -> Option<Vec<(CommitId, u32)>> {
+/// Decodes an entry that [`encode`] wrote for `path` and a file of `expected` lines. Returns
+/// `None` for anything else: another path, another number of lines, a number out of range, or
+/// bytes that are not in the form that `encode` gives for the value they hold. The number of
+/// lines is checked before anything is allocated for them; the last check encodes the value
+/// again and compares.
+fn decode(path: &str, expected: usize, bytes: &[u8]) -> Option<Vec<(CommitId, u32)>> {
     let text = std::str::from_utf8(bytes).ok()?;
     let mut lines = text.split_terminator('\n');
     if lines.next()? != HEADER || lines.next()?.strip_prefix("path ")? != path {
@@ -538,7 +550,7 @@ fn decode(path: &str, bytes: &[u8]) -> Option<Vec<(CommitId, u32)>> {
     }
     let count: usize = number(lines.next()?.strip_prefix("lines ")?)?;
     let origin_count: usize = number(lines.next()?.strip_prefix("origins ")?)?;
-    if origin_count > count {
+    if count != expected || origin_count > count {
         return None;
     }
     let mut origins = Vec::with_capacity(origin_count);

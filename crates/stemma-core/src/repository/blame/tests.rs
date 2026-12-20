@@ -147,6 +147,7 @@ fn a_damaged_entry_is_computed_again() {
         b"stemma-blame 1\npath b\nlines 2\norigins 1\n",
         b"stemma-blame 1\npath a\nlines 3\norigins 0\n",
         b"\xff\xfe",
+        b"stemma-blame 1\npath a\nlines 18446744073709551615\norigins 18446744073709551615\n",
     ] {
         fs::write(&path, damage).unwrap();
         assert_eq!(repository.blame(second, "a").unwrap(), expected);
@@ -155,6 +156,55 @@ fn a_damaged_entry_is_computed_again() {
     let one_line = encode("a", &[(first, 1)]);
     fs::write(&path, one_line).unwrap();
     assert_eq!(repository.blame(second, "a").unwrap(), expected);
+    // The query stored the value again, in its canonical form.
+    let stored = fs::read(&path).unwrap();
+    assert_eq!(decode("a", 2, &stored).unwrap(), [(first, 1), (second, 2)]);
+}
+
+#[test]
+fn a_new_commit_is_computed_on_the_cached_values_of_its_ancestors() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("a", b"1\n2\n3\n")]);
+    let second = commit(&repository, &[first], 2, &[("a", b"1\nB\n3\n")]);
+    repository.blame(second, "a").unwrap();
+    // A side branch is cached as well; a merge reads one parent from the cache and computes
+    // the other.
+    let side = commit(&repository, &[first], 3, &[("a", b"0\n1\n2\n3\n")]);
+    let third = commit(&repository, &[second], 4, &[("a", b"1\nB\n3\nC\n")]);
+    let merge = commit(
+        &repository,
+        &[third, side],
+        5,
+        &[("a", b"0\n1\nB\n3\nC\nM\n")],
+    );
+    let warm = repository.blame(merge, "a").unwrap();
+    assert_eq!(
+        origins(&warm),
+        [
+            (side, 1),
+            (first, 1),
+            (second, 2),
+            (first, 3),
+            (third, 4),
+            (merge, 6)
+        ]
+    );
+    derived::remove_all(&repository.metadata_dir()).unwrap();
+    assert_eq!(repository.blame(merge, "a").unwrap(), warm);
+}
+
+#[test]
+fn a_start_without_a_change_is_stored_from_the_cached_value_of_its_parent() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("a", b"x\n")]);
+    let cold = repository.blame(first, "a").unwrap();
+    let second = commit(&repository, &[first], 2, &[("a", b"x\n"), ("b", b"y\n")]);
+    assert!(!entry_exists(&repository, second, "a"));
+    let blame = repository.blame(second, "a").unwrap();
+    assert_eq!(origins(&blame), origins(&cold));
+    assert!(entry_exists(&repository, second, "a"));
 }
 
 #[test]
@@ -252,6 +302,11 @@ fn a_wrong_path_or_commit_is_refused() {
         );
         assert_eq!(error.kind(), FailureKind::Other);
     }
+    // The ID of a blob is no commit either.
+    let blob = Blob::new(b"x\n".to_vec()).id().object_id();
+    let error = repository.blame(CommitId::new(blob), "dir/a").unwrap_err();
+    assert!(matches!(error, BlameError::UnknownCommit { .. }), "{error}");
+    assert_eq!(error.kind(), FailureKind::Other);
     let unknown = CommitId::new(ObjectId::from_digest(blake3::hash(b"unknown")));
     let error = repository.blame(unknown, "dir/a").unwrap_err();
     assert!(matches!(error, BlameError::UnknownCommit { .. }), "{error}");
@@ -266,7 +321,14 @@ fn a_missing_parent_is_damage() {
     let absent = CommitId::new(ObjectId::from_digest(blake3::hash(b"absent")));
     let orphan = commit(&repository, &[absent], 1, &[("a", b"x\n")]);
     let error = repository.blame(orphan, "a").unwrap_err();
-    assert!(matches!(error, BlameError::History(_)), "{error}");
+    assert!(
+        matches!(
+            error,
+            BlameError::History(HistoryError::Missing { id, child: Some(child) })
+                if id == absent && child == orphan
+        ),
+        "{error}"
+    );
     assert_eq!(error.kind(), FailureKind::Damaged);
 }
 
@@ -329,6 +391,33 @@ fn the_working_copy_commit_is_not_stored() {
 }
 
 #[test]
+fn the_first_entry_raises_the_format_of_a_repository_with_a_log() {
+    let dir = TempDir::new();
+    let repository =
+        Repository::init(dir.path(), &InitOptions::default(), &actor(), &AllowAll).unwrap();
+    fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    repository
+        .track(&["a.txt".to_owned()], &actor(), &AllowAll)
+        .unwrap();
+    let committed = repository
+        .commit("first", &actor(), &AllowAll)
+        .unwrap()
+        .commit;
+    let meta = repository.metadata_dir();
+    // A repository from before the ID of the log: the rise writes the ID first (ADR-026).
+    fs::write(meta.join("format"), "stemma-repository 18\n").unwrap();
+    fs::remove_file(meta.join("log-id")).unwrap();
+    repository.blame(committed, "a.txt").unwrap();
+    assert_eq!(
+        fs::read_to_string(meta.join("format")).unwrap(),
+        format!("stemma-repository {}\n", super::super::FORMAT_VERSION)
+    );
+    assert!(meta.join("log-id").is_file());
+    let reopened = Repository::open(dir.path()).unwrap();
+    reopened.oplog().verify().unwrap();
+}
+
+#[test]
 fn the_first_entry_raises_the_format_of_a_bare_repository() {
     let dir = TempDir::new();
     let repository = bare(&dir);
@@ -355,11 +444,12 @@ fn the_encoding_is_canonical() {
             "stemma-blame 1\npath p\nlines 5\norigins 2\n{b}\n{a}\n0 1 2\n1 7 1\n0 3 1\n0 9 1\n"
         )
     );
-    assert_eq!(decode("p", &bytes).unwrap(), value);
-    assert_eq!(decode("q", &bytes), None);
+    assert_eq!(decode("p", 5, &bytes).unwrap(), value);
+    assert_eq!(decode("q", 5, &bytes), None);
+    assert_eq!(decode("p", 4, &bytes), None, "another number of lines");
     // A run that the encoder would have joined is not canonical.
     let split = format!("stemma-blame 1\npath p\nlines 2\norigins 1\n{b}\n0 1 1\n0 2 1\n");
-    assert_eq!(decode("p", split.as_bytes()), None);
+    assert_eq!(decode("p", 2, split.as_bytes()), None);
     for bad in [
         format!("stemma-blame 1\npath p\nlines 1\norigins 1\n{b}\n0 0 1\n"),
         format!("stemma-blame 1\npath p\nlines 1\norigins 1\n{b}\n1 1 1\n"),
@@ -368,8 +458,13 @@ fn the_encoding_is_canonical() {
         format!("stemma-blame 1\npath p\nlines 01\norigins 1\n{b}\n0 1 1\n"),
         format!("stemma-blame 2\npath p\nlines 1\norigins 1\n{b}\n0 1 1\n"),
         format!("stemma-blame 1\npath p\nlines 1\norigins 1\n{b}\n0 4294967295 2\n"),
+        // A count that no file has is refused before anything is allocated for it.
+        format!(
+            "stemma-blame 1\npath p\nlines {}\norigins 1\n{b}\n0 1 1\n",
+            usize::MAX
+        ),
     ] {
-        assert_eq!(decode("p", bad.as_bytes()), None, "{bad}");
+        assert_eq!(decode("p", 1, bad.as_bytes()), None, "{bad}");
     }
-    assert_eq!(decode("p", &encode("p", &[])).unwrap(), []);
+    assert_eq!(decode("p", 0, &encode("p", &[])).unwrap(), []);
 }

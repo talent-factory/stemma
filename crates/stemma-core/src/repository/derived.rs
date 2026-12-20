@@ -82,7 +82,9 @@ pub(super) fn read(
     limit: u64,
 ) -> Option<Vec<u8>> {
     let path = entry_path(dir, kind, commit, sub);
-    // A link is not followed: the cache holds only what a writer of this module put there.
+    // A link found at the path is not read: the cache holds only what a writer of this module put
+    // there. A link that replaces the file between the check and the open is read, and its bytes
+    // go to the decoder of the kind, which refuses what it did not write; the directory is local.
     let metadata = fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > limit {
         return None;
@@ -319,6 +321,23 @@ mod tests {
         assert_eq!(repository.store_derived(&[entry(gone, None, b"x")]), 0);
         assert_eq!(format(&repository), "stemma-repository 15\n");
         assert!(!repository.metadata_dir().join(DERIVED_DIR).exists());
+    }
+
+    #[test]
+    fn a_commit_that_is_gone_is_skipped_and_the_others_are_stored() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        let present = commit(&repository, "present");
+        let gone = CommitId::new(ObjectId::from_digest(blake3::hash(b"gone")));
+        let stored =
+            repository.store_derived(&[entry(gone, None, b"x"), entry(present, None, b"y")]);
+        assert_eq!(stored, 1);
+        let meta = repository.metadata_dir();
+        assert_eq!(read(&meta, KIND, gone, None, 64), None);
+        assert_eq!(
+            read(&meta, KIND, present, None, 64).as_deref(),
+            Some(&b"y"[..])
+        );
     }
 
     #[test]
