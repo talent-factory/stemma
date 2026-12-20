@@ -295,6 +295,7 @@ figures:
 [group('Documentation')]
 book: figures
     cd {{docs_dir}} && STEMMA_VERSION={{version}} context --nonstopmode main.tex
+    if grep -n "unknown reference" {{docs_dir}}/main.log; then echo "main.log: unknown references" >&2; exit 1; fi
 
 # Build the book and open the PDF.
 [group('Documentation')]

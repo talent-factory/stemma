@@ -1,0 +1,124 @@
+% Glossary and decisions: a link from the text to an entry of an appendix, and from the entry
+% back to every page that uses it.
+%
+%   \gl{operation-log}             the term of the glossary entry `operation-log`, linked to it
+%   \gl[operation-log]{Operation Logs}  another form of the term (case, plural), same entry
+%   \adr{011}                      ADR-011, linked to its entry in the appendix of decisions
+%
+% A glossary entry is declared in `glossary.tex` with \glossaryentry{key}{term}{definition},
+% where the key is the English term of `GLOSSARY.md` in lower case, with hyphens for spaces.
+% A key without an entry or without a decision prints no term; it shows up as an unknown
+% reference in `main.log`, on which `just book` fails. A decision is written in
+% `chapters/14-decisions.tex` with \decision[...]{summary}.
+%
+% Every use records its page in the register `termpages`; an entry lists those pages as links,
+% each page once. The register itself is never placed.
+
+\defineregister[termpages]
+
+\newcount\termusecount
+
+% #1 is the reference of the entry, #2 the text in the running text.
+%
+% A trial pass (the measuring of a cell of \startxtable, for example) typesets the text only.
+% ConTeXt drops a register entry in such a pass; counting it would shift the numbering below.
+\unexpanded\def\termlink#1#2%
+  {\iftrialtypesetting
+     #2%
+   \else
+     \global\advance\termusecount\plusone
+     \pagereference[termuse:\the\termusecount]%
+     \termpages{#1}%
+     \goto{#2}[#1]%
+   \fi}
+
+\startluacode
+userdata = userdata or { }
+
+-- The uses of the register are numbered in the order of the text, as \termusecount counts
+-- them, so the i-th entry carries the page reference `termuse:i`.
+function userdata.termpages(key)
+    local collected = structures.registers.collected.termpages
+    if not collected then
+        return
+    end
+    local pages, seen = { }, { }
+    for i, entry in ipairs(collected.entries) do
+        local item = entry.list and entry.list[1]
+        local name = type(item) == "table" and item[1] or item
+        local page = entry.references and entry.references.realpage
+        if name == key and page and page > 0 and not seen[page] then
+            seen[page] = true
+            pages[#pages + 1] = i
+        end
+    end
+    if #pages == 0 then
+        return
+    end
+    context(#pages == 1 and "Im Text auf Seite " or "Im Text auf den Seiten ")
+    for n, i in ipairs(pages) do
+        if n > 1 then
+            context(", ")
+        end
+        context("\\at[termuse:%s]", i)
+    end
+    context(".")
+end
+\stopluacode
+
+\def\termpagelist#1%
+  {\noindentation{\tfx\color[mutedcolor]{\ctxlua{userdata.termpages("#1")}}}\par}
+
+% ------------------------------------------------------------------
+% Glossary
+% ------------------------------------------------------------------
+
+\def\glossarykeys{}
+
+\unexpanded\def\glossaryentry#1#2#3%
+  {\setgvalue{glossaryterm:#1}{#2}%
+   \setgvalue{glossarytext:#1}{#3}%
+   \doglobal\appendtocommalist{#1}\glossarykeys}
+
+\unexpanded\def\gl{\dosingleempty\glossarylink}
+
+\def\glossarylink[#1]#2%
+  {\iffirstargument
+     \termlink{gl:#1}{#2}%
+   \else
+     \termlink{gl:#2}{\getvalue{glossaryterm:#2}}%
+   \fi}
+
+\def\placeglossaryentry#1%
+  {\blank[medium]
+   \noindentation\reference[gl:#1]{}{\bf\getvalue{glossaryterm:#1}}\par
+   \noindentation\getvalue{glossarytext:#1}\par
+   \termpagelist{gl:#1}}
+
+\def\placeglossary{\processcommacommand[\glossarykeys]\placeglossaryentry}
+
+% ------------------------------------------------------------------
+% Decisions
+% ------------------------------------------------------------------
+
+% An entry links the full text of its ADR at the tag of the version that the book describes.
+% `just book` passes the version from `Cargo.toml` as STEMMA_VERSION, so the tag follows it and
+% the version is still written in one place only.
+\edef\stemmaversion{\directlua{tex.sprint(os.getenv("STEMMA_VERSION") or "?")}}
+\edef\stemmaadrurl{https://github.com/talent-factory/stemma/blob/v\stemmaversion/adr/}
+
+\unexpanded\def\adr#1{\termlink{adr:#1}{ADR-#1}}
+
+% \decision[number=011, title={...}, status={...}, file=<file in adr/>]{summary}
+\def\decision[#1]#2%
+  {\begingroup
+   \getparameters[decision][number=,title=,status=,file=,#1]%
+   \blank[medium]
+   \noindentation\reference[adr:\decisionnumber]{}%
+   {\bf ADR-\decisionnumber: \decisiontitle}\par
+   \noindentation{\it Status:} \decisionstatus\par
+   \noindentation#2\par
+   \noindentation Volltext: \goto{\hyphenatedurl{\stemmaadrurl\decisionfile}}%
+     [url(\stemmaadrurl\decisionfile)]\par
+   \termpagelist{adr:\decisionnumber}%
+   \endgroup}

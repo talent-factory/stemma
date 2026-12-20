@@ -31,6 +31,10 @@
 \usebtxdefinitions[aps]
 \setupbtx[aps][alternative=num]
 
+% Glossary and decisions: \gl, \adr, and the entries of the glossary
+\input terms
+\input glossary
+
 \starttext
 
 % ------------------------------------------------------------------
@@ -126,7 +130,11 @@
 \input chapters/11-outlook
 \stopbodymatter
 
+\startappendices
 \input chapters/12-cli-reference
+\input chapters/13-glossary
+\input chapters/14-decisions
+\stopappendices
 
 % ------------------------------------------------------------------
 % Anhang
