@@ -567,3 +567,72 @@ fn a_fetch_whose_store_fails_while_it_judges_the_void_statements_moves_nothing()
     assert_eq!(refs(&clone), before);
     assert_eq!(clone.oplog().entries().unwrap(), entries);
 }
+
+#[test]
+fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history_does_not_reach() {
+    let mut p = Purging::new();
+    let (root, merged) = (p.root(), p.merged);
+    // Mia opens a pull request of a branch at the root, which both purges keep, and one of a
+    // branch that forks from the merge, which the first purge removes.
+    p.create("heads/side", root, &mia());
+    let side = Opening::try_new(Some(repository_id()), branch("side"), root, vec![], None).unwrap();
+    let side = Statement::sign(Body::Opening(side), &mia()).unwrap();
+    p.submit(&side).unwrap();
+    let (_, fork) = p.fork_and_open();
+    // The first purge moves `main` to a rewritten history of two commits, the second one from
+    // there back to the root.
+    let between = p.child_of("daniel", root, "docs/between.md");
+    let rewritten = p.child_of("daniel", between, "docs/rewritten.md");
+    let tips = [(merged, rewritten), (rewritten, root)];
+    for (index, (old, new)) in tips.into_iter().enumerate() {
+        let purge = Purge::try_new(Some(repository_id()), old, new, REASON).unwrap();
+        let purge = Statement::sign(Body::Purge(purge), &daniel()).unwrap();
+        p.submit(&purge).unwrap();
+        let mut moves = vec![p.main_to(new, Some(purge.hash()))];
+        if index == 0 {
+            moves.push(p.move_to("heads/fork", None));
+        }
+        p.send(moves, &daniel()).unwrap();
+    }
+    let clone = p.m.f.clone.clone();
+    // The clone holds the rewritten commit, a tip of both purges, without its parent, as a
+    // crash while a batch is put in place can leave it; the hub no longer lists a reference
+    // that reaches the parent.
+    p.m.f.set("base", root);
+    std::fs::remove_file(clone.objects().object_path(&between.object_id())).unwrap();
+    assert!(clone.objects().get_commit(&rewritten).unwrap().is_some());
+    let range = crate::protocol::held::Range::try_new(1, None).unwrap();
+    let held = held_in(
+        &mut *p.hub().statements.borrow_mut(),
+        &range,
+        ReadAccess::Granted,
+    )
+    .unwrap();
+    let entries = p.hub().entries();
+    let live = reached_from_all(clone.objects(), [root]).unwrap();
+
+    // The walks of the tips cannot judge the cuts, so the selection voids every statement before
+    // them that names a commit outside the kept history, and no more (STEMMA-413).
+    let selection = selection_of_fetch(
+        &held,
+        &entries,
+        &register_of(),
+        clone.objects(),
+        Some(&live),
+    )
+    .unwrap();
+    let selected = |opening: &Statement| {
+        selection
+            .statements
+            .iter()
+            .any(|one| one.hash() == opening.hash())
+    };
+    assert!(selected(&side));
+    assert!(!selected(&fork));
+
+    // The fetch goes on and records both purges, where it failed before.
+    let fetched = p.fetch_into(&clone);
+    assert_eq!(fetched.purges.len(), 2);
+    assert!(!holds_open(&clone, &fork));
+    assert!(holds_open(&clone, &side));
+}

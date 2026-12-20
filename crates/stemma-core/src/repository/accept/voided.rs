@@ -36,7 +36,7 @@ use std::str::FromStr;
 
 use super::purge::Removal;
 use super::statement::{
-    cuts, present_of, reached_from, voided_by_cut, voided_within, Cut, Live, StatementError,
+    cuts, present_of, reached_from, voided_by_cut, voided_within, Cut, Gap, Live, StatementError,
 };
 use crate::fault;
 use crate::history::{self, HistoryError};
@@ -124,12 +124,20 @@ impl Repository {
             if self.holds(cut.old)? {
                 // Judged without the verdicts of the earlier purges, as at its acceptance, so
                 // the file does not rest on a walk of theirs.
-                let found =
-                    voided_by_cut(held, cut, self.objects(), live, present, &HashSet::new())?;
+                let found = voided_by_cut(
+                    held,
+                    cut,
+                    self.objects(),
+                    live,
+                    present,
+                    &HashSet::new(),
+                    Gap::Damage,
+                )?;
                 self.write_purge_file(&path, &encode_list(&found))?;
                 void.extend(found);
             } else {
-                let found = voided_by_cut(held, cut, self.objects(), live, present, &void)?;
+                let found =
+                    voided_by_cut(held, cut, self.objects(), live, present, &void, Gap::Damage)?;
                 void.extend(found);
             }
         }

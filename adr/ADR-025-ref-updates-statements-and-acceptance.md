@@ -1008,6 +1008,16 @@ no longer count.
   before its remote references or its log move (since STEMMA-405; before, it left out every
   statement that lies before a purge and names a commit, and reported success);
   `statements_of_open_pulls`, which has no way to report the error, still leaves them out.
+  A clone can still hold the old or the new tip of a purge without a parent: a crash while a
+  batch of objects is put in place, or a hub that sends a child before its parent, leaves it so,
+  and the hub no longer serves the removed history. The walk of that tip cannot judge the purge,
+  so the selection of a fetch voids every statement before it that names a commit which the new
+  tip and the present tip of `main` do not reach, and the fetch goes on (since STEMMA-413,
+  decided by the author on 2026-12-19; before, every fetch of that clone failed and a resumed
+  fetch failed again). A hub keeps treating a missing parent as damage, as its store holds the
+  whole history of its references. Rejected: ending the walk at the missing parent, which can
+  count a statement that the hub voids, and keeping the failure, which leaves the clone no way
+  out but a new clone.
   Since STEMMA-386 the history of the present tip of `main`, its last value in the record, counts as
   kept for every purge, on the hub and in a clone: no purge removed a commit that it reaches, as a
   rewritten commit has a new ID. Without it, a second purge that removed the new tip of the first

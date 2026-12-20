@@ -2139,6 +2139,17 @@ Ein Klon, der sich selbst gepurgt hat oder die alte Spitze nie hatte, bekommt di
 Erklärungen also nicht zurück.
 Versagt dabei der Speicher des Klons, scheitert der Fetch, bevor sich eine Remote-Referenz oder
 das Log bewegt.
+Fehlt dagegen unter der alten oder der neuen Spitze eines Purge ein Elternteil, kann der Fetch
+diesen Purge nicht beurteilen.
+Das kommt nur nach einem Absturz beim Ablegen der Objekte vor, oder wenn ein Hub ein Kind vor
+seinem Elternteil sendet, und der Hub liefert die entfernte Geschichte nicht mehr.
+Die Auswahl lässt dann jede Erklärung vor dem Purge weg, die einen Commit nennt, den weder die
+neue Spitze noch der heutige Stand von 	ype{main} erreicht, und der Fetch geht weiter
+(dr{025}).
+Ohne diese Regel scheiterte jeder weitere Fetch des Klons am selben Fehler, und nur ein neuer
+Klon half.
+Auf dem Hub bleibt ein fehlender Elternteil ein Schaden, denn sein Speicher hält die ganze
+Geschichte seiner Referenzen.
 
 {\bf Der Klon bleibt gesperrt, bis er sich selbst gepurgt hat.}
 Der Fetch bewegt keinen lokalen Branch (ADR-008), und der Klon hält die alten Objekte weiter.

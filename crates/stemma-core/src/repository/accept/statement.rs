@@ -570,15 +570,20 @@ pub(crate) fn reached_from_all(
 /// removal of unreachable objects can keep part of the old history below a young commit and
 /// take the old tip, and the walk would then no longer find the removed commits.
 ///
+/// `gap` says what a missing parent below the old or the new tip of a purge means: damage of the
+/// history on a hub, a cut that the walk cannot judge in a clone ([`Gap`]).
+///
 /// # Errors
 ///
-/// The error of the history if the store fails, a parent of a commit is missing, or a commit
-/// that a statement names is absent while a tip reaches it, which is damage.
+/// The error of the history if the store fails, a parent of a commit is missing (below a tip of a
+/// purge only with [`Gap::Damage`]), or a commit that a statement names is absent while a tip
+/// reaches it, which is damage.
 pub(super) fn voided_by_purges(
     held: &[HeldStatement],
     entries: &[RecordEntry],
     store: &dyn ObjectStore,
     live: Option<&Live<'_>>,
+    gap: Gap,
 ) -> Result<HashSet<StatementHash>, HistoryError> {
     let mut void = HashSet::new();
     let cuts = cuts(held, entries);
@@ -587,7 +592,7 @@ pub(super) fn voided_by_purges(
     }
     let present = present_of(entries, store)?;
     for cut in cuts {
-        let found = voided_by_cut(held, &cut, store, live, &present, &void)?;
+        let found = voided_by_cut(held, &cut, store, live, &present, &void, gap)?;
         void.extend(found);
     }
     Ok(void)
@@ -618,8 +623,24 @@ pub(super) fn present_of(
     }
 }
 
+/// What a walk of the old and the new tip of a purge makes of a missing parent of a commit that
+/// the store holds (STEMMA-413).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Gap {
+    /// Damage of the history, an error: the store of a hub holds the whole history of its
+    /// references, and the verdict of a purge rests on it.
+    Damage,
+    /// A cut that the walk cannot judge, as in the store of a clone: a crash while a batch of
+    /// objects is put in place, or a hub that sent a child before its parent, can leave a tip
+    /// without its parents, and the hub no longer serves the removed history. Every statement
+    /// before the cut that names a commit which the new tip and the present tip of `main` do not
+    /// reach is void then, as a failure must not let a statement count; the fetch goes on.
+    Unjudged,
+}
+
 /// The held statements that one purge voids, by the rule of [`voided_by_purges`], without those
 /// in `void`, which an earlier purge voided. `present` is what the present tip of `main` reaches.
+/// `gap` is that of [`voided_by_purges`].
 ///
 /// # Errors
 ///
@@ -631,14 +652,45 @@ pub(super) fn voided_by_cut(
     live: Option<&Live<'_>>,
     present: &HashSet<CommitId>,
     void: &HashSet<StatementHash>,
+    gap: Gap,
 ) -> Result<HashSet<StatementHash>, HistoryError> {
     if statements_before(held, cut.entry, void).is_empty() {
         return Ok(HashSet::new());
     }
-    let mut kept = reached_from(store, cut.new)?;
+    let mut kept = HashSet::new();
+    let old = reached_from(store, cut.new).and_then(|new| {
+        kept = new;
+        reached_from(store, cut.old)
+    });
     kept.extend(present.iter().copied());
-    let old = reached_from(store, cut.old)?;
-    voided_within(held, cut.entry, store, live, &kept, &old, void)
+    match old {
+        Ok(old) => voided_within(held, cut.entry, store, live, &kept, &old, void),
+        Err(HistoryError::Missing { child: Some(_), .. }) if gap == Gap::Unjudged => {
+            Ok(outside_kept(held, cut.entry, &kept, void))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The held statements before the record entry `entry`, without those in `void`, that name a
+/// commit outside `kept`: what a cut voids that the walk could not judge ([`Gap::Unjudged`]).
+fn outside_kept(
+    held: &[HeldStatement],
+    entry: u64,
+    kept: &HashSet<CommitId>,
+    void: &HashSet<StatementHash>,
+) -> HashSet<StatementHash> {
+    statements_before(held, entry, void)
+        .into_iter()
+        .filter(|one| {
+            one.statement()
+                .body()
+                .commits()
+                .iter()
+                .any(|commit| !kept.contains(commit))
+        })
+        .map(HeldStatement::hash)
+        .collect()
 }
 
 /// The held statements that lie before the record entry `entry`, name a commit, and are not in
@@ -765,7 +817,7 @@ fn voided_or_all(
     entries: &[RecordEntry],
     store: &dyn ObjectStore,
 ) -> HashSet<StatementHash> {
-    voided_by_purges(held, entries, store, None).unwrap_or_else(|_| {
+    voided_by_purges(held, entries, store, None, Gap::Unjudged).unwrap_or_else(|_| {
         let cuts = cuts(held, entries);
         held.iter()
             .filter(|one| !one.statement().body().commits().is_empty())
@@ -899,10 +951,12 @@ pub(crate) struct Selection {
 ///
 /// # Errors
 ///
-/// The error of [`voided_by_purges`]: the store fails, a parent of a commit that the store holds
-/// is missing, or a commit that a listed reference reaches is absent. Unlike
+/// The error of [`voided_by_purges`]: the store fails, a parent of a commit that the present tip
+/// of `main` reaches is missing, or a commit that a listed reference reaches is absent. Unlike
 /// [`statements_of_open_pulls`], which voids every statement before a purge then, the fetch
-/// reports it, and nothing moves (STEMMA-405).
+/// reports it, and nothing moves (STEMMA-405). A missing parent below the old or the new tip of
+/// a purge is no error: the fetch voids every statement before that purge that names a commit
+/// outside the kept history ([`Gap::Unjudged`], STEMMA-413).
 pub(crate) fn selection_of_fetch(
     held: &[HeldStatement],
     record: &[RecordEntry],
@@ -912,7 +966,7 @@ pub(crate) fn selection_of_fetch(
 ) -> Result<Selection, HistoryError> {
     // The void statements are judged once, for the statements and the merges alike.
     let live = live.map(Live::Known);
-    let void = voided_by_purges(held, record, store, live.as_ref())?;
+    let void = voided_by_purges(held, record, store, live.as_ref(), Gap::Unjudged)?;
     Ok(select(held, record, register, store, &void))
 }
 
