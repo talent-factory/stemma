@@ -729,6 +729,7 @@ impl FsObjectStore {
     /// `root` is not a directory, the file cannot be inspected or removed (on Windows, also if its
     /// read-only flag cannot be cleared), or the directory cannot be flushed.
     pub(crate) fn remove(&self, id: &ObjectId) -> Result<bool, StoreError> {
+        assert!(self.overlay.is_none(), "an overlay removes no file");
         let path = self.object_path(id);
         let fan_out = self.fan_out_path(id)?;
         let metadata = match fs::symlink_metadata(&path) {
@@ -866,7 +867,7 @@ impl FsObjectStore {
     /// (ADR-011), so such a batch runs without the lock of the references: the receiving side of
     /// an object stream uses it (ADR-023, [`crate::receive`]).
     pub(crate) fn batch_in(&self, scratch: PathBuf) -> Batch<'_> {
-        debug_assert!(self.overlay.is_none(), "a batch of an overlay writes files");
+        assert!(self.overlay.is_none(), "a batch of an overlay writes files");
         Batch {
             store: self,
             scratch,

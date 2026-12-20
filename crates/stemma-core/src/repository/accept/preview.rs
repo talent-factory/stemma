@@ -9,6 +9,7 @@
 //! preview is no approval and no promise: it takes no lock, and the gate decides again, from
 //! the state of its own call, when the move of `main` arrives.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
@@ -21,6 +22,7 @@ use crate::policy::Policy;
 use crate::protocol::record::StatementHash;
 use crate::protocol::refusal::GateRefusal;
 use crate::protocol::{ErrorMessage, RepositoryId};
+use crate::refs::{BranchName, RefKind};
 use crate::register::{ModeError, Register};
 use crate::repository::verdict::Verdict;
 use crate::repository::Repository;
@@ -170,17 +172,20 @@ impl Repository {
     /// part of it, as there is no `M` yet.
     ///
     /// Nothing is written: no record entry, no held statement, no reference, and no object; the
-    /// tree merge keeps its blobs and trees in memory. No lock is taken, so the preview reads
-    /// the state between two updates, and an update that runs at the same time may change the
-    /// answer. The preview is no approval: the gate decides again when the move of `main`
-    /// arrives.
+    /// tree merge keeps its blobs and trees in memory. No lock is taken, so an update that runs
+    /// at the same time may change the answer. The references must agree with the record, as
+    /// the accepting operation demands: `T` and the heads are where the record leaves them, and
+    /// an update whose entry is written and whose moves are not made yet counts as made, as the
+    /// next accepting call completes it. The preview is no approval: the gate decides again when
+    /// the move of `main` arrives.
     ///
     /// # Errors
     ///
     /// [`PreviewError::NotReadable`] for [`ReadAccess::Denied`], before anything is read.
-    /// [`PreviewError::Hub`] if the repository is not bare, or its references, its record, its
-    /// held statements, the register of `T`, the policy of `T`, or the store cannot be read, as
-    /// the accepting operation reports them.
+    /// [`PreviewError::Hub`] if the repository is not bare, a reference stands elsewhere than
+    /// the record leaves it ([`AcceptError::Diverged`]), or its references, its record, its held
+    /// statements, the register of `T`, the policy of `T`, or the store cannot be read, as the
+    /// accepting operation reports them.
     pub fn preview_main(
         &self,
         pull: StatementHash,
@@ -210,7 +215,16 @@ impl Repository {
         let record = Record::read(context.record, context.repository)?;
         let held =
             held_of(&bytes, record.chain.last_number()).map_err(StatementError::into_accept)?;
-        let Some(tip) = self.main_tip()? else {
+        // The record decides where the references stand, and the references must agree with it:
+        // a reference that stands elsewhere is damage of the hub, which the accepting operation
+        // reports as well, and no answer about a pull request.
+        let references = self.agreement(&record, true)?;
+        let heads: BTreeMap<BranchName, CommitId> = references
+            .iter()
+            .filter(|(name, _)| name.kind() == RefKind::Branch)
+            .map(|(name, commit)| (name.name().clone(), *commit))
+            .collect();
+        let Some(tip) = references.get(&super::main_reference()).copied() else {
             // Without `main` there is no register, and the hub accepts no opening.
             return Ok(MainPreview::Refused {
                 tip: None,
@@ -232,7 +246,9 @@ impl Repository {
             register: &register,
             policies: &further,
             now: context.time,
+            // Only the check of `M` reads it, which is not part of the preview.
             namespace_repository: false,
+            heads: Some(&heads),
         };
         let verdict = self.without_writes().verdict_on_hub(pull, &state)?;
         Ok(match verdict {

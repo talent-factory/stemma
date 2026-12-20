@@ -24,6 +24,7 @@ use crate::protocol::record::{Move, StatementHash};
 use crate::protocol::refusal::{GateRefusal, RefusalReason};
 use crate::protocol::statement::{Statement, StatementKind};
 use crate::protocol::Reason;
+use crate::refs::BranchName;
 use crate::register::{Identity, KeyState, ModeError, ProofError, Register};
 use crate::repository::verdict::{Case, Proofs, Refusal, Rules, Verdict};
 use crate::repository::{GateError, LevelError, NamespaceError, Pause, PolicyError, Repository};
@@ -146,6 +147,10 @@ pub(super) struct HubState<'a> {
     pub(super) now: i64,
     /// Whether the repository is a namespace repository (STEMMA-367).
     pub(super) namespace_repository: bool,
+    /// The heads of the branches as the record leaves them, which the preview passes
+    /// ([`preview_main`](Repository::preview_main)). `None` reads the references, which the
+    /// accepting operation has brought into agreement with the record under its lock.
+    pub(super) heads: Option<&'a BTreeMap<BranchName, CommitId>>,
 }
 
 impl Repository {
@@ -251,7 +256,10 @@ impl Repository {
         if !pull.is_open() {
             return refuse(GateRefusal::NotOpen);
         }
-        let heads: BTreeMap<_, _> = self.refs().branches()?.into_iter().collect();
+        let heads: BTreeMap<_, _> = match state.heads {
+            Some(heads) => heads.clone(),
+            None => self.refs().branches()?.into_iter().collect(),
+        };
         // The verdict refuses a branch that moved or is gone as well; it is refused here before
         // the history of the head is read, because the branch no longer names that head, no
         // reference may still reach it, and the removal of unreachable objects may have taken it (ADR-007).

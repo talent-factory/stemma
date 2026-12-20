@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::*;
 use crate::merge::merge_commits;
-use crate::repository::{MainPreview, PreviewContext, PreviewError, ReadAccess};
+use crate::repository::{AcceptError, MainPreview, PreviewContext, PreviewError, ReadAccess};
 
 /// The files below the directory of a repository with their contents, then the bytes of the
 /// record and of the statements.
@@ -208,7 +208,7 @@ fn a_preview_of_an_unknown_pull_or_a_moved_branch_refuses() {
 }
 
 #[test]
-fn a_preview_counts_the_bounds_by_the_time_of_the_hub() {
+fn a_preview_counts_the_unverified_window() {
     let mut g = gated_with(
         "stemma-policy 1\nlevel 0 docs/\nmax-unverified 1\n",
         &[("docs/a.md", "a\n")],
@@ -254,6 +254,24 @@ fn a_reader_who_may_not_read_gets_the_same_answer_for_every_pull() {
         .unwrap_err();
     assert!(matches!(error, PreviewError::NotReadable));
     assert_eq!(error.answer(), Some(ErrorMessage::NotReadable));
+    // An unknown pull request, and a hub without `main`, get the same answer, before anything
+    // is read: the answer does not tell which pull requests exist.
+    let unknown = Statement::sign(
+        Body::Approval(Approval::new(Some(repository_id()), g.pull, g.head)),
+        &bot(),
+    )
+    .unwrap()
+    .hash();
+    let empty = Hub::new();
+    *empty.statements.borrow_mut() = Memory(b"not held statements".to_vec());
+    for (hub, pull) in [(g.wire.side(), unknown), (&empty, g.pull)] {
+        let before = hub.written();
+        assert!(matches!(
+            hub.preview_as(pull, ReadAccess::Denied),
+            Err(PreviewError::NotReadable)
+        ));
+        assert_eq!(hub.written(), before);
+    }
 }
 
 #[test]
@@ -306,7 +324,188 @@ fn a_repository_with_a_working_copy_has_no_preview() {
         .preview_main(pull, context, ReadAccess::Granted)
         .unwrap_err();
     assert!(
-        matches!(&error, PreviewError::Hub(inner) if matches!(**inner, crate::repository::AcceptError::NotBare { .. }))
+        matches!(&error, PreviewError::Hub(inner) if matches!(**inner, AcceptError::NotBare { .. }))
     );
     assert_eq!(error.answer(), None);
+}
+
+#[test]
+fn a_preview_ends_a_reservation_by_the_time_of_the_hub() {
+    let policy = "stemma-policy 1\nlevel 0 docs/\nreservation 1\n";
+    let mut g = gated_with(policy, &[("docs/a.md", "a\n")]);
+    g.approve(g.head, &bot());
+    g.check(g.head, Some(g.root), CheckResult::Pass);
+    // Ana opens a change of level 2 whose one run lost to a move of `main`, as in the test of
+    // the reservation of the gate.
+    let other = g.wire.side().commit(
+        "ana",
+        &[
+            (register::FILE, register_of().encode().as_str()),
+            (policy::FILE_NAME, policy),
+            ("tests/t.rs", TEST),
+            ("src/lib.rs", "pub fn two() {}\n"),
+        ],
+        vec![g.root],
+    );
+    let moved = to(&g.wire, "heads/other", Some(other), None);
+    push(&mut g.wire, &ana(), vec![moved]).unwrap();
+    let opening = Opening::try_new(
+        Some(repository_id()),
+        crate::refs::BranchName::try_new("other").unwrap(),
+        other,
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+    let holder = submit(&mut g.wire, Body::Opening(opening), &ana());
+    g.wire.side().time.set(START + 100);
+    let checked = Checked::try_new(
+        Some(repository_id()),
+        other,
+        Some(g.head),
+        CheckResult::Pass,
+    )
+    .unwrap();
+    submit(&mut g.wire, Body::Check(checked), &mia());
+    g.wire.side().time.set(START + 150);
+    let reserved = GateRefusal::Reserved {
+        pull: holder,
+        until: START + 300,
+    };
+    assert_eq!(g.preview_refused(), reserved);
+    let merged = g.merge();
+    assert_eq!(refused(g.land(merged)), reserved);
+
+    g.wire.side().time.set(START + 300);
+    assert!(matches!(g.preview(), MainPreview::Merge { .. }));
+    assert_eq!(verdict(g.land(merged)), None);
+}
+
+#[test]
+fn a_preview_whose_merge_makes_a_new_blob_writes_nothing() {
+    // The head changes the first line of the test, and `main` moves on with a change of its
+    // last line: the line merge makes a blob that neither side holds.
+    let head = TEST.replacen("#[test]", "#[test] // head", 1);
+    let mut g = gated_with(POLICY, &[("tests/t.rs", head.as_str())]);
+    let register = register_of().encode();
+    let tip = TEST.replace("}\n", "} // main\n");
+    let mut files = base_files(&register, POLICY);
+    files.retain(|(path, _)| *path != "tests/t.rs");
+    files.push(("tests/t.rs", tip.as_str()));
+    g.land_files("other", &files, &[bot(), cat(), daniel()], None);
+    g.approve(g.head, &bot());
+    g.check(g.head, Some(g.tip()), CheckResult::Pass);
+    let before = g.wire.side().written();
+
+    let MainPreview::Merge { tip, tree } = g.preview() else {
+        panic!("a merge");
+    };
+
+    assert_eq!(g.wire.side().written(), before);
+    let store = g.wire.side().repository.objects();
+    assert!(!store.contains(&tree.object_id()).unwrap());
+    let both = TEST
+        .replacen("#[test]", "#[test] // head", 1)
+        .replace("}\n", "} // main\n");
+    let blob = Blob::new(both.as_str());
+    assert!(!store.contains(&blob.id().object_id()).unwrap());
+    // The gate accepts the merge that the agent builds with that tree.
+    let merged = merge_commits(store, tip, g.head).unwrap().simplify();
+    assert_eq!(merged.terms(), [tree]);
+    assert!(store.contains(&blob.id().object_id()).unwrap());
+    let commit = Commit::try_new(
+        tree,
+        vec![tip],
+        ChangeId::generate().unwrap(),
+        Actor::human("daniel").unwrap(),
+        2,
+        "Merge pull request",
+    )
+    .unwrap();
+    let commit = store.put_commit(&commit).unwrap();
+    assert_eq!(verdict(g.land(commit)), None);
+}
+
+/// The error of a preview that fails: a failure of the hub, which answers no requester.
+fn hub_failure(g: &Gated) -> crate::repository::AcceptError {
+    let error = g
+        .wire
+        .side()
+        .preview_as(g.pull, ReadAccess::Granted)
+        .unwrap_err();
+    assert_eq!(error.answer(), None);
+    match error {
+        PreviewError::Hub(error) => *error,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Writes the file of `branch` by hand, past the hub, or removes it.
+fn write_branch(g: &Gated, branch: &str, commit: Option<CommitId>) {
+    let path = g
+        .wire
+        .side()
+        .repository
+        .path()
+        .join("refs/heads")
+        .join(branch);
+    match commit {
+        Some(commit) => fs::write(&path, crate::refs::encode_branch(&commit)).unwrap(),
+        None => fs::remove_file(&path).unwrap(),
+    }
+}
+
+#[test]
+fn a_reference_that_left_the_record_fails_the_preview_and_is_no_refusal() {
+    let g = gated();
+    // `feature` stands elsewhere than its last entry set it, and that entry did not find it
+    // there either.
+    write_branch(&g, "feature", Some(g.root));
+    let error = hub_failure(&g);
+    assert!(
+        matches!(&error, AcceptError::Diverged { name: moved, .. } if moved == &name("heads/feature")),
+        "{error:?}"
+    );
+    // A `main` that is gone while the record names it is damage, not a hub without a pull
+    // request.
+    write_branch(&g, "feature", Some(g.head));
+    write_branch(&g, "main", None);
+    let error = hub_failure(&g);
+    assert!(
+        matches!(&error, AcceptError::Diverged { name: moved, found: None, .. } if moved == &name("heads/main")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_update_that_has_not_moved_yet_is_judged_as_the_record_leaves_it() {
+    let mut g = gated();
+    let old = g.tip();
+    g.move_main_on();
+    let new = g.tip();
+    g.approve(g.head, &bot());
+    g.check(g.head, Some(new), CheckResult::Pass);
+    // The last entry moved `main`; a reader without the lock finds `main` where that entry
+    // found it, as between the entry and the move of an update in flight.
+    write_branch(&g, "main", Some(old));
+
+    let preview = g.wire.side().preview(g.pull);
+
+    assert!(
+        matches!(preview, MainPreview::Merge { tip, .. } if tip == new),
+        "{preview:?}"
+    );
+}
+
+#[test]
+fn held_statements_that_are_damaged_fail_the_preview() {
+    let g = gated();
+    g.wire
+        .side()
+        .statements
+        .borrow_mut()
+        .0
+        .extend_from_slice(b"not a held statement\n");
+    let error = hub_failure(&g);
+    assert!(matches!(error, AcceptError::Statements(_)), "{error:?}");
 }

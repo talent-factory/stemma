@@ -68,10 +68,16 @@ Built in STEMMA-452 in `stemma-core`:
 - The held statements are read before the record and checked against its last entry after it,
   because the record only grows: a statement that was held lies before that entry, as the
   accepting operation finds it under its lock.
+- The references must agree with the record, as the accepting operation demands before it
+  judges. `T` and the heads of the branches are where the record leaves them. A name of the last
+  entry may still stand where that entry found it: an update in flight, or one that stopped and
+  that the next accepting call completes, counts as made, as it will be when the gate judges. A
+  reference that stands anywhere else, a `main` that is gone among them, is damage of the hub
+  (`AcceptError::Diverged` in `PreviewError::Hub`) and no refusal.
 - `FsObjectStore::overlay` is the store of decision 3. The preview reaches the verdict through a
   copy of the repository with that store (`Repository::without_writes`). A batch of objects
-  (ADR-007) on it would write files and is ruled out by a debug assertion; the verdict writes
-  through the trait `ObjectStore` only.
+  (ADR-007) on it would write files, and so would a removal; both are ruled out by an assertion.
+  The verdict writes through the trait `ObjectStore` only.
 - Without a commit on `main` the hub holds no pull request, and the preview answers `Refused` with
   the reason `no-pull` and no tip.
 

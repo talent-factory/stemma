@@ -542,8 +542,14 @@ Die Vorschau des Urteils (\adr{031}) beantwortet die Frage vorher und schreibt n
 \startitemize[n]
 \item Der Hub prüft, ob der Anfragende das Repository lesen darf.
 Darf er es nicht, ist die Antwort für jeden Pull Request dieselbe.
-\item Er liest die gehaltenen Erklärungen, danach die Aufzeichnung, die Spitze $T$ von
-\type{main} mit ihrem Register und die Köpfe der Branches, ohne Sperre.
+\item Er liest ohne Sperre die gehaltenen Erklärungen und danach die Aufzeichnung.
+Die Referenzen müssen zu ihr passen, wie es die annehmende Operation verlangt;
+die Spitze $T$ von \type{main} und die Köpfe der Branches stehen dort, wo die Aufzeichnung sie
+hinterlässt.
+Ein Ref-Update, dessen Eintrag geschrieben ist und dessen Bewegungen noch fehlen, zählt als
+ausgeführt.
+Steht eine Referenz anderswo, ist der Hub beschädigt, und die Vorschau scheitert, statt
+abzulehnen.
 \item Er ruft dasselbe Urteil auf wie das Gate auf dem Hub (\in{Abschnitt}[sec:hub-gate]),
 mit denselben Eingaben, darunter der Policy des Namespace und seiner Zeit.
 Der Tree-Merge schreibt in einen Speicher, der die Dateien des Repositorys liest und das Neue im
