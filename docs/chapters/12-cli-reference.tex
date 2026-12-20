@@ -34,17 +34,17 @@ Wirkung, was sich im Einzelfall bewegt.
 \stopxtablenext
 \startxrow
 \startxcell \type{op restore} \stopxcell
-\startxcell Es hängt vom Eintrag ab, welche Zeiger und Dateien sich bewegen; die Zeile zeigt den Höchstfall. \stopxcell
+\startxcell Es hängt vom \gl{entry} ab, welche Zeiger und Dateien sich bewegen; die Zeile zeigt den Höchstfall. \stopxcell
 \stopxrow
 \startxrow
 \startxcell \type{switch} \stopxcell
 \startxcell Ein neuer Branch entsteht nur mit \type{-c}, und die Dateien ändern sich nur, wenn sich die
-Bäume unterscheiden; die Zeile zeigt den Höchstfall. \stopxcell
+\gl[tree]{Bäume} unterscheiden; die Zeile zeigt den Höchstfall. \stopxcell
 \stopxrow
 \startxrow
 \startxcell \type{merge} \stopxcell
 \startxcell Der Branch von HEAD bewegt sich, HEAD selbst bleibt. Ist der andere Branch schon ein Vorfahre,
-ändert der Befehl ausser dem Snapshot nichts. \stopxcell
+ändert der Befehl ausser dem \gl{snapshot} nichts. \stopxcell
 \stopxrow
 \startxrow
 \startxcell \type{rebase} \stopxcell
@@ -53,8 +53,8 @@ Dateien ändern sich, wenn der neue Baum sich vom alten unterscheidet. \stopxcel
 \stopxrow
 \startxrow
 \startxcell \type{diff} \stopxcell
-\startxcell Der Working-Copy-Commit als Seite ist der Höchstfall: Der Snapshot ändert nur dann etwas, wenn
-sich eine verfolgte Datei geändert hat. Bei zwei Commits ändert der Befehl nichts. \stopxcell
+\startxcell Der Working-Copy-Commit als \gl[side-of-a-diff]{Seite} ist der Höchstfall: Der Snapshot ändert nur dann etwas, wenn
+sich eine \gl[tracked-file]{verfolgte Datei} geändert hat. Bei zwei \gl[commit]{Commits} ändert der Befehl nichts. \stopxcell
 \stopxrow
 \startxrow
 \startxcell \type{log} \stopxcell
@@ -76,7 +76,7 @@ Arbeitsverzeichnis und Working-Copy-Commit bleiben; die Zeile zeigt den Höchstf
 \startxrow
 \startxcell \type{worktree add} \stopxcell
 \startxcell Der Befehl schreibt die Dateien eines neuen Verzeichnisses und legt dort Working-Copy-Commit,
-HEAD und, mit \type{-b}, einen Branch an; die Zeile zeigt diesen neuen Worktree und nicht den
+HEAD und, mit \type{-b}, einen Branch an; die Zeile zeigt diesen neuen \gl{worktree} und nicht den
 des Aufrufs. \stopxcell
 \stopxrow
 \startxrow
@@ -150,7 +150,7 @@ oder, wenn es dort keines gibt, im nächsten übergeordneten Verzeichnis mit \ty
 Ist an der Stelle selbst etwas im Weg, etwa ein \type{.stemma}, das eine Datei ist, sucht der
 Befehl nicht weiter. Ein \type{.stemma} muss dem Benutzer gehören, der den Befehl
 ausführt, im Verzeichnis selbst wie oberhalb davon. Sonst könnte ein anderer Benutzer ein
-\type{.stemma} in ein geteiltes Verzeichnis wie \type{/tmp} legen, und ein \gl{snapshot} nach
+\type{.stemma} in ein geteiltes Verzeichnis wie \type{/tmp} legen, und ein Snapshot nach
 \type{cd /tmp} speicherte Dateien in seinen Speicher. Die Meldung rät, den Befehl als Besitzer
 auszuführen; einen anderen Weg gibt es nicht. Unter Windows zählt die SID des Besitzers: Sie muss
 die des Benutzers oder des Standardbesitzers im Token des Prozesses sein, und ein Link oder eine
@@ -189,7 +189,7 @@ die \gl[confirmation-of-an-anchor]{Bestätigung} des Hubs fest,
 denn dort spricht der Schlüssel.
 Er kommt aus der Option \type{--actor} oder aus der Umgebungsvariablen \type{STEMMA_ACTOR}.
 Die Option geht der Variablen vor.
-Der Text hat die Form der Akteur-Zeile eines \gl[commit]{Commits}:
+Der Text hat die Form der Akteur-Zeile eines Commits:
 
 \starttyping
 human daniel
@@ -218,7 +218,7 @@ Die Datei \type{.stemma/working-copy} nennt in einer zweiten Zeile \type{owner A
 den \gl[owner-of-the-working-copy]{Eigentümer}, genau in der Form der Akteur-Zeile.
 \type{init} macht seinen Akteur zum Eigentümer.
 Ein Repository im Format 4 hat keinen Eigentümer;
-der Akteur seines nächsten \gl[entry]{Eintrags} wird Eigentümer, sobald der Eintrag steht.
+der Akteur seines nächsten Eintrags wird Eigentümer, sobald der Eintrag steht.
 Nennt ein Befehl, der einen Snapshot macht, einen anderen Akteur als den Eigentümer,
 lehnt er ab, bevor er eine Datei liest, und endet mit Exit-Code 1.
 Er schreibt nichts, auch keinen Eintrag:
@@ -258,7 +258,7 @@ Sie entscheidet, wessen Änderungen ein Snapshot speichern darf, und nur ein Men
 \type{purge --apply} hat
 die Option nicht; wer dort übernehmen muss, ruft vorher \type{stemma status --take-over} auf,
 und die Ablehnung nennt diesen Umweg statt der Option.
-\type{worktree remove} hat die Option nur für einen \gl{worktree}, dessen Verzeichnis fehlt
+\type{worktree remove} hat die Option nur für einen Worktree, dessen Verzeichnis fehlt
 (siehe \type{worktree remove}) und übernimmt dort nichts: Es entfernt den Zustand.
 Ein Programm, das nur Format 4 kennt, lehnt ein Repository im Format 5 ab, auch für Befehle,
 die nur lesen. Dasselbe gilt für Format 6, das die Zeilen \type{worktree} und \type{location}
@@ -983,7 +983,7 @@ Die Pfade sind relativ dazu.
 ist nicht verfolgt, und ein Snapshot speichert sie nicht. \type{track} nimmt
 die Dateien an den Pfaden in den Baum auf und ersetzt den Working-Copy-Commit durch
 einen neuen mit denselben Eltern, derselben Change-ID und derselben
-Nachricht (Operation \type{track} im Operation Log). Die schon \gl[tracked-file]{verfolgten Dateien}
+Nachricht (Operation \type{track} im Operation Log). Die schon verfolgten Dateien
 speichert er im selben Schritt mit, denn der neue Baum entsteht aus dem Arbeitsverzeichnis.
 \type{track} macht den Snapshot der verfolgten Dateien also in einem Schritt
 mit (\adr{010}). Ein Befehl, der nur liest, zum Beispiel \type{op log}, macht keinen:
@@ -1673,7 +1673,7 @@ ein weiteres Argument ist ein Aufruffehler (Exit-Code 2).
 (Operation \type{snapshot}); ein Eintrag entsteht nur, wenn sich eine verfolgte Datei
 geändert hat.
 Danach ist jede verfolgte Datei gleich dem Working-Copy-Commit.
-(Bei einem Konflikt gilt der \gl{tree} der Ansicht; siehe unten.)
+(Bei einem Konflikt gilt der Tree der Ansicht; siehe unten.)
 \type{status} zeigt deshalb nicht, was vom Working-Copy-Commit abweicht,
 sondern was dieser Commit gegenüber seinem Elternteil tut
 (beim ersten Commit gegenüber dem leeren Baum):
@@ -1855,7 +1855,7 @@ Ein Argument, das mit \type{B3:} beginnt, gilt ebenfalls als Kennung;
 der Befehl lehnt es als ungültige Kennung ab, statt es als fehlenden Pfad zu melden.
 \stopitemize
 
-{\bf Verhalten.} Ist eine \gl[side-of-a-diff]{Seite} der Working-Copy-Commit,
+{\bf Verhalten.} Ist eine Seite der Working-Copy-Commit,
 speichert der Befehl zuerst die verfolgten Dateien wie ein Snapshot (Operation \type{snapshot}),
 wie \type{status} es tut.
 Danach vergleicht er die Dateien der beiden Seiten nach ihrem Inhalt; der Modus zählt nicht.
