@@ -1,14 +1,16 @@
 \chapter[chap:decisions]{Architekturentscheidungen}
 
-Dieser Anhang fasst die Entscheidungen zusammen, auf die sich das Buch beruft.
+Dieser Anhang fasst Entscheidungen zusammen, auf die sich das Buch beruft.
+Er wächst mit dem Buch: Noch hat nicht jedes ADR einen Eintrag,
+und ein ADR ohne Eintrag steht im Text ohne Verweis.
 Jeder Eintrag nennt den Volltext des ADR in der Version, die das Buch beschreibt,
 und führt auf die Seiten zurück, die ihn nennen.
 
 \decision[number=010, file=ADR-010-working-copy.md,
   title={Die Arbeitskopie ist ein Commit},
   status={Umgesetzt}]
-  {Ein Repository hat einen Working-Copy-Commit,
-  dessen Tree die verfolgten Dateien im Verzeichnis sind.
+  {Jeder Worktree eines Repositories hat einen Working-Copy-Commit,
+  dessen Tree die verfolgten Dateien seines Verzeichnisses sind.
   Vor jedem Befehl baut Stemma den Tree des Arbeitsverzeichnisses;
   weicht er ab, ersetzt ein neuer Working-Copy-Commit den alten,
   mit denselben Eltern und derselben Change-ID.

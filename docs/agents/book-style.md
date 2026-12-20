@@ -130,6 +130,8 @@ The macros are defined in `docs/terms.tex`.
   form (case, plural) with the same link. The key is the English term of `GLOSSARY.md` in lower
   case, with hyphens for spaces (`working-copy-commit`).
 - `\adr{011}` prints `ADR-011` and links its entry in the appendix of decisions.
+- Do not use `\gl` or `\adr` in a title or a caption: the table of contents, the lists, and the
+  running heads typeset it again, and every repetition shifts the page links of all entries.
 - Every entry lists the pages that use it, as links back. A plain `ADR-011` in the text is not
   counted; use the macro where the reader is meant to follow the reference.
 - A glossary entry is declared in `docs/glossary.tex` with `\glossaryentry{key}{term}{definition}`,

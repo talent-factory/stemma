@@ -14,6 +14,9 @@
 %
 % Every use records its page in the register `termpages`; an entry lists those pages as links,
 % each page once. The register itself is never placed.
+%
+% Do not use \gl or \adr in a title, a caption, or anything else that is typeset again in a list
+% or a running head: each repetition counts as a use and shifts the page links of every entry.
 
 \defineregister[termpages]
 
@@ -92,6 +95,7 @@ end
 
 \def\placeglossaryentry#1%
   {\blank[medium]
+   \testpage[5]%
    \noindentation\reference[gl:#1]{}{\bf\getvalue{glossaryterm:#1}}\par
    \noindentation\getvalue{glossarytext:#1}\par
    \termpagelist{gl:#1}}
@@ -104,9 +108,17 @@ end
 
 % An entry links the full text of its ADR at the tag of the version that the book describes.
 % `just book` passes the version from `Cargo.toml` as STEMMA_VERSION, so the tag follows it and
-% the version is still written in one place only.
-\edef\stemmaversion{\directlua{tex.sprint(os.getenv("STEMMA_VERSION") or "?")}}
-\edef\stemmaadrurl{https://github.com/talent-factory/stemma/blob/v\stemmaversion/adr/}
+% the version is still written in one place only. Without STEMMA_VERSION (a run of `context`
+% by hand) the links point to `main` and the log says so.
+\startluacode
+local version = os.getenv("STEMMA_VERSION")
+if not version or version == "" then
+    logs.report("terms", "STEMMA_VERSION is not set, the ADR links point to main")
+end
+userdata.stemmaadrref = (version and version ~= "") and ("v" .. version) or "main"
+\stopluacode
+\edef\stemmaadrurl
+  {https://github.com/talent-factory/stemma/blob/\directlua{tex.sprint(userdata.stemmaadrref)}/adr/}
 
 \unexpanded\def\adr#1{\termlink{adr:#1}{ADR-#1}}
 
@@ -115,6 +127,7 @@ end
   {\begingroup
    \getparameters[decision][number=,title=,status=,file=,#1]%
    \blank[medium]
+   \testpage[8]%
    \noindentation\reference[adr:\decisionnumber]{}%
    {\bf ADR-\decisionnumber: \decisiontitle}\par
    \noindentation{\it Status:} \decisionstatus\par
