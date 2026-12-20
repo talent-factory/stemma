@@ -2,7 +2,8 @@
 
 \section{Ziel}
 
-Änderungen zwischen Commits, auch gegenüber dem Working-Copy-Commit, werden lesbar angezeigt.
+Änderungen zwischen \gl[commit]{Commits}, auch gegenüber dem \gl{working-copy-commit},
+werden lesbar angezeigt.
 
 \section{Umfang}
 
@@ -16,12 +17,14 @@ Eine Ersetzung, also eine Folge aus Löschungen und Einfügungen, bleibt dabei z
 und eine reine Löschung oder Einfügung rückt nicht an sie heran. Das ist einfacher als bei Git.
 Die Einrückung zählt in Bytes, ein Tabulator gilt also als ein Zeichen, bei Git als mehrere.
 Der Befehl \type{diff} ruft die Nachbearbeitung auf (\in{Abschnitt}[sec:slide]).
-\item Gruppierung in Hunks und Darstellung mit Kontextzeilen (\in{Abschnitt}[sec:hunks]).
-\item Farbausgabe und Einbindung eines Pagers (\in{Abschnitt}[sec:pager]).
-\item Eine schreibgeschützte Terminal-Oberfläche (TUI), \type{diff --tui}, zum Blättern durch
-die Dateien und Hunks (ADR-016, \in{Abschnitt}[sec:tui]). Sie liegt in der Crate
+\item Gruppierung in \gl[hunk]{Hunks} und Darstellung mit \gl[context-line]{Kontextzeilen}
+(\in{Abschnitt}[sec:hunks]).
+\item Farbausgabe und Einbindung eines \gl[pager]{Pagers} (\in{Abschnitt}[sec:pager]).
+\item Eine schreibgeschützte \gl{terminal-interface} (TUI), \type{diff --tui}, zum Blättern durch
+die Dateien und Hunks (\adr{016}, \in{Abschnitt}[sec:tui]). Sie liegt in der Crate
 \type{stemma-tui} und hängt vom Kern ab, der Kern nicht von ihr.
-\item Der Diff wird in Phase 2 nur für die Anzeige berechnet, also auf Risikostufe 1 nach ADR-004.
+\item Der Diff wird in Phase 2 nur für die Anzeige berechnet,
+also auf \gl{risk-level} 1 nach \adr{004}.
 Die Verwendung im Merge-Pfad, Risikostufe 2, kam in Phase 3 hinzu (\in{Kapitel}[chap:phase3]).
 \item In den Hunks erscheinen verschobene Zeilen als Löschung und Einfügung; der Algorithmus
 des Diffs erkennt keine Verschiebungen.
@@ -38,12 +41,13 @@ Diff nicht zeilenweise.
 Der Myers-Diff mit linearem Speicher begrenzt den Speicher, aber Zeit und Ausgabe
 wachsen mit der Datei. Der Diff zeigt dann eine Zusammenfassungszeile wie bei einer Binärdatei
 (\in{Abschnitt}[sec:binary]).
-\item Die Seiten des Diffs werden über ihre Kennungen benannt, wie \type{op log} sie
-anzeigt. Die Arbeitskopie erscheint als \type{working-copy} mit ihrer Snapshot-Kennung,
-ohne Zeitangabe, weil sich die Zeit bei jedem Aufruf ändert (ADR-010).
+\item Die \gl[side-of-a-diff]{Seiten des Diffs} werden über ihre Kennungen benannt,
+wie \type{op log} sie anzeigt.
+Die \gl{working-copy} erscheint als \type{working-copy} mit ihrer Snapshot-Kennung,
+ohne Zeitangabe, weil sich die Zeit bei jedem Aufruf ändert (\adr{010}).
 \item Der Diff lässt sich auf Dateien und Verzeichnisse beschränken, wie \type{git diff -- PFAD}.
 Ein Pfad wählt eine Datei oder ein Verzeichnis samt allem darunter; Globs und eine Sprache für
-Pfadmuster folgen später. Der Pfad gilt relativ zum Arbeitsverzeichnis und wird wie bei
+Pfadmuster folgen später. Der Pfad gilt relativ zum \gl{working-directory} und wird wie bei
 \type{track} umgeformt; er darf das Repository nicht verlassen. Eine Kennung beginnt immer mit
 \type{b3:}, darum lassen sich Kennung und Pfad unterscheiden; ein Pfad, der so beginnt,
 steht hinter \type{--}. Auch ein Argument mit \type{B3:} gilt als Kennung und wird als ungültige
@@ -52,16 +56,16 @@ Steht hinter \type{--} kein Pfad, gilt die Regel ohne \type{--}.
 Ein Pfad, der auf keiner der beiden Seiten vorkommt, ist ein Fehler und kein leerer Diff,
 damit ein Tippfehler auffällt. Das gilt auch für eine Datei,
 die nicht verfolgt wird oder die \type{.stemmaignore} ausschliesst,
-denn sie steht in keinem Commit. Der Snapshot
-umfasst weiter alle verfolgten Dateien; nur die Ausgabe ist beschränkt, und
+denn sie steht in keinem Commit. Der \gl{snapshot}
+umfasst weiter alle \gl[tracked-file]{verfolgten Dateien}; nur die Ausgabe ist beschränkt, und
 \type{--exit-code} betrachtet nur die gewählten Dateien.
 \item Ist eine Seite der Working-Copy-Commit, speichert der Diff zuerst einen Snapshot;
-hat sich eine verfolgte Datei geändert, schreibt er dazu einen Eintrag ins Operation Log
-(ADR-010). Er braucht darum einen Akteur und kann
+hat sich eine verfolgte Datei geändert, schreibt er dazu einen \gl{entry} ins \gl{operation-log}
+(\adr{010}). Er braucht darum einen \gl{actor} und kann
 dieselben Fehler melden wie \type{status}. Mit zwei Kennungen schreibt er nichts.
 \item Der Diff liest beide Seiten bei jedem Aufruf neu und legt nichts unter
-\type{.stemma/derived/} ab (ADR-017). Ein Cache folgt erst mit einer Abfrage, die ihn braucht.
-\item Keine JSON-Form für \type{diff} in Phase 2 (ADR-018). Der Text des Diffs ist für Menschen
+\type{.stemma/derived/} ab (\adr{017}). Ein Cache folgt erst mit einer Abfrage, die ihn braucht.
+\item Keine JSON-Form für \type{diff} in Phase 2 (\adr{018}). Der Text des Diffs ist für Menschen
 bestimmt und kann sich ändern. Ein Skript wertet den Exit-Code aus: \type{--exit-code} liefert 4,
 wenn sich eine Datei unterscheidet. Die Hunk-Struktur im Kern besteht aus reinen Daten, auf die
 das Format aus Phase 6 aufsetzen kann (\in{Kapitel}[chap:phase6]).
@@ -143,8 +147,9 @@ Reihenfolge.
 \section[sec:slide]{Nachbearbeitung der Grenzen}
 
 Ein kürzestes Skript ist nicht eindeutig. Dieselben Änderungen lassen sich oft an mehreren Stellen
-unterbringen, weil die erste Zeile einer Änderungsgruppe gleich der unveränderten Zeile hinter ihr
-sein kann. Die Nachbearbeitung wählt unter diesen Lagen die, die sich am besten liest
+unterbringen, weil die erste Zeile einer \gl{change-group}
+gleich der unveränderten Zeile hinter ihr sein kann.
+Die Nachbearbeitung wählt unter diesen Lagen die, die sich am besten liest
 (\type{slide} in \type{diff.rs}). Sie folgt dem Verfahren von Git \cite[git-xdiff]. Sie ändert nur
 die Lage der Grenzen. Beide Folgen und die Zahl $D$ der Änderungen
 bleiben, wie sie sind.
@@ -334,7 +339,7 @@ Die Zeile \type{@@} nennt dann die Zeile davor; die Kommandozeilenreferenz besch
 Der Befehl \type{diff} vergleicht ohne Argument den Working-Copy-Commit mit seinem Elternteil,
 mit einer Kennung diesen Commit mit der Arbeitskopie und mit zwei Kennungen die beiden Commits.
 Ist eine Seite der Working-Copy-Commit, hält der Befehl den Stand des Arbeitsverzeichnisses
-zuerst in einem Snapshot fest (ADR-010). Erst dann hat die Arbeitskopie eine feste Kennung,
+zuerst in einem Snapshot fest (\adr{010}). Erst dann hat die Arbeitskopie eine feste Kennung,
 die der Kopf des Diffs nennen kann. Der Befehl liest die Arbeitskopie deshalb nicht nur:
 Er kann den Working-Copy-Commit und das Operation Log ändern.
 
@@ -349,12 +354,13 @@ Der Vergleich und die Ausgabe lesen nur.
 
 Nach Erfolg steht der Eintrag des Snapshots im Log, wenn sich eine verfolgte Datei geändert hat,
 und die Ausgabe zeigt genau den Stand, den der Snapshot festhielt. Ein Fehler vor dem Snapshot,
-etwa ein ungültiger Pfad, schreibt nichts. Hat der Snapshot den Zeiger bewegt, die Bewegung aber
-nicht sichern können, endet der Befehl mit Exit-Code 3, und die Ausgabe bleibt aus.
+etwa ein ungültiger Pfad, schreibt nichts.
+Hat der Snapshot den \gl{pointer} bewegt, die \gl[move]{Bewegung} aber nicht sichern können,
+endet der Befehl mit Exit-Code 3, und die Ausgabe bleibt aus.
 Nach einem Absturz im Snapshot gilt, was \in{Abbildung}[fig:oplog-write] zeigt. Der Vergleich
 und die Ausgabe ändern nichts, ein Absturz dort lässt also nichts zurück. Der Befehl lässt sich
 nach Erfolg, nach einem Fehler und nach einem Absturz wiederholen. Nach einem Erfolg findet ein
-zweiter Aufruf den Baum unverändert und schreibt keinen Eintrag.
+zweiter Aufruf den \gl[tree]{Baum} unverändert und schreibt keinen Eintrag.
 
 \in{Abbildung}[fig:diff-timeline] zeigt den Befehl in einer eigenen kurzen Sitzung mit eigenen
 Kennungen, nach dem Muster des laufenden Beispiels. Nach dem Commit \quotation{Anfang} ändert
@@ -379,9 +385,9 @@ Snapshots bleibt, falls einer entstand.
 schreibt nichts, denn der Befehl prüft ihn vor dem Snapshot.
 \item Mit Pfaden beschränkt der Befehl nur die Ausgabe. Der Snapshot umfasst weiter alle
 verfolgten Dateien.
-\item Ein Pfad im Konflikt (\in{Abschnitt}[sec:conflict-commands]) erscheint wie eine gewöhnliche
-Datei, mit dem Text der Markierungen als Inhalt; der Kopf nennt den Pfad mit
-\type{(conflict)}.
+\item Ein Pfad im \gl{conflict} (\in{Abschnitt}[sec:conflict-commands])
+erscheint wie eine gewöhnliche Datei, mit dem Text der Markierungen als Inhalt;
+der Kopf nennt den Pfad mit \type{(conflict)}.
 \stopitemize
 \stopinfobox
 
@@ -564,8 +570,8 @@ dieselben Farben für ihre Zeilen (\in{Abschnitt}[sec:tui]).
 rechts die Zeilen aller Dateien in einem durchgehenden Strom, unten eine Zeile mit den Tasten.
 Jede Datei beginnt im Strom mit einer Kopfzeile, die den Pfad und die Zahl der eingefügten und
 entfernten Zeilen nennt (\type{+n -m}). Die Liste links markiert die Datei, die oben im Bild steht.
-Die Bibliothek ist ratatui mit dem Backend crossterm (ADR-016); die Syntaxhervorhebung
-kommt von tree-sitter (ADR-021). Die Crate \type{stemma-tui}
+Die Bibliothek ist ratatui mit dem Backend crossterm (\adr{016}); die Syntaxhervorhebung
+kommt von tree-sitter (\adr{021}). Die Crate \type{stemma-tui}
 bekommt den fertigen Diff von der Kommandozeile und berechnet ihn nicht neu; sie braucht seine
 Typen und \type{moved_lines}, um verschobene Zeilen zu färben (\in{Abschnitt}[sec:moved]).
 Der Kern hängt nicht von ihr ab, und der Text von \type{diff} bleibt die Bezugsgrösse für Skripte
@@ -628,7 +634,7 @@ Ein Pfad, der länger ist als das Feld, wird in der Kopfzeile abgeschnitten und 
 
 \subsection[sec:tui-highlight]{Syntaxhervorhebung und Themen}
 
-Die Oberfläche färbt den Text der Zeilen nach der Syntax der Datei (ADR-021). Sie wählt die
+Die Oberfläche färbt den Text der Zeilen nach der Syntax der Datei (\adr{021}). Sie wählt die
 Grammatik nach der Endung des Pfads: \type{.rs} (Rust), \type{.toml}, \type{.sh} und \type{.bash},
 \type{.json} sowie \type{.md} und \type{.markdown} (nur die Blockstruktur von Markdown, also
 Überschriften und Codeblöcke).
@@ -890,9 +896,9 @@ Terminal im Raw-Modus. \type{reset} stellt es wieder her.
 \section[sec:diff-workflows]{Änderungen ansehen: die Arbeitsabläufe}
 
 Der Diff ist ein lesender Befehl mit einer Ausnahme: Ist eine Seite der Working-Copy-Commit,
-macht er zuerst einen Snapshot der verfolgten Dateien (ADR-010), wie \type{status}.
+macht er zuerst einen Snapshot der verfolgten Dateien (\adr{010}), wie \type{status}.
 Der Snapshot schreibt einen Eintrag nur, wenn sich eine verfolgte Datei geändert hat.
-Vergleicht der Aufruf zwei Commits, liest er nur Objekte und schreibt gar nichts.
+Vergleicht der Aufruf zwei Commits, liest er nur \gl[object]{Objekte} und schreibt gar nichts.
 Einen Akteur verlangt er in beiden Fällen, auch wenn nichts zu schreiben ist.
 Die folgenden Abläufe greifen Stellen der Sitzung aus \in{Kapitel}[chap:phase1] auf.
 Die Ausgaben stammen aus einem echten Lauf. Die Zeit gehört zum Commit, ein neuer Lauf
@@ -921,7 +927,7 @@ die rechte Seite ist der Working-Copy-Commit selbst, genannt mit der ID seines S
 Das Arbeitsverzeichnis bleibt unberührt, der Befehl schreibt keine Datei hinein.
 Der Snapshot speichert die geänderte \type{README.md} und bewegt den Zeiger des
 Working-Copy-Commits von \type{b3:e6a3…} auf \type{b3:7694…}; \type{op log} zeigt dazu den
-Eintrag 4, \type{snapshot}. Der Branch \type{main} bleibt stehen.
+Eintrag 4, \type{snapshot}. Der \gl{branch} \type{main} bleibt stehen.
 Ein zweiter Aufruf liest denselben Stand, findet nichts zu speichern und schreibt keinen Eintrag.
 Deshalb schreiben auch das folgende \type{status} und der Snapshot im \type{commit}
 nichts mehr: Die Änderung ist schon im Working-Copy-Commit.
@@ -993,14 +999,14 @@ $ echo $?
 Der erste Aufruf vergleicht den leeren Working-Copy-Commit mit seinem Elternteil und endet mit 0.
 Der zweite findet einen Unterschied und endet mit 4.
 Die 4 ist kein Fehler: Git nimmt dafür 1, doch hier steht 1 für Fehler, die ein Skript von einem
-Unterschied trennen muss (ADR-018). Mit Pfaden zählen nur die gewählten Dateien.
+Unterschied trennen muss (\adr{018}). Mit Pfaden zählen nur die gewählten Dateien.
 Die Option selbst schreibt nichts. Ein Snapshot entsteht nur, wenn eine Seite des Aufrufs der
 Working-Copy-Commit ist.
 
 \subsection{Die Oberfläche im Terminal}
 
 Mit \type{--tui} blättert man durch die Dateien und Hunks, statt den Text zu lesen.
-Die Oberfläche ist schreibgeschützt (ADR-016). Auf einem Terminal macht sie denselben Snapshot
+Die Oberfläche ist schreibgeschützt (\adr{016}). Auf einem Terminal macht sie denselben Snapshot
 wie der Text, danach schreibt sie nichts. Ohne Terminal auf der Standardausgabe endet der Befehl
 mit Exit-Code 1, bevor er etwas liest oder speichert:
 
@@ -1009,7 +1015,7 @@ $ stemma diff --tui | cat
 stemma: `diff --tui` needs a terminal on standard output; use `diff` without `--tui` for scripts
 \stoptyping
 
-Für Skripte und Agenten gilt deshalb der Text ohne \type{--tui}.
+Für Skripte und \gl[agent]{Agenten} gilt deshalb der Text ohne \type{--tui}.
 
 \subsection{Farbe und Pager gegenüber einer Pipe}
 
@@ -1101,5 +1107,5 @@ Die folgenden Fragen sind offen.
 \item Eine Option oder Variable für die Farbe, etwa \type{NO_COLOR}, und die Wahl des Pagers
 über die Einstellungen von Git.
 \item Eine JSON-Form für \type{diff} und die übrigen Befehle ohne \type{--json},
-mit der Schnittstelle der Phase 6 (ADR-018).
+mit der Schnittstelle der Phase 6 (\adr{018}).
 \stopitemize

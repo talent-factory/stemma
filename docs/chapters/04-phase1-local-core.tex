@@ -2,36 +2,40 @@
 
 \section{Ziel}
 
-Ein lokales Repository mit einer Arbeitskopie, in der ein Akteur arbeitet, Mensch oder Agent.
-Es lässt sich anlegen, Dateien werden verfolgt und gespeichert, Commits erzeugt
+Ein lokales Repository mit einer \gl{working-copy},
+in der ein \gl{actor} arbeitet, Mensch oder \gl{agent}.
+Es lässt sich anlegen, Dateien werden verfolgt und gespeichert, \gl[commit]{Commits} erzeugt
 und der Status angezeigt.
-Jede Zeigerbewegung steht im Operation Log und lässt sich zurücksetzen,
-und ein Geheimnis lässt sich aus Verlauf und Log entfernen.
+Jede \gl{move} steht im \gl{operation-log} und lässt sich zurücksetzen,
+und ein Geheimnis lässt sich aus \gl{history} und Log entfernen.
 
 \section{Umfang}
 
 \startitemize
-\item Objektspeicher mit Blobs, Trees und Commits, adressiert über BLAKE3 mit Präfix nach ADR-001.
-\item Referenzen für den Branch \type{main} und HEAD.
-\item Suche des Repositories aus einem Unterverzeichnis (ADR-009).
-\item Arbeitskopie als Commit mit Change-IDs (ADR-010): \type{commit}, \type{status},
-\type{op restore} und \type{purge --apply} halten das Verzeichnis zuerst in einem Snapshot fest,
-\type{track} speichert die verfolgten Dateien mit.
+\item Objektspeicher mit \gl[blob]{Blobs}, \gl[tree]{Trees} und Commits,
+adressiert über BLAKE3 mit Präfix nach \adr{001}.
+\item Referenzen für den \gl{branch} \type{main} und \gl{head}.
+\item Suche des Repositories aus einem Unterverzeichnis (\adr{009}).
+\item Arbeitskopie als Commit mit \gl[change-id]{Change-IDs} (\adr{010}):
+\type{commit}, \type{status}, \type{op restore} und \type{purge --apply}
+halten das Verzeichnis zuerst in einem \gl{snapshot} fest,
+\type{track} speichert die \gl[tracked-file]{verfolgten Dateien} mit.
 \item Befehle \type{init}, \type{track} (statt \type{add}), \type{commit}, \type{status},
 \type{op log}, \type{op restore}, \type{op verify} und \type{purge}.
-\item Ausschlussdatei \type{.stemmaignore} (ADR-012).
-\item Akteur-Felder in jedem Commit und im Operation Log nach ADR-002.
-\item Operation Log als Verzeichnis nummerierter Einträge, die vor jeder Änderung eines
-Zeigers geschrieben werden (ADR-011).
-\item Hash-Kette über das Log mit einem Anker für \type{op verify --anchor} (ADR-011).
-\item Purge über ein Journal mit \type{--resume} und \type{--abort} (ADR-014).
+\item \gl{exclusion-file} \type{.stemmaignore} (\adr{012}).
+\item Akteur-Felder in jedem Commit und im Operation Log nach \adr{002}.
+\item Operation Log als Verzeichnis nummerierter \gl[entry]{Einträge},
+die vor jeder Änderung eines \gl[pointer]{Zeigers} geschrieben werden (\adr{011}).
+\item \gl{hash-chain} über das Log
+mit einem \gl{anchor} für \type{op verify --anchor} (\adr{011}).
+\item \gl{purge} über ein \gl{journal} mit \type{--resume} und \type{--abort} (\adr{014}).
 \stopitemize
 
 \section[sec:layout]{Aufbau eines Repositories}
 
 Ein Repository ist ein Verzeichnis, das einen Ordner \type{.stemma} enthält.
 Die Schicht \type{Repository} in \type{stemma-core} bündelt Objektspeicher, Referenzen und Log,
-damit jede Operation die Speicher desselben Repositories verwendet (ADR-009).
+damit jede Operation die Speicher desselben Repositories verwendet (\adr{009}).
 Ein Befehl findet sein Repository auch aus einem Unterverzeichnis:
 Er nimmt das Repository im Startverzeichnis oder sonst das nächste darüber, wie Git
 (\type{Repository::discover}).
@@ -56,7 +60,7 @@ nicht, auch wenn er dem Konto gehört, und ein \type{format}, das keine regulär
 liest Stemma nicht: Eine FIFO blockiert den Befehl also nicht.
 Unter Windows bleibt die Prüfung auf dem Pfad, und auch unter Unix arbeiten die Speicher
 danach wieder über den Pfad; ein spätes Austauschen von \type{.stemma}
-bleibt ein offener Punkt (ADR-009).
+bleibt ein offener Punkt (\adr{009}).
 
 \starttyping
 .stemma/
@@ -77,7 +81,7 @@ bleibt ein offener Punkt (ADR-009).
 
 Ein Tag ist eine Datei unter \type{refs/tags/} in der Form einer Branch-Datei.
 Er wird einmal gesetzt und nie verschoben; ein vorhandener Tag ist ein Fehler,
-auch wenn er auf denselben Commit zeigt (ADR-008).
+auch wenn er auf denselben Commit zeigt (\adr{008}).
 \type{stemma tag} setzt ihn und schreibt zuvor einen Eintrag ins Operation Log
 (siehe \in{Abschnitt}[sec:tag-entry]).
 Ein Tag, der falsch gesetzt wurde, wird mit \type{stemma tag --delete} gelöscht und neu gesetzt.
@@ -85,7 +89,7 @@ Ein Tag, der falsch gesetzt wurde, wird mit \type{stemma tag --delete} gelöscht
 Ein Branch und ein Tag dürfen denselben Namen haben.
 Drei Stellen lösen einen Namen zu einem Tag auf: das Ziel von \type{switch --detach},
 der Start von \type{switch -c} und das Ziel von \type{rebase}.
-Sie lösen den Text in dieser Reihenfolge auf (ADR-008):
+Sie lösen den Text in dieser Reihenfolge auf (\adr{008}):
 
 \startitemize[n]
 \item Ein Text, der mit \type{b3:} beginnt, ist eine Commit-ID und kein Name.
@@ -109,7 +113,7 @@ Die Regel steht in der Schicht, die Namen auflöst; der Referenzspeicher behält
 
 Eine Datei je Branch kostet bei vielen Branches Zeit: Der Zugriff vergleicht die
 gespeicherte Schreibweise und liest dafür jeden Eintrag der Verzeichnisse auf dem Pfad
-des Namens, und das Auflisten liest alle Branch-Dateien (ADR-008).
+des Namens, und das Auflisten liest alle Branch-Dateien (\adr{008}).
 Gemessen wurde mit \type{FsRefStore} auf APFS (Release-Build, ein Rechner, Zustand des Caches
 nicht kontrolliert). Ein Zugriff ist das Mittel über 200 Aufrufe, das Auflisten ein Lauf.
 Die Namen sind flach (\type{feat-TF-n}) oder auf 100 Unterverzeichnisse verteilt
@@ -155,11 +159,11 @@ ist nicht geklärt. Es kann am Dateisystem, am Cache oder an der Messung liegen.
 Das Auflisten brauchen nur \type{branch}, die Prüfung der Referenzen und die Planung eines
 Purge; Commit, Wechsel und die übrigen Befehle schlagen einzelne Namen nach.
 Mit verschachtelten Namen kostet ein Zugriff bei 100\,000 Branches 1,6 ms.
-Eine gepackte Form gibt es deshalb nicht (ADR-008).
+Eine gepackte Form gibt es deshalb nicht (\adr{008}).
 Zeigt sich ein Repository mit rund 100\,000 Branches, wird neu entschieden.
 
 Die Datei \type{format} trägt eine Versionsnummer.
-\type{init} schreibt die aktuelle Version, heute 25 (ADR-009).
+\type{init} schreibt die aktuelle Version, heute 25 (\adr{009}).
 Die Version 4 kennzeichnet das Log mit der Hash-Kette (siehe unten),
 die späteren Versionen führen die folgenden Phasen ein.
 Ein Repository einer älteren Version steigt mit seinem nächsten Eintrag im Log auf die aktuelle.
@@ -173,7 +177,7 @@ Ein älteres Programm weist damit ein neueres Repository zurück, statt es zu be
 
 \startitemize[n]
 \item Es ruft \type{authorize} mit dem Akteur auf,
-wie jede Operation, die ein Repository ändert.
+wie jede \gl{operation}, die ein Repository ändert.
 \item Es baut den Ordner unter einem temporären Namen neben \type{.stemma} auf.
 \item Es schreibt \type{format}, HEAD, den ersten Working-Copy-Commit und den ersten Eintrag
 des Logs.
@@ -183,22 +187,22 @@ des Logs.
 
 HEAD zeigt auf den Branch, standardmässig \type{main} (Option \type{--initial-branch});
 der Branch selbst entsteht erst mit dem ersten Commit.
-Die Arbeitskopie ist von Anfang an ein Commit (ADR-010):
+Die Arbeitskopie ist von Anfang an ein Commit (\adr{010}):
 Der erste Working-Copy-Commit hat den leeren Baum, keine Eltern und eine eigene Change-ID,
 und die Datei \type{working-copy} hält seine ID fest.
 Existiert \type{.stemma} bereits, bricht \type{init} ab und ändert nichts.
 Ein Fehler entfernt den temporären Ordner wieder; gelingt auch das Entfernen nicht,
 nennt die Fehlermeldung den Ordner.
 Ein leeres \type{.stemma}, das ein anderer Prozess zwischen Prüfung und Umbenennung anlegt,
-ersetzt \type{init} unter Unix noch (offener Punkt in ADR-009).
+ersetzt \type{init} unter Unix noch (offener Punkt in \adr{009}).
 
-Ein Zeiger kann nur auf einen Commit gesetzt werden, der im Objektspeicher liegt (ADR-008).
+Ein Zeiger kann nur auf einen Commit gesetzt werden, der im Objektspeicher liegt (\adr{008}).
 Nennt ein Zeiger später doch keinen gültigen Commit, etwa weil jemand eine Objektdatei entfernt
 oder eine Referenzdatei von Hand geändert hat, findet das die Prüfung der Referenzen
 (\type{Repository::verify_refs}).
 Sie prüft einen abgekoppelten HEAD, den Working-Copy-Commit und jeden Branch.
 Sie meldet jeden Zeiger, dessen Commit fehlt, beschädigt ist oder sich nicht lesen lässt,
-und jeden, der auf ein Objekt anderer Art zeigt, etwa auf einen Baum.
+und jeden, der auf ein \gl{object} anderer Art zeigt, etwa auf einen Baum.
 
 \startinfobox
 {\bf Grenzfälle der Prüfung der Referenzen.}
@@ -238,7 +242,7 @@ und begründet, warum die Garantien gelten.
 
 Ein Objekt besteht aus einer Art, \type{blob}, \type{tree}, \type{commit} oder \type{commit2},
 und einem Rumpf aus Bytes. Seine ID ist der BLAKE3-Hash über einen Kopf und den Rumpf
-\cite[oconnor2020blake3], mit dem Algorithmus als Präfix (ADR-001):
+\cite[oconnor2020blake3], mit dem Algorithmus als Präfix (\adr{001}):
 
 \starttyping
 ID = "b3:" + hex( BLAKE3( "<Art> <Länge des Rumpfs>" + NUL + Rumpf ) )
@@ -272,25 +276,25 @@ Ein Baum kodiert je Eintrag eine Zeile \type{<Modus> <Name>} und eine Zeile mit 
 nach Namen in der Bytefolge von UTF-8 sortiert und ohne doppelten Namen (\type{Tree::try_new}).
 Ein Commit nennt seinen Baum und seine Eltern ebenfalls über deren IDs.
 Die ID eines Objekts hängt damit von den IDs aller Objekte ab, die es erreicht:
-Die Objekte bilden einen Merkle-Graphen \cite[merkle1987].
+Die Objekte bilden einen \gl[merkle-graph]{Merkle-Graphen} \cite[merkle1987].
 Gleiche IDs bedeuten deshalb gleiche Teilgraphen, so dass ein Vergleich zwei gleiche Verzeichnisse
 überspringen kann, ohne sie zu lesen.
 Eine Änderung an einer Datei ändert dagegen die ID jedes Baums darüber und die des Commits,
 so dass die ID eines Commits den ganzen Stand festlegt.
 
-Ein Commit mit einem offenen Konflikt nennt statt eines Baums eine Liste von Bäumen
+Ein Commit mit einem offenen \gl{conflict} nennt statt eines Baums eine Liste von Bäumen
 (\type{Commit2}). Die Liste wechselt zwischen Hinzufügen und Wegnehmen ab: Der erste Baum ist eine
 Seite, jedes folgende Paar eine Basis, die weggenommen, und eine Seite, die hinzugefügt wird.
 Ihre Länge ist deshalb ungerade und mindestens drei. Der Rumpf gleicht dem eines Commits, nur
 steht am Anfang je Baum eine Zeile \type{tree <ID>} in der Reihenfolge der Liste. Ein Stand mit
 einem einzigen Baum ist immer ein \type{commit}, damit er nur eine Kodierung und eine ID hat.
 Ähnlich nimmt der Leser keine Liste an, in der ein weggenommener Baum einem hinzugefügten gleicht:
-Beide heben sich auf, und die Summe hat eine kürzere, gültige Form. Eine Summe, die sich aufhebt,
-hat so keine zweite, unvereinfachte Kodierung.
+Beide heben sich auf, und die \gl[sum-of-trees]{Summe} hat eine kürzere, gültige Form.
+Eine Summe, die sich aufhebt, hat so keine zweite, unvereinfachte Kodierung.
 Gleiche Seiten und gleiche Basen sind dagegen erlaubt, weil sich zwei Seiten auf dasselbe einigen
 können.
 Die neue Art heisst \type{commit2}, weil eine geänderte Kodierung von \type{commit} die ID jedes
-gespeicherten Commits ändern würde (ADR-005). Weil die Art zum gehashten Kopf gehört, ergeben
+gespeicherten Commits ändern würde (\adr{005}). Weil die Art zum gehashten Kopf gehört, ergeben
 dieselben Bytes als \type{commit} ein anderes Objekt.
 Erst seit Phase 3 schreiben Befehle wie \type{merge} und \type{rebase} ein solches Objekt;
 was ein Konflikt bedeutet und wie er aufgelöst wird, beschreibt Phase 3.
@@ -307,8 +311,8 @@ der den Konflikt zeigt
 
 Zum Graphen gehören weitere Invarianten.
 {\em Jedes Objekt hat genau eine Kodierung.}
-Die strengen Leser nehmen nur die kanonische Form an:
-sortierte Einträge, einen kanonischen Kopf, keine überzähligen Zeichen (ADR-005).
+Die \gl[strict-reader]{strengen Leser} nehmen nur die kanonische Form an:
+sortierte Einträge, einen kanonischen Kopf, keine überzähligen Zeichen (\adr{005}).
 Hätte derselbe Baum zwei Kodierungen, hätte er zwei IDs;
 gleicher Inhalt läge doppelt im Speicher, und der Vergleich fände Unterschiede, wo keine sind.
 {\em Der Graph hat keinen Kreis}; er ist ein gerichteter azyklischer Graph
@@ -410,7 +414,7 @@ jedes linear in seinen Einträgen. \stopxcell
 \stopplacetable
 
 Der Snapshot liest jede unveränderte Datei dreimal:
-aus dem Arbeitsverzeichnis, als gespeichertes Objekt, wenn das Schreiben prüft,
+aus dem \gl{working-directory}, als gespeichertes Objekt, wenn das Schreiben prüft,
 ob es schon unversehrt vorliegt, und noch einmal, wenn der Kern vor dem Schreiben
 der Bäume jeden Blob prüft (\type{Index::verify}).
 Eine Datei, deren Inhalt neu ist, liest er zweimal und schreibt sie einmal.
@@ -437,7 +441,7 @@ an ihrem Platz.
 Jedes Objekt, jeder Zeiger, jeder Eintrag des Logs, die Datei \type{oplog-tip}
 und das Journal eines Purge entstehen unter einem anderen Namen
 und kommen erst vollständig an ihren Pfad.
-Die Sperre der Referenzen gehört nicht dazu, denn sie hält keinen Zustand,
+Die \gl{reference-lock} gehört nicht dazu, denn sie hält keinen Zustand,
 der einen Absturz überstehen muss.
 
 Gegeben sind ein Pfad $p$ und ein Inhalt aus $s$ Bytes.
@@ -449,7 +453,7 @@ Ihr Name besteht aus der Prozessnummer, einem Zähler und einer Zufallszahl,
 und ein Name, den es schon gibt, wird übersprungen.
 \item Er sichert die Datei auf den Datenträger (\type{fsync}).
 \item Er legt die Datei an den Pfad $p$.
-Ein Objekt, ein Zeiger, die Datei \type{oplog-tip}, ein Stub und das Journal
+Ein Objekt, ein Zeiger, die Datei \type{oplog-tip}, ein \gl{stub} und das Journal
 werden umbenannt (\type{rename}), wobei eine Datei unter $p$ ersetzt wird.
 Ein Eintrag des Logs erhält einen harten Verweis (\type{link}),
 der scheitert, wenn es den Namen schon gibt.
@@ -469,7 +473,7 @@ eine der Datei und eine des Verzeichnisses.
 Eine Sicherung schreibt auch die $s$ Bytes, hat aber einen festen Anteil,
 der nicht von $s$ abhängt und bei kleinen Dateien überwiegt,
 denn unter macOS leert jede Sicherung einer Datei den Cache des ganzen Geräts.
-Ein Snapshot schreibt seine neuen Objekte deshalb gebündelt (ADR-007).
+Ein Snapshot schreibt seine neuen Objekte deshalb gebündelt (\adr{007}).
 Er legt jedes Objekt in \type{tmp/} an, ohne es zu sichern.
 Bevor ein Eintrag oder ein Zeiger eines davon nennt, sichert er jede Datei und benennt sie um,
 und danach sichert er jedes Verzeichnis, das ein Objekt erhalten hat, ein einziges Mal.
@@ -484,7 +488,7 @@ Das erste \type{track} von 10'000 Dateien dauerte so 49 statt 97 Sekunden,
 von 1'000 Dateien 6,7 statt 11,3 Sekunden
 (Release-Build, macOS mit APFS auf einer SSD, ein Lauf je Messung, Dateien zu 1 KiB,
 100 Dateien je Verzeichnis, andere Prozesse liefen mit;
-gemessen mit \type{scripts/measure-track.sh}, ADR-007).
+gemessen mit \type{scripts/measure-track.sh}, \adr{007}).
 Mehr als die Hälfte spart das Bündeln nicht, weil es weiterhin jede Datei für sich sichert.
 
 Die Invariante folgt aus Zusagen des Dateisystems.
@@ -504,7 +508,7 @@ Nach einem Absturz nach Schritt~3 liegt unter $p$ die alte oder die neue Datei;
 bei einem harten Verweis gibt es den neuen Namen oder keinen.
 In jedem Fall ist der Inhalt vollständig, weil Schritt~2 ihn schon gesichert hat.
 Ein harter Verweis lässt zudem den temporären Namen bestehen;
-der Schreiber entfernt ihn danach nur nach bestem Bemühen.
+der Schreiber entfernt ihn danach nur \gl[best-effort]{nach bestem Bemühen}.
 Was in \type{tmp/} liegen bleibt, entfernt der nächste Befehl, der die Sperre der Referenzen nimmt
 (\in{Abschnitt}[sec:oplog-tip]).
 
@@ -550,8 +554,8 @@ in der Grössenordnung von $2^{256}$. Ein Durchlauf durch den Graphen,
 etwa beim Vergleich oder beim Purge, kommt deshalb immer zu einem Ende.
 
 Ein Absturz während des Schreibens lässt den Speicher in einem gültigen Zustand,
-denn ein Objekt kommt durch atomares Ersetzen an seinen Pfad
-(\in{Abschnitt}[sec:atomic-replace], ADR-007).
+denn ein Objekt kommt durch \gl[atomic-replacement]{atomares Ersetzen} an seinen Pfad
+(\in{Abschnitt}[sec:atomic-replace], \adr{007}).
 Unter dem Pfad liegt also entweder nichts oder das vollständige Objekt.
 Ein Objekt, das kein Zeiger erreicht, ist harmlos; es kostet nur Platz.
 Die Reihenfolge der Schritte in \in{Abschnitt}[sec:pointer-move] sorgt dafür,
@@ -578,7 +582,7 @@ Ohne Akteur bricht der Befehl ab und legt nichts an.
 Einen Standardwert aus dem Namen des Kontos gibt es bewusst nicht,
 damit ein Agent nie stillschweigend als Mensch auftritt.
 Modell und Session halten fest, welche Version eines Agenten in welchem Lauf gehandelt hat;
-der Sponsor ist der Mensch, der für den Agenten einsteht (ADR-002).
+der \gl{sponsor} ist der Mensch, der für den Agenten einsteht (\adr{002}).
 
 \startinfobox
 {\bf Grenzfälle des Akteurs.}
@@ -601,7 +605,7 @@ $ mkdir src && echo "fn main() {}" > src/main.rs
 \subsection{Der Snapshot}
 
 Ein Snapshot hält den Stand des Arbeitsverzeichnisses im Working-Copy-Commit fest
-(\type{Repository::snapshot}, ADR-010).
+(\type{Repository::snapshot}, \adr{010}).
 Die Befehle \type{commit}, \type{status}, \type{op restore} und \type{purge --apply}
 machen ihn, bevor sie ihre eigene Arbeit tun;
 \type{track} speichert die verfolgten Dateien in derselben Operation mit.
@@ -622,7 +626,7 @@ er speichert sie nicht und meldet sie nicht.
 Der Commit behält Eltern, Change-ID und Nachricht des alten,
 sein Autor ist der Akteur des Snapshots und seine Zeit die des Aufrufs.
 Alle neuen Objekte schreibt er zuerst ungesichert nach \type{tmp/}
-und sichert sie gemeinsam, bevor ein Eintrag oder ein Zeiger sie nennt (ADR-007).
+und sichert sie gemeinsam, bevor ein Eintrag oder ein Zeiger sie nennt (\adr{007}).
 \item Er schreibt den Eintrag und bewegt dann den Zeiger des Working-Copy-Commits.
 \in{Abbildung}[fig:oplog-write] zeigt diese Schritte mit ihren Absturzpunkten.
 \stopitemize
@@ -636,24 +640,27 @@ Weil die Objekte gemeinsam gesichert werden,
 wird jedes Verzeichnis unter \type{objects/} einmal gesichert statt einmal je Objekt.
 Das erste \type{track} von 10'000 Dateien zu 1 KiB dauerte dadurch 49 statt 97 Sekunden
 (\type{scripts/measure-track.sh}, Release-Build, macOS mit APFS auf einer SSD, ein Lauf;
-ADR-007).
+\adr{007}).
 
 Ein Snapshot speichert, was im Verzeichnis liegt, und trägt den Akteur des Befehls ein.
 Arbeiten zwei Akteure im selben Verzeichnis,
 kann der Befehl des einen die Änderung des anderen speichern,
 und das Log nennt dann nicht den Akteur, der die Änderung gemacht hat.
-Deshalb gilt die Regel: Jeder Akteur arbeitet in einer eigenen Arbeitskopie (ADR-010).
+Deshalb gilt die Regel: Jeder Akteur arbeitet in einer eigenen Arbeitskopie (\adr{010}).
 Zwei Akteure in einem Verzeichnis sind kein unterstützter Betrieb.
 Lange galt die Regel nur als Konvention.
 Seit Format 5 des Repositories hält der Kern sie durch, als Vorarbeit für die zweite
-Arbeitskopie von Phase 3: Die Datei \type{working-copy} nennt neben dem Commit den Eigentümer,
+Arbeitskopie von Phase 3:
+Die Datei \type{working-copy} nennt neben dem Commit
+den \gl[owner-of-the-working-copy]{Eigentümer},
 und \type{init} macht seinen Akteur dazu.
 Ein Snapshot eines anderen Akteurs bricht ab, bevor er eine Datei liest.
 Erst eine ausdrückliche Übernahme (\type{--take-over}) macht den neuen Akteur zum Eigentümer,
 mit einem eigenen Eintrag im Log.
 Sie geschieht im Snapshot, nachdem er die Dateien gelesen hat, und nur, wenn der Befehl bis
 dahin gekommen ist.
-Sie ist Risikostufe 3 nach ADR-004, denn sie entscheidet, wessen Änderungen ein Snapshot speichert;
+Sie ist \gl{risk-level} 3 nach \adr{004},
+denn sie entscheidet, wessen Änderungen ein Snapshot speichert;
 deshalb darf nur ein Mensch übernehmen.
 Ein Repository aus der Zeit davor hat keinen Eigentümer und bekommt ihn mit seinem nächsten
 Eintrag: Der Akteur dieses Eintrags wird es, sobald der Eintrag geschrieben ist.
@@ -718,7 +725,7 @@ Die Kommandozeile bringt das, was eine Person tippt (\type{./a.txt}, \type{dir/}
 in diese Form;
 ein leeres Argument lässt sie unverändert, damit der Kern es ablehnt (\type{normalize_path}).
 Synopsis und Exit-Codes stehen in der Befehlsreferenz.
-Welche Ausgaben ein Skript lesen darf, legt ADR-018 fest: die JSON-Form, die Zeile \type{anchor}
+Welche Ausgaben ein Skript lesen darf, legt \adr{018} fest: die JSON-Form, die Zeile \type{anchor}
 und die Exit-Codes, nicht der Text der Zeilen.
 
 Der Kern baut den neuen Baum aus den verfolgten Dateien und den Dateien an den Pfaden
@@ -739,12 +746,12 @@ Ein Dateisystem ohne Unterscheidung von Gross- und Kleinschreibung nimmt sonst
 Der Fehler nennt die Schreibweise auf dem Datenträger.
 \item Unter einem Verzeichnis überspringt der Befehl ohne Meldung die Namen,
 die auf \type{.stemma} hinauslaufen,
-und jede Datei und jedes Verzeichnis namens \type{.git} in jeder Tiefe (ADR-012).
+und jede Datei und jedes Verzeichnis namens \type{.git} in jeder Tiefe (\adr{012}).
 Ebenso überspringt er eine Datei oder einen Link namens \type{.stemma-checkout-…},
 den Rest eines unterbrochenen \type{op restore}:
 Er enthält den Inhalt eines alten Blobs, vielleicht ein gepurgtes Geheimnis.
 Ein genannter Pfad durch \type{.git} oder auf so einen Rest ist ein Fehler,
-und \type{status} listet ihn, damit man ihn entfernt (ADR-013).
+und \type{status} listet ihn, damit man ihn entfernt (\adr{013}).
 Jeder andere Name, den ein Baum ablehnt, bricht den Aufruf ab.
 \stopitemize
 \stopinfobox
@@ -752,8 +759,9 @@ Jeder andere Name, den ein Baum ablehnt, bricht den Aufruf ab.
 \subsection[sec:exclusion-file]{Die Ausschlussdatei}
 
 Die Ausschlussdatei \type{.stemmaignore} liegt im Wurzelverzeichnis
-und hält Dateien aus \type{track} und aus den unverfolgten Dateien von \type{status} heraus
-(ADR-012, \type{ignore.rs}).
+und hält Dateien aus \type{track}
+und aus den \gl[untracked-file]{unverfolgten Dateien} von \type{status} heraus
+(\adr{012}, \type{ignore.rs}).
 Eine Zeile ist leer, ein Kommentar mit \type{#} oder ein Muster aus Teilen, die ein \type{/} trennt.
 Ein Teil ist ein Name mit den Platzhaltern \type{*} (eine beliebige Folge von Zeichen
 innerhalb eines Namens) und \type{?} (ein Zeichen),
@@ -783,7 +791,7 @@ bricht der Aufruf ab, bevor etwas verfolgt wird.
 Dasselbe gilt, wenn das Verzeichnis eine Datei unter anderer Schreibweise hat, etwa
 \type{.StemmaIgnore}: Gelesen wird nur der genaue Name.
 Ein Dateisystem, das Gross- und Kleinschreibung nicht unterscheidet, würde die Datei sonst
-anwenden, während ein Klon auf einem anderen System sie nicht fände
+anwenden, während ein \gl{clone} auf einem anderen System sie nicht fände
 und die Dateien verfolgte, die sie ausschliesst.
 Ein Snapshot und \type{commit} lesen sie nie.
 Was schon im Baum steht, bleibt verfolgt, und die Datei selbst schliesst kein Muster aus.
@@ -809,14 +817,14 @@ Alle Zeilen einer Datei enden wie die erste,
 sonst nennt der Fehler die erste abweichende Zeile.
 \item Muster und Namen vergleicht der Leser Byte für Byte und mit Gross- und Kleinschreibung,
 auch auf einem Dateisystem, das beides gleichsetzt.
-Ein solcher Name bleibt dann unbemerkt verfolgt (offener Punkt in ADR-012).
+Ein solcher Name bleibt dann unbemerkt verfolgt (offener Punkt in \adr{012}).
 \stopitemize
 \stopinfobox
 
 \subsection{Der Status}
 
 Auch \type{status} macht einen Snapshot der verfolgten Dateien
-(\type{Repository::status}, ADR-010).
+(\type{Repository::status}, \adr{010}).
 Der Befehl braucht deshalb einen Akteur,
 und ein Eintrag entsteht nur, wenn sich eine verfolgte Datei geändert hat.
 Danach ist jede verfolgte Datei gleich dem Working-Copy-Commit,
@@ -829,7 +837,7 @@ Der Status läuft in diesen Schritten ab:
 Bis hier ist nichts geschrieben.
 \item Er macht einen Snapshot der verfolgten Dateien.
 \item Er vergleicht den Baum des Working-Copy-Commits mit dem seines ersten Elternteils.
-\item Er listet die unverfolgten Dateien und die Reste eines unterbrochenen Restore.
+\item Er listet die unverfolgten Dateien und die Reste eines unterbrochenen \gl{restore}.
 \stopitemize
 
 Nach dem \type{track} der Sitzung hat der Working-Copy-Commit noch keinen Elternteil,
@@ -854,7 +862,7 @@ Unverfolgt (\type{?}) sind die Dateien im Arbeitsverzeichnis,
 die nicht im Baum des Working-Copy-Commits stehen
 und die \type{.stemmaignore} nicht ausschliesst; auch sie stehen einzeln da.
 Eine temporäre Datei, die ein unterbrochenes \type{op restore} zurückliess, steht in einem eigenen
-Abschnitt (\type{!}), damit man sie entfernt (ADR-013).
+Abschnitt (\type{!}), damit man sie entfernt (\adr{013}).
 
 \startinfobox
 {\bf Grenzfälle von \type{status}.}
@@ -875,7 +883,7 @@ Bewegt ein anderer Prozess einen dazwischen, können HEAD und Commit aus zwei Zu
 
 \subsection[sec:commit]{Der Commit}
 
-Ein Commit benennt den Working-Copy-Commit und beginnt einen neuen (ADR-010).
+Ein Commit benennt den Working-Copy-Commit und beginnt einen neuen (\adr{010}).
 Der benannte Commit wird Teil des Branches,
 der neue nimmt die nächsten Änderungen auf (\type{Repository::commit}):
 
@@ -892,7 +900,7 @@ und prüft, ob der Akteur den Commit machen darf (\type{authorize}).
 Bis hier ist nichts geschrieben.
 \item Er nimmt die Sperre der Referenzen
 und hält sie bis zur letzten Zeigerbewegung,
-damit kein Purge dazwischen ein Objekt löscht, das der Commit nennt (ADR-014).
+damit kein Purge dazwischen ein Objekt löscht, das der Commit nennt (\adr{014}).
 \item Er macht einen Snapshot,
 damit eine Änderung seit dem letzten Befehl im Commit landet.
 Das ist eine eigene Operation mit eigenem Eintrag.
@@ -975,13 +983,13 @@ erhält der Working-Copy-Commit eine ältere Fassung seiner selbst, und der Bran
 Die Commits sehen dann aus wie nach einem Abbruch.
 Das Log nennt den Eintrag des Commits aber übernommen,
 also lehnt der nächste \type{commit} ab wie bei einem verschobenen Branch,
-statt seine Nachricht stillschweigend zu verwerfen (ADR-010, ADR-013).
+statt seine Nachricht stillschweigend zu verwerfen (\adr{010}, \adr{013}).
 \stopitemize
 \stopinfobox
 
 Das Repository \type{notizen} dieses Abschnitts begleitet das Buch weiter.
 \in{Abschnitt}[sec:phase4-workflows] führt es mit einem Agenten und einer zweiten Person
-durch die Abläufe von Phase~4, vom Pull Request bis zur Hilfe nach einem Absturz.
+durch die Abläufe von Phase~4, vom \gl{pull-request} bis zur Hilfe nach einem Absturz.
 
 \section{Das Operation Log}
 
@@ -1043,7 +1051,7 @@ einen Eintrag bauen und schreiben kann nur Code des Kerns selbst.
 Das ist eine Vereinbarung der Schnittstelle und keine Grenze,
 denn die Dateien sind gewöhnliche Dateien.
 
-Die Reihenfolge ist die Write-Ahead-Regel der Datenbanken.
+Die Reihenfolge ist die \gl{write-ahead-rule} der Datenbanken.
 Dort muss der Logsatz einer Änderung auf dem Datenträger stehen,
 bevor die geänderte Seite dorthin zurückgeschrieben wird;
 ARIES stützt sein Recovery nach einem Absturz darauf \cite[mohan1992aries].
@@ -1054,7 +1062,7 @@ steht ein gesicherter Eintrag im Log, der für diesen Zeiger den alten Wert $a$
 und den neuen Wert $b$ nennt.}
 Sie gilt für jede Zeigerbewegung ausser der eines Purge.
 Ein Purge bewegt Zeiger auf die umgeschriebenen Commits,
-und sein Eintrag nennt bewusst keinen Zeiger und keine ID (ADR-014).
+und sein Eintrag nennt bewusst keinen Zeiger und keine ID (\adr{014}).
 Solange nur der Kern die Zeiger bewegt und kein Purge lief,
 ist darum jeder Wert, den ein Zeiger je hatte, alter oder neuer Wert eines Eintrags.
 Ein Commit, den ein Zeiger einmal nannte, bleibt im Log genannt,
@@ -1069,7 +1077,7 @@ denn jeder braucht die Sperre,
 und der alte Wert im Eintrag ist der Wert, den die Bewegung ersetzt.
 Anders als ARIES kennt Stemma keinen Recovery-Lauf beim Start,
 der Einträge nachholt oder zurücknimmt.
-Das Log dient dazu, den Ausgang eines Eintrags zu lesen (\in{Abschnitt}[sec:outcome]),
+Das Log dient dazu, den \gl{outcome} eines Eintrags zu lesen (\in{Abschnitt}[sec:outcome]),
 und dem Restore, das ein Mensch oder ein Agent ausdrücklich aufruft.
 Auch ein \type{commit} liest daraus, ob ein früherer Commit
 zwischen seinen beiden Zeigerbewegungen abbrach, und führt ihn dann zu Ende.
@@ -1095,7 +1103,7 @@ wer sie übernimmt, beschreibt \in{Abschnitt}[sec:refs-lock].
 Eine Datei ist erst nach einem Stromausfall noch da, wenn auch ihr Verzeichnis gesichert ist,
 denn erst das Verzeichnis hält ihren Namen.
 Unter Unix und unter Windows sichert Stemma deshalb das Verzeichnis,
-nachdem es ein Objekt, einen Eintrag oder einen Zeiger an seinen Platz gelegt hat (ADR-007);
+nachdem es ein Objekt, einen Eintrag oder einen Zeiger an seinen Platz gelegt hat (\adr{007});
 nur das Verzeichnis der Datei \type{oplog-tip} sichert es nach bestem Bemühen.
 Kann ein Dateisystem ein Verzeichnis nicht sichern, meldet der Befehl einen Fehler.
 Die Datei liegt dann an ihrem Platz, ist aber nicht als gesichert bekannt.
@@ -1109,9 +1117,9 @@ ein Stromausfall kann dort aber die letzte Änderung zurücknehmen.
 
 Die Prüfung unter der Sperre und die Write-Ahead-Regel setzen voraus,
 dass immer nur ein Befehl schreibt.
-Dafür sorgt die Sperre der Referenzen, die Datei \type{.stemma/refs.lock} (ADR-008).
+Dafür sorgt die Sperre der Referenzen, die Datei \type{.stemma/refs.lock} (\adr{008}).
 Ein Befehl, der schreibt, hält sie von seinem ersten Objekt bis zu seiner letzten Zeigerbewegung,
-ein Purge von seinem Plan bis zu seinem Ende.
+ein Purge von seinem \gl{plan} bis zu seinem Ende.
 Ein zweiter Befehl, der in dieser Zeit schreiben will, wartet nicht auf den Halter:
 Er bricht sofort mit Exit-Code 6 ab,
 und die Meldung nennt den Prozess, der die Sperre hält, wenn sie ihn kennt.
@@ -1164,7 +1172,7 @@ Er endet mit 130 bei Ctrl-C, mit 143 bei \type{SIGTERM} und mit 129 bei \type{SI
 Nach \type{kill -9}, einem Absturz oder einem Stromausfall bleibt \type{refs.lock} liegen.
 Die Sperre des Betriebssystems gibt das Betriebssystem dagegen frei, wie auch immer der Prozess
 endet.
-Eine Sperre in diesem Zustand heisst verwaist.
+Eine Sperre in diesem Zustand heisst \gl[orphaned-lock]{verwaist}.
 Der nächste Befehl, der auf diesem Rechner schreibt, übernimmt sie:
 Er hält die Sperre des Betriebssystems, findet eine Datei in der Form oben,
 die diesen Rechner nennt, und ersetzt sie durch seine eigene.
@@ -1253,10 +1261,10 @@ Wer einen Tag gesetzt hat und wann, steht damit im Log: im Akteur und in der Zei
 Das Format bekommt dafür keine neue Version. Ein Leser, der die Zeile \type{tag} nicht kennt,
 lehnt den Eintrag als unbekannten Zeiger ab; das ist richtig, denn er könnte nicht sagen, was der
 Eintrag tat. Den Ausgang liest \type{op log} am Tag, wie er jetzt ist (siehe
-\in{Abschnitt}[sec:outcome]). Ein Restore rührt Tags nicht an (ADR-013): Sie gehören
+\in{Abschnitt}[sec:outcome]). Ein Restore rührt Tags nicht an (\adr{013}): Sie gehören
 nicht zum Zustand, den \type{op restore} zurückbringt, und der Befehl lehnt darum einen Eintrag
 ab, der nur Tags gesetzt oder gelöscht hat. Ein Purge lehnt einen Commit ab, auf den
-ein Tag zeigt (ADR-014); die Meldung nennt den Befehl, der den Tag löscht.
+ein Tag zeigt (\adr{014}); die Meldung nennt den Befehl, der den Tag löscht.
 
 Ein Tag, der falsch gesetzt wurde, lässt sich nicht verschieben, denn er bewegt sich nie;
 man löscht ihn und setzt ihn neu. Die Operation \type{untag} folgt derselben Regel wie \type{tag}:
@@ -1426,13 +1434,13 @@ Ausgenommen ist das Ersetzen durch einen Stub.
 Ein Stub behält den Hash des Rumpfs, also bleiben $u_j$ und $H(j)$ gleich.
 Wer einen Eintrag durch einen Stub ersetzt und einen \type{purge}-Eintrag anhängt,
 der ihn auflistet, ändert darum keinen Hash,
-und der Leser kann das von einem echten Purge nicht unterscheiden (ADR-014).
+und der Leser kann das von einem echten Purge nicht unterscheiden (\adr{014}).
 Auf den letzten Eintrag verweist noch keiner,
 deshalb nennt die Datei \type{oplog-tip} neben der Nummer auch seinen Hash.
 So fällt auch ein ersetzter letzter Eintrag auf,
 und der Schreiber hängt keinen neuen Eintrag an einen ersetzten an.
 Ein Stub behält den Hash des Rumpfs, den er ersetzt, und damit den Hash des Eintrags;
-die Kette hält über einen Purge hinweg (ADR-014).
+die Kette hält über einen Purge hinweg (\adr{014}).
 
 Der Schreiber liest den Eintrag vor der Nummer, die er versucht, und nennt dessen Hash.
 Verliert er das Rennen um eine Nummer, baut er seinen Eintrag für die nächste Nummer neu,
@@ -1465,9 +1473,9 @@ Aus demselben Grund deckt er nicht, dass ein Eintrag zum Stub wurde,
 solange ein \type{purge}-Eintrag ihn auflistet.
 Die Einträge nach $n$ deckt er nicht:
 Wer das Log nach $n$ abschneidet und neu schreibt, besteht die Prüfung mit diesem Anker.
-Seit Phase~5 hält ein Hub solche Anker, ohne einen Eintrag zu sehen: Der Klon sendet Nummer und
-Hash seiner Spitze unter der zufälligen ID seines Logs (Datei \type{log-id}), und der Hub
-bestätigt sie signiert (\in{Abschnitt}[sec:anchor-confirm]).
+Seit Phase~5 hält ein \gl{hub} solche Anker, ohne einen Eintrag zu sehen:
+Der Klon sendet Nummer und Hash seiner Spitze unter der zufälligen ID seines Logs
+(Datei \type{log-id}), und der Hub bestätigt sie signiert (\in{Abschnitt}[sec:anchor-confirm]).
 Crosby und Wallach zeigen, dass ein Log, das sein Schreiber selbst neu berechnen kann,
 Manipulationen erst durch solche Zusagen an Prüfer ausserhalb erkennen lässt,
 und dass der Nachweis über eine Kette linear in der Zahl der Einträge dazwischen ist;
@@ -1476,7 +1484,7 @@ Für die Arbeit mit Agenten zählt das besonders:
 Ein Agent, der im Repository arbeitet, kann \type{.stemma} schreiben,
 und erst ein Anker beim Sponsor zeigt, ob das Log nach der Sitzung noch dasselbe ist.
 Ein Hub, der den letzten Eintrag bestätigt, ist ein Anker, den der Akteur selbst nicht ändern
-kann (ADR-026, \in{Kapitel}[chap:phase5]).
+kann (\adr{026}, \in{Kapitel}[chap:phase5]).
 Jeder Push sendet ihn, \type{stemma op anchor} sendet ihn ohne Push,
 und \type{stemma op verify --hub REMOTE} prüft das Log gegen alle Anker,
 die der Hub für dieses Log hält.
@@ -1494,7 +1502,7 @@ und einen alten Eintrag hinter der Kette lehnt der Leser ab.
 Ein Eintrag entsteht vor seiner Zeigerbewegung und kann deshalb eine Bewegung nennen,
 die nie stattfand.
 Ein Vermerk nach der Bewegung würde das nicht klären,
-denn er könnte selbst halb geschrieben sein oder verloren gehen (ADR-011).
+denn er könnte selbst halb geschrieben sein oder verloren gehen (\adr{011}).
 Stemma liest den Ausgang deshalb aus den Einträgen und den Zeigern ab.
 \type{op log} zeigt ihn an, mit \type{!} für eine Bewegung, die nicht stattfand,
 und mit \type{?} für einen unbekannten Ausgang;
@@ -1524,7 +1532,7 @@ obwohl sich ein Teil ihrer Zeiger bewegt hat.
 Ein Stub und der Eintrag eines Purge haben einen unbekannten Ausgang.
 Ein Stub ist zudem eine Schranke:
 Die Bewegungen des Eintrags, den er ersetzt, sind nicht mehr bekannt,
-also ist auch der Ausgang jedes Eintrags vor dem jüngsten Stub unbekannt (ADR-014).
+also ist auch der Ausgang jedes Eintrags vor dem jüngsten Stub unbekannt (\adr{014}).
 
 Alle Ausgänge entstehen in einem einzigen Durchlauf vom neuesten Eintrag zum ältesten
 (\type{outcomes}).
@@ -1647,11 +1655,11 @@ während Prüfung und Ausgänge nur das gezeigte Fenster kosten.
 
 Jeder Eintrag trägt den alten und den neuen Wert seiner Zeiger,
 also lässt sich eine Operation zurücksetzen, indem die alten Werte zurückkommen
-(ADR-011, ADR-013).
+(\adr{011}, \adr{013}).
 Die Zeiger allein reichen dafür nicht.
 Setzt das Restore nur sie zurück, liest der nächste Snapshot das unveränderte Verzeichnis
 und stellt den neuen Stand wieder her,
-denn der Working-Copy-Commit ist der Zustand des Verzeichnisses (ADR-010).
+denn der Working-Copy-Commit ist der Zustand des Verzeichnisses (\adr{010}).
 Das Restore schreibt deshalb auch die Dateien des alten Baums ins Verzeichnis.
 
 Für die Arbeit mit Agenten ist das Restore der Rückweg.
@@ -1745,7 +1753,7 @@ Sie plant zuerst und schreibt danach.
 \item Sie fasst nur Pfade an, die der alte oder der neue Baum nennt.
 Unverfolgte Dateien, \type{.stemma} und \type{.git} lässt sie in Ruhe.
 \item Ein verfolgter Pfad wird auch dann zurückgesetzt,
-wenn die Ausschlussdatei ihn heute ausschliesst (ADR-012).
+wenn die Ausschlussdatei ihn heute ausschliesst (\adr{012}).
 \item Sie schreibt nie durch einen Link, lehnt Namen ab, die Windows nicht halten kann,
 und erkennt Namen,
 die auf einem Dateisystem ohne Unterscheidung der Gross- und Kleinschreibung
@@ -1783,7 +1791,7 @@ Eine ungesicherte Änderung im Verzeichnis sieht der Plan deshalb nicht.
 Gerät ein Schlüssel in eine verfolgte Datei, hält ihn der nächste Snapshot fest,
 und das Log behält jeden Commit, den eine Operation verlassen hat.
 Ein Restore hilft dagegen nicht, denn es entfernt nichts.
-Ein Purge entfernt den Schlüssel wieder (ADR-014).
+Ein Purge entfernt den Schlüssel wieder (\adr{014}).
 Er nimmt die ID des Blobs, der den Schlüssel enthält,
 schreibt jeden Commit um, der ihn erreicht, und löscht die alten Objekte.
 Ein Commit, dessen Baum den Blob enthält, bekommt einen Baum ohne ihn,
@@ -1796,7 +1804,7 @@ Er meldet das Geheimnis, und sein Sponsor entscheidet.
 
 In der Sitzung gerät ein Zugangsschlüssel in den Verlauf.
 Die ID des Blobs ist der BLAKE3-Hash über einen Kopf aus Art und Länge
-und den Inhalt der Datei (\in{Abschnitt}[sec:object-ids], ADR-001, ADR-007);
+und den Inhalt der Datei (\in{Abschnitt}[sec:object-ids], \adr{001}, \adr{007});
 einen Befehl, der sie zu einem Pfad nennt, gibt es noch nicht.
 Bis dahin findet \type{grep -rl} den Inhalt im Objektspeicher,
 denn ein loses Objekt liegt unkomprimiert unter \type{objects/b3/}.
@@ -1909,7 +1917,7 @@ Untracked files:
 Dass die Kette über den Purge hält, prüft \type{op verify};
 die Sitzung tut das in \in{Abschnitt}[sec:verify-anchor].
 In der Ausgabe stehen die umbrochenen Meldungen auf einer Zeile.
-Eine dauerhafte Liste der entfernten Blobs, die \type{track} prüft, folgt später (ADR-014).
+Eine dauerhafte Liste der entfernten Blobs, die \type{track} prüft, folgt später (\adr{014}).
 Ein mit \type{--resume} beendeter Purge nennt keine Pfade, denn das Journal hält sie nicht fest.
 
 \startwarnbox
@@ -1922,7 +1930,7 @@ Den Hub erreicht \type{stemma purge BLOB --remote origin --apply} mit einer Begr
 Schlüssel eines menschlichen Owners.
 Der Befehl reicht eine signierte Purge-Erklärung mit alter Spitze, neuer Spitze und Begründung
 ein, bewegt \type{main} mit einem Ref-Update, das sie als Beleg nennt, und purgt danach den Klon
-mit denselben Commits (\in{Abschnitt}[sec:purge-remote], ADR-014, ADR-025).
+mit denselben Commits (\in{Abschnitt}[sec:purge-remote], \adr{014}, \adr{025}).
 Der Hub wendet dann kein Gate an, und das Entfernen unerreichbarer Objekte nimmt die alte
 Geschichte aus seinem Speicher (\in{Abschnitt}[sec:hub-purge]).
 Jeder andere Klon erfährt beim nächsten Fetch davon und purgt sich selbst
@@ -1948,7 +1956,7 @@ die Pläne mit \type{--dry-run} oder ohne \type{--apply} und die abgelehnten Res
 \item Ein Stub behält den Hash des Rumpfs, den er ersetzt (\type{stub b3:…}).
 Damit behält er den Hash des ganzen Eintrags,
 und die Kette hält über einen Purge hinweg, während Zeit und Akteur weiter geschützt sind
-(\in{Abbildung}[fig:oplog-chain], ADR-014).
+(\in{Abbildung}[fig:oplog-chain], \adr{014}).
 \item In der Hash-Kette haben ein Stub ohne Art und der Eintrag \type{purge}
 die Version 3 der Kodierung wie jeder andere Eintrag;
 ein Stub eines Eintrags aus der Zeit vor der Kette behält die Version 2.
@@ -2009,13 +2017,13 @@ und die Meldung nennt ihn.
 
 Das Journal folgt dem Recovery von Datenbanken, wie es Gray und Reuter beschreiben
 \cite[gray1993transaction].
-Der Eintrag \type{purge} spielt die Rolle des Commit-Satzes,
+Der Eintrag \type{purge} spielt die Rolle des \gl[commit-record]{Commit-Satzes},
 des Satzes im Log einer Datenbank, der eine Transaktion abschliesst.
 Vor ihm hat der Purge nur das Format, das Journal und neue Objekte geschrieben,
 und die neuen Objekte nennt kein Zeiger und kein Eintrag.
 \type{--abort} nimmt sie zurück, indem es jedes Objekt der Zeilen \type{new} entfernt;
-im Recovery heisst dieser Schritt Undo, mit dem Restore aus \in{Abschnitt}[sec:restore]
-hat er nichts zu tun.
+im Recovery heisst dieser Schritt \gl[undo-redo-of-a-purge]{Undo},
+mit dem Restore aus \in{Abschnitt}[sec:restore] hat er nichts zu tun.
 Nach dem Eintrag holt \type{--resume} die übrigen Schritte nach, im Recovery Redo genannt.
 Welcher Fall vorliegt, ergibt eine Analyse wie bei ARIES \cite[mohan1992aries]:
 Beide Modi suchen einen Eintrag \type{purge} nach der Nummer, die das Journal als letzte nennt.
@@ -2070,10 +2078,10 @@ Er kann dann einen Commit nennen, dessen Blob der Purge inzwischen gelöscht hat
 obwohl der Befehl ihn noch einmal gespeichert hat.
 Hält er die Sperre schon beim Speichern, kann kein Purge beginnen, und umgekehrt.
 Ein Zähler der Purges oder eine Prüfung aller Objekte unter der Sperre
-hätten das ebenfalls verhindert; die Sperre ist die einfachste Regel (ADR-014).
+hätten das ebenfalls verhindert; die Sperre ist die einfachste Regel (\adr{014}).
 Sie wird dafür so lange gehalten, wie der Snapshot dauert,
 bei 10'000 Dateien etwa 0,7 Sekunden
-(Release-Build, macOS mit APFS auf einer SSD, ein Lauf, Dateien zu 1 KiB; ADR-010).
+(Release-Build, macOS mit APFS auf einer SSD, ein Lauf, Dateien zu 1 KiB; \adr{010}).
 
 Wie eine Sperre, die ein Abbruch zurückliess, übernommen wird, beschreibt
 \in{Abschnitt}[sec:refs-lock]; nach einem abgebrochenen Purge tun das nur \type{--resume}
@@ -2104,7 +2112,7 @@ liegt der Baum vor dem Eintrag ganz oder teilweise im Verzeichnis,
 und der Working-Copy-Commit ist noch der alte.
 Der Snapshot von \type{status} würde dann die Änderungen und Löschungen dieses Baums speichern,
 aber nicht die Datei, die nur er hat.
-Das Ergebnis wäre ein Baum, der keiner der beiden Zustände ist (ADR-013),
+Das Ergebnis wäre ein Baum, der keiner der beiden Zustände ist (\adr{013}),
 und ein folgender \type{commit} hielte ihn fest.
 Die Wiederholung lässt Dateien und Zeiger, die schon stimmen, stehen und setzt den Rest.
 Danach folgen alle Schritte der Liste, auch Schritt~3.
@@ -2313,7 +2321,7 @@ Eine Datei unter demselben Konto reicht nicht, denn der Agent kann auch sie änd
 \item Der Agent arbeitet.
 Jeder Befehl, der schreibt, nennt im Log den Akteur, den der Agent angibt.
 Ob er sich ehrlich als Agent angibt, prüft niemand,
-bis die Akteure signieren (ADR-003).
+bis die Akteure signieren (\adr{003}).
 \item Nach der Sitzung liest der Sponsor mit \type{op log} die Einträge des Agenten.
 \item Er prüft mit \type{op verify --anchor} das ganze Log und den aufbewahrten Anker.
 \item Hält der Anker, bewahrt er den neuen Anker auf, den der Befehl ausgibt;
@@ -2413,7 +2421,7 @@ In der Sitzung beginnt die Kette mit Eintrag 1.
 Der Agent kann seine eigenen Einträge ändern,
 etwa seinen Akteur durch \type{human daniel} ersetzen,
 oder das Log nach $n$ abschneiden, und der Anker hält trotzdem.
-Dagegen hilft erst ein Hub, der den letzten Eintrag bestätigt (ADR-026);
+Dagegen hilft erst ein Hub, der den letzten Eintrag bestätigt (\adr{026});
 Signaturen der Akteure allein genügen nicht.
 \item Nennt der Anker einen Eintrag, den das Log nicht hat,
 oder einen Eintrag aus der Zeit vor der Kette, lehnt der Befehl ebenfalls mit Exit-Code 5 ab.
@@ -2443,12 +2451,12 @@ Change-ID, Autor, Zeit und Nachricht bleiben.
 Ändert sich nichts, ist $f(x) = x$.
 Weil eine ID ihren ganzen Teilgraphen festlegt, hängt $f(x)$ nur von der ID von $x$ ab.
 Der Plan hält deshalb $f$ für jede ID, die er gesehen hat, in einer Hashtabelle fest,
-dem Memo, und einen Baum oder Commit, den mehrere Commits teilen, schreibt er einmal um.
+dem \gl{memo}, und einen Baum oder Commit, den mehrere Commits teilen, schreibt er einmal um.
 
-Der Durchlauf beginnt bei jeder Wurzel, das heisst
+Der Durchlauf beginnt bei jeder \gl[root-of-a-purge]{Wurzel}, das heisst
 beim Working-Copy-Commit, bei jedem Branch und jedem Tag, bei einem abgekoppelten HEAD
 und bei jedem Commit, den ein Eintrag des Logs nennt.
-Ein Tag bewegt sich nie (ADR-008);
+Ein Tag bewegt sich nie (\adr{008});
 nennt er einen Commit, den der Purge umschreiben würde,
 lehnt der Plan ihn ab (\type{TaggedCommit}), ausser der Mensch hat mit \type{--move-tags}
 entschieden, dass der Purge den Tag auf den neuen Commit setzt.
@@ -2609,7 +2617,7 @@ denn sein Snapshot meldet den offenen Konflikt; der Plan selbst schreibt nichts.
 \item Ein Objekt, das zwischen dem Auflisten des Speichers und dem Lesen seines Kopfs verschwindet,
 nennt nichts mehr und wird übersprungen.
 Verschwindet es erst danach, hält der Plan an.
-\item Die Grenzen der Durchsicht bei einem beschädigten Kopf stehen in ADR-014.
+\item Die Grenzen der Durchsicht bei einem beschädigten Kopf stehen in \adr{014}.
 \stopitemize
 \stopinfobox
 
@@ -2617,7 +2625,7 @@ Verschwindet es erst danach, hält der Plan an.
 
 Ein Snapshot bei jedem Befehl schreibt viele Einträge, und jeder nennt den Working-Copy-Commit,
 den er ersetzt hat. In Phase~1 behält das Log trotzdem jeden Eintrag und der Speicher jedes
-Objekt (ADR-011). Eine echte Sitzung eines Agenten gibt es noch nicht, deshalb hat
+Objekt (\adr{011}). Eine echte Sitzung eines Agenten gibt es noch nicht, deshalb hat
 \type{scripts/measure-retention.sh} eine nachgespielt: die 110 Commits im Verlauf dieses
 Repositories bis \type{11f06a4}, vom 18. bis zum 23.~Oktober 2026, also sechs Tage. In der
 feinen Variante wird jede geänderte Datei einzeln geschrieben, und danach folgt ein Befehl, wie
@@ -2665,13 +2673,13 @@ Der Endstand allein braucht 2,13 MB in 146 Objekten. In der feinen Variante häl
 rund 15 MB am Leben, etwa 2,5 MB je Tag. Die Einträge selbst machen davon nur gut ein Prozent
 aus. Den Platz brauchen die Fassungen weniger grosser Dateien, nicht die Zahl der Snapshots:
 Ein Snapshot je Befehl hält nur etwa 6 Prozent mehr am Leben als einer je Commit. Solange es
-keine Garbage Collection gibt (ADR-007), gibt das Entfernen eines Eintrags ohnehin kein Byte
+keine Garbage Collection gibt (\adr{007}), gibt das Entfernen eines Eintrags ohnehin kein Byte
 frei, denn seine Objekte bleiben im Speicher. Werden die Daten zu gross, helfen zuerst
 Pack-Dateien mit Deltas, die keinen Zustand verlieren.
 
-Für später steht fest, wie Aufbewahrung und Garbage Collection zusammenspielen. Die Garbage
+Für später steht fest, wie \gl{retention} und Garbage Collection zusammenspielen. Die Garbage
 Collection behält jedes Objekt, das eine Referenz oder der alte oder neue Wert eines Eintrags
-erreicht, der kein Stub ist; die Regel steht vollständig in ADR-011. Eine Aufbewahrungsregel
+erreicht, der kein Stub ist; die Regel steht vollständig in \adr{011}. Eine Aufbewahrungsregel
 ersetzt Einträge \type{snapshot} durch denselben Stub wie der Purge;
 sie löscht keinen Eintrag und legt keine zusammen. So bleiben die Nummern lückenlos und die
 Hash-Kette ganz, und es braucht keinen Punkt, an dem die Kette neu beginnt. Einträge anderer
@@ -2686,7 +2694,7 @@ Schritt, denn das eine nützt ohne das andere nichts.
 \section[sec:strict-readers]{Wie die strengen Leser geprüft werden}
 
 Jeder Leser einer Datei des Repositories ist streng: Er nimmt nur an, was der Schreiber
-geschrieben hätte (ADR-005). Das gilt für Bäume, Commits, Commits mit einer Liste von Bäumen
+geschrieben hätte (\adr{005}). Das gilt für Bäume, Commits, Commits mit einer Liste von Bäumen
 (\type{commit2}), die Zeile des Akteurs, den Index, die Einträge des Operation Log in beiden
 Kodierungen und das Journal eines Purge. Daraus folgt eine Regel, die sich an jeder beliebigen
 Eingabe prüfen lässt: Entweder lehnt der Leser sie ab, oder das Kodieren dessen, was er gelesen
@@ -2744,42 +2752,42 @@ Der Fehler im Leser des Journals ist so gefunden worden.
 
 Die Fragen, die Phase~1 zum Abschluss braucht, sind entschieden.
 Vom Dateimodus speichert Stemma nur das Ausführbit, weitere Rechte und Metadaten nicht
-(ADR-010). Ein symbolischer Link wird als sein Ziel gespeichert,
-und ein Ziel, das kein UTF-8 ist, lehnt der Snapshot ab (ADR-010).
-Einen Index als Datei gibt es nicht, denn die Arbeitskopie ist ein Commit (ADR-010);
+(\adr{010}). Ein symbolischer Link wird als sein Ziel gespeichert,
+und ein Ziel, das kein UTF-8 ist, lehnt der Snapshot ab.
+Einen Index als Datei gibt es nicht, denn die Arbeitskopie ist ein Commit (\adr{010});
 das Textformat \type{stemma-index 1} gilt nur, falls der Index später als Cache gespeichert
-wird (ADR-005).
+wird (\adr{005}).
 
 Offen für spätere Phasen bleiben diese Punkte:
 
 \startitemize
 \item Aufbewahrung und Garbage Collection kommen in einem Schritt,
-gemessen an einer echten Sitzung eines Agenten (ADR-007, ADR-011);
+gemessen an einer echten Sitzung eines Agenten (\adr{007}, \adr{011});
 bis dahin wächst der Speicher nur.
 \item Die Prüfung des Besitzers von \type{.stemma} ist unter Windows nicht frei von Wettläufen,
 und unter Unix arbeiten die Speicher nach dem Öffnen wieder über den Pfad.
 Das bleibt so, denn die Umstellung auf ein gehaltenes Handle wäre gross und der Gewinn klein
-(ADR-009).
+(\adr{009}).
 Dazu ersetzt \type{init} unter Unix ein leeres \type{.stemma},
-das ein anderer Prozess im falschen Augenblick anlegt (ADR-009).
+das ein anderer Prozess im falschen Augenblick anlegt.
 \item Die Regel, dass jeder Akteur in einer eigenen Arbeitskopie arbeitet,
 setzt der Kern seit Format 5 durch, und die zweite Arbeitskopie von Phase~3 gibt jedem Akteur
-ein eigenes Verzeichnis (ADR-010).
+ein eigenes Verzeichnis (\adr{010}).
 \item Ein Repository ohne die Datei \type{working-copy} lässt sich nicht mehr reparieren,
 eine verfolgte Spezialdatei hält jeden Snapshot an,
 und ein verfolgtes Verzeichnis, das zum Link wird, verliert seine Dateien ohne Warnung.
-Die Dateien eines Snapshots stammen nicht aus einem einzigen Augenblick (ADR-010).
+Die Dateien eines Snapshots stammen nicht aus einem einzigen Augenblick (\adr{010}).
 \item Kein Befehl repariert eine gebrochene Hash-Kette oder ein Log ohne seinen letzten Eintrag,
-und einen Anker, den der Akteur nicht ändern kann, liefert erst der Hub (ADR-011, ADR-003).
+und einen Anker, den der Akteur nicht ändern kann, liefert erst der Hub (\adr{011}, \adr{003}).
 \item Muster der Ausschlussdatei vergleichen Bytes, auch auf einem Dateisystem,
 das Gross- und Kleinschreibung oder Unicode-Formen gleichsetzt;
-ob die Grenzen von 1024 Byte und 64 KiB passen, zeigen erst echte Dateien (ADR-012).
+ob die Grenzen von 1024 Byte und 64 KiB passen, zeigen erst echte Dateien (\adr{012}).
 \item Der Plan eines Restore (\type{--dry-run}) macht keinen Snapshot
 und sieht ungesicherte Änderungen nicht,
-und ein Restore warnt nicht, wenn sich ein Zeiger seit dem Eintrag weiterbewegt hat (ADR-013).
+und ein Restore warnt nicht, wenn sich ein Zeiger seit dem Eintrag weiterbewegt hat (\adr{013}).
 \item Eine dauerhafte Liste der entfernten Blobs, die \type{track} und \type{status} prüfen,
 und ein Befehl, der die ID eines Blobs zu einem Pfad nennt, fehlen;
-ein Blob mit beschädigter Datei lässt sich nicht purgen (ADR-014).
+ein Blob mit beschädigter Datei lässt sich nicht purgen (\adr{014}).
 \stopitemize
 
 \in{Kapitel}[chap:outlook] sammelt diese Punkte mit den offenen Fragen der späteren Phasen.

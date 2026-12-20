@@ -6,12 +6,14 @@ Die Ausgabe von \type{stemma --help} und
 Verhalten und Fehlerfälle. Wo beide abweichen, gilt das Programm.
 
 Die Übersicht (\in{Abbildung}[fig:commands]) zeigt auf einen Blick, welche Zone von Stemma
-ein Befehl berührt: das Arbeitsverzeichnis, den Working-Copy-Commit,
-die Zeiger (Branch, HEAD und Tags) oder das Operation Log.
+ein Befehl berührt: das \gl{working-directory}, den \gl{working-copy-commit},
+die \gl[pointer]{Zeiger} (\gl{branch}, \gl{head} und Tags) oder das \gl{operation-log}.
 Der Zeiger auf den Working-Copy-Commit gehört zur Zone des Working-Copy-Commits.
-\in{Abbildung}[fig:commands-hub] tut dasselbe für die Befehle der Zusammenarbeit und des Hubs
+\in{Abbildung}[fig:commands-hub] tut dasselbe für die Befehle der Zusammenarbeit
+und des \gl[hub]{Hubs}
 und zeigt in einer eigenen Spalte, ob ein Befehl den Hub nur liest oder dort etwas ändert.
-Der Hub ist keine Zone des Klons; die Remote-Referenzen gehören zur Zone der Zeiger.
+Der Hub ist keine Zone des \gl[clone]{Klons};
+die \gl[remote-reference]{Remote-Referenzen} gehören zur Zone der Zeiger.
 \in{Tabelle}[tab:zones] nennt für die Befehle, bei denen die Zeile mehr zeigt als eine feste
 Wirkung, was sich im Einzelfall bewegt.
 
@@ -133,7 +135,7 @@ Ohne Befehl zeigt \type{stemma help} die Übersicht wie \type{stemma --help}.
 Der Aufruf \type{stemma} allein und jede Befehlsgruppe ohne Unterbefehl
 (etwa \type{stemma op}, \type{stemma remote} oder \type{stemma namespace})
 schreiben die Hilfe auf die Fehlerausgabe und enden mit Exit-Code 2, denn es fehlt ein Befehl.
-Die Hilfe von \type{--help} und \type{help} braucht weder einen Akteur noch ein Repository,
+Die Hilfe von \type{--help} und \type{help} braucht weder einen \gl{actor} noch ein Repository,
 schreibt auf die Standardausgabe und endet mit Exit-Code 0.
 
 {\bf Verzeichnis.} Jeder Befehl, der in einem Repository arbeitet, nimmt dessen Verzeichnis mit
@@ -141,14 +143,14 @@ schreibt auf die Standardausgabe und endet mit Exit-Code 0.
 Kein Repository brauchen \type{clone} (es legt eines an), \type{register cosign} und die Befehle
 unter \type{account} und \type{namespace}; sie haben die Option nicht. Es gibt kein
 Positionsargument dafür, denn \type{track} braucht die Positionsargumente für die Pfade,
-\type{op restore} für die Nummer und \type{purge} für die ID des Blobs.
+\type{op restore} für die Nummer und \type{purge} für die ID des \gl[blob]{Blobs}.
 Ausser \type{init} und diesen Befehlen öffnet jeder Befehl das Repository in diesem Verzeichnis
 oder, wenn es dort keines gibt, im nächsten übergeordneten Verzeichnis mit \type{.stemma}
-(ADR-009), wie Git.
+(\adr{009}), wie Git.
 Ist an der Stelle selbst etwas im Weg, etwa ein \type{.stemma}, das eine Datei ist, sucht der
 Befehl nicht weiter. Ein \type{.stemma} muss dem Benutzer gehören, der den Befehl
 ausführt, im Verzeichnis selbst wie oberhalb davon. Sonst könnte ein anderer Benutzer ein
-\type{.stemma} in ein geteiltes Verzeichnis wie \type{/tmp} legen, und ein Snapshot nach
+\type{.stemma} in ein geteiltes Verzeichnis wie \type{/tmp} legen, und ein \gl{snapshot} nach
 \type{cd /tmp} speicherte Dateien in seinen Speicher. Die Meldung rät, den Befehl als Besitzer
 auszuführen; einen anderen Weg gibt es nicht. Unter Windows zählt die SID des Besitzers: Sie muss
 die des Benutzers oder des Standardbesitzers im Token des Prozesses sein, und ein Link oder eine
@@ -168,9 +170,9 @@ nennt die Meldung \type{-C} und \type{stemma init}; gibt es das Verzeichnis nich
 eine Datei, sagt sie das.
 
 {\bf Git-Checkouts unterhalb der Wurzel.} Ein Verzeichnis mit einem eigenen \type{.git}
-unterhalb der Wurzel, etwa ein Klon oder ein Git-Worktree (ADR-009), gehört für Stemma zum
+unterhalb der Wurzel, etwa ein Klon oder ein Git-Worktree (\adr{009}), gehört für Stemma zum
 Repository der Wurzel. Schliesst \type{.stemmaignore} das Verzeichnis nicht aus,
-erscheinen seine Dateien in \type{status} als nicht verfolgt,
+erscheinen seine Dateien in \type{status} als \gl[untracked-file]{nicht verfolgt},
 und \type{track .} speichert sie.
 Nur die Metadaten \type{.git} selbst fehlen immer (siehe \type{track}).
 Die Warnung der Suche (siehe {\bf Ausgabekanäle}) kommt nur,
@@ -181,11 +183,13 @@ mit eigenem \type{.stemma}: Dort findet die Suche zuerst dieses Repository, und 
 arbeitet in ihm, nicht in dem der Wurzel. Das Repository der Wurzel führt die Dateien eines
 solchen Checkouts weiter als gewöhnliche Dateien.
 
-{\bf Akteur.} Jeder Befehl, der ein Repository ändert, braucht einen Akteur (ADR-002);
-einzig \type{op anchor} hält ohne ihn die Bestätigung des Hubs fest,
+{\bf Akteur.} Jeder Befehl, der ein Repository ändert, braucht einen Akteur (\adr{002});
+einzig \type{op anchor} hält ohne ihn
+die \gl[confirmation-of-an-anchor]{Bestätigung} des Hubs fest,
 denn dort spricht der Schlüssel.
 Er kommt aus der Option \type{--actor} oder aus der Umgebungsvariablen \type{STEMMA_ACTOR}.
-Die Option geht der Variablen vor. Der Text hat die Form der Akteur-Zeile eines Commits:
+Die Option geht der Variablen vor.
+Der Text hat die Form der Akteur-Zeile eines \gl[commit]{Commits}:
 
 \starttyping
 human daniel
@@ -206,15 +210,15 @@ Ein Befehl, der einen Snapshot macht (\type{track}, \type{commit}, \type{status}
 \type{diff} mit dem Working-Copy-Commit, \type{switch}, \type{merge}, \type{rebase},
 \type{worktree remove}, \type{op restore}, \type{purge --apply}), trägt diesen
 Akteur für alles ein, was er im Verzeichnis speichert.
-Deshalb arbeitet jeder Akteur in einer eigenen Arbeitskopie; zwei Akteure in einem
-Verzeichnis sind kein unterstützter Betrieb (ADR-010).
+Deshalb arbeitet jeder Akteur in einer eigenen \gl{working-copy}; zwei Akteure in einem
+Verzeichnis sind kein unterstützter Betrieb (\adr{010}).
 
-{\bf Eigentümer der Arbeitskopie.} Ab Format 5 hält das Programm diese Regel durch (ADR-010).
+{\bf Eigentümer der Arbeitskopie.} Ab Format 5 hält das Programm diese Regel durch (\adr{010}).
 Die Datei \type{.stemma/working-copy} nennt in einer zweiten Zeile \type{owner AKTEUR}
-den Eigentümer, genau in der Form der Akteur-Zeile.
+den \gl[owner-of-the-working-copy]{Eigentümer}, genau in der Form der Akteur-Zeile.
 \type{init} macht seinen Akteur zum Eigentümer.
 Ein Repository im Format 4 hat keinen Eigentümer;
-der Akteur seines nächsten Eintrags wird Eigentümer, sobald der Eintrag steht.
+der Akteur seines nächsten \gl[entry]{Eintrags} wird Eigentümer, sobald der Eintrag steht.
 Nennt ein Befehl, der einen Snapshot macht, einen anderen Akteur als den Eigentümer,
 lehnt er ab, bevor er eine Datei liest, und endet mit Exit-Code 1.
 Er schreibt nichts, auch keinen Eintrag:
@@ -224,20 +228,20 @@ stemma: the working copy belongs to `human daniel`, so `human bob` may not save 
 command again with `--take-over` to make `human bob` its owner
 \stoptyping
 
-Einem Agenten rät die Meldung stattdessen, einen Menschen zu fragen.
+Einem \gl[agent]{Agenten} rät die Meldung stattdessen, einen Menschen zu fragen.
 
 Die Option \type{--take-over} von \type{track}, \type{commit}, \type{switch}, \type{merge},
 \type{rebase}, \type{status}, \type{diff} und \type{op restore} übernimmt die Arbeitskopie
 im Snapshot des Befehls.
-Entschieden wird vor der ersten gelesenen Datei: Ein Agent wird abgewiesen, und der Autorisierer
-wird nach der Operation \type{take-over} mit dem Ziel \type{working-copy} gefragt.
+Entschieden wird vor der ersten gelesenen Datei: Ein Agent wird abgewiesen, und der \gl{authorizer}
+wird nach der \gl{operation} \type{take-over} mit dem Ziel \type{working-copy} gefragt.
 Gemacht wird die Übernahme erst, wenn der Snapshot die Dateien gelesen hat, direkt vor seiner
-Zeigerbewegung. Ein Befehl, dessen eigene Prüfungen vorher scheitern (ein Pfad, den es nicht
+\gl{move}. Ein Befehl, dessen eigene Prüfungen vorher scheitern (ein Pfad, den es nicht
 gibt, eine leere Nachricht, ein unbekannter Eintrag), übernimmt also nichts.
 Was ein Befehl erst nach dem Snapshot feststellt, etwa dass nichts zu committen ist,
 lässt die Übernahme stehen.
 Sie schreibt den Eintrag \type{take-over} und macht dann den Akteur zum Eigentümer.
-Der Eintrag nennt keinen Zeiger, nur den Akteur (ADR-011).
+Der Eintrag nennt keinen Zeiger, nur den Akteur (\adr{011}).
 Die Fehlerausgabe nennt ihn am Ende des Befehls, auch wenn der Befehl danach scheitert,
 damit die Standardausgabe die des Befehls bleibt:
 
@@ -249,18 +253,20 @@ Gehört die Arbeitskopie dem Akteur schon, schreibt die Option weder einen Eintr
 Lehnt der Autorisierer ab, ist der Akteur ein Agent oder scheitert die Übernahme,
 endet der Befehl dort; der Exit-Code folgt der Ursache wie bei den anderen Fehlern.
 Ist die Übernahme gemacht, aber nicht gesichert, endet er mit Exit-Code 3.
-Die Übernahme ist Risikostufe 3 nach ADR-004: Sie entscheidet, wessen Änderungen ein Snapshot
-speichern darf, und nur ein Mensch darf sie machen. \type{purge --apply} hat
+Die Übernahme ist \gl{risk-level} 3 nach \adr{004}:
+Sie entscheidet, wessen Änderungen ein Snapshot speichern darf, und nur ein Mensch darf sie machen.
+\type{purge --apply} hat
 die Option nicht; wer dort übernehmen muss, ruft vorher \type{stemma status --take-over} auf,
 und die Ablehnung nennt diesen Umweg statt der Option.
-\type{worktree remove} hat die Option nur für einen Worktree, dessen Verzeichnis fehlt
+\type{worktree remove} hat die Option nur für einen \gl{worktree}, dessen Verzeichnis fehlt
 (siehe \type{worktree remove}) und übernimmt dort nichts: Es entfernt den Zustand.
 Ein Programm, das nur Format 4 kennt, lehnt ein Repository im Format 5 ab, auch für Befehle,
 die nur lesen. Dasselbe gilt für Format 6, das die Zeilen \type{worktree} und \type{location}
-im Log und das Journal des Purge über mehrere Worktrees einführt (ADR-009, ADR-011, ADR-014),
+im Log und das \gl{journal} des \gl{purge} über mehrere Worktrees einführt
+(\adr{009}, \adr{011}, \adr{014}),
 und für jede spätere Stufe: Das ältere Programm meldet die unbekannte Version und keinen Schaden.
-Die neueste Stufe ist Format 27, das das Journal eines Purge mehrerer Blobs einführt (ADR-014);
-was die Stufen dazwischen einführen, steht in ADR-009.
+Die neueste Stufe ist Format 27, das das Journal eines Purge mehrerer Blobs einführt;
+was die Stufen dazwischen einführen, steht in \adr{009}.
 Dieses Programm hebt ein älteres Repository mit dem nächsten Eintrag oder Purge direkt auf
 diese Stufe.
 
@@ -268,7 +274,7 @@ Ein Git-Worktree ist keine eigene Arbeitskopie für Stemma. Ohne ein eigenes \ty
 öffnet ein Befehl im Worktree das \type{.stemma} der Wurzel, weil die Suche die übergeordneten
 Verzeichnisse absucht; sein Snapshot deckt dann die Dateien der Wurzel ab, im Namen des Akteurs
 des Worktrees, und es arbeiten zwei Akteure in einer Arbeitskopie. Mit einem eigenen
-\type{stemma init} ist der Worktree ein unabhängiges Repository, doch dessen Verlauf geht mit
+\type{stemma init} ist der Worktree ein unabhängiges Repository, doch dessen \gl{history} geht mit
 dem Worktree verloren: Git überträgt ein ignoriertes \type{.stemma} nicht in einen Merge,
 und \type{git worktree remove} löscht bei einem sauberen Worktree das Verzeichnis samt
 \type{.stemma} ohne \type{--force} und ohne Meldung.
@@ -292,7 +298,7 @@ nicht mit Exit-Code 2.
 {\bf Ausgabekanäle.} Das Ergebnis eines Befehls steht auf der Standardausgabe, sonst nichts.
 Fehler stehen auf der Fehlerausgabe mit dem Präfix \type{stemma:}, Warnungen mit
 \type{stemma: warning:}; eine Warnung ändert den Exit-Code nicht.
-Die Suche nach dem Repository warnt unter anderem in zwei Fällen (ADR-009):
+Die Suche nach dem Repository warnt unter anderem in zwei Fällen (\adr{009}):
 wenn der Befehl durch einen Link in ein Repository gelangt,
 und wenn das Verzeichnis in einem Git-Checkout unterhalb der Wurzel liegt,
 etwa in einem Git-Worktree.
@@ -302,7 +308,7 @@ Fehler der Argumente meldet die Bibliothek der Kommandozeile mit \type{error:} a
 Fehlerausgabe (Exit-Code 2). \type{--help} (\type{-h}) und \type{--version} (\type{-V})
 schreiben auf die Standardausgabe und enden mit Exit-Code 0.
 Für Programme bestimmt sind die JSON-Ausgabe, die Zeile \type{anchor} von \type{op verify}
-und die Exit-Codes (ADR-018). Die übrigen Textzeilen und der Text der Meldungen sind für
+und die Exit-Codes (\adr{018}). Die übrigen Textzeilen und der Text der Meldungen sind für
 Menschen und können sich mit jeder Version ändern; ein Skript liest sie nicht.
 Eine Meldung, die das Buch über mehrere Zeilen zeigt, ist in der Ausgabe eine Zeile;
 hier ist sie umbrochen.
@@ -362,7 +368,7 @@ wenn der Befehl etwas angelegt hat, das sonst nur die Ausgabe nennt.
 Bei \type{diff}, \type{status}, \type{log}, \type{op log}, \type{op verify},
 \type{op anchor}, \type{remote verify}, \type{remote list}, \type{pr list}, \type{pr submit},
 \type{pr show}, \type{check list}, \type{lease show}, \type{activity},
-\type{--dry-run} und dem Plan von \type{purge} ist sie Code 1.
+\type{--dry-run} und dem \gl{plan} von \type{purge} ist sie Code 1.
 Auch bei \type{remote visibility}, \type{account} und \type{namespace} ist sie Code 1, obwohl der
 Hub die Änderung dann schon hält.
 Den Stand zeigt nach \type{remote visibility} und den meisten Befehlen unter \type{namespace}
@@ -380,13 +386,14 @@ Dieser Code ist kein Fehler und wird nie für eine Sperre verwendet.
 \item {\bf 5:} Der Befehl hat einen Schaden gefunden: Das Operation Log hat eine Lücke
 oder eine falsche Nummer, seine Kette hält nicht, die Datei \type{oplog-tip} fehlt oder
 geht nach, ein Eintrag, eine Referenz oder die Datei \type{format} ist nicht
-in kanonischer Form, ein Objekt, das ein Baum oder der Index nennt, fehlt oder lässt sich nicht
-lesen, ein Commit, den eine Referenz oder ein Commit nennt, fehlt, lässt sich nicht lesen
-oder hat eine andere Art, oder ein Anker passt nicht
+in kanonischer Form, ein \gl{object}, das ein Baum oder der Index nennt,
+fehlt oder lässt sich nicht lesen,
+ein Commit, den eine Referenz oder ein Commit nennt, fehlt, lässt sich nicht lesen
+oder hat eine andere Art, oder ein \gl{anchor} passt nicht
 (sein Eintrag fehlt, stammt aus der Zeit vor der Kette oder hat einen anderen Hash).
-Dazu gehören auch ein beschädigtes Register, eine beschädigte Erklärung
+Dazu gehören auch ein beschädigtes Register, eine beschädigte \gl[statement]{Erklärung}
 und der Widerspruch zu einem Hub:
-eine gekürzte oder umgeschriebene Aufzeichnung (\type{remote verify}),
+eine gekürzte oder umgeschriebene \gl[record-of-ref-updates]{Aufzeichnung} (\type{remote verify}),
 eine gebrochene Kette oder Ordnung (\type{remote verify}, \type{activity})
 und ein Log, das einem bestätigten Anker nicht entspricht (\type{op anchor},
 \type{op verify --hub}).
@@ -397,9 +404,9 @@ Ein Skript wiederholt den Befehl nicht; eine Person sieht sich das Repository an
 Referenzen, oder das Log, dessen Schreiber jede Nummer an einen anderen verlor.
 Bei den Befehlen, die einen Hub fragen, steht Code 6 auch für einen Hub,
 der beschäftigt ist (503), die Anfragen begrenzt (429) oder als Gateway scheitert (502),
-und für eine abgelehnte Anmeldung.
+und für eine abgelehnte \gl{sign-in}.
 Das gilt auch, wenn diese Antwort ausserhalb des Protokolls liegt, etwa die Seite eines Proxys.
-Ausnahmen sind ein 502 ohne Fehlermeldung des Protokolls auf das Ref-Update von \type{push},
+Ausnahmen sind ein 502 ohne Fehlermeldung des Protokolls auf das \gl{ref-update} von \type{push},
 \type{pr merge} und \type{purge --remote} und auf die gesendete Erklärung von
 \type{remote visibility}: Das Gateway kann sie an den Hub weitergegeben haben.
 Die drei ersten enden dann mit Code 3, \type{remote visibility} mit Code 1, wie bei einem Hub,
@@ -416,7 +423,7 @@ sie bleibt, und die Meldung nennt die Datei, die eine Person entfernt.
 mit \type{SIGTERM} (143) oder mit \type{SIGHUP} (129).
 Die Codes 143 und 129 gibt es nur unter Unix;
 unter Windows enden Ctrl-C und Ctrl-Break mit 130.
-Er hat die Sperre der Referenzen entfernt, bevor er endete.
+Er hat die \gl{reference-lock} entfernt, bevor er endete.
 Ein unterbrochenes \type{op restore} entfernt ausserdem die temporäre Datei, die es gerade
 schrieb; liess sie sich nicht entfernen, nennt die Fehlermeldung sie.
 Was der Befehl bis dahin schrieb, bleibt wie nach einem Absturz: Objekte, die kein Commit nennt,
@@ -843,12 +850,12 @@ Es wird angelegt, wenn es nicht existiert. Standard ist das aktuelle.
 Standard ist \type{main}. Der Branch selbst entsteht erst mit dem ersten Commit.
 Ein ungültiger Name ist ein Aufruffehler (Exit-Code 2) und legt nichts an.
 Ein Name, der mit \type{heads/}, \type{tags/} oder \type{remotes/} beginnt, ist reserviert
-(ADR-008): Er endet mit Exit-Code 1 und legt nichts an,
+(\adr{008}): Er endet mit Exit-Code 1 und legt nichts an,
 denn ein solcher Branch liesse sich unter seinem einfachen Namen nicht erreichen.
 \item {\bf \type{--owner-key} DATEI:} Die Datei eines öffentlichen Ed25519-Schlüssels
 (eine \type{.pub}-Datei), vom Typ \type{ssh-ed25519} oder \type{sk-ssh-ed25519@openssh.com}
-(Hardware-Schlüssel, siehe \type{register}).
-Der Akteur, der ein Mensch sein muss, wird damit Owner des Akteursregisters,
+(\gl{token-key}, siehe \type{register}).
+Der Akteur, der ein Mensch sein muss, wird damit Owner des \gl[actor-register]{Akteursregisters},
 und das Repository ist durchsetzend (\in{Abschnitt}[sec:register]).
 \type{init} schreibt das Register nach \type{.stemma-actors/register} im Arbeitsverzeichnis;
 es gehört in den ersten Commit. Der Schritt hat keinen Weg zurück.
@@ -868,7 +875,7 @@ Initialized empty Stemma repository in /pfad/zum/projekt/.stemma
 
 Der Ordner entsteht atomar und enthält schon den ersten Eintrag des Operation Logs,
 der HEAD, den ersten Working-Copy-Commit und den Akteur festhält.
-Der Working-Copy-Commit ist leer, hat keine Eltern und eine eigene Change-ID.
+Der Working-Copy-Commit ist leer, hat keine Eltern und eine eigene \gl{change-id}.
 Existiert \type{.stemma} schon, auch leer oder als Verweis, bricht \type{init} ab
 und ändert nichts (Exit-Code 1). Dateien im Verzeichnis bleiben unberührt,
 ein Projekt lässt sich also nachträglich unter Versionskontrolle stellen.
@@ -952,7 +959,7 @@ stemma commit -m "Add the actor register" --actor "human daniel"
 
 \section{track}
 
-Bestätigt Dateien: Von jetzt an speichert ein Snapshot sie (ADR-010).
+Bestätigt Dateien: Von jetzt an speichert ein Snapshot sie (\adr{010}).
 
 \starttyping
 stemma track [-C VERZEICHNIS] --actor AKTEUR [--take-over] PFAD...
@@ -976,12 +983,12 @@ Die Pfade sind relativ dazu.
 ist nicht verfolgt, und ein Snapshot speichert sie nicht. \type{track} nimmt
 die Dateien an den Pfaden in den Baum auf und ersetzt den Working-Copy-Commit durch
 einen neuen mit denselben Eltern, derselben Change-ID und derselben
-Nachricht (Operation \type{track} im Operation Log). Die schon verfolgten Dateien
+Nachricht (Operation \type{track} im Operation Log). Die schon \gl[tracked-file]{verfolgten Dateien}
 speichert er im selben Schritt mit, denn der neue Baum entsteht aus dem Arbeitsverzeichnis.
 \type{track} macht den Snapshot der verfolgten Dateien also in einem Schritt
-mit (ADR-010). Ein Befehl, der nur liest, zum Beispiel \type{op log}, macht keinen:
+mit (\adr{010}). Ein Befehl, der nur liest, zum Beispiel \type{op log}, macht keinen:
 Ein Snapshot schreibt einen Eintrag und änderte das Log, das der Befehl zeigen
-soll (offener Punkt in ADR-010).
+soll (offener Punkt in \adr{010}).
 
 Der Befehl gibt je neu verfolgter Datei eine Zeile aus, nach Pfad sortiert, und sonst eine Zeile:
 
@@ -1042,7 +1049,7 @@ Ein erneuter Aufruf ist nach einem Fehler und nach einem Absturz unbedenklich:
 Er nimmt auf, was noch fehlt. Nach einem Erfolg meldet er \type{No new files to track}
 und endet mit Exit-Code 0.
 
-{\bf Ausschlussdatei.} Die Datei \type{.stemmaignore} im Wurzelverzeichnis (ADR-012)
+{\bf Ausschlussdatei.} Die Datei \type{.stemmaignore} im Wurzelverzeichnis (\adr{012})
 nennt Pfade, die \type{track} nie aufnimmt.
 Eine ausgeschlossene Datei unter einem Verzeichnis überspringt der Befehl ohne Meldung,
 auch eine, deren Name ein Baum sonst ablehnen würde.
@@ -1086,7 +1093,7 @@ Ein Snapshot und \type{commit} lesen die Datei nie, eine ungültige Datei blocki
 auf, auch eine mit Geheimnissen: Das Log und der Verlauf behalten sie.
 Ein Name, den das Dateisystem anders schreibt als das Muster (Gross- und Kleinschreibung, oder
 Unicode in anderer Normalform), wird nicht ausgeschlossen und bleibt ohne Meldung verfolgt (offener
-Punkt in ADR-012). Eine Datei, die sich während des Befehls ändert, wird so gespeichert, wie sie
+Punkt in \adr{012}). Eine Datei, die sich während des Befehls ändert, wird so gespeichert, wie sie
 beim Lesen war; die Dateien zusammen sind kein einzelner Augenblick.
 
 {\bf Beispiele.}
@@ -1100,7 +1107,7 @@ stemma track -C projekt src
 
 \section{commit}
 
-Benennt den Working-Copy-Commit und beginnt einen neuen (ADR-010).
+Benennt den Working-Copy-Commit und beginnt einen neuen (\adr{010}).
 
 \starttyping
 stemma commit -m NACHRICHT [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--json]
@@ -1136,9 +1143,9 @@ Der Befehl gibt eine Zeile mit der ID des Commits und dem Branch aus:
 Committed b3:4a0b66... on main
 \stoptyping
 
-Hält der Working-Copy-Commit einen offenen Konflikt (ADR-010), ist der Commit erlaubt:
+Hält der Working-Copy-Commit einen offenen \gl{conflict} (\adr{010}), ist der Commit erlaubt:
 Der Befehl endet mit Exit-Code 0, und dieselbe Zeile nennt den Konflikt am Ende.
-Der neue Working-Copy-Commit hat dieselbe Summe von Trees wie der benannte Commit, ist also leer.
+Der neue Working-Copy-Commit hat dieselbe \gl{sum-of-trees} wie der benannte Commit, ist also leer.
 
 \starttyping
 Committed b3:4a0b66... on main with an open conflict (2 sides)
@@ -1222,7 +1229,7 @@ stemma commit -C projekt -m "Fix the build"
 
 \section{switch}
 
-Wechselt den Branch, auf den HEAD zeigt, oder löst HEAD vom Branch (ADR-010).
+Wechselt den Branch, auf den HEAD zeigt, oder löst HEAD vom Branch (\adr{010}).
 
 \starttyping
 stemma switch NAME [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--discard]
@@ -1250,7 +1257,7 @@ Ohne \type{-c} sind eine Commit-ID (\type{b3:} und 64 Hexadezimalziffern) und ei
 START folgt derselben Regel für Namen wie \type{--detach} unten:
 \type{heads/NAME} ist nur der Branch, \type{tags/NAME} nur der Tag,
 ein blosser Name wird als Branch und als Tag gesucht, und ein Name, der beides ist, bricht den
-Befehl ab (Exit-Code 1, ADR-008). Ohne START beginnt er auf dem Commit,
+Befehl ab (Exit-Code 1, \adr{008}). Ohne START beginnt er auf dem Commit,
 zu dem HEAD führt: auf der Spitze des Branchs von HEAD oder auf dem abgekoppelten Commit.
 \item {\bf \type{-c}, \type{--create}:} Legt den Branch an und wechselt zu ihm.
 Besteht der Name schon, ist es ein Fehler (Exit-Code 1).
@@ -1259,7 +1266,7 @@ auf den die Revision zeigt. Eine Revision ist eine Commit-ID (\type{b3:} und 64
 Hexadezimalziffern), \type{heads/NAME} (nur der Branch), \type{tags/NAME} (nur der Tag) oder ein
 blosser Name. Einen blossen Namen sucht der Befehl als Branch und als Tag: Gibt es genau einen,
 gilt er; gibt es keinen, ist der Name unbekannt; gibt es beide, bricht der Befehl ab und verlangt
-\type{heads/NAME} oder \type{tags/NAME} (ADR-008). Er wählt keinen aus und warnt nicht nur.
+\type{heads/NAME} oder \type{tags/NAME} (\adr{008}). Er wählt keinen aus und warnt nicht nur.
 Die beiden Formen mit Präfix suchen nicht weiter: Fehlt der Branch oder der Tag, ist der Name
 unbekannt.
 Eine Remote-Referenz heisst \type{remotes/REMOTE/heads/NAME} oder
@@ -1301,7 +1308,7 @@ Elternteil, behält Change-ID, Autor, Zeit und Beschreibung des alten, und sein 
 $T + (W - P)$. Ein Konflikt dabei ist Daten des Commits und kein Fehler; das Verzeichnis zeigt den
 Text mit Markierungen, und \type{status} nennt den Pfad.
 Mit \type{--discard} ist der neue Commit leer, auch wenn der alte Änderungen hatte.
-Die Checkout-Schicht bringt das Arbeitsverzeichnis auf den Baum des neuen Commits (ADR-013);
+Die Checkout-Schicht bringt das Arbeitsverzeichnis auf den Baum des neuen Commits (\adr{013});
 sind die Bäume gleich, schreibt sie nichts.
 Im Eintrag \type{switch} stehen alle Bewegungen: HEAD, der Working-Copy-Commit und bei \type{-c}
 der neue Branch. Die Reihenfolge ist wie beim \type{op restore}: erst der Eintrag, dann die
@@ -1309,7 +1316,7 @@ Dateien, dann die Zeiger (der Branch, der Working-Copy-Commit, zuletzt HEAD).
 
 Zeigt HEAD schon auf den Branch, gibt es nur dann etwas zu tun, wenn die Arbeitskopie hinter dem
 Branch zurückgeblieben ist: Ein Befehl eines anderen Worktrees hat den Branch bewegt,
-wie es das Merge-Gate mit \type{main} tut (Abschnitt \type{pr}),
+wie es das \gl{merge-gate} mit \type{main} tut (Abschnitt \type{pr}),
 und der Working-Copy-Commit steht nicht auf der Spitze.
 Dann zieht der Befehl die Arbeitskopie nach, mit den Schritten eines Wechsels:
 Snapshot, neuer Working-Copy-Commit auf der Spitze (mit den Änderungen, oder mit
@@ -1319,7 +1326,7 @@ Zurückgeblieben ist eine Arbeitskopie, wenn der Branch einen Commit hat,
 die Spitze nicht der einzige Elternteil des Working-Copy-Commits ist
 und die Spitze nicht dessen Change-ID trägt.
 Die letzte Bedingung nimmt einen abgebrochenen \type{commit} aus,
-den dessen Wiederholung abschliesst (ADR-010).
+den dessen Wiederholung abschliesst (\adr{010}).
 Ist im Worktree ein Befehl abgebrochen, bevor sein Working-Copy-Commit sich bewegte
 (ein \type{merge}, ein \type{rebase}, ein \type{op restore}, ein \type{commit}, dessen Branch
 seither weiterlief, oder ein Wechsel, den derselbe Wechsel nicht mehr abschliessen kann),
@@ -1418,7 +1425,7 @@ stemma switch feature --discard --actor "human daniel"
 \section{rebase}
 
 Spielt die Commits des aktuellen Branchs auf ein Ziel neu auf und bewegt den Branch auf das
-Ergebnis (ADR-010).
+Ergebnis (\adr{010}).
 
 \starttyping
 stemma rebase ZIEL [-C VERZEICHNIS] --actor AKTEUR [--take-over]
@@ -1429,7 +1436,7 @@ stemma rebase ZIEL [-C VERZEICHNIS] --actor AKTEUR [--take-over]
 auf dem der aktuelle Branch aufbauen soll. Es gilt dieselbe Regel für Namen wie bei
 \type{switch --detach}: \type{heads/NAME} ist nur der Branch, \type{tags/NAME} nur der Tag,
 ein blosser Name wird als Branch und als Tag gesucht, und ein Name, der beides ist, bricht den
-Befehl ab (Exit-Code 1, ADR-008). Ein unbekannter Name ist ein Fehler.
+Befehl ab (Exit-Code 1, \adr{008}). Ein unbekannter Name ist ein Fehler.
 \item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories:
 das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktuelle.
 \item {\bf \type{--actor} AKTEUR:} Wer den Befehl ausführt. Der Snapshot und der
@@ -1443,7 +1450,7 @@ Ohne die Option lehnt auch die Wiederholung einen anderen Akteur ab, und ein Age
 Der Befehl hat keine JSON-Form.
 
 {\bf Verhalten.} Der Befehl braucht einen Branch: Zeigt HEAD auf einen Commit, lehnt er ab.
-Er sucht den besten gemeinsamen Vorfahren von Spitze und Ziel (die Merge-Basis)
+Er sucht den besten gemeinsamen Vorfahren von Spitze und Ziel (die \gl{merge-base})
 und nimmt die Commits der Spitze, die das Ziel nicht hat.
 Dann speichert er die verfolgten Dateien wie ein Snapshot
 (Operation \type{snapshot}, eigener Eintrag).
@@ -1456,11 +1463,11 @@ Ein Konflikt ist Daten des neuen Commits und hält den Befehl nicht an; ein Comm
 ihn weiter, solange er den Pfad nicht auflöst.
 Den Working-Copy-Commit nimmt derselbe Schritt wie beim Umschreiben der Arbeitskopie
 (\in{Abschnitt}[sec:rewrite-wc]) auf die neue Spitze mit.
-Die Checkout-Schicht bringt das Arbeitsverzeichnis auf den neuen Baum (ADR-013).
+Die Checkout-Schicht bringt das Arbeitsverzeichnis auf den neuen Baum (\adr{013}).
 Im Eintrag \type{rebase} stehen beide Bewegungen: der Branch und der Working-Copy-Commit.
 HEAD bleibt. Die Reihenfolge ist wie beim \type{op restore}: erst der Eintrag, dann die
 Dateien, dann die Zeiger (erst der Branch, zuletzt der Working-Copy-Commit).
-Andere Branches und Tags bleiben, wo sie sind, und die ersetzten Commits bleiben im Log (ADR-011).
+Andere Branches und Tags bleiben, wo sie sind, und die ersetzten Commits bleiben im Log (\adr{011}).
 
 Hat der Branch das Ziel schon (es ist die Spitze oder ein Vorfahr), schreibt der Befehl
 \type{Already up to date with ZIEL}, endet mit Exit-Code 0 und schreibt weder einen Snapshot noch
@@ -1491,10 +1498,10 @@ einem \type{tags/NAME} ohne Tag, einer Remote-Referenz, die der Klon nicht hat,
 einem Namen, der Branch und Tag ist,
 oder einem Commit, den der Objektspeicher nicht hat, und bei einem offenen Purge.
 Ebenso endet er, wenn Spitze und Ziel keinen gemeinsamen Commit haben,
-wenn sie mehrere beste gemeinsame Vorfahren haben (ein Criss-Cross-Merge)
+wenn sie mehrere beste gemeinsame Vorfahren haben (ein \gl{criss-cross-merge})
 und wenn ein Commit des aufzuspielenden Bereichs mehr als einen Elternteil hat.
 Ebenso endet er, wenn die Spitze oder das Ziel Commits erreicht, die ein Purge auf dem Hub
-entfernte, dem dieser Klon noch nicht gefolgt ist (ADR-025), ausser wenn der Branch das Ziel
+entfernte, dem dieser Klon noch nicht gefolgt ist (\adr{025}), ausser wenn der Branch das Ziel
 schon hat; die Meldung nennt den Commit, den Purge und den Weg weiter, einen Purge des Klons
 durch einen Menschen.
 Diese Fälle brechen ab, bevor der Snapshot läuft, und ändern nichts.
@@ -1532,7 +1539,7 @@ stemma rebase heads/main --actor "human daniel"
 
 \section{merge}
 
-Führt einen Branch in den Branch ein, auf den HEAD zeigt (ADR-010, ADR-005).
+Führt einen Branch in den Branch ein, auf den HEAD zeigt (\adr{010}, \adr{005}).
 
 \starttyping
 stemma merge BRANCH [-m NACHRICHT] [-C VERZEICHNIS] --actor AKTEUR [--take-over]
@@ -1540,10 +1547,12 @@ stemma merge BRANCH [-m NACHRICHT] [-C VERZEICHNIS] --actor AKTEUR [--take-over]
 
 \startitemize
 \item {\bf BRANCH:} Der Branch, der eingeführt wird; er muss bestehen.
-\item {\bf \type{-m}, \type{--message} NACHRICHT:} Die Beschreibung des Merge-Commits.
+\item {\bf \type{-m}, \type{--message} NACHRICHT:}
+Die Beschreibung des \gl[merge-commit]{Merge-Commits}.
 Ohne die Option lautet sie \type{Merge BRANCH into AKTUELLER}.
-Ein Fast-Forward macht keinen Commit und braucht sie nicht; eine leere Nachricht lehnt der Befehl
-ab (Exit-Code 1), in jedem Fall, auch bei einem Fast-Forward und bei \type{Already up to date},
+Ein \gl{fast-forward} macht keinen Commit und braucht sie nicht;
+eine leere Nachricht lehnt der Befehl ab (Exit-Code 1), in jedem Fall,
+auch bei einem Fast-Forward und bei \type{Already up to date},
 und auch wenn sie nur aus Leerraum besteht.
 \item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories:
 das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktuelle.
@@ -1571,12 +1580,12 @@ Der Befehl schreibt ausser dem Snapshot nichts.
 ein Fast-Forward ohne neuen Commit.
 \item Sonst entsteht ein Merge-Commit mit der eigenen und der anderen Spitze als Eltern,
 in dieser Reihenfolge, und mit einer neuen Change-ID.
-Sein Baum ist der Merge der Spitzen über ihre Merge-Basen (ADR-005); gibt es mehrere Basen,
+Sein Baum ist der Merge der Spitzen über ihre Merge-Basen (\adr{005}); gibt es mehrere Basen,
 fliessen sie alle ein.
 Ein Konflikt ist kein Fehler: Der Commit speichert ihn als Daten, und die Ausgabe nennt die Pfade.
 \stopitemize
 
-Der Working-Copy-Commit folgt der neuen Spitze nach der Regel des Umschreibens (ADR-010):
+Der Working-Copy-Commit folgt der neuen Spitze nach der Regel des Umschreibens (\adr{010}):
 Seine Änderungen werden auf die neue Spitze übertragen, und ein Working-Copy-Commit ohne Änderung
 wird durch einen leeren Commit mit neuer Change-ID ersetzt.
 Das Verzeichnis zeigt bei einem Konflikt für jeden unentschiedenen Pfad den Text mit Markierungen.
@@ -1605,7 +1614,7 @@ und endet mit Exit-Code 0, ohne einen Eintrag für den Merge.
 Branch (die Meldung nennt \type{switch}), bei einem Branch von HEAD ohne Commit,
 bei einer leeren Nachricht und bei einem offenen Purge.
 Ebenso endet er, bevor der Snapshot läuft, wenn die Spitze eines der beiden Branches Commits
-erreicht, die ein Purge auf dem Hub entfernte, dem dieser Klon noch nicht gefolgt ist (ADR-025),
+erreicht, die ein Purge auf dem Hub entfernte, dem dieser Klon noch nicht gefolgt ist (\adr{025}),
 ausser wenn der Branch den anderen schon hat;
 die Meldung nennt den Weg weiter, einen Purge des Klons durch einen Menschen.
 Eine gehaltene Sperre beendet ihn mit Exit-Code 6 und ein Schaden mit Exit-Code 5.
@@ -1641,7 +1650,7 @@ stemma merge fix -C projekt --actor "human daniel"
 \section{status}
 
 Zeigt, was der Working-Copy-Commit gegenüber seinem Elternteil ändert,
-und welche Dateien nicht verfolgt sind (ADR-010).
+und welche Dateien nicht verfolgt sind (\adr{010}).
 
 \starttyping
 stemma status [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--json]
@@ -1664,7 +1673,7 @@ ein weiteres Argument ist ein Aufruffehler (Exit-Code 2).
 (Operation \type{snapshot}); ein Eintrag entsteht nur, wenn sich eine verfolgte Datei
 geändert hat.
 Danach ist jede verfolgte Datei gleich dem Working-Copy-Commit.
-(Bei einem Konflikt gilt der Tree der Ansicht; siehe unten.)
+(Bei einem Konflikt gilt der \gl{tree} der Ansicht; siehe unten.)
 \type{status} zeigt deshalb nicht, was vom Working-Copy-Commit abweicht,
 sondern was dieser Commit gegenüber seinem Elternteil tut
 (beim ersten Commit gegenüber dem leeren Baum):
@@ -1678,9 +1687,9 @@ Untracked files:
 ? notes.txt
 \stoptyping
 
-Hält der Working-Copy-Commit einen offenen Konflikt (ADR-010), steht vor den Änderungen der
+Hält der Working-Copy-Commit einen offenen Konflikt (\adr{010}), steht vor den Änderungen der
 Abschnitt \type{Conflicts}. Er nennt je Pfad mit \type{C} die Zahl der Seiten, die an diesem
-Pfad übrig bleiben; sie kann kleiner sein als die des Commits, weil sich Terme aufheben.
+Pfad übrig bleiben; sie kann kleiner sein als die des Commits, weil sich \gl[term]{Terme} aufheben.
 Die Datei eines solchen Pfades enthält den Text mit Markierungen, den Stemma geschrieben hat;
 sie steht daher auch bei den Änderungen, wenn der Text vom Elternteil abweicht.
 Ein Snapshot behält den Konflikt nur, solange die Datei genau dieser Text ist
@@ -1706,7 +1715,7 @@ eines alten Blobs, unter Umständen ein gepurgtes Geheimnis. Der Befehl nennt si
 Abschnitt, auch wenn ein Muster ihren Namen trifft; in einem Verzeichnis, das \type{.stemmaignore}
 ausschliesst, sucht er nicht. Was schon im Baum steht, weil eine ältere Version es aufnahm, bleibt
 verfolgt und erscheint ebenfalls dort. Ein Verzeichnis mit so einem Namen ist gewöhnlicher Inhalt,
-denn ein Restore schreibt dort nur Dateien und Links. Läuft gerade ein \type{op restore}, kann
+denn ein \gl{restore} schreibt dort nur Dateien und Links. Läuft gerade ein \type{op restore}, kann
 seine eigene temporäre Datei hier stehen; man entfernt sie daher erst, wenn kein Restore läuft.
 Der Exit-Code bleibt 0:
 
@@ -1730,14 +1739,14 @@ Ein Hochkomma, ein Backslash, ein Steuerzeichen, ein kombinierendes Zeichen
 und ein Leerzeichen am Rand eines Namens erscheinen als Escape-Folge,
 Buchstaben anderer Schriften unverändert.
 Bei \type{track} gilt dieselbe Regel.
-Eine verfolgte Datei, die ein Muster der Ausschlussdatei ausschliesst, bleibt in den
-Änderungen; sie wird weiter gespeichert.
+Eine verfolgte Datei, die ein Muster der \gl[exclusion-file]{Ausschlussdatei} ausschliesst,
+bleibt in den Änderungen; sie wird weiter gespeichert.
 
 {\bf JSON-Form.} Mit \type{--json} schreibt der Befehl statt des Textes ein Objekt mit den Feldern
 \type{schema} (1), \type{clean}, \type{conflicts}, \type{changes}, \type{untracked} und
 \type{leftovers}. \type{clean} ist \type{true}, wenn alle vier Listen leer sind.
 \type{conflicts} enthält je Pfad im Konflikt \type{path} und \type{sides}; das Feld ist
-neu und lässt \type{schema} bei 1 (ADR-018).
+neu und lässt \type{schema} bei 1 (\adr{018}).
 \type{changes} enthält je Änderung \type{kind} und \type{path}; \type{kind} ist {\tt A}
 (neu), {\tt M} (geändert) oder {\tt D} (gelöscht), und diese Buchstaben gehören zu Schema 1,
 auch wenn sich der Text ändern darf.
@@ -1788,7 +1797,7 @@ sichert den Eintrag aber nicht.
 
 {\bf Grenzen.} Eine verfolgte Datei, die die Ausschlussdatei ausschliesst,
 meldet der Befehl nicht als solche; ein Bericht «verfolgt und ausgeschlossen»
-ist ein offener Punkt in ADR-012.
+ist ein offener Punkt in \adr{012}.
 Eine Spezialdatei (Socket, Pipe, Gerät) im Verzeichnis listet der Befehl als unverfolgt auf;
 \type{track} verweigert sie.
 Die Zeiger liest der Befehl nacheinander und nicht unter der Sperre,
@@ -1805,7 +1814,7 @@ stemma status -C projekt
 \section{diff}
 
 Zeigt die Änderungen zwischen zwei Commits oder zwischen einem Commit und dem
-Working-Copy-Commit, zeilenweise mit Kontext (ADR-010).
+Working-Copy-Commit, zeilenweise mit Kontext (\adr{010}).
 
 \starttyping
 stemma diff [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--exit-code] [--tui]
@@ -1822,9 +1831,9 @@ dann kein Snapshot entsteht.
 und die Option ändert nichts.
 \item {\bf \type{--exit-code}:} Endet mit Exit-Code 4, wenn sich mindestens eine Datei
 unterscheidet; sonst mit 0. Ohne diese Option endet er mit 0, auch bei Unterschieden.
-\item {\bf \type{--tui}:} Zeigt den Diff in einer Terminal-Oberfläche, in der man durch
-die Dateien und Hunks blättert, statt ihn auszugeben (ADR-016). Sie braucht ein Terminal
-auf der Standardausgabe.
+\item {\bf \type{--tui}:} Zeigt den Diff in einer \gl{terminal-interface}, in der man durch
+die Dateien und \gl[hunk]{Hunks} blättert, statt ihn auszugeben (\adr{016}).
+Sie braucht ein Terminal auf der Standardausgabe.
 Die Maus ist eingeschaltet: Das Rad blättert um drei Zeilen, ein Klick auf eine Datei in der
 Liste springt zu ihrer Kopfzeile; die Tasten bleiben vollständig. Text markiert man mit der
 Taste, die das Terminal dafür vorsieht (meist Umschalt, in iTerm2 die Wahltaste).
@@ -1846,8 +1855,9 @@ Ein Argument, das mit \type{B3:} beginnt, gilt ebenfalls als Kennung;
 der Befehl lehnt es als ungültige Kennung ab, statt es als fehlenden Pfad zu melden.
 \stopitemize
 
-{\bf Verhalten.} Ist eine Seite der Working-Copy-Commit, speichert der Befehl zuerst die
-verfolgten Dateien wie ein Snapshot (Operation \type{snapshot}), wie \type{status} es tut.
+{\bf Verhalten.} Ist eine \gl[side-of-a-diff]{Seite} der Working-Copy-Commit,
+speichert der Befehl zuerst die verfolgten Dateien wie ein Snapshot (Operation \type{snapshot}),
+wie \type{status} es tut.
 Danach vergleicht er die Dateien der beiden Seiten nach ihrem Inhalt; der Modus zählt nicht.
 Das gilt auch für die Art: Der Inhalt eines Links ist sein Ziel, und eine Datei mit demselben
 Text wie dieses Ziel ist von dem Link nicht zu unterscheiden. Ersetzt ein Link eine solche
@@ -1875,7 +1885,7 @@ Folge eingefügter Zeilen ist, in derselben oder in einer anderen Datei, und wen
 es nicht.
 
 {\bf Konflikte.} Ein Commit mit offenem Konflikt vergleicht der Befehl als den Tree, der ihn
-zeigt (ADR-010): An jedem Pfad im Konflikt steht der Text mit Markierungen, derselbe, den ein
+zeigt (\adr{010}): An jedem Pfad im Konflikt steht der Text mit Markierungen, derselbe, den ein
 Restore für die Platte schreibt und mit dem der Snapshot die Datei vergleicht. Der Befehl
 vergleicht ihn wie eine gewöhnliche Datei.
 Der Kopf eines solchen Pfades, soweit der Konflikt auf der neuen Seite
@@ -1939,7 +1949,7 @@ diff a.txt
 
 Sind keine Dateien verschieden, endet der Befehl ohne Ausgabe.
 
-Ist die Ausgabe ein Terminal, färbt der Befehl die Zeilen und gibt sie an einen Pager weiter.
+Ist die Ausgabe ein Terminal, färbt der Befehl die Zeilen und gibt sie an einen \gl{pager} weiter.
 Entfernte Zeilen sind rot, eingefügte grün, die Zeilen \type{@@} cyan und die Kopfzeilen
 (\type{diff}, \type{---} und \type{+++}) fett.
 Der Pager ist der Befehl in \type{PAGER}; eine leere oder fehlende Variable gilt als nicht
@@ -2100,18 +2110,18 @@ Ein Merge-Commit verbirgt dann den Verlauf, den er hereinbrachte.
 
 Der Befehl liest nur, macht keinen Snapshot und braucht keinen Akteur.
 Er beginnt beim Working-Copy-Commit, den die Ausgabe mit \type{@} markiert;
-auf einem Branch ist das die Arbeitsschicht über der Spitze (ADR-010),
+auf einem Branch ist das die Arbeitsschicht über der Spitze (\adr{010}),
 darunter folgen die Spitze und ihre Vorfahren.
 
 {\bf Reihenfolge.} Ein Commit steht immer vor allen seinen Eltern.
 Sind mehrere Commits an der Reihe, kommt der mit dem neuesten Datum zuerst,
 bei gleichem Datum der mit der grösseren ID.
-Das Datum eines Commits stammt vom Autor und beweist nichts (ADR-005;
-ADR-003 signiert keine Commits, das Datum bleibt unbelegt);
+Das Datum eines Commits stammt vom Autor und beweist nichts (\adr{005};
+\adr{003} signiert keine Commits, das Datum bleibt unbelegt);
 es ordnet nur Commits, die sich nicht gegenseitig bedingen, und ein falsches Datum
 stellt nie ein Kind hinter sein Elternteil.
 Die Reihenfolge hängt nur vom Verlauf ab, nicht von der Reihenfolge der Eltern.
-Der Befehl führt keinen Cache (ADR-017). Ohne \type{--first-parent} liest er jeden erreichbaren
+Der Befehl führt keinen Cache (\adr{017}). Ohne \type{--first-parent} liest er jeden erreichbaren
 Commit einmal, auch mit \type{-n}, denn die Reihenfolge braucht die ganze Menge;
 \type{-n} kürzt nur die Liste. Mit \type{--first-parent} liest er nur die Kette,
 höchstens so viele Commits, wie \type{-n} nennt.
@@ -2124,7 +2134,7 @@ ein Commit ohne Nachricht, etwa der Working-Copy-Commit nach \type{init},
 hat also den Kopf und eine Leerzeile.
 Die Textform ist für Menschen bestimmt und nicht stabil; ein Skript liest \type{--json}.
 Die Marke ist \type{@} für den Working-Copy-Commit und \type{o} für jeden anderen.
-Hält ein Commit einen offenen Konflikt (ADR-010), endet seine erste Zeile mit
+Hält ein Commit einen offenen Konflikt (\adr{010}), endet seine erste Zeile mit
 \type{conflict (N sides)}, wobei \type{N} die Zahl der Seiten nach dem Aufheben der Terme ist:
 
 \starttyping
@@ -2164,7 +2174,7 @@ o b3:1111...1111
 leer ohne Eltern), \type{change}, \type{author}, \type{time} (Sekunden seit dem 1.1.1970,
 wie im Commit), \type{message} (unverändert, mit den Regeln von JSON maskiert) und
 \type{conflict}: \type{null} oder ein Objekt \type{{"sides":N}} für einen Commit mit offenem
-Konflikt. Das Feld ist neu und lässt \type{schema} bei 1 (ADR-018).
+Konflikt. Das Feld ist neu und lässt \type{schema} bei 1 (\adr{018}).
 
 {\bf Fehler.} Der Befehl liest die Commits, bevor er etwas ausgibt, und gibt bei einem Fehler
 nichts aus. Fehlt ein Commit, den der Working-Copy-Commit oder ein Elternteil nennt, ist er nicht in
@@ -2190,7 +2200,7 @@ stemma log --first-parent --json | head -1
 \section{tag}
 
 Setzt einen Tag auf einen Commit, löscht ihn oder listet die Tags, wenn kein Name folgt
-(ADR-008).
+(\adr{008}).
 
 \starttyping
 stemma tag [-C VERZEICHNIS] [--actor AKTEUR] [--json] NAME [COMMIT]
@@ -2200,7 +2210,7 @@ stemma tag [-C VERZEICHNIS] [--json]
 
 \startitemize
 \item {\bf NAME:} Der Name des Tags, nach den Regeln eines Branch-Namens. Ein neuer Tag darf nicht
-mit \type{heads/}, \type{tags/} oder \type{remotes/} beginnen (Exit-Code 1, ADR-008);
+mit \type{heads/}, \type{tags/} oder \type{remotes/} beginnen (Exit-Code 1, \adr{008});
 einen solchen Tag, den es
 schon gibt, löscht \type{--delete}. Ohne den Namen listet der Befehl die Tags.
 \item {\bf COMMIT:} Die ID des Commits, \type{b3:} und 64 Hexadezimalziffern. Ohne sie nimmt der
@@ -2219,17 +2229,17 @@ der Befehl keinen Akteur.
 \item {\bf \type{--json}:} Schreibt je Tag ein JSON-Objekt pro Zeile statt Text.
 \stopitemize
 
-Ein Tag ist ein Zeiger, der sich nie bewegt. Die Operation \type{tag} ist Stufe 2 (ADR-004);
+Ein Tag ist ein Zeiger, der sich nie bewegt. Die Operation \type{tag} ist Stufe 2 (\adr{004});
 der Kern fragt den Autorisierer danach, der Befehl übergibt heute \type{AllowAll}, das jede
 Anfrage zulässt. Der Befehl prüft unter der Sperre der Referenzen den Namen und den Commit,
 schreibt den Eintrag \type{tag} ins Operation Log und legt dann erst die Datei
-\type{refs/tags/NAME} an (ADR-011). Der Eintrag nennt Akteur und Zeit; wer einen Tag gesetzt hat
+\type{refs/tags/NAME} an (\adr{011}). Der Eintrag nennt Akteur und Zeit; wer einen Tag gesetzt hat
 und wann, steht also im Log (\type{stemma op log}). Das Setzen ändert weder die Arbeitskopie noch
 HEAD und macht keinen Snapshot.
 
 {\bf Löschen.} \type{--delete} liest den Tag und übergibt seinen Commit dem Kern als den Wert,
 den der Tag haben soll. Unter der Sperre der Referenzen prüft der Kern, ob der Tag noch dort
-steht, und schreibt dann den Eintrag \type{untag} (Stufe 2, ADR-004) mit dem Commit als altem
+steht, und schreibt dann den Eintrag \type{untag} (Stufe 2, \adr{004}) mit dem Commit als altem
 Wert und \type{-} als neuem. Erst danach löscht er die Datei. So löscht der Befehl keinen Tag,
 der inzwischen gelöscht und auf einen anderen Commit neu gesetzt wurde. Der Eintrag nennt
 Akteur und Zeit; wer einen Tag gelöscht hat und wann, steht also im Log. Löschen und neu setzen
@@ -2242,10 +2252,10 @@ nach Name sortiert.
 
 {\bf JSON-Form.} Je Zeile die Felder \type{schema} (heute 1), \type{tag} und \type{commit}. Beim
 Löschen kommt das Feld \type{deleted} mit dem Wert \type{true} dazu; \type{commit} ist dann der
-Commit, auf den der Tag zeigte. Das Feld kam ohne neues \type{schema} dazu (ADR-018).
+Commit, auf den der Tag zeigte. Das Feld kam ohne neues \type{schema} dazu (\adr{018}).
 
 {\bf Fehler.} Ein Tag, den es gibt, lehnt der Befehl ab, auch wenn er auf denselben Commit zeigt:
-Ein Release, das jemand gelesen hat, behält seine Bedeutung (ADR-008). Das ist kein Wettlauf,
+Ein Release, das jemand gelesen hat, behält seine Bedeutung (\adr{008}). Das ist kein Wettlauf,
 den ein Skript wiederholen könnte; der Befehl endet mit Exit-Code 1 und schreibt keinen Eintrag.
 Dasselbe gilt für einen Namen, der im Weg steht (etwa \type{a} über dem Tag \type{a/b}), einen
 Commit, der nicht im Objektspeicher liegt oder ein anderes Objekt ist, und einen fehlenden
@@ -2295,7 +2305,7 @@ stemma tag --json
 \section{branch}
 
 Legt einen Branch an, benennt einen um, löscht einen oder listet die Branches, wenn kein Argument
-folgt (ADR-008).
+folgt (\adr{008}).
 
 \starttyping
 stemma branch [-C VERZEICHNIS] [--actor AKTEUR] NAME [START]
@@ -2306,7 +2316,7 @@ stemma branch [-C VERZEICHNIS]
 
 \startitemize
 \item {\bf NAME:} Der Name des neuen Branches, nach den Regeln eines Branch-Namens. Er darf nicht
-mit \type{heads/}, \type{tags/} oder \type{remotes/} beginnen (Exit-Code 1, ADR-008);
+mit \type{heads/}, \type{tags/} oder \type{remotes/} beginnen (Exit-Code 1, \adr{008});
 das gilt auch für NEU bei \type{-m}. Ohne Name und ohne Option listet der Befehl die Branches.
 Der neue Branch ist nicht ausgecheckt: HEAD,
 Arbeitsverzeichnis und Working-Copy-Commit bleiben, wie sie sind.
@@ -2315,7 +2325,7 @@ Arbeitsverzeichnis und Working-Copy-Commit bleiben, wie sie sind.
 (nur der Branch), \type{tags/NAME} (nur der Tag), eine Remote-Referenz
 \type{remotes/REMOTE/heads/NAME} oder \type{remotes/REMOTE/tags/NAME}, wie der letzte
 \type{fetch} sie hinterlassen hat, oder ein blosser Name, den der Befehl als Branch und als Tag
-sucht. Ein Name, der beides ist, bricht den Befehl ab (Exit-Code 1, ADR-008).
+sucht. Ein Name, der beides ist, bricht den Befehl ab (Exit-Code 1, \adr{008}).
 Ohne START nimmt der Befehl den Commit, zu dem HEAD führt: die Spitze des Branches von HEAD,
 bei einem abgekoppelten HEAD dessen Commit. Hat der Branch noch keinen Commit, ist das ein Fehler.
 Ohne NAME ist ein START ein Aufruffehler (Exit-Code 2).
@@ -2342,7 +2352,7 @@ Jede Änderung ist ein Aufruf mit genau einem Eintrag im Log und dem Operationsn
 Branch-Namen als Ziel; beim Umbenennen fragt er zweimal, erst für ALT, dann für NEU, und beide
 Antworten müssen Ja sein. Der Befehl übergibt heute \type{AllowAll}, das jede Anfrage zulässt.
 Der Kern prüft alles unter der Sperre der Referenzen, schreibt dann den Eintrag und bewegt erst
-danach die Zeiger (ADR-011). Der Befehl macht keinen Snapshot.
+danach die Zeiger (\adr{011}). Der Befehl macht keinen Snapshot.
 
 {\bf Anlegen.} Der Eintrag nennt den neuen Branch mit \type{-} als altem Wert. Einen Branch, den
 es gibt, lehnt der Befehl ab, auch wenn er auf denselben Commit zeigt (Exit-Code 1, kein Eintrag).
@@ -2360,8 +2370,8 @@ Spitze liest der Befehl zuerst und übergibt sie dem Kern als den Wert, den der 
 so löscht er keinen Branch, der inzwischen weitergerückt ist. Der Kern prüft unter der Sperre,
 ob NAME der Branch von HEAD ist, und lehnt dann ab (Exit-Code 1, kein Eintrag). Ein abgekoppelter
 HEAD schützt keinen Branch. Das Löschen ist nicht endgültig: \type{stemma op restore} mit der
-Nummer des Eintrags bringt den Branch zurück (ADR-013), solange der Commit im Objektspeicher liegt,
-und das tut er bis zu einem Purge.
+Nummer des Eintrags bringt den Branch zurück (\adr{013}),
+solange der Commit im Objektspeicher liegt, und das tut er bis zu einem Purge.
 
 {\bf Textform.} Beim Anlegen eine Zeile \type{Created branch NAME at COMMIT}. Beim Umbenennen
 \type{Renamed branch ALT to NEU, at COMMIT}, beim Löschen
@@ -2408,7 +2418,7 @@ stemma branch
 \section{worktree add}
 
 Legt eine zweite Arbeitskopie des Repositories an: ein Worktree mit eigenem HEAD, eigenem
-Working-Copy-Commit und eigenem Eigentümer (ADR-009, ADR-010).
+Working-Copy-Commit und eigenem Eigentümer (\adr{009}, \adr{010}).
 
 \starttyping
 stemma worktree add [-C VERZEICHNIS] [--owner AKTEUR] --actor AKTEUR PFAD BRANCH
@@ -2500,7 +2510,7 @@ stemma worktree add ../review feature/x --actor "human daniel"
 
 \section{worktree list}
 
-Listet die Worktrees des Repositories (ADR-009).
+Listet die Worktrees des Repositories (\adr{009}).
 
 \starttyping
 stemma worktree list [-C VERZEICHNIS]
@@ -2549,7 +2559,7 @@ stemma worktree list -C ../linked
 \section{worktree remove}
 
 Entfernt einen Worktree: sein Verzeichnis und sein Zustandsverzeichnis. Der Branch und die
-Commits bleiben (ADR-009).
+Commits bleiben (\adr{009}).
 
 \starttyping
 stemma worktree remove [-C VERZEICHNIS] [--force] [--take-over] --actor AKTEUR WORKTREE
@@ -2575,7 +2585,7 @@ Fehlt das Verzeichnis, kann \type{status} dort nicht laufen; die Ablehnung nennt
 \type{--take-over} dieses Befehls.
 \item {\bf \type{--take-over}:} Entfernt den Zustand eines Worktrees, dessen Verzeichnis gelöscht
 ist und dessen Arbeitskopie einem anderen Akteur gehört. Nur ein Mensch darf es (Risikostufe 3
-nach ADR-004); ein Agent wird abgelehnt und soll einen Menschen fragen. Der Autorisierer wird nach
+nach \adr{004}); ein Agent wird abgelehnt und soll einen Menschen fragen. Der Autorisierer wird nach
 \type{take-over} mit dem Ziel \type{working-copy} gefragt, zusätzlich zu \type{worktree-remove}.
 Der Akteur wird dabei nicht Eigentümer: Es entsteht kein Eintrag \type{take-over}, sondern der
 eine Eintrag \type{worktree-remove}, dessen Zeile \type{former-owner} den bisherigen Eigentümer
@@ -2693,7 +2703,7 @@ der einem anderen Akteur gehört.
 
 \section{op log}
 
-Zeigt das Operation Log (ADR-011), die neuesten Einträge zuerst.
+Zeigt das Operation Log (\adr{011}), die neuesten Einträge zuerst.
 
 \starttyping
 stemma op log [-C VERZEICHNIS] [-n ANZAHL] [--json]
@@ -2733,10 +2743,13 @@ trennen.
 (Im Beispiel sind die Commit-IDs gekürzt; der Befehl gibt sie vollständig aus.)
 
 {\bf Tags.} Die Einträge von \type{tag} und \type{untag} (siehe \type{stemma tag}) zeigen den Tag
-als Zeile \type{tag NAME}. Ein Tag bewegt sich nie (ADR-008); darum ist der alte Wert \type{-}, wenn
-\type{tag} ihn setzt, und der neue Wert \type{-}, wenn \type{untag} ihn löscht.
-Den Ausgang liest der Befehl am Tag, wie er jetzt ist. Beim Setzen existiert er mit dem Commit des
-Eintrags, oder er existiert nicht (ohne Schreiber am Werk); beim Löschen existiert er nicht mehr.
+als Zeile \type{tag NAME}. Ein Tag bewegt sich nie (\adr{008});
+darum ist der alte Wert \type{-}, wenn \type{tag} ihn setzt,
+und der neue Wert \type{-}, wenn \type{untag} ihn löscht.
+Den \gl{outcome} liest der Befehl am Tag, wie er jetzt ist.
+Beim Setzen existiert er mit dem Commit des Eintrags,
+oder er existiert nicht (ohne Schreiber am Werk);
+beim Löschen existiert er nicht mehr.
 
 \starttyping
 5  2023-11-14T22:20:00Z  human daniel  tag
@@ -2762,8 +2775,8 @@ den neuesten Eintrag eines anderen als des Worktrees, in dem er läuft, nennt er
 
 {\bf Remote-Referenzen.} Ein Eintrag \type{fetch} und das Restore eines solchen
 zeigen nach den Tags je eine Zeile \type{remote} mit dem alten und dem neuen Commit einer
-Remote-Referenz, \type{-} für eine, die es nicht gab oder nicht mehr gibt (ADR-008, ADR-011).
-Den Eintrag der Aufzeichnung zeigt die Zeile nicht; die JSON-Form nennt ihn.
+Remote-Referenz, \type{-} für eine, die es nicht gab oder nicht mehr gibt (\adr{008}, \adr{011}).
+Den \gl[record-entry]{Eintrag der Aufzeichnung} zeigt die Zeile nicht; die JSON-Form nennt ihn.
 Den Eintrag schreiben \type{fetch} und \type{clone} (\in{Kapitel}[chap:phase5]).
 Die geholten Erklärungen und Merges des Eintrags zeigt \type{op log} in keiner der beiden Formen;
 sie nennt nur die Ausgabe von \type{fetch}.
@@ -2783,7 +2796,7 @@ Dieselbe Zeile zeigt er für den Eintrag \type{push} von \type{purge --remote}, 
 \stoptyping
 
 {\bf Übernahme.} Der Eintrag von \type{take-over} macht seinen Akteur zum Eigentümer der
-Arbeitskopie (ADR-010). Der Eigentümer ist kein Zeiger, also folgt keine eingerückte Zeile;
+Arbeitskopie (\adr{010}). Der Eigentümer ist kein Zeiger, also folgt keine eingerückte Zeile;
 die JSON-Form hat \type{head} und \type{working_copy} mit \type{null} und \type{branches}
 und \type{tags} leer. Den Ausgang des neuesten solchen Eintrags liest der Befehl am Eigentümer, den
 \type{.stemma/working-copy} jetzt nennt: Ist es sein Akteur, fand die Übernahme statt,
@@ -2794,7 +2807,8 @@ unbekannten Ausgang (\type{?}), denn der Eigentümer von heute stammt von einem 
 3  2023-11-14T22:15:00Z  human bob  take-over
 \stoptyping
 
-{\bf Stubs und Purge.} Ein Eintrag, den ein Purge ersetzt hat (ADR-014), erscheint als Stub mit
+{\bf Stubs und Purge.} Ein Eintrag, den ein Purge ersetzt hat (\adr{014}),
+erscheint als \gl{stub} mit
 Nummer, Zeit und Akteur und \type{(purged)} an der Stelle der Operation, ohne weitere Zeile.
 Der Eintrag eines Purge zeigt in einer zweiten Zeile die Zahl der umgeschriebenen Commits und die
 Nummern der Stubs als Bereiche, oder \type{-}, wenn er keine nennt.
@@ -2813,7 +2827,7 @@ Purge.
 3  2023-11-14T22:13:20Z  human daniel  (purged)
 \stoptyping
 
-{\bf Lease.} Die vier Einträge der Lease (ADR-004, ADR-011) zeigen die Operation
+{\bf Lease.} Die vier Einträge der \gl{lease} (\adr{004}, \adr{011}) zeigen die Operation
 \type{lease-acquire}, \type{lease-release}, \type{lease-takeover} oder \type{lease-override}
 und in einer zweiten Zeile den Branch, den bisherigen Inhaber (\type{from}), das Ablaufdatum
 (\type{expires}) und die Begründung (\type{reason}), soweit der Eintrag sie hat.
@@ -2826,12 +2840,14 @@ ihr Ausgang ist weder \type{!} noch \type{?}, und ein Purge nennt sie nie.
     branch feature/x  from human daniel  expires 2023-11-14T23:13:20Z  reason expired
 \stoptyping
 
-{\bf Pull Request.} Die vier Einträge des Pull Requests (ADR-004, ADR-011) zeigen die Operation
+{\bf Pull Request.} Die vier Einträge des \gl[pull-request]{Pull Requests} (\adr{004}, \adr{011})
+zeigen die Operation
 \type{pr-open}, \type{pr-close}, \type{pr-merge} oder \type{pr-approve}.
 Ein Eintrag \type{pr-open} nennt in der zweiten Zeile Branch, Commit, Reviewer und, wenn der
 Eröffner sie erklärt hat, \type{repairs}; \type{pr-close} und \type{pr-merge} nennen die Nummer
-des Pull Requests (\type{pull}), \type{pr-merge} dazu den gemergten Kopf und \type{pr-approve}
-dazu den Kopf, den der Reviewer freigegeben hat.
+des Pull Requests (\type{pull}),
+\type{pr-merge} dazu den gemergten \gl[head-of-a-pull-request]{Kopf}
+und \type{pr-approve} dazu den Kopf, den der Reviewer freigegeben hat.
 Seit dem Repository-Format 24 nennen \type{pr-close}, \type{pr-merge} und \type{pr-approve} nach
 der Nummer den Hash der Eröffnung (\type{opening}).
 Wie die Einträge der Lease nennen sie keinen Zeiger; ihr Ausgang ist weder \type{!} noch
@@ -2845,7 +2861,8 @@ Ein \type{pr-approve} ersetzt er wie jeden Eintrag, der einen umgeschriebenen Co
     branch feature/x  commit b3:1d71...  reviewer human daniel
 \stoptyping
 
-{\bf Prüfung.} Der Eintrag einer Prüfung (ADR-011, ADR-019) zeigt die Operation \type{check} und
+{\bf Prüfung.} Der Eintrag einer \gl[check-run]{Prüfung} (\adr{011}, \adr{019})
+zeigt die Operation \type{check} und
 in der zweiten Zeile den getesteten Commit (\type{commit}), die Basis (\type{base}, \type{-} für
 einen Lauf auf der Spitze von \type{main} selbst) und das Ergebnis (\type{result pass} oder
 \type{result fail}).
@@ -2858,8 +2875,9 @@ Ein Purge ersetzt ihn durch einen Stub, wenn er einen der beiden Commits umschre
     commit b3:1d71...  base b3:4feb...  result pass
 \stoptyping
 
-{\bf Schlüssel des Hubs.} Der Eintrag, mit dem ein Mensch den Schlüssel des Hubs eines Remote neu
-festhält (ADR-011, ADR-026), zeigt die Operation \type{remote-pin} und in der zweiten Zeile das
+{\bf Schlüssel des Hubs.} Der Eintrag,
+mit dem ein Mensch den \gl{key-of-the-hub} eines \gl[remote]{Remote} neu
+festhält (\adr{011}, \adr{026}), zeigt die Operation \type{remote-pin} und in der zweiten Zeile das
 Remote, den Fingerabdruck des bisherigen Schlüssels (\type{old}, \type{-}, wenn die
 Konfiguration keinen hielt) und den des neuen (\type{new}).
 Er nennt keinen Zeiger und keinen Commit; sein Ausgang ist weder \type{!} noch \type{?}, ein
@@ -2886,10 +2904,10 @@ Ein Purge ersetzt ein \type{remote-remove} durch einen Stub, wenn er einen der C
     remote origin  address https://hub.example/ns/project  key SHA256:6zzhw7QG...
 \stoptyping
 
-{\bf Push.} Der Eintrag \type{push} (ADR-008, ADR-011) zeigt je Remote-Referenz, die er bewegt,
+{\bf Push.} Der Eintrag \type{push} (\adr{008}, \adr{011}) zeigt je Remote-Referenz, die er bewegt,
 eine Zeile mit dem alten und dem neuen Commit, beim Merge eines Pull Requests über ein Remote
-davor die Zeile des lokalen \type{main}, und zuletzt die Quittung des Hubs: ihre Nummer in der
-Aufzeichnung und ihren Hash.
+davor die Zeile des lokalen \type{main}, und zuletzt die \gl[receipt]{Quittung} des Hubs:
+ihre Nummer in der Aufzeichnung und ihren Hash.
 Die JSON-Form nennt sie im Feld \type{receipt}.
 Den Eintrag schreiben \type{push} und \type{pr merge} eines Pull Requests eines Hubs.
 
@@ -2938,7 +2956,7 @@ Operation den Zeiger nicht berührt hat, sonst ein Objekt mit \type{old} und \ty
 kein Branch sich bewegt hat. \type{tags} hat dieselbe Form für die Tags, die der Eintrag
 gesetzt hat (\type{old} ist \type{null}) oder gelöscht hat (\type{new} ist \type{null}); das Feld
 kam ohne neues \type{schema} dazu, denn ein Feld
-hinzuzufügen ändert es nicht (ADR-018). \type{worktree} und \type{location} kamen ebenso dazu:
+hinzuzufügen ändert es nicht (\adr{018}). \type{worktree} und \type{location} kamen ebenso dazu:
 \type{worktree} ist der Name des Worktrees des Eintrags, \type{main} für die Wurzel, und
 \type{location} ist der Pfad seines Verzeichnisses bei \type{worktree-add} und
 \type{worktree-remove}, sonst \type{null}. \type{former_owner} kam ebenso dazu: der Eigentümer
@@ -2962,7 +2980,7 @@ im Eintrag nicht zum Dateinamen, steht in \type{oplog/} eine fremde Datei,
 ist die Datei \type{oplog-tip} nicht kanonisch oder nennt sie einen Eintrag, den das
 Verzeichnis nicht hat, oder ist das Log ganz leer, bricht er ab, gibt nichts aus und
 endet mit Exit-Code 5.
-Dasselbe gilt, wenn die Hash-Kette in den gezeigten Einträgen oder an ihrem Anschluss an den
+Dasselbe gilt, wenn die \gl{hash-chain} in den gezeigten Einträgen oder an ihrem Anschluss an den
 Eintrag davor bricht (\type{entry 3 does not name the hash of the entry before it}), wenn ein
 Eintrag aus der Zeit vor der Kette hinter ihr steht, und wenn die Datei \type{oplog-tip}
 für ihren Eintrag einen anderen Hash nennt, als er hat.
@@ -2993,9 +3011,9 @@ des ältesten gezeigten Eintrags nicht geprüft ist. Eine Lücke findet er auch 
 fehlende Eintrag ausserhalb der gezeigten liegt, einen beschädigten oder geänderten älteren
 Eintrag aber nicht: \type{op log} ist kein Prüfwerkzeug, das ist \type{op verify}.
 Hat das Log nur seine neuesten Einträge verloren, bleibt es lückenlos;
-die Datei \type{oplog-tip} mit der Nummer des letzten Eintrags verrät den Verlust (ADR-011), und
-der Befehl bricht mit Exit-Code 5 ab. Ein Eintrag wird geschrieben, bevor sich der Zeiger bewegt
-(ADR-011). Brach der Vorgang dazwischen ab, steht der Eintrag im Log, obwohl die Zeigerbewegung nie
+die Datei \type{oplog-tip} mit der Nummer des letzten Eintrags verrät den Verlust (\adr{011}), und
+der Befehl bricht mit Exit-Code 5 ab. Ein Eintrag wird geschrieben, bevor sich der Zeiger bewegt.
+Brach der Vorgang dazwischen ab, steht der Eintrag im Log, obwohl die Zeigerbewegung nie
 stattfand. Der Befehl liest das Ergebnis aus der Kette der Einträge desselben Zeigers:
 Ein späterer Eintrag, dessen alter Wert der neue Wert dieses Eintrags ist, bestätigt die
 Zeigerbewegung, und einer, dessen alter Wert der alte Wert dieses Eintrags ist, widerlegt sie.
@@ -3024,9 +3042,9 @@ stemma op log --json | head -1
 
 \section{op verify}
 
-Prüft die Hash-Kette des ganzen Operation Logs (ADR-011), die Beweise und die signierten
-Erklärungen (ADR-025) und gibt einen Anker aus: die Nummer
-und den Hash des letzten Eintrags, sofern dieser in der Kette steht.
+Prüft die Hash-Kette des ganzen Operation Logs (\adr{011}),
+die \gl[proof]{Beweise} und die signierten Erklärungen (\adr{025}) und gibt einen Anker aus:
+die Nummer und den Hash des letzten Eintrags, sofern dieser in der Kette steht.
 
 \starttyping
 stemma op verify [-C VERZEICHNIS] [--anchor NUMMER:HASH]
@@ -3041,7 +3059,7 @@ ausgab und den jemand ausserhalb des Repositories aufbewahrt hat. Der Eintrag mi
 muss noch denselben Hash haben. Ein Anker in anderer Form, etwa mit einer führenden Null, mit
 der Nummer 0 oder mit Grossbuchstaben im Hash, ist ein Aufruffehler (Exit-Code 2).
 \item {\bf \type{--hub} REMOTE:} Prüft das Log zuletzt auch gegen die Anker, die der Hub dieses
-Remote für die Log-ID hält (ADR-026, \in{Abschnitt}[sec:anchor-commands]).
+Remote für die \gl{log-id} hält (\adr{026}, \in{Abschnitt}[sec:anchor-commands]).
 \item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel für die Anmeldung eines Remote, das eine
 verlangt, wie bei \type{fetch}; nur mit \type{--hub}, sonst ein Aufruffehler (Exit-Code 2).
 \stopitemize
@@ -3075,7 +3093,7 @@ Zeile ein: \type{The actor register is valid, and 0 proofs of log entries hold a
 Ein offenes Repository hat keine solche Zeile.
 Eine Grenze, die das Register für das Log eines anderen Klons nennt, zählt dabei ab dem Eintrag
 \type{fetch}, der den Commit mit dieser Grenze brachte; hat keiner sie gebracht, zählt kein
-Eintrag dieses Logs vor ihr (ADR-026).
+Eintrag dieses Logs vor ihr (\adr{026}).
 Ein Register, das sich nicht lesen lässt, ein durchsetzendes Repository ohne Register in
 seiner Basis und ein Beweis, den das Register nicht annimmt, enden mit Exit-Code 5.
 Ebenso eine Datei \type{.stemma/log-id}, die nicht in kanonischer Form ist oder ab Version~19
@@ -3103,7 +3121,7 @@ Checked 14 signed statements: each is valid, and every entry that names
 Je eine weitere Zeile nennt die Zahl der Erklärungen, die kein Eintrag nennt
 (\type{N of them are named by no entry and count for nothing.}), und in einem durchsetzenden
 Repository die Zahl der Einträge, deren Erklärung keine Signatur trägt; eine Eröffnung, eine
-Freigabe und ein Ergebnis einer Prüfung unter ihnen zählen nicht.
+\gl[approval]{Freigabe} und ein Ergebnis einer Prüfung unter ihnen zählen nicht.
 Beides ist kein Fehler: Die erste hinterlässt ein Abbruch zwischen Erklärung und Eintrag oder
 ein Purge, die zweite ein Repository, das vom offenen in den durchsetzenden Modus wechselte.
 Eine Freigabe, deren Schlüssel seither ausgemustert oder widerrufen wurde, ist ungültig und
@@ -3161,8 +3179,9 @@ Mit \type{--hub} endet er mit Exit-Code 5, wenn ein bestätigter Anker hinter de
 liegt (\type{its tail was cut}) oder einen Eintrag mit anderem Hash nennt
 (\type{the log was rewritten}).
 Mit Exit-Code 1 endet er für ein unbekanntes Remote, ein Remote ohne festgehaltenen Schlüssel,
-eine Anmeldung, die scheitert (Exit-Code 6, wenn der Hub die signierte Challenge oder das Token
-ablehnt, siehe \type{remote add}),
+eine Anmeldung, die scheitert
+(Exit-Code 6, wenn der Hub die signierte \gl{challenge} oder das \gl{token} ablehnt,
+siehe \type{remote add}),
 eine Antwort, die sich nicht lesen lässt, und eine Liste, die ein
 anderer Schlüssel signiert hat, ein anderes Log nennt, eine Stelle überspringt oder die
 festgehaltene Bestätigung nicht enthält; mit Exit-Code 6 für einen beschäftigten Hub.
@@ -3195,7 +3214,7 @@ stemma op verify --hub origin
 \section{op anchor}
 
 Sendet den Anker des letzten Eintrags des Operation Log an den Hub eines Remote, ohne Push, und
-hält die Bestätigung fest (ADR-026, \in{Abschnitt}[sec:anchor-commands]).
+hält die Bestätigung fest (\adr{026}, \in{Abschnitt}[sec:anchor-commands]).
 
 \starttyping
 stemma op anchor [-C VERZEICHNIS] --key SCHLÜSSELDATEI [--json] [REMOTE]
@@ -3267,7 +3286,7 @@ anchor 42:b3:4242...4242
 \section{op restore}
 
 Setzt die Zeiger auf die Werte zurück, die sie vor einem Eintrag des Operation Logs
-hatten, und bringt die Dateien des Arbeitsverzeichnisses auf den alten Stand (ADR-013).
+hatten, und bringt die Dateien des Arbeitsverzeichnisses auf den alten Stand (\adr{013}).
 
 \starttyping
 stemma op restore NUMMER [-C VERZEICHNIS] [--force] [--dry-run] --actor AKTEUR [--take-over]
@@ -3292,7 +3311,7 @@ denn ein Probelauf schreibt nichts.
 
 {\bf Was zurückkommt.} Das Restore setzt jeden Zeiger, den der Eintrag bewegt hat,
 auf den Wert vor dem Eintrag: HEAD, den Working-Copy-Commit, die Branches und die
-Remote-Referenzen eines Eintrags \type{fetch} oder \type{push} (ADR-008).
+Remote-Referenzen eines Eintrags \type{fetch} oder \type{push} (\adr{008}).
 Den Hub ändert das nicht.
 Ein Branch, den der Eintrag angelegt hat, wird gelöscht; eine Remote-Referenz, die ein Fetch
 entfernt hat, kommt zurück, und \type{--dry-run} zeigt sie als Zeile \type{remote}.
@@ -3306,7 +3325,7 @@ der den Branch bewegte und dann abbrach), lässt sich zurücksetzen.
 Ein Zeiger, den spätere Einträge weiterbewegt haben, geht ohne Warnung auf den alten Wert.
 Bewegt sich der Working-Copy-Commit, schreibt das Restore die Dateien des alten Baums
 ins Arbeitsverzeichnis.
-Hält das Ziel einen offenen Konflikt, ist der Baum der, der ihn zeigt (ADR-010, ADR-013):
+Hält das Ziel einen offenen Konflikt, ist der Baum der, der ihn zeigt (\adr{010}, \adr{013}):
 An jedem Pfad im Konflikt steht der Text mit Markierungen, derselbe wie in \type{diff}.
 Der Snapshot danach sieht den unveränderten Text und behält den Konflikt;
 so lässt sich ein Merge mit Konflikt zurücksetzen und wiederherstellen.
@@ -3327,7 +3346,7 @@ die Datei mit dem Rat, sie zu entfernen.
 Nennt ein späteres Restore so einen Rest als Pfad, der im Weg steht, sagt die Meldung,
 woher er stammt.
 Ein verfolgter Pfad wird auch dann zurückgesetzt, wenn die Ausschlussdatei ihn heute
-ausschliesst (ADR-012); ein Pfad, den der alte Baum neu anlegt und den die Ausschlussdatei
+ausschliesst (\adr{012}); ein Pfad, den der alte Baum neu anlegt und den die Ausschlussdatei
 ausschliesst, ist ein Fehler.
 
 {\bf Ablauf.} Das Restore ist selbst eine Operation und schreibt einen Eintrag
@@ -3371,9 +3390,9 @@ Das gilt auch für \type{--dry-run}.
 Eintrag nicht im Log steht, der Ausgang unbekannt ist und \type{--force} fehlt, oder der Eintrag
 HEAD oder den Working-Copy-Commit angelegt hat (das tut nur der erste Eintrag, und beide können
 nicht fehlen). Ebenso endet er bei einem Stub, denn was der Eintrag bewegt hat, ist mit dem Purge
-weg, beim Eintrag eines Purge, denn ein Purge lässt sich nicht zurücksetzen (ADR-014), bei
+weg, beim Eintrag eines Purge, denn ein Purge lässt sich nicht zurücksetzen (\adr{014}), bei
 einem Eintrag, der nur Tags gesetzt oder gelöscht hat (\type{tag}, \type{untag}), denn ein Tag
-bewegt sich nie und gehört nicht zum Zustand, den der Befehl zurückbringt (ADR-008, ADR-013),
+bewegt sich nie und gehört nicht zum Zustand, den der Befehl zurückbringt (\adr{008}, \adr{013}),
 bei einem Eintrag, den ein Purge nennt, der noch nicht fertig ist, bei einem Eintrag von
 \type{worktree add} oder \type{worktree remove}, denn das Restore legt kein Verzeichnis an und
 löscht keines, bei einem Eintrag eines Worktrees, der danach entfernt oder unter demselben Namen
@@ -3436,7 +3455,7 @@ hatte der Befehl einen Snapshot gemacht, ist es Exit-Code 3, und die Meldung nen
 Namen, die sich nur in der Gross- und Kleinschreibung oder in der Unicode-Form
 unterscheiden (\type{README} und \type{readme}), erkennt die Planung dort, wo das Dateisystem
 sie gleichsetzt (macOS, Windows); auf Windows lehnt sie auch Paare ab, die NTFS halten könnte.
-Windows ist nicht getestet (ADR-013).
+Windows ist nicht getestet (\adr{013}).
 
 {\bf Beispiele.}
 
@@ -3477,7 +3496,8 @@ Standard ist das aktuelle.
 Den Eintrag einer anderen Identität ändert nur ein Owner.
 \item {\bf \type{--human} KENNUNG:} Die Kennung des neuen Menschen (\type{add-human}).
 \item {\bf \type{--agent} KENNUNG:} Die Kennung des Agenten (\type{cosign}, \type{add-agent}).
-\item {\bf \type{--sponsor} KENNUNG:} Die Kennung des menschlichen Sponsors (\type{add-agent}).
+\item {\bf \type{--sponsor} KENNUNG:}
+Die Kennung des menschlichen \gl[sponsor]{Sponsors} (\type{add-agent}).
 \item {\bf \type{--role} ROLLE:} Die Rolle des Eintrags. Standard ist \type{member}.
 Bei \type{add-human} ist auch \type{owner} erlaubt;
 bei einem Agenten ist \type{member} der einzige Wert: Ein Agent ist nie Owner.
@@ -3497,10 +3517,11 @@ Die Änderung ist ein Commit der Stufe~3, den ein Mensch mit der Rolle Owner fre
 \type{retire} und \type{revoke} tragen die Nummer ein, die der nächste Eintrag des Logs
 erhält; ab ihr zählt der Schlüssel nicht mehr.
 Die Grenze nennt die ID des Logs, das sie geschrieben hat (\type{log <id>}, ab Version~2 der Datei);
-ein Repository ohne ID bekommt sie dabei (ADR-026).
+ein Repository ohne ID bekommt sie dabei (\adr{026}).
 In einem anderen Klon gilt als Grenze der Eintrag \type{fetch}, der den Commit mit dem Register
 brachte.
-Ein widerrufener Schlüssel ist für seine Freigaben ungültig, ein ausgemusterter nicht.
+Ein \gl[revoked-key]{widerrufener Schlüssel} ist für seine Freigaben ungültig,
+ein \gl[retired-key]{ausgemusterter} nicht.
 Die Ausgabe nennt die Identität, die Nummer und die Datei, die noch einen Commit braucht.
 \type{revoke} widerruft dazu alle Schlüssel der Agenten, deren Sponsor die Identität ist,
 ab derselben Nummer, und die Ausgabe nennt jeden dieser Agenten.
@@ -3521,7 +3542,7 @@ Hardware-Token bestimmt (\in{Abschnitt}[sec:signatures]); \type{ssh-keygen -t ed
 einen an.
 Der Typ beweist das Hardware-Token nicht, denn ein Nachbau in Software erzeugt gleiche Schlüssel.
 Erprobt sind die Befehle mit dem Nachbau \type{sk-dummy} in den Tests;
-mit einem echten YubiKey lief von Hand nur \type{ssh-keygen}, kein Befehl von Stemma (ADR-020).
+mit einem echten YubiKey lief von Hand nur \type{ssh-keygen}, kein Befehl von Stemma (\adr{020}).
 Alle Befehle nehmen ihn ohne eigene Option, und die Datei nennt den Typ jedes Schlüssels als
 erstes Wort nach \type{key}; mit einem Hardware-Schlüssel hat sie die Version~3.
 Jede Signatur braucht eine Berührung des Hardware-Tokens.
@@ -3606,9 +3627,10 @@ Es ist darum eine Regel der Arbeitsweise, ihn zuerst zu committen, bevor er das 
 \type{add-human} oder \type{add-agent} mit denselben Argumenten endet mit Exit-Code 1
 und ändert nichts, denn der Schlüssel, der Mensch oder der Agent steht schon im Register
 oder ist nicht mehr aktiv.
-Ein Absturz während des Schreibens lässt die Datei ganz alt oder ganz neu zurück (atomares
-Ersetzen). Bleibt dabei die temporäre Datei \type{.stemma-actors/register.tmp} liegen, endet jeder
-weitere Aufruf mit Exit-Code 1, bis man sie von Hand löscht.
+Ein Absturz während des Schreibens lässt die Datei ganz alt oder ganz neu zurück
+(\gl[atomic-replacement]{atomares Ersetzen}).
+Bleibt dabei die temporäre Datei \type{.stemma-actors/register.tmp} liegen,
+endet jeder weitere Aufruf mit Exit-Code 1, bis man sie von Hand löscht.
 \type{cosign} verändert nichts und lässt sich beliebig oft aufrufen.
 Exit-Code 3 heisst: Das Register ist geändert, aber die Ausgabe liess sich nicht schreiben;
 den Aufruf wiederholt man nicht, und die Datei braucht einen Commit.
@@ -3628,10 +3650,11 @@ stemma register add-agent bot.pub --agent bot --sponsor mia --cosign bot.sig --a
 \section{pr}
 
 Eröffnet, schliesst und mergt einen Pull Request, gibt ihn frei und listet die Pull Requests
-(ADR-004, ADR-019). Die Belege eines Pull Requests sind signierte Erklärungen, die das Operation
-Log nennt (ADR-025); seine Nummer ist die Nummer des Eintrags, der ihn öffnet.
+(\adr{004}, \adr{019}).
+Die Belege eines Pull Requests sind signierte Erklärungen, die das Operation Log nennt (\adr{025});
+seine Nummer ist die Nummer des Eintrags, der ihn öffnet.
 Mit einem Remote erreichen die Erklärungen den Hub, und \type{pr show} liest sie dort mit den
-Zeilen des Hubs.
+\gl{lines-of-the-hub}.
 
 \starttyping
 stemma pr open [-C VERZEICHNIS] [--reviewer AKTEUR]... [--repairs COMMIT]
@@ -3676,7 +3699,7 @@ Befehl mit ihr die Erklärungen, die der Hub hält.
 \item {\bf \type{--offline}:} Die Erklärung entsteht für den Hub, geht aber jetzt nicht hinaus;
 \type{pr submit} übermittelt sie später. Bei \type{open} braucht die Option \type{--remote}.
 \item {\bf \type{--json}:} Gibt das Ergebnis von \type{submit} und \type{show} als ein
-JSON-Objekt aus (ADR-018).
+JSON-Objekt aus (\adr{018}).
 \item {\bf \type{--reviewer} AKTEUR:} Ein Reviewer, als Akteurszeile; die Option darf mehrfach
 stehen. Ein Reviewer ist eine Identität des Registers und nicht der Eröffner.
 \item {\bf \type{--repairs} COMMIT:} Der Commit, den der Pull Request repariert: eine
@@ -3692,7 +3715,7 @@ Den öffentlichen Schlüssel, den die Erklärung nennt, liest der Befehl aus der
 \item {\bf \type{--level} STUFE:} Die Risikostufe der Änderung, von 0 bis 3, für einen Pull
 Request, der nur im Klon gilt. Die Regeltabelle des Merge-Gates verlangt Prüfungen je nach Stufe.
 Die Policy-Datei leitet die Stufe noch nicht ab; darum ist der Standard 3, die strengste Stufe.
-Einen Pull Request eines Hubs beurteilt \type{pr merge} nach der Policy der Spitze von
+Einen Pull Request eines Hubs beurteilt \type{pr merge} nach der \gl{policy} der Spitze von
 \type{main} auf dem Hub; er nimmt die Option nicht.
 \item {\bf \type{--key} SCHLÜSSELDATEI bei \type{merge}:} Für einen Pull Request eines Hubs
 Pflicht: Der Schlüssel signiert das Ref-Update, das \type{main} auf dem Hub bewegt, den Anker
@@ -3729,7 +3752,7 @@ nächste Pull Request eines Branches braucht einen neuen Kopf, andere Reviewer o
 Angabe bei \type{--repairs}.
 Die Signatur eines Hardware-Schlüssels enthält einen Zähler:
 Zählt das Hardware-Token mit, ergibt dieselbe Angabe, neu signiert,
-eine andere Eröffnung (ADR-025).
+eine andere Eröffnung (\adr{025}).
 \type{close} beendet einen offenen Pull Request ohne Merge; das darf der Eröffner und, wo ein
 Register besteht, ein Owner.
 \type{approve} gibt den Kopf frei, den der Branch beim Aufruf hat. Die Freigabe bindet sich an
@@ -3744,7 +3767,7 @@ Ein lokaler Branch geht vor, auch wenn \type{--remote} ein Remote nennt.
 Für \type{merge} braucht der Klon den Branch dagegen noch.
 Wer den Pull Request öffnete oder einen Commit darin schrieb, gibt ihn nicht selbst frei.
 Die Signatur der Freigabe ist Teil ihrer Erklärung; eine Beweisdatei schreibt der Befehl nicht.
-\type{merge} führt den Pull Request durch das Merge-Gate (ADR-019): Das Gate mergt den Branch auf
+\type{merge} führt den Pull Request durch das Merge-Gate (\adr{019}): Das Gate mergt den Branch auf
 die Spitze von \type{main}, prüft, ob ein Ergebnis einer Prüfung für diese Stufe und diese Spitze
 zählt, bewegt \type{main} in einem Schritt und schreibt \type{pr-merge}. Hat \type{main} die
 Änderung schon, weil ein früherer Aufruf nach der Bewegung stoppte, schreibt der Befehl nur den
@@ -3752,8 +3775,9 @@ fehlenden Eintrag \type{pr-merge}. Bei einem Pull Request, der nur im Klon
 gilt, prüft das Gate die Freigaben nicht; \type{pr list} zeigt ihre Zahl.
 \type{list} liest nur und schreibt nichts.
 In einem durchsetzenden Repository gilt eine Eröffnung nur mit einer Signatur, die das Register
-für ihren Eröffner annimmt; ein Pull Request, der im offenen Modus geöffnet wurde, erscheint dort
-nicht mehr und wird neu geöffnet.
+für ihren Eröffner annimmt;
+ein Pull Request, der im \gl[open-mode]{offenen Modus} geöffnet wurde,
+erscheint dort nicht mehr und wird neu geöffnet.
 
 {\bf Erklärungen auf dem Hub.} Eine Erklärung erreicht einen Hub nur, wenn sie das Repository
 des Hubs nennt (\type{repository ID}); eine Erklärung ohne Repository gilt nur im Klon, und der
@@ -3772,7 +3796,7 @@ Eröffnung, deren Pull Request auf dem Hub beendet ist, beantwortet der Hub mit 
 er hält sie, und der Befehl zählt das nicht als Ablehnung. Der Befehl liest zuerst die
 Referenzliste und prüft, dass die Antwort die gesendete Erklärung ist und der Schlüssel des Hubs
 zu ihrer Zeit sie signierte: der festgehaltene oder ein früherer Schlüssel der Liste für den
-Bereich, in den ihre Zeile \type{record} oder der Eintrag danach fällt (ADR-026).
+Bereich, in den ihre Zeile \type{record} oder der Eintrag danach fällt (\adr{026}).
 Bevor sie den Eintrag schreiben, lehnen \type{open}, \type{close}, \type{approve} und
 \type{check record} ab, was der Hub nie annähme oder keine Übermittlung erreichte: eine
 Erklärung für einen Hub in einem offenen Repository, das nicht signiert, und ohne
@@ -3799,7 +3823,7 @@ und sich mit \type{op restore} zurücksetzen lässt, ohne den Merge anzutasten.
 Der Worktree kann der des Aufrufs sein oder ein anderer;
 einen anderen erreicht der Befehl über dessen Verzeichnis.
 Stehen bleibt der Worktree, wenn seine Arbeitskopie einem anderen Akteur gehört
-(nur der Eigentümer sichert sie, ADR-010; der Befehl übernimmt keine Arbeitskopie),
+(nur der Eigentümer sichert sie, \adr{010}; der Befehl übernimmt keine Arbeitskopie),
 oder wenn sein Verzeichnis fehlt, verschoben ist oder eine andere Arbeitskopie enthält.
 Der Merge gilt in jedem Fall, und der Eigentümer zieht den Worktree mit \type{switch main} nach.
 Hat kein Worktree \type{main} ausgecheckt, entfällt der Schritt.
@@ -3821,7 +3845,7 @@ Nach einer Übermittlung nennen \type{open}, \type{close}, \type{approve}, \type
 \type{check record} je
 Erklärung ihre Art, ihren Namen und die Antwort des Hubs: die laufende Nummer, den letzten
 Eintrag der Aufzeichnung und die Identität, die das Register nennt,
-oder den Grund der Ablehnung mit seinem Wort aus ADR-025.
+oder den Grund der Ablehnung mit seinem Wort aus \adr{025}.
 
 \starttyping
 Opened pull request 8 (4ab8537678b1) for branch feat.
@@ -3893,12 +3917,13 @@ kein Ergebnis einer Prüfung zählt. Bei einem Konflikt spielt der Autor den Bra
 eröffnet einen neuen Pull Request.
 Ebenso endet \type{merge} ohne Schreiben, wenn der Kopf des Pull Request oder die Spitze von
 \type{main} Commits erreicht, die ein Purge auf dem Hub entfernte, dem dieser Klon noch nicht
-gefolgt ist (ADR-025).
-Ebenfalls Exit-Code 1 ohne Schreiben meldet \type{Paused}, wenn eine Schranke von ADR-019 die
+gefolgt ist (\adr{025}).
+Ebenfalls Exit-Code 1 ohne Schreiben meldet \type{Paused}, wenn eine \gl{bound} von \adr{019} die
 Änderung hält: Die Spitze von \type{main} ist rot (Stufen 2 und 3), zu viele Commits sind
-ungeprüft (\type{max-unverified}, Standard 10), oder eine andere Änderung hält die Reservierung.
+ungeprüft (\type{max-unverified}, Standard 10),
+oder eine andere Änderung hält die \gl{reservation}.
 Der Aufruf lässt sich wiederholen, sobald ein Lauf die Lage ändert; eine erklärte Behebung der
-roten Spitze ist von allen drei Schranken ausgenommen.
+\gl[red-tip]{roten Spitze} ist von allen drei Schranken ausgenommen.
 Für einen Pull Request, der nur im Klon gilt, ruft \type{pr merge} das Gate mit der Stufe von
 \type{--level} auf und liest keine Policy: Die Reservierung gilt dort nie,
 und \type{max-unverified} hat seinen Standardwert.
@@ -3930,7 +3955,7 @@ und die übrigen Zeilen bleiben.
 
 {\bf Merge über einen Hub.}
 Nennt die Eröffnung das Repository eines Hubs, landet \type{pr merge} den Pull Request zuerst auf
-\type{main} dieses Hubs (ADR-019, ADR-025), nie mit dem lokalen Gate allein,
+\type{main} dieses Hubs (\adr{019}, \adr{025}), nie mit dem lokalen Gate allein,
 denn sonst hätte das lokale \type{main} einen Commit, den der Hub nicht hat.
 Vorbedingungen: ein Remote mit diesem Repository und einem festgehaltenen Schlüssel,
 \type{--key}, kein \type{--level},
@@ -4008,9 +4033,10 @@ oder nicht im Protokoll antwortet, mit 5 bei einer beschädigten Erklärung und 
 besetzten Hub oder einem, der als Gateway scheitert (502);
 die Antworten bis dahin stehen auf der Standardausgabe. \type{show} endet ebenso.
 Jeder Befehl, der eine Erklärung einreicht (\type{open}, \type{approve}, \type{close} und
-\type{submit}), endet mit Exit-Code 1 auch für ein Repository eines Namespace, dessen Regeln sich
+\type{submit}), endet mit Exit-Code 1 auch für ein Repository eines \gl{namespace},
+dessen Regeln sich
 nicht bestimmen lassen (409, \type{update namespace-rules}), wie bei \type{remote add}:
-Die Meldung nennt den Grund und dass nur die Owner des Namespace die Namespace-Policy
+Die Meldung nennt den Grund und dass nur die Owner des Namespace die \gl{namespace-policy}
 reparieren können; der Hub hält die Erklärung nicht, ein Eintrag im Klon gilt weiter.
 
 {\bf Wiederholung.} \type{open} und \type{close} lassen sich nach einem Erfolg nicht wiederholen
@@ -4056,7 +4082,7 @@ Closed pull request 12 (91c2e0d4a7f3).
 \section{check}
 
 Schreibt das Ergebnis eines Prüflaufs für einen Commit ins Log und listet die Ergebnisse
-(ADR-019). Ob ein Ergebnis für eine Änderung zählt, entscheidet erst das Merge-Gate beim Lesen,
+(\adr{019}). Ob ein Ergebnis für eine Änderung zählt, entscheidet erst das Merge-Gate beim Lesen,
 denn es hängt vom Pull Request, seinen Autoren und der Stufe ab.
 
 \starttyping
@@ -4088,7 +4114,7 @@ Exit-Codes nach dem Eintrag wie bei \type{pr}.
 \stopitemize
 
 {\bf Verhalten.} \type{record} legt das Ergebnis als Erklärung unter \type{.stemma/statements/}
-ab und schreibt den Eintrag \type{check}, der ihren Hash nennt (ADR-025). In einem
+ab und schreibt den Eintrag \type{check}, der ihren Hash nennt (\adr{025}). In einem
 durchsetzenden Repository signiert der Befehl die Erklärung mit dem Schlüssel; ein Ergebnis
 ohne Signatur zählt dort nicht. \type{list} liest nur und zeigt je Ergebnis die Nummer des
 Eintrags, das
@@ -4122,7 +4148,7 @@ stemma check list
 \section{lease}
 
 Zeigt die Lease eines Branches, nimmt sie, gibt sie zurück oder übernimmt sie von einem anderen
-Akteur (ADR-004). Die Lease ist das befristete Recht eines Akteurs, einen Branch zu schreiben.
+Akteur (\adr{004}). Die Lease ist das befristete Recht eines Akteurs, einen Branch zu schreiben.
 Sie gilt nur in einem durchsetzenden Repository, dessen Register mehr als eine Identität
 enthält; sonst enden \type{take}, \type{release} und \type{override} mit Exit-Code 1.
 
@@ -4186,7 +4212,7 @@ stemma lease override feat --reason "Anna ist krank" --key ~/.ssh/daniel --actor
 
 \section{purge}
 
-Entfernt ein Geheimnis aus dem Verlauf und dem Operation Log (ADR-014). Ohne \type{--apply}
+Entfernt ein Geheimnis aus dem Verlauf und dem Operation Log (\adr{014}). Ohne \type{--apply}
 zeigt der Befehl nur, was der Purge täte, und schreibt nichts, auch keinen Snapshot.
 Mit \type{--apply} wird der Purge gemacht; er lässt sich nicht zurücksetzen.
 \type{--resume} beendet einen Purge, der abbrach, und \type{--abort} nimmt einen zurück,
@@ -4208,7 +4234,7 @@ stemma purge --abort [-C VERZEICHNIS] --actor AKTEUR
 \item {\bf BLOB:} Die volle ID des Blobs, der das Geheimnis enthält: \type{b3:} und
 64 Hexadezimalziffern in Kleinbuchstaben. Eine andere Form ist ein Fehler der Argumente
 (Exit-Code 2). Die ID ist der BLAKE3-Hash über den Kopf \type{blob <Länge>}, ein Nullbyte
-und den Inhalt (ADR-001); einen Befehl, der sie zu einem Pfad nennt, gibt es noch nicht.
+und den Inhalt (\adr{001}); einen Befehl, der sie zu einem Pfad nennt, gibt es noch nicht.
 Pfade oder Muster nimmt der Befehl noch nicht. Ohne \type{--resume}, \type{--abort} und
 \type{--follow} ist die ID nötig, mit ihnen ist sie ein Fehler der Argumente.
 \item {\bf \type{--follow} NAME:} Folgt den Purges von \type{main} auf dem Hub des Remotes
@@ -4246,12 +4272,13 @@ braucht die Option nicht noch einmal.
 
 {\bf Nur ein Mensch.} Ein Purge entfernt Verlauf, der sich nicht zurückholen lässt.
 Deshalb lehnt der Befehl einen Agenten ab, bevor er den Verlauf liest, gleich was die Rollen
-erlauben (ADR-014), auch bei \type{--resume} und \type{--abort}. Das ist eine Ausnahme von
-ADR-002 und nur ein Hinweis, solange sich Akteure nicht belegen lassen; ein Mensch kann den
+erlauben (\adr{014}), auch bei \type{--resume} und \type{--abort}. Das ist eine Ausnahme von
+\adr{002} und nur ein Hinweis, solange sich Akteure nicht belegen lassen; ein Mensch kann den
 Purge für einen Agenten ausführen, zum Beispiel dessen Sponsor.
 
-{\bf Worktrees.} Der Purge gilt für alle Worktrees des Repositories (ADR-014). Er nimmt HEAD und
-den Working-Copy-Commit jedes Worktrees als Wurzel und bewegt, was er umschreibt, in jedem von
+{\bf Worktrees.} Der Purge gilt für alle Worktrees des Repositories (\adr{014}). Er nimmt HEAD und
+den Working-Copy-Commit jedes Worktrees als \gl[root-of-a-purge]{Wurzel}
+und bewegt, was er umschreibt, in jedem von
 ihnen; der Plan nennt den Worktree auf diesen Zeilen (\type{working-copy of the worktree NAME},
 bei der Wurzel ohne den Zusatz). Der Snapshot vorweg sichert nur das Verzeichnis des Worktrees,
 in dem der Befehl läuft. Die Verzeichnisse der anderen liest und schreibt der Purge nicht: Liegt
@@ -4374,7 +4401,7 @@ dann \type{"tags":0}.
 {\bf Einem Purge des Hubs folgen.} Nach einem Purge von \type{main} auf dem Hub erkennt
 \type{fetch} den Purge und zeichnet ihn auf; bis der Klon selbst purgt, lehnen \type{merge},
 \type{rebase}, \type{pr merge} und \type{push} ab, was entfernte Commits mitbrächte
-(ADR-025). Die Erklärung des Purge nennt den Blob nicht.
+(\adr{025}). Die Erklärung des Purge nennt den Blob nicht.
 \type{--follow NAME} leitet die Blobs aus den Purges ab, die die Einträge \type{fetch} von
 \type{NAME} aufgezeichnet haben: jeden Blob, den ein Baum der alten Geschichte nennt und kein
 Baum der neuen. Dann schreibt der Befehl jede Spitze der alten Geschichte, die der Klon hält, im
@@ -4396,7 +4423,8 @@ Run it with --follow origin --apply; one purge takes every blob, and a purge can
 \stoptyping
 
 Die Zeilen \type{purge} nennen jeden aufgezeichneten Purge mit alter und neuer Spitze und dem
-Owner, die Zeilen \type{rewrite} jede geprüfte Spitze mit ihrer Umschreibung, und zwar mit
+Owner, die Zeilen \type{rewrite} jede \gl[verified-tip]{geprüfte Spitze} mit ihrer Umschreibung,
+und zwar mit
 \type{(the new tip of the purge)} oder \type{(in the new history)}, je nachdem, womit sie
 verglichen wurde. Mit \type{--apply} lautet die erste Zeile
 \type{Followed the purges of `main` on origin: purged 1 blob}, darauf folgt die Ausgabe des
@@ -4437,7 +4465,7 @@ Bleibt der Purge stehen, gilt für alle Blobs zusammen, was für einen Purge gil
 \type{stemma purge --resume} macht ihn für alle fertig, und vor seinem Eintrag macht
 \type{stemma purge --abort} ihn für alle rückgängig. Bei mehreren Blobs hat das Journal den Kopf
 \type{stemma-purge 4} und eine Zeile \type{blob} je Blob; mit ihm steigt das Repository-Format
-auf Version 27 (ADR-009).
+auf Version 27 (\adr{009}).
 Ist nichts gepurgt und kein Journal da, ist auch kein Eintrag ein Stub; dann sagt die
 Meldung, dass \type{--follow NAME --apply} noch einmal laufen kann.
 Ist der Eintrag des Purge geschrieben, geht nur \type{stemma purge --resume} weiter; die Meldung
@@ -4539,7 +4567,7 @@ Purge, und ein Zurücknehmen lässt das Repository wie vor dem Purge.
 
 {\bf Purge des Hubs mit \type{--remote}.} Ein Geheimnis, das gepusht wurde, liegt auch auf dem
 Hub. \type{purge BLOB --remote NAME} entfernt es zuerst dort und danach im Klon
-(ADR-014, ADR-025, \in{Abschnitt}[sec:hub-purge]).
+(\adr{014}, \adr{025}, \in{Abschnitt}[sec:hub-purge]).
 Ohne \type{--apply} zeigt der Befehl den Plan nach den Remote-Referenzen, die der letzte Fetch
 oder Push hinterliess, und sendet und schreibt nichts.
 Mit \type{--apply} geht er so vor:
@@ -4632,7 +4660,7 @@ das Verzeichnis zuerst und plant unter der Sperre neu.
 Eine Datei, deren Blob entfernt wird, verlässt den Baum und ist danach nicht mehr verfolgt;
 das Verzeichnis bleibt, wie es ist, und ein späteres \type{track .} nimmt das Geheimnis wieder
 auf, wenn \type{.stemmaignore} es nicht nennt. Deshalb nennt \type{--apply} die Pfade; eine
-dauerhafte Liste der entfernten Blobs, die \type{track} prüft, gibt es noch nicht (ADR-014).
+dauerhafte Liste der entfernten Blobs, die \type{track} prüft, gibt es noch nicht (\adr{014}).
 Ein Befehl, der vor dem Purge begann, hält die Sperre schon, bevor er sein erstes Objekt
 schreibt; der Purge bricht dann mit Exit-Code 6 ab, bevor er das Format hebt oder das Journal
 schreibt, und lässt sich danach wiederholen. So kann kein Befehl ein Objekt nennen, das der
@@ -4642,7 +4670,7 @@ Lässt sich eine nicht entfernen, nennt \type{purge --apply} oder \type{--resume
 Warnung auf der Fehlerausgabe, denn sie kann das Geheimnis enthalten;
 der Purge selbst gelingt trotzdem (Exit-Code 0), und die Datei ist von Hand zu entfernen.
 Was ein Purge nicht garantiert (Kopien im Dateisystem, Nachrichten und Pfadnamen),
-steht in ADR-014.
+steht in \adr{014}.
 
 {\bf Beispiele.}
 
@@ -4665,7 +4693,7 @@ stemma purge --abort --actor "human daniel"
 \section{remote add}
 
 Fügt ein Remote hinzu: Der Befehl liest die Liste der Referenzen des Hubs, hält den Schlüssel
-des Hubs fest und schreibt die Konfiguration (ADR-009, ADR-026).
+des Hubs fest und schreibt die Konfiguration (\adr{009}, \adr{026}).
 
 \starttyping
 stemma remote add [-C VERZEICHNIS] [--actor AKTEUR] [--expect-key FINGERABDRUCK]
@@ -4681,7 +4709,7 @@ stemma remote add [-C VERZEICHNIS] [--actor AKTEUR] [--expect-key FINGERABDRUCK]
 Eine Adresse ohne Namespace und Repository, oder mit \type{.} oder \type{..} an deren Stelle,
 ist ein Aufruffehler (Exit-Code 2).
 \type{http://} nimmt der Client nur zu \type{127.0.0.1}, \type{::1} und \type{localhost} an
-(ADR-028); sonst endet der Befehl mit Exit-Code 1, bevor er eine Anfrage stellt.
+(\adr{028}); sonst endet der Befehl mit Exit-Code 1, bevor er eine Anfrage stellt.
 \item {\bf \type{--expect-key} FINGERABDRUCK:} Der Fingerabdruck, den der Schlüssel des Hubs haben
 muss, in der Form von \type{ssh-keygen -l}: \type{SHA256:} und die Base64-Zeichen des Hashes.
 Er kommt über einen zweiten Kanal. Ohne die Option beruht der erste Kontakt auf Vertrauen, und
@@ -4689,7 +4717,7 @@ die Ausgabe nennt den Fingerabdruck zum Vergleich. Eine andere Form ist ein Aufr
 \item {\bf \type{--ca-file} DATEI:} Eine Datei mit Zertifikaten in PEM, deren Wurzeln für dieses
 Remote an die Stelle der eingebauten treten. Der Pfad ist absolut, denn alle Worktrees teilen
 die Konfiguration.
-\item {\bf \type{--sign-in}:} Der Hub verlangt eine Anmeldung (ADR-024). Jeder Befehl mit diesem
+\item {\bf \type{--sign-in}:} Der Hub verlangt eine Anmeldung (\adr{024}). Jeder Befehl mit diesem
 Remote meldet sich dann zuerst an und braucht \type{--key}.
 \item {\bf \type{--key} SCHLÜSSELDATEI:} Die Schlüsseldatei des Akteurs für die Anmeldung, für
 \type{ssh-keygen -Y sign}: der private Schlüssel, dessen öffentlicher in
@@ -4702,15 +4730,15 @@ Standard ist das aktuelle.
 \stopitemize
 
 Der Kern fragt den Autorisierer nach \type{remote-add} mit dem Namen des Remote (Stufe 2,
-ADR-004) und lehnt einen Namen ab, den es schon gibt, bevor er den Hub fragt oder sich dort
+\adr{004}) und lehnt einen Namen ab, den es schon gibt, bevor er den Hub fragt oder sich dort
 anmeldet.
 Dann liest er die Liste der Referenzen, nimmt die Repository-ID daraus und hält den Schlüssel
 des Hubs fest. Unter der Sperre der Referenzen prüft er den Namen noch einmal, hält die
 Namespace-Policy der Liste in \type{namespaces/NAME} fest (oder entfernt die Datei, wenn die
-Liste keine nennt; ADR-027), schreibt den Eintrag \type{remote-add} mit der ganzen
-Konfiguration und danach die Datei \type{remotes/NAME} (ADR-011).
+Liste keine nennt; \adr{027}), schreibt den Eintrag \type{remote-add} mit der ganzen
+Konfiguration und danach die Datei \type{remotes/NAME} (\adr{011}).
 Vor der ersten Namespace-Policy hebt der Befehl ein älteres Repository auf das heutige Format;
-Namespace-Policies gibt es ab Version 22 (ADR-009).
+Namespace-Policies gibt es ab Version 22 (\adr{009}).
 Eine Remote-Referenz bewegt der Befehl nicht; das tut \type{fetch}.
 
 {\bf Textform.} Zwei Zeilen: \type{Added the remote `NAME` at ADRESSE.} und eine Zeile mit dem
@@ -4726,7 +4754,7 @@ ablehnt, keine Antwort des Protokolls gibt, umleitet (die Meldung nennt die neue
 Client folgt nie) oder das Repository nicht liefert (es fehlt oder darf nicht gelesen werden),
 ein Repository, das auf dem Hub umbenannt wurde (der Hub antwortet mit dem Fehler
 \type{renamed}; die Meldung nennt den neuen Namen und die neue Adresse),
-ein Schlüssel, den der Betreiber auf dem ganzen Hub gesperrt hat (403 mit dem Fehler
+ein Schlüssel, den der \gl{operator} auf dem ganzen Hub gesperrt hat (403 mit dem Fehler
 \type{key-blocked}; eine neue Anmeldung mit demselben Schlüssel hilft nicht, und das gilt
 für jeden Befehl, der sich beim Hub anmeldet),
 eine Anmeldung, die scheitert oder ohne \type{--key} ist, eine CA-Datei, die
@@ -4744,7 +4772,7 @@ Ohne Anmeldung rät sie, das Remote mit \type{--sign-in} hinzuzufügen und \type
 gesendet wurde, sagt sie das.
 Beides ist Exit-Code 1.
 Die beiden anderen Fälle sind Exit-Code 6.
-Der Client ändert bei einer Umbenennung keine Konfiguration von sich aus (ADR-027).
+Der Client ändert bei einer Umbenennung keine Konfiguration von sich aus (\adr{027}).
 Exit-Code 6: Die Sperre der Referenzen ist gehalten, oder der Hub ist beschäftigt (503),
 begrenzt die Anfragen (429) oder scheitert als Gateway (502),
 oder er hat die signierte Challenge mit 401 abgelehnt, oder er nimmt
@@ -4825,7 +4853,7 @@ stemma remote remove origin --actor "human daniel"
 \section{remote pin}
 
 Hält einen neuen Schlüssel des Hubs eines Remote fest, nachdem ein Mensch dessen Fingerabdruck
-über einen zweiten Kanal verglichen hat (ADR-026).
+über einen zweiten Kanal verglichen hat (\adr{026}).
 
 \starttyping
 stemma remote pin [-C VERZEICHNIS] [--actor AKTEUR] [--key SCHLÜSSELDATEI] [--json]
@@ -4860,7 +4888,7 @@ stemma remote pin origin --expect-key SHA256:duPj+IawbJ7y... --actor "human dani
 \section{remote verify}
 
 Prüft die Aufzeichnung der Ref-Updates des Hubs eines Remote ganz: ihre Ketten, die Signaturen
-des Hubs und jede Quittung dieses Logs (ADR-025, ADR-026, \in{Abschnitt}[sec:anchor-commands]).
+des Hubs und jede Quittung dieses Logs (\adr{025}, \adr{026}, \in{Abschnitt}[sec:anchor-commands]).
 
 \starttyping
 stemma remote verify [-C VERZEICHNIS] [--key SCHLÜSSELDATEI] [--json] [REMOTE]
@@ -4929,7 +4957,7 @@ Checked 12 record entries of `origin`, from entry 1 to 12: the chains and
 
 \section{remote visibility}
 
-Macht das Repository eines Remote auf seinem Hub öffentlich oder privat (ADR-025, ADR-030).
+Macht das Repository eines Remote auf seinem Hub öffentlich oder privat (\adr{025}, \adr{030}).
 
 \starttyping
 stemma remote visibility [-C VERZEICHNIS] [--actor AKTEUR] --key SCHLÜSSELDATEI [--json]
@@ -4955,7 +4983,7 @@ Dann signiert er die Erklärung \type{visibility}, reicht sie ein und prüft die
 gegen den festgehaltenen Schlüssel des Hubs.
 Im Klon schreibt er nichts: kein Eintrag, keine Konfiguration und keine Erklärung in der Menge;
 die gehaltene Erklärung kommt mit dem nächsten Fetch.
-Ein Namespace-Repository ist nie öffentlich (ADR-027).
+Ein \gl{namespace-repository} ist nie öffentlich (\adr{027}).
 Endet der Pfad der Adresse des Remote auf \type{/namespace}, dem reservierten Namen des
 Namespace-Repositorys, lehnt der Befehl \type{public} vor der Anmeldung ab und sendet nichts.
 Den Pfad liest er, wie ihn ein Hub auflösen kann: mit aufgelöster Prozent-Kodierung, sodass
@@ -5019,7 +5047,7 @@ stemma: the remote is the namespace repository of a namespace, which is never pu
 \section{clone}
 
 Legt ein neues Repository als Klon eines Repositorys auf einem Hub an, mit dem Remote
-\type{origin} und dem Branch \type{main} (ADR-008, ADR-023, ADR-026).
+\type{origin} und dem Branch \type{main} (\adr{008}, \adr{023}, \adr{026}).
 
 \starttyping
 stemma clone [--actor AKTEUR] [--remote NAME] [--expect-key FINGERABDRUCK]
@@ -5100,7 +5128,7 @@ The branch `main` starts at `remotes/origin/heads/main`.
 
 \section{fetch}
 
-Bringt die Remote-Referenzen eines Remote auf den Stand seines Hubs (ADR-008, ADR-023).
+Bringt die Remote-Referenzen eines Remote auf den Stand seines Hubs (\adr{008}, \adr{023}).
 Kein lokaler Branch bewegt sich.
 
 \starttyping
@@ -5144,7 +5172,7 @@ und ein Hinweis, dass der Klon die entfernten Commits noch hält.
 {\bf JSON-Form.} \type{schema}, \type{remote}, \type{entry} (oder \type{null}), \type{commits},
 \type{objects}, \type{references}, eine Liste mit \type{name}, \type{old} und \type{new}
 (\type{null} für eine Referenz, die es nicht gab oder nicht mehr gibt), \type{statements}, die
-Hashes der geholten Erklärungen in der Ordnung des Hubs, \type{merges}, die Hashes der
+Hashes der geholten Erklärungen in der \gl{order-of-the-hub}, \type{merges}, die Hashes der
 Eröffnungen, deren Merge der Eintrag nennt, und \type{purges}, je erkanntem Purge ein Objekt mit
 \type{entry} (seine Nummer in der Aufzeichnung), \type{old}, \type{new}, \type{owner} und
 \type{reason}; das Feld kam ohne neues \type{schema} dazu.
@@ -5195,7 +5223,7 @@ Fetched from `origin`: 1 remote reference, 0 commits received.
 \section{push}
 
 Erstellt, bewegt und löscht Branches und erstellt und löscht Tags auf dem Hub eines Remote,
-unter einer Signatur (ADR-008, ADR-023, ADR-025, ADR-026).
+unter einer Signatur (\adr{008}, \adr{023}, \adr{025}, \adr{026}).
 Erst nach der Quittung des Hubs bewegen sich die Remote-Referenzen.
 
 \starttyping
@@ -5225,7 +5253,7 @@ Mindestens eine Referenz, ein Remote mit festgehaltenem Schlüssel des Hubs
 und ein Akteur, dessen Schlüssel das Register von \type{main} auf dem Hub als aktiv führt.
 Das erste \type{push} von \type{main} legt \type{main} auf dem Hub an;
 danach bewegt sich \type{main} dort nur noch über \type{pr merge} von \type{T} auf \type{M}.
-Einen Branch ohne Vorlauf bewegt nur sein Schreibinhaber auf dem Hub,
+Einen Branch ohne Vorlauf bewegt nur sein \gl{write-owner} auf dem Hub,
 und ein Tag bewegt sich nie von einem Commit auf einen anderen.
 
 {\bf Verhalten.}
@@ -5273,9 +5301,9 @@ der Branch und Tag ist,
 ein unbekanntes Remote, ein Remote ohne festgehaltenen Schlüssel (die Meldung nennt
 \type{remote pin}), zu viele Referenzen für einen Eintrag
 und ein neuer Commit, der Commits erreicht, die ein Purge auf dem Hub entfernte, dem dieser
-Klon noch nicht gefolgt ist (ADR-025; die Meldung nennt den Weg weiter, einen Purge des Klons);
+Klon noch nicht gefolgt ist (\adr{025}; die Meldung nennt den Weg weiter, einen Purge des Klons);
 die Anmeldung eines Remote, das eine verlangt, kann dann schon gelaufen sein.
-Exit-Code 1 auch für einen Upload, dessen Stück dreimal an der Verbindung scheiterte;
+Exit-Code 1 auch für einen \gl{upload}, dessen Stück dreimal an der Verbindung scheiterte;
 der Hub hält die Objekte davor unbenannt, und nichts hat sich bewegt.
 Exit-Code 1 auch, wenn der Hub ablehnt (403):
 Die Meldung nennt den vollen Grund je Referenz, etwa die Regel für \type{main} oder den
@@ -5334,7 +5362,7 @@ Pushed to `origin` as record entry 13: 1 reference, 0 commits uploaded.
 \section{activity}
 
 Listet, was ein Schlüssel auf dem Hub eines Remote in einem Bereich von Nummern der Aufzeichnung
-getan hat (ADR-003, ADR-025): die Einträge der Aufzeichnung, die er signiert hat, seine
+getan hat (\adr{003}, \adr{025}): die Einträge der Aufzeichnung, die er signiert hat, seine
 Erklärungen und die Bewegungen von \type{main}, die auf ihnen beruhten.
 Der Befehl ist das Werkzeug nach dem Diebstahl eines Schlüssels.
 Er ändert nichts und schlägt nichts vor; das Aufräumen mit einem Revert oder einem Purge bleibt
@@ -5377,7 +5405,8 @@ Ende nimmt auch die Erklärungen nach dem letzten Eintrag.
 Eine Bewegung von \type{main} beruht auf einer Erklärung des Schlüssels, wenn die Erklärung vor
 ihrem Eintrag liegt und ihr Beleg ist (die Eröffnung des Pull Requests eines Merge oder die
 Erklärung eines Purge), eine Freigabe dieser Eröffnung und ihres Kopfes oder ein bestandenes
-Prüfergebnis dieses Kopfes mit einer Basis, das einzige, das das Gate für eine Änderung zählt.
+\gl{check-result} dieses Kopfes mit einer Basis,
+das einzige, das das Gate für eine Änderung zählt.
 Ein gescheitertes Prüfergebnis und ein Lauf ohne Basis tragen keinen Merge.
 Solche Bewegungen sucht der Befehl vom ersten Eintrag des Bereichs bis zum Ende der Aufzeichnung,
 denn ein Merge nach dem Bereich kann auf einer Freigabe in ihm beruhen.
@@ -5441,9 +5470,9 @@ Nothing was changed; a revert or a purge is for the humans to decide.
 
 \section[sec:cli-account]{account bind}
 
-Bindet einen Schlüssel an ein Konto eines Hubs (ADR-024, ADR-030).
-Der Mensch bestätigt die Bindung beim Identitätsanbieter des Hubs mit einem Code, den der Befehl
-zeigt (\in{Abschnitt}[sec:account-keys]).
+Bindet einen Schlüssel an ein \gl{account} eines Hubs (\adr{024}, \adr{030}).
+Der Mensch bestätigt die Bindung beim \gl{identity-provider} des Hubs
+mit einem Code, den der Befehl zeigt (\in{Abschnitt}[sec:account-keys]).
 Der Befehl braucht kein Repository und keinen Akteur.
 
 \starttyping
@@ -5516,7 +5545,8 @@ Bound the key SHA256:Xq3v... to the account daniel on https://hub.example
 
 \section{account remove-key}
 
-Entfernt einen Schlüssel aus seinem Konto auf einem Hub, auch einen verlorenen (ADR-024, ADR-030).
+Entfernt einen Schlüssel aus seinem Konto auf einem Hub, auch einen verlorenen
+(\adr{024}, \adr{030}).
 Der Befehl meldet sich nicht an; den Menschen weist der Identitätsanbieter nach.
 
 \starttyping
@@ -5575,7 +5605,7 @@ Removed the key SHA256:9fLm... from the account daniel on https://hub.example
 
 \section[sec:cli-namespace]{namespace reserve}
 
-Reserviert den Namen eines Namespace für ein Konto (ADR-027, ADR-030).
+Reserviert den Namen eines Namespace für ein Konto (\adr{027}, \adr{030}).
 Der Namespace entsteht erst mit dem ersten Push seines Namespace-Repositorys
 (\in{Abschnitt}[sec:namespace-commands]).
 Wie alle Befehle unter \type{namespace} braucht er kein Repository und keinen Akteur und
@@ -5641,7 +5671,7 @@ oder ein anderes Konto ihn hält; nach einem Abbruch zeigt das also nicht, dass 
 angekommen ist.
 Erst der erste Push des Namespace-Repositorys, dessen Register den Schlüssel der Reservierung
 als Owner hält, zeigt, dass die Reservierung diesem Konto gehört, und schliesst sie ab
-(ADR-027).
+(\adr{027}).
 \type{namespace show} hilft hier noch nicht: Vor dem ersten Push des Namespace-Repositorys hat
 der Namespace keinen Owner, der die Liste lesen darf.
 
@@ -5658,7 +5688,7 @@ The commit of the first push holds:
 The hub refuses a first push without one of them.
 \stoptyping
 
-Ein minimaler Gründungs-Commit des Namespace-Repositorys entsteht in einem neuen Repository so:
+Ein minimaler \gl{founding-commit} des Namespace-Repositorys entsteht in einem neuen Repository so:
 \type{init --owner-key} schreibt das Register mit dem Schlüssel der Reservierung, die beiden
 Policies schreibt der Mensch von Hand.
 
@@ -5679,7 +5709,7 @@ $ stemma push origin main --key ~/.ssh/id_ed25519 --actor "human daniel"
 
 \section{namespace create}
 
-Legt ein Repository in einem Namespace an (ADR-030, Entscheidung 8).
+Legt ein Repository in einem Namespace an (\adr{030}, Entscheidung 8).
 
 \starttyping
 stemma namespace create HUB NAMESPACE REPOSITORY [--public] --key SCHLÜSSELDATEI
@@ -5734,7 +5764,7 @@ Its address is https://hub.example/course/exercise-1; add it with `stemma remote
 
 \section{namespace list}
 
-Listet die Repositories eines Namespace, die der Absender lesen darf (ADR-030,
+Listet die Repositories eines Namespace, die der Absender lesen darf (\adr{030},
 Entscheidung 11).
 
 \starttyping
@@ -5795,8 +5825,8 @@ exercise-2 8a1e... public frozen: the exam runs until 12:00
 
 \section{namespace overrides}
 
-Listet die Owner-Overrides der Repositories eines Namespace, die der Absender lesen darf
-(ADR-027, ADR-030, Entscheidung 12).
+Listet die \gl[owner-override]{Owner-Overrides} der Repositories eines Namespace,
+die der Absender lesen darf (\adr{027}, \adr{030}, Entscheidung 12).
 
 \starttyping
 stemma namespace overrides HUB NAMESPACE [--key SCHLÜSSELDATEI] [--ca-file DATEI] [--json]
@@ -5831,7 +5861,7 @@ exercise-1 #4: human daniel takes main from agent a1: the student is ill
 
 \section{namespace show}
 
-Zeigt den Stand eines Namespace nach der Faltung seiner Erklärungen (ADR-027); nur Owner lesen
+Zeigt den Stand eines Namespace nach der Faltung seiner Erklärungen (\adr{027}); nur Owner lesen
 die Liste.
 
 \starttyping
@@ -5879,7 +5909,7 @@ repository 0f3c... frozen: the exam runs until 12:00
 
 \section[sec:cli-namespace-grant]{namespace grant und namespace withdraw}
 
-Gibt einem Konto ein Recht des Namespace oder nimmt es ihm (ADR-027).
+Gibt einem Konto ein Recht des Namespace oder nimmt es ihm (\adr{027}).
 Dieser Abschnitt nennt auch den Vertrag, den alle Erklärungen eines Owners teilen: diese beiden,
 \type{rename}, \type{rename-repository}, \type{delete}, \type{restore}, \type{freeze},
 \type{unfreeze}, \type{private-only} und \type{release}.
@@ -5921,7 +5951,7 @@ Ein Satz, der sagt, was geschah, etwa
 \type{schema}, \type{hub}, \type{namespace}, \type{statement} (die Art der Erklärung, etwa
 \type{namespace-grant}), \type{number}, \type{repository} (die ID oder \type{null}),
 \type{name} (der neue Name einer Umbenennung, der alte Name einer Freigabe oder \type{null})
-und \type{reason} (der Grund eines Einfrierens oder \type{null}).
+und \type{reason} (der Grund eines \gl[freeze]{Einfrierens} oder \type{null}).
 
 {\bf Fehler.}
 Exit-Code 1: eine Ablehnung des Hubs mit ihrem Grund, darunter \type{not-owner},
@@ -5960,7 +5990,7 @@ Held by https://hub.example as statement 2
 
 \section{namespace rename und namespace rename-repository}
 
-Benennt den Namespace oder eines seiner Repositories um (ADR-027).
+Benennt den Namespace oder eines seiner Repositories um (\adr{027}).
 Der alte Name bleibt besetzt und antwortet mit dem neuen; Remotes, die ihn tragen, ändert der
 Befehl nicht.
 
@@ -5996,7 +6026,7 @@ Held by https://hub.example as statement 5
 
 \section{namespace release}
 
-Gibt einen alten Namen des Namespace oder eines seiner Repositories frei (ADR-027, ADR-030).
+Gibt einen alten Namen des Namespace oder eines seiner Repositories frei (\adr{027}, \adr{030}).
 Der alte Name antwortet danach nicht mehr mit dem neuen, sondern wie ein fehlender, und ist
 sofort frei: im Namespace für das Anlegen und Umbenennen, auf dem Hub für eine Reservierung.
 
@@ -6040,7 +6070,7 @@ Held by https://hub.example as statement 8
 
 \section{namespace delete und namespace restore}
 
-Löscht ein Repository des Namespace oder stellt ein gelöschtes wieder her (ADR-027).
+Löscht ein Repository des Namespace oder stellt ein gelöschtes wieder her (\adr{027}).
 Ein gelöschtes Repository liefert der Hub nicht mehr aus, hält es aber für eine Frist, in der
 ein Owner es wiederherstellen kann.
 
@@ -6074,7 +6104,7 @@ Held by https://hub.example as statement 6
 
 \section{namespace freeze und namespace unfreeze}
 
-Friert ein Repository des Namespace ein oder hebt das Einfrieren auf (ADR-027).
+Friert ein Repository des Namespace ein oder hebt das Einfrieren auf (\adr{027}).
 Solange es gilt, lehnt der Hub jedes Ref-Update und jede Erklärung an das Repository ab; Lesen
 geht weiter, und jeder Leser sieht den Grund.
 
@@ -6104,7 +6134,7 @@ Held by https://hub.example as statement 3
 
 \section{namespace private-only}
 
-Setzt \quotation{private only} oder hebt es auf (ADR-027).
+Setzt \quotation{private only} oder hebt es auf (\adr{027}).
 Solange es gilt, macht der Hub kein Repository des Namespace öffentlich und behandelt die
 öffentlichen als privat.
 

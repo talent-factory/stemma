@@ -1,13 +1,14 @@
 \chapter[chap:foundations]{Grundlagen}
 
 Dieses Kapitel fasst die Konzepte zusammen, auf denen das System aufbaut.
-Die Abschnitte zu Datenmodell, Arbeitskopie und Operation Log beschreiben den Stand
+Die Abschnitte zu Datenmodell, \gl{working-copy} und Operation Log beschreiben den Stand
 nach Phase~3; die übrigen werden mit den Phasen präzisiert.
 
 \section{Datenmodell}
 
-Git speichert Inhalte als Objekte, die über ihren Hash adressiert werden: Blobs für Dateiinhalte,
-Trees für Verzeichnisse und Commits für Stände mit Verweis auf ihre Vorgänger.
+Git speichert Inhalte als \gl[object]{Objekte}, die über ihren Hash adressiert werden:
+\gl[blob]{Blobs} für Dateiinhalte, \gl[tree]{Trees} für Verzeichnisse
+und \gl[commit]{Commits} für Stände mit Verweis auf ihre Vorgänger.
 Identische Inhalte liegen so nur einmal vor, und eine nachträgliche Änderung bricht jeden Hash
 weiter oben im gerichteten azyklischen Graphen der Commits.
 
@@ -16,49 +17,52 @@ weiter oben im gerichteten azyklischen Graphen der Commits.
 \stopplacefigure
 
 Stemma übernimmt dieses Modell und ändert daran Folgendes;
-\in{Abbildung}[fig:objects] zeigt davon den ID-Präfix, die Change-ID und den Akteur.
+\in{Abbildung}[fig:objects] zeigt davon den ID-Präfix, die \gl{change-id} und den \gl{actor}.
 Die ID eines Objekts trägt den Algorithmus
 als Präfix (\type{b3:} für BLAKE3), damit später ein anderer Hash möglich bleibt.
 Jeder Commit trägt eine Change-ID (\type{ch:} und 32 Hexziffern),
 die bei jedem Umschreiben derselben Änderung gleich bleibt,
-damit ein Review oder ein Rebase \quotation{dieselbe Änderung} wiederfindet.
+damit ein Review oder ein \gl{rebase} \quotation{dieselbe Änderung} wiederfindet.
 Sie ist zufällig und wird nicht aus dem Inhalt abgeleitet.
-Jeder Commit nennt einen Akteur, einen Menschen oder einen Agenten mit Modell, Session und Sponsor.
+Jeder Commit nennt einen Akteur, einen Menschen oder einen \gl[agent]{Agenten}
+mit Modell, Session und \gl{sponsor}.
 Einen Committer gibt es nicht.
 Jeder Leser einer Datei des Repositories, also der Code, der sie einliest,
-ist streng (ein {\em strenger Leser}): Was die Kodierung nicht geschrieben hätte,
-wird abgelehnt, damit jedes Objekt genau eine Kodierung und eine ID hat (ADR-005).
+ist streng (ein {\em \gl[strict-reader]{strenger Leser}}):
+Was die Kodierung nicht geschrieben hätte, wird abgelehnt,
+damit jedes Objekt genau eine Kodierung und eine ID hat (\adr{005}).
 
 \section{Referenzen}
 
-Branches und Tags sind Zeiger auf Commits. HEAD zeigt auf den aktuellen Branch.
-Eine Remote-Referenz hält fest, wo ein Branch oder Tag auf einem Hub stand,
-als der Klon ihn zuletzt sah (\in{Kapitel}[chap:phase5]).
+\gl[branch]{Branches} und Tags sind \gl[pointer]{Zeiger} auf Commits.
+\gl{head} zeigt auf den aktuellen Branch.
+Eine \gl{remote-reference} hält fest, wo ein Branch oder Tag auf einem \gl{hub} stand,
+als der \gl{clone} ihn zuletzt sah (\in{Kapitel}[chap:phase5]).
 Diese Trennung zwischen unveränderlichen Objekten und veränderlichen Zeigern ist für das Projekt
 wichtig: Schreibhoheit betrifft die Zeiger, nicht die Objekte.
 
 \section{Arbeitskopie und Index}
 
-Git trennt drei Zustände: das Arbeitsverzeichnis,
+Git trennt drei Zustände: das \gl{working-directory},
 den Index als Staging-Bereich und den letzten Commit.
 Der Index ist eine Zwischenstufe, die Entwicklerinnen und Entwickler bewusst füllen.
 Für Agenten ist diese Stufe eine Fehlerquelle:
 Ein Agent, der eine geänderte Datei nicht vormerkt, committet einen unvollständigen Stand,
-und was weder vorgemerkt noch committet wurde, steht in keinem Verlauf
+und was weder vorgemerkt noch committet wurde, steht in keinem \gl{history}
 und lässt sich nicht zurückholen, wenn es überschrieben wird.
 
 Jujutsu betrachtet die Arbeitskopie selbst als Commit \cite[jujutsu],
 und Stemma folgt ihm (\adr{010}).
-Jeder Worktree eines Repositories (ADR-009) hat einen \gl{working-copy-commit},
-dessen Baum die verfolgten Dateien im Arbeitsverzeichnis sind.
+Jeder \gl{worktree} eines Repositories (\adr{009}) hat einen \gl{working-copy-commit},
+dessen Baum die \gl[tracked-file]{verfolgten Dateien} im Arbeitsverzeichnis sind.
 Vor jedem Befehl, der das Arbeitsverzeichnis liest oder ändert,
 etwa \type{track}, \type{commit} und \type{status},
-hält ein Snapshot das Verzeichnis in diesem Commit fest.
+hält ein \gl{snapshot} das Verzeichnis in diesem Commit fest.
 So geht der Zustand eines Agenten nicht verloren, auch wenn er nichts bestätigt hat.
 Der Befehl \type{commit} gibt dem Working-Copy-Commit eine Nachricht,
 setzt den Branch darauf und beginnt einen neuen (\in{Abbildung}[fig:git-vs-stemma]).
 Die Change-ID überdauert dabei jeden neuen Snapshot derselben Änderung;
-ein Merge-Commit führt zwei Änderungen zusammen und bekommt eine neue (Merge seit Phase 3).
+ein \gl{merge-commit} führt zwei Änderungen zusammen und bekommt eine neue (Merge seit Phase 3).
 
 \startplacefigure[title={Arbeitsverzeichnis, Index und Commit in Git und in Stemma},
     reference=fig:git-vs-stemma,location=here]
@@ -68,37 +72,42 @@ ein Merge-Commit führt zwei Änderungen zusammen und bekommt eine neue (Merge s
 Der Index fällt damit nicht ersatzlos weg.
 Welche Dateien zum Verlauf gehören, entscheidet weiterhin ein Befehl:
 Eine neue Datei kommt erst mit \type{track} in den Baum,
-und eine Ausschlussdatei hält Pfade wie Build-Ausgaben und Geheimnisse heraus.
+und eine \gl{exclusion-file} hält Pfade wie Build-Ausgaben und Geheimnisse heraus.
 Der Preis ist der Teil-Commit:
 Der Index von Git erlaubt einem Menschen, nur einen Teil seiner Änderungen zu committen,
 und das gibt es bisher nicht.
 Dafür geht kein Stand der verfolgten Dateien verloren,
-den ein Snapshot festgehalten hat; nur ein Purge, das absichtliche Entfernen eines Geheimnisses
-aus Verlauf und Log (ADR-014), entfernt ihn.
+den ein Snapshot festgehalten hat;
+nur ein \gl{purge}, das absichtliche Entfernen eines Geheimnisses aus Verlauf und Log (\adr{014}),
+entfernt ihn.
 Zwischen zwei Aufrufen sichert Stemma nichts, denn einen Dateiwächter gibt es bisher nicht.
 
 \section{Konflikte und Operation Log}
 
-Git bricht einen Vorgang ab, wenn ein Konflikt entsteht.
+Git bricht einen Vorgang ab, wenn ein \gl{conflict} entsteht.
 Jujutsu speichert Konflikte dagegen im Commit selbst \cite[jujutsu].
 Ein Agent kann so weiterarbeiten und den Konflikt später lösen.
 Ein Operation Log protokolliert jeden Schritt und ermöglicht das Zurücksetzen beliebiger
-Operationen. Beide Ideen passen zu Agenten, die viele Schritte ohne Aufsicht ausführen:
+\gl[operation]{Operationen}.
+Beide Ideen passen zu Agenten, die viele Schritte ohne Aufsicht ausführen:
 Ein Konflikt hält den Agenten nicht an,
 und jeder Schritt lässt sich danach nachvollziehen und zurücknehmen.
 
-In Stemma ist das \gl{operation-log} lokal und gehört nicht zum Verlauf (ADR-005, \adr{011}).
+In Stemma ist das \gl{operation-log} lokal und gehört nicht zum Verlauf (\adr{005}, \adr{011}).
 Es hält fest, welche Zeiger eine Operation von welchem auf welchen Wert gesetzt hat, wer sie
 ausgeführt hat und wann. Damit bleibt jeder ersetzte Commit erreichbar, auch der
-Working-Copy-Commit, den ein Snapshot ablöst. Der Eintrag wird geschrieben, bevor der Zeiger sich
-bewegt: Bricht ein Prozess dazwischen ab, steht der alte Commit schon im Log.
+Working-Copy-Commit, den ein Snapshot ablöst.
+Der \gl{entry} wird geschrieben, bevor der Zeiger sich bewegt:
+Bricht ein Prozess dazwischen ab, steht der alte Commit schon im Log.
 Jeder Eintrag ist eine eigene Datei mit fortlaufender Nummer.
-Er nennt den Hash seines Vorgängers, sodass eine nachträgliche Änderung diese Hash-Kette bricht.
+Er nennt den Hash seines Vorgängers,
+sodass eine nachträgliche Änderung diese \gl{hash-chain} bricht.
 Eine geschriebene Datei bleibt unverändert.
 Die einzige Ausnahme ist ein Purge, der ein Geheimnis entfernt:
-Er ersetzt den Eintrag durch einen Stub, der nur Nummer, Zeit, Akteur und Hash behält (ADR-014).
-Wer schreibt, hält dabei die Sperre der Referenzen,
-die zu jedem Zeitpunkt nur einem Befehl das Schreiben erlaubt (ADR-008).
+Er ersetzt den Eintrag durch einen \gl{stub}, der nur Nummer, Zeit, Akteur und Hash behält
+(\adr{014}).
+Wer schreibt, hält dabei die \gl{reference-lock},
+die zu jedem Zeitpunkt nur einem Befehl das Schreiben erlaubt (\adr{008}).
 Schreibt ein zweiter Agent gleichzeitig, scheitert er an der Sperre
 und muss es erneut versuchen.
 
@@ -118,12 +127,12 @@ Es ist zentral: Der Server führt jeden Commit und jeden Merge aus,
 einen vollständigen lokalen Klon gibt es nicht,
 und viele Jobs arbeiten ganz ohne Arbeitskopie über die API.
 Stemma teilt mit Scion die inhaltsadressierten Daten
-und übernimmt die API-Parität und die Idee der abgeleiteten Daten.
+und übernimmt die API-Parität und die Idee der \gl[derived-data]{abgeleiteten Daten}.
 Dass der Server jeden Commit und Merge ausführt, übernimmt es vorerst nicht;
 der Hub aus Phase 5 speichert Objekte und Referenzen und setzt Berechtigungen durch,
 Commits und Merges entstehen im Klon (\in{Abschnitt}[sec:main-moves]).
 Stemma bleibt ein lokales System mit vollständigem Klon und zielt auf kleine Teams,
-nicht auf ein Monorepo; die Abwägung steht in ADR-015.
+nicht auf ein Monorepo; die Abwägung steht in \adr{015}.
 \in{Abbildung}[fig:git-scion-stemma] stellt die drei Systeme einander gegenüber.
 
 \startplacefigure[title={Git, Scion und Stemma im Vergleich},

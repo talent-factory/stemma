@@ -5,41 +5,47 @@ eingesetzt werden kann.
 
 \section{Kurse}
 
-Der Kurs DUA, Datenstrukturen und Algorithmen, findet in Stemma Inhaltsadressierung
-und Merkle-Graphen, Hash-Ketten, absturzsicheres Schreiben, Tiefensuche und Erreichbarkeit
+Der Kurs DUA, Datenstrukturen und Algorithmen, findet in Stemma \gl{content-addressing}
+und \gl[merkle-graph]{Merkle-Graphen}, \gl[hash-chain]{Hash-Ketten}, absturzsicheres Schreiben,
+Tiefensuche und Erreichbarkeit
 sowie Musterabgleich mit dynamischer Programmierung, ab Phase~2 den Myers-Diff
-und ab Phase~3 die Merge-Basis in einem Graphen, die Summe von Trees und den Zeilen-Merge.
+und ab Phase~3 die \gl{merge-base} in einem Graphen, die \gl{sum-of-trees} und den \gl{line-merge}.
 Phase~4 fügt fünf kleine Verfahren hinzu: die Bisektion über ein rotes Fenster,
-die Stufe einer Änderung als Maximum über ihre Pfade, die Neuzählung der Freigaben,
-die Trennung der Domänen in signierten Bytes und die Lease als Zustand mit träger Erneuerung.
+die Stufe einer Änderung als Maximum über ihre Pfade,
+die Neuzählung der \gl[approval]{Freigaben},
+die Trennung der Domänen in signierten Bytes und die \gl{lease} als Zustand mit träger Erneuerung.
 Phase~5 bringt die Verfahren des Netzes (\in{Kapitel}[chap:phase5]):
-die Differenz der erreichbaren Commits mit \type{want} und \type{have},
-die Ordnung des Objektstroms mit der Induktion über ihn,
+die Differenz der erreichbaren \gl[commit]{Commits} mit \type{want} und \type{have},
+die Ordnung des \gl[object-stream]{Objektstroms} mit der Induktion über ihn,
 die Prüfung der Verbindung beim Empfänger,
-die Aufzeichnung als Hash-Kette mit einer Kette je Name und \type{previous} gegen den Fall ABA,
-die Faltung der Erklärungen eines Namespace, das Maximum über eine Liste von Policies
-sowie Challenge und Antwort.
+die \gl[record-of-ref-updates]{Aufzeichnung} als Hash-Kette mit einer Kette je Name
+und \type{previous} gegen den Fall ABA,
+die Faltung der \gl[statement]{Erklärungen} eines \gl{namespace},
+das Maximum über eine Liste von \gl[policy]{Policies}
+sowie \gl{challenge} und Antwort.
 Welche Algorithmen des Codes im Kursbuch stehen, zeigt \in{Tabelle}[tab:algorithms].
 
-Der Kurs AISE, AI Assisted Software Engineering, findet Akteure mit Sponsor und die Herkunft
-jedes Commits, das Operation Log und das Restore als Rückweg nach dem Fehler eines Agenten
-und Operationen, die nur ein Mensch ausführen darf; ab Phase~4 kommen Branch-Regeln,
-Freigaben und Risikostufen dazu.
-In Phase~3 zeigen die Konflikte als Daten, dass ein Agent, der abbricht, keine zerbrochene
-Arbeitskopie hinterlässt, und der Worktree je Akteur,
+Der Kurs AISE, AI Assisted Software Engineering, findet \gl[actor]{Akteure} mit \gl{sponsor}
+und die Herkunft jedes Commits, das \gl{operation-log} und das \gl{restore}
+als Rückweg nach dem Fehler eines \gl[agent]{Agenten}
+und \gl[operation]{Operationen}, die nur ein Mensch ausführen darf;
+ab Phase~4 kommen Branch-Regeln, Freigaben und \gl[risk-level]{Risikostufen} dazu.
+In Phase~3 zeigen die \gl[conflict]{Konflikte} als Daten, dass ein Agent, der abbricht,
+keine zerbrochene \gl{working-copy} hinterlässt, und der \gl{worktree} je Akteur,
 dass parallele Agenten einander nicht stören.
 Die Funktionen von Phase~4 beantworten je ein Problem, das erst auftritt,
 wenn mehrere Agenten gemeinsam an einem Repository schreiben.
-Zwei Agenten, die denselben Branch ändern, überschreiben einander;
+Zwei Agenten, die denselben \gl{branch} ändern, überschreiben einander;
 die Lease gibt einem Akteur das Recht, einen Branch zu schreiben, und läuft von selbst ab,
 damit ein abgestürzter Agent den Branch nicht für immer sperrt
 (\in{Abschnitt}[sec:workflow-lease]).
-Heute schützt sie die Eröffnung eines Pull Requests; die übrigen schreibenden Befehle
-erwerben und erneuern sie noch nicht (\in{Abschnitt}[sec:workflow-pr]).
+Heute schützt sie die Eröffnung eines \gl[pull-request]{Pull Requests};
+die übrigen schreibenden Befehle erwerben und erneuern sie noch nicht
+(\in{Abschnitt}[sec:workflow-pr]).
 Ein Agent, der seine eigene Änderung freigibt, prüft nichts;
 das Selbstfreigabeverbot schliesst den Eröffner und jeden Schreiber eines Commits
 der Änderung aus, und die Neuzählung prüft jede Freigabe noch einmal,
-weil ein Eintrag von anderer Hand stammen könnte (\in{Kapitel}[chap:phase4]).
+weil ein \gl{entry} von anderer Hand stammen könnte (\in{Kapitel}[chap:phase4]).
 Ein Mensch kann nicht jede Änderung gleich genau prüfen;
 die Risikostufen legen fest, wie viele Freigaben ein Pfad verlangt
 und ab wann ein Mensch entscheidet (\in{Abschnitt}[sec:policy-file]).
@@ -54,33 +60,34 @@ entzieht die Kaskade zugleich die Schlüssel seiner Agenten
 Phase~5 verlässt die Maschine des Agenten, und ihre Funktionen antworten auf die Probleme,
 die dort bleiben.
 Ein Agent läuft mit den Rechten seines Menschen und kann am Kern vorbei schreiben;
-der Hub prüft jede Bewegung einer geteilten Referenz mit denselben Operationen des Kerns noch
+der \gl{hub} prüft jede Bewegung einer geteilten Referenz mit denselben Operationen des Kerns noch
 einmal, auf einer Maschine, die der Agent nicht erreicht (\in{Abschnitt}[sec:hub-enforcement]).
 Ein Agent, der einen Fehler verbergen will, kann das Ende des Operation Log abschneiden,
 und keine Signatur verhindert das;
-ein Anker auf dem Hub macht sichtbar, wenn der Schnitt unter den letzten bestätigten Anker
+ein \gl{anchor} auf dem Hub macht sichtbar, wenn der Schnitt unter den letzten bestätigten Anker
 reicht (\in{Abschnitt}[sec:anchor-confirm]).
 Wird der Schlüssel eines Agenten gestohlen, müssen Menschen wissen, was er seither bewirkt hat;
 \type{activity} stellt es aus der Aufzeichnung und den Erklärungen zusammen,
 ohne etwas zu ändern (\in{Abschnitt}[sec:threat-model]).
 Ein Schlüssel in einer Datei signiert für jeden Prozess des Benutzers,
 also auch für einen Agenten, der als sein Mensch auftreten will;
-ein Hardware-Schlüssel verlangt eine Berührung je Signatur und soll so die Handlungen der
+ein \gl{token-key} verlangt eine Berührung je Signatur und soll so die Handlungen der
 Stufe~3 bei einem anwesenden Menschen halten;
 erprobt ist in den Tests nur mit einem nachgebildeten Hardware-Token,
-von Hand mit einem echten nur, dass es eine Berührung verlangt (ADR-020).
+von Hand mit einem echten nur, dass es eine Berührung verlangt (\adr{020}).
 In einem Kurs kann ein Agent der Studierenden ein Repository laufend beschädigen,
 oder ein gestohlener Schlüssel übernimmt es;
 die Lehrperson friert es als Owner des Namespace ein und hält damit jedes Schreiben an,
-ohne selbst eine Referenz bewegen zu können, die das Register nicht deckt
+ohne selbst eine Referenz bewegen zu können, die das \gl[actor-register]{Register} nicht deckt
 (\in{Abschnitt}[sec:namespaces]).
 
 Die Agentenfunktionen von Phase~2 beantworten je ein Problem der Arbeit mit Agenten.
 \type{diff --exit-code} gibt einem Skript die Antwort \quotation{gibt es Änderungen?}
 ohne das Parsen von Text.
-Reiner Text in einer Pipe hält Farbcodes und Pager aus der Eingabe eines Agenten.
-Die Oberfläche im Terminal dient dem Menschen, der die Arbeit eines Agenten prüft.
-Der Diff selbst ist eine reine Anzeige und liegt auf Risikostufe 1 nach ADR-004.
+Reiner Text in einer Pipe hält Farbcodes und \gl[pager]{Pager} aus der Eingabe eines Agenten.
+Die \gl[terminal-interface]{Oberfläche im Terminal} dient dem Menschen,
+der die Arbeit eines Agenten prüft.
+Der Diff selbst ist eine reine Anzeige und liegt auf Risikostufe 1 nach \adr{004}.
 Wie Stemma selbst mit Agenten entsteht, beschreibt \in{Abschnitt}[sec:agents]
 als Fallstudie für diesen Kurs.
 
@@ -112,14 +119,16 @@ Sie dient zum Nachlesen und zum Vergleichen mit der eigenen Lösung.
 \stopxrow
 \stopxtablenext
 \startxrow
-\startxcell Inhaltsadressierung: Die ID eines Objekts ist der BLAKE3-Hash über Kopf und Inhalt,
+\startxcell Inhaltsadressierung: Die ID eines \gl[object]{Objekts} ist der BLAKE3-Hash
+über Kopf und Inhalt,
 die Datei liegt unter den ersten zwei Hexziffern \stopxcell
 \startxcell \type{hash_encoding} (\type{object.rs}), \type{object_path} (\type{store.rs}) \stopxcell
 \startxcell Abschnitt 3.4, Hashtabellen; die kryptografische Hashfunktion steht nicht im Buch
 \stopxcell
 \stopxrow
 \startxrow
-\startxcell Sortieren der Einträge eines Baums und der Branches eines Eintrags im Log \stopxcell
+\startxcell Sortieren der Einträge eines \gl[tree]{Baums} und der Branches eines Eintrags
+im Log \stopxcell
 \startxcell \type{Tree::try_new} (\type{object.rs}),
 \type{Change::try_new} (\type{oplog.rs}) \stopxcell
 \startxcell Kapitel 2, Sortieren \stopxcell
@@ -166,7 +175,7 @@ Einträge zweier Verzeichnisse zusammengeführt \stopxcell
 \startxcell Abschnitt 2.2, Mischen sortierter Folgen \stopxcell
 \stopxrow
 \startxrow
-\startxcell Musterabgleich der Ausschlussdatei: eine Tabelle für \type{**}
+\startxcell Musterabgleich der \gl{exclusion-file}: eine Tabelle für \type{**}
 (dynamische Programmierung) und Rücksprung zum letzten \type{*} \stopxcell
 \startxcell \type{parts_match}, \type{glob_matches} (\type{ignore.rs}) \stopxcell
 \startxcell Abschnitt 5.4, reguläre Ausdrücke \stopxcell
@@ -178,9 +187,9 @@ Einträge zweier Verzeichnisse zusammengeführt \stopxcell
 Crosby und Wallach \cite[crosby2009tamper] \stopxcell
 \stopxrow
 \startxrow
-\startxcell Write-Ahead-Regel: Der Eintrag ist gesichert, bevor sich der Zeiger bewegt;
-für Branches, HEAD und den Working-Copy-Commit mit einem Compare-and-Swap
-unter der Sperre \stopxcell
+\startxcell \gl{write-ahead-rule}: Der Eintrag ist gesichert, bevor sich der \gl{pointer} bewegt;
+für Branches, \gl{head} und den \gl{working-copy-commit} mit einem Compare-and-Swap
+unter der \gl[reference-lock]{Sperre} \stopxcell
 \startxcell die Funktionen \type{*_after} (\type{refs.rs}),
 \type{update_branch} und \type{set_head} (\type{repository.rs}),
 \type{append} und \type{publish} (\type{oplog.rs}) \stopxcell
@@ -188,20 +197,21 @@ unter der Sperre \stopxcell
 \stopxrow
 \startxrow
 \startxcell Gegenseitiger Ausschluss über eine Datei, die nur angelegt wird, wenn sie fehlt;
-eine verwaiste Sperre erkennt eine Sperre des Betriebssystems statt einer Frist \stopxcell
+eine \gl[orphaned-lock]{verwaiste Sperre} erkennt eine Sperre des Betriebssystems statt einer Frist \stopxcell
 \startxcell \type{acquire} und \type{Lock} (\type{refs.rs}) \stopxcell
 \startxcell nicht im Buch; kritischer Abschnitt \cite[silberschatz2018os] \stopxcell
 \stopxrow
 \startxrow
-\startxcell Atomares Ersetzen einer Datei: temporäre Datei, sichern, umbenennen oder verknüpfen,
+\startxcell \gl[atomic-replacement]{Atomares Ersetzen} einer Datei: temporäre Datei, sichern,
+umbenennen oder verknüpfen,
 Verzeichnis sichern; gebündelte Objekte sichern jedes Verzeichnis einmal \stopxcell
 \startxcell \type{place} und \type{Batch::finish} (\type{store.rs}),
 \type{write_replacing} (\type{refs.rs}), \type{publish} (\type{oplog.rs}) \stopxcell
 \startxcell nicht im Buch; Pillai und andere \cite[pillai2014crash] \stopxcell
 \stopxrow
 \startxrow
-\startxcell Tiefensuche durch den Commit-Graphen beim Purge in Postorder, mit eigenem Stapel
-und Memo: ein Commit ist fertig, wenn alle Eltern fertig sind; danach eine Durchsicht des
+\startxcell Tiefensuche durch den Commit-Graphen beim \gl{purge} in Postorder, mit eigenem Stapel
+und \gl{memo}: ein Commit ist fertig, wenn alle Eltern fertig sind; danach eine Durchsicht des
 Speichers und eine Prüfung der Erreichbarkeit \stopxcell
 \startxcell \type{Planner::commit}, \type{Planner::tree}, \type{scan}, \type{check},
 \type{reached}
@@ -210,7 +220,8 @@ Speichers und eine Prüfung der Erreichbarkeit \stopxcell
 Abschnitt 3.4, Hashtabellen \stopxcell
 \stopxrow
 \startxrow
-\startxcell Journal eines Purge: Undo vor dem Eintrag \type{purge}, Redo danach,
+\startxcell \gl{journal} eines Purge: \gl[undo-redo-of-a-purge]{Undo} vor dem Eintrag \type{purge},
+Redo danach,
 jeder Schritt idempotent \stopxcell
 \startxcell \type{abort_purge}, \type{carry_out}, \type{written_purge} (\type{apply.rs}) \stopxcell
 \startxcell nicht im Buch; Gray und Reuter \cite[gray1993transaction],
@@ -250,8 +261,9 @@ der Einrückung; die Zahl der Änderungen bleibt gleich \stopxcell
 (\in{Abschnitt}[sec:slide]) \stopxcell
 \stopxrow
 \startxrow
-\startxcell Gruppieren in Hunks: zwei lineare Durchläufe über das Skript, überlappende oder
-sich berührende Fenster aus Kontextzeilen verschmelzen, Präfixsummen für die Positionen
+\startxcell Gruppieren in \gl[hunk]{Hunks}: zwei lineare Durchläufe über das Skript,
+überlappende oder sich berührende Fenster aus \gl[context-line]{Kontextzeilen} verschmelzen,
+Präfixsummen für die Positionen
 \stopxcell
 \startxcell \type{hunks} (\type{diff.rs}) \stopxcell
 \startxcell Nicht im Buch; Verschmelzen von Intervallen, verwandt mit dem Mischen in
@@ -289,14 +301,16 @@ Abschnitt 3.4, Hashtabellen; Vergleich mit Git und Jujutsu in
 \type{docs/research/merge-base-selection.md} \stopxcell
 \stopxrow
 \startxrow
-\startxcell Summe von Trees: hinzugefügte und entfernte Terme, gleiche Paare heben sich auf;
+\startxcell Summe von Trees: hinzugefügte und entfernte \gl[term]{Terme},
+gleiche Paare heben sich auf;
 die Zahl der Terme ist ungerade, eine Seite mehr als Basen;
 Auffüllen mit aufhebenden Paaren; Kosten quadratisch in der Zahl der Terme \stopxcell
 \startxcell \type{Merge::simplify}, \type{Merge::padded} (\type{conflict.rs}) \stopxcell
 \startxcell Nicht im Buch; die Summe von Trees folgt Jujutsu \cite[jujutsu] \stopxcell
 \stopxrow
 \startxrow
-\startxcell Merge von Trees: flache Summe der Merge-Basen, je Name Aufheben, Gleichheit der Seiten,
+\startxcell \gl[tree-merge]{Merge von Trees}: flache Summe der Merge-Basen, je Name Aufheben,
+Gleichheit der Seiten,
 Rekursion in Verzeichnisse; Zeilen-Merge mit Fixzeilen, die in jedem Vergleich mit der Basis
 gepaart sind, und Zwischenstücken als eigenen Summen \stopxcell
 \startxcell \type{merge_commits}, \type{merge_lines} (\type{merge.rs}) \stopxcell
@@ -304,7 +318,8 @@ gepaart sind, und Zwischenstücken als eigenen Summen \stopxcell
 \cite[khanna2007diff3] \stopxcell
 \stopxrow
 \startxrow
-\startxcell Rebase eines Bereichs: Die Kette der Elternkanten von der Spitze bis zur Merge-Basis
+\startxcell \gl{rebase} eines Bereichs: Die Kette der Elternkanten von der Spitze
+bis zur Merge-Basis
 wird vom ältesten Commit an aufgespielt, jeder als Summe $E' + (C - E)$ auf dem Commit,
 den der vorige Schritt eben berechnet hat; Kosten $O(k\,K)$ für $k$ Commits mit den Kosten $K$
 eines Tree-Merges, dazu $O(V+E)$ für die Merge-Basis im Plan \stopxcell
@@ -313,7 +328,8 @@ eines Tree-Merges, dazu $O(V+E)$ für die Merge-Basis im Plan \stopxcell
 die Kette der Eltern ist ein Pfad im Commit-Graphen (Abschnitt 4.2) \stopxcell
 \stopxrow
 \startxrow
-\startxcell Text der Ansicht eines Konflikts: eine Funktion der vereinfachten Summe allein;
+\startxcell Text der \gl[conflict-view]{Ansicht eines Konflikts}:
+eine Funktion der vereinfachten Summe allein;
 die Markierungen sind sieben Zeichen lang, sonst eines mehr als der längste Lauf eines
 Markierungszeichens am Anfang einer Zeile des Inhalts,
 falls ein solcher Lauf sieben Zeichen erreicht,
@@ -343,8 +359,8 @@ Grenzen für Kandidaten und Vergleiche \stopxcell
 \startxrow
 \startxcell Bisektion über ein rotes Fenster: Der erste schlechte Commit zwischen der letzten
 grünen und der ersten roten Spitze wird durch Halbieren gefunden, in $O(\log n)$ Läufen des Tests
-für $n$ Commits; sie setzt einen Verlauf voraus, der erst gut und dann schlecht ist;
-das Gate selbst bisektiert nicht, es liefert nur das Fenster \stopxcell
+für $n$ Commits; sie setzt einen \gl{history} voraus, der erst gut und dann schlecht ist;
+das \gl[merge-gate]{Gate} selbst bisektiert nicht, es liefert nur das Fenster \stopxcell
 \startxcell \type{bisect} (\type{bounds.rs}) \stopxcell
 \startxcell Abschnitt 1.1 und 3.1, binäre Suche, hier über einen Verlauf statt über eine
 Tabelle; dasselbe Verfahren wie \type{git bisect} \stopxcell
@@ -361,8 +377,9 @@ Ausschlussdatei (Abschnitt 5.4) \stopxcell
 \stopxrow
 \startxrow
 \startxcell Neuzählung der Freigaben: eine reine Funktion über die Freigaben im Log in der
-Reihenfolge der Einträge; eine Freigabe zählt, wenn sie den heutigen Kopf nennt,
-ihr Reviewer weder Eröffner noch Schreiber eines Commits der Änderung ist, ihr Beweis hält
+Reihenfolge der Einträge;
+eine Freigabe zählt, wenn sie den heutigen \gl[head-of-a-pull-request]{Kopf} nennt,
+ihr Reviewer weder Eröffner noch Schreiber eines Commits der Änderung ist, ihr \gl{proof} hält
 und ihre Identität nicht schon zählt; die Schreiber sind die Autoren
 und die Akteure der Einträge, die einen Commit
 zuerst unter einen Branch, ein Tag oder den Working-Copy-Commit brachten, gefunden durch einen
@@ -372,7 +389,7 @@ dazu eine Prüfung der Signatur je Freigabe und der Durchlauf für die Schreiber
 \startxcell \type{recount}, \type{approvals} (\type{pull.rs}), \type{self_approval}
 (\type{allowed.rs}), \type{pull_authors} (\type{repository/pull.rs}) \stopxcell
 \startxcell Nicht im Buch; Mengen und Hashtabellen (Abschnitt 3.4); ein Durchlauf über das Log
-wie bei den Ausgängen weiter oben \stopxcell
+wie bei den \gl[outcome]{Ausgängen} weiter oben \stopxcell
 \stopxrow
 \startxrow
 \startxcell Domänentrennung der signierten Bytes: vor der Nutzlast stehen Präfix, Typ und Version
@@ -382,7 +399,7 @@ sodass die Trennung eindeutig ist; Kosten linear in der Länge der Nutzlast \sto
 \startxcell \type{signed_bytes}, \type{sign}, \type{verify} (\type{signature.rs}),
 \type{approval_payload} (\type{pull.rs}) \stopxcell
 \startxcell Nicht im Buch; Signaturen gehören zur Kryptografie; SSHSIG ist das Format von
-\type{ssh-keygen -Y sign} (ADR-003, ADR-020) \stopxcell
+\type{ssh-keygen -Y sign} (\adr{003}, \adr{020}) \stopxcell
 \stopxrow
 \startxrow
 \startxcell Lease als Zustand mit träger Erneuerung: eine Datei je Branch mit Inhaber und Ablauf,
@@ -406,7 +423,7 @@ Abschnitt 3.5, Mengen; Verhandlung von Git \cite[git-pack-protocol] \stopxcell
 \stopxrow
 \startxrow
 \startxcell Ordnung des Objektstroms: Commits in Postorder über die Elternkanten, vor jedem
-Commit seine neuen Blobs und Trees, ein Tree nach dem, was er nennt;
+Commit seine neuen \gl[blob]{Blobs} und Trees, ein Tree nach dem, was er nennt;
 jeder Anfang, der mit einem Commit endet, ist ein vollständiger Stand (Induktion über den Strom),
 darauf beruht die Wiederaufnahme \stopxcell
 \startxcell \type{Graph::commits_to_send}, \type{send_tree}, \type{send_commit}
@@ -426,7 +443,7 @@ $O(m)$ Commits unter den eigenen Referenzen \stopxcell
 \stopxrow
 \startxrow
 \startxcell Aufzeichnung der Ref-Updates: Hash-Kette über das Repository und eine Kette je Name;
-\type{previous} statt des erwarteten Commits schliesst den Fall ABA, sodass ein Ref-Update
+\type{previous} statt des erwarteten Commits schliesst den Fall ABA, sodass ein \gl{ref-update}
 höchstens einmal zählt; Prüfung in $O(k + r \log n)$ für $k$ Einträge, $r$ Referenzen und
 $n$ Namen \stopxcell
 \startxcell \type{Chain::check}, \type{Chain::append}, \type{Chain::accept}
@@ -438,7 +455,7 @@ Namen \stopxcell
 \stopxrow
 \startxrow
 \startxcell Faltung der Erklärungen eines Namespace: eine reine Funktion
-$S_k = \mathit{apply}(S_{k-1}, e_k)$ in der Ordnung des Hubs, jede Erklärung mit der Nummer
+$S_k = \mathit{apply}(S_{k-1}, e_k)$ in der \gl{order-of-the-hub}, jede Erklärung mit der Nummer
 ihrer Vorgängerin; $O(k \log k)$ für $k$ Erklärungen, $O(k^2)$ mit Umbenennungen und
 freigegebenen Namen \stopxcell
 \startxcell \type{fold}, \type{NamespaceState::apply} (\type{protocol/namespace.rs}) \stopxcell
@@ -448,7 +465,8 @@ Abschnitt 3.3 für die geordneten Tabellen \stopxcell
 \startxrow
 \startxcell Maximum über eine Liste von Policies: je Pfad die höchste Stufe, je Stufe die
 grösste Zahl von Freigaben, für \type{reservation} und \type{max-unverified} der kleinste Wert;
-kommutativ, assoziativ und idempotent, also in Stufen, Freigaben und Schranken unabhängig von
+kommutativ, assoziativ und idempotent, also in Stufen, Freigaben
+und \gl[bound]{Schranken} unabhängig von
 Reihenfolge und Wiederholung;
 $O(k\,p\,l)$ Mustervergleiche für $k$ Policies, $p$ berührte Pfade und $l$ Zeilen je Policy
 \stopxcell
@@ -457,7 +475,8 @@ $O(k\,p\,l)$ Mustervergleiche für $k$ Policies, $p$ berührte Pfade und $l$ Zei
 Ausschlussdatei (Abschnitt 5.4) \stopxcell
 \stopxrow
 \startxrow
-\startxcell Challenge und Antwort: Der Klon signiert Adresse des Hubs, Nonce und Schlüssel mit
+\startxcell Challenge und Antwort: Der \gl{clone} signiert Adresse des Hubs,
+Nonce und Schlüssel mit
 dem Typ \type{challenge} in der Kopfzeile, der Hub prüft zuerst die Adresse und dann die Nonce;
 Frische durch die Nonce, Bindung an den Hub durch die Adresse; Kosten fest, zwei Anfragen und
 eine Signatur je Befehl \stopxcell
@@ -476,7 +495,7 @@ aus dem Buch; die Tabelle nennt deshalb die Abschnitte über 2-3-Bäume.
 
 Einige Themen der Kurse stehen nicht im Buch von Sedgewick und Wayne.
 
-Die Objekt-IDs sind BLAKE3-Hashes des Inhalts (ADR-001).
+Die \gl[object-id]{Objekt-IDs} sind BLAKE3-Hashes des Inhalts (\adr{001}).
 Das Buch behandelt Hashtabellen und ihre Hashfunktionen, nicht kryptografische Hashfunktionen.
 Für die IDs gilt Kollisionsresistenz: Es darf praktisch nicht möglich sein,
 zwei verschiedene Inhalte mit demselben Hash zu finden.
@@ -494,13 +513,13 @@ Commit-Graphen ebenso, einmal von jedem der beiden Commits aus
 (Abschnitt 4.2, Erreichbarkeit in gerichteten Graphen).
 
 Die Hash-Kette des Operation Log verbindet jeden Eintrag mit dem Hash seines Vorgängers
-(ADR-011); auch sie steht nicht im Buch.
+(\adr{011}); auch sie steht nicht im Buch.
 Sie geht auf das Zeitstempeln von Dokumenten zurück \cite[haber1991timestamp],
 und Crosby und Wallach behandeln, wann ein solches Log Manipulationen erkennen lässt
 \cite[crosby2009tamper].
-Die Write-Ahead-Regel, nach der ein Eintrag vor der Zeigerbewegung gesichert ist,
+Die Write-Ahead-Regel, nach der ein Eintrag vor der \gl{move} gesichert ist,
 kommt aus dem Recovery von Datenbanken, wie es etwa ARIES beschreibt \cite[mohan1992aries].
-Von dort stammt auch das Journal eines Purge mit Undo vor dem Commit-Satz und Redo danach
+Von dort stammt auch das Journal eines Purge mit Undo vor dem \gl{commit-record} und Redo danach
 \cite[gray1993transaction].
 Wie eine Datei einen Absturz übersteht, hängt davon ab, was ein Dateisystem in welcher
 Reihenfolge auf den Datenträger bringt; Pillai und andere zeigen, wie leicht Anwendungen
@@ -549,7 +568,7 @@ und folgern Sie, dass \type{write_tree} mit der Bytefolge dieselben Bäume schre
 Welche Eigenschaft von \type{Tree::try_new} braucht dieser Schluss?
 Zeigen Sie dann an einem Beispiel, dass ein Vergleich, der den Index
 und einen Baum in einem einzigen Durchlauf nebeneinander liest,
-mit der Bytefolge falsche Unterschiede meldet (ADR-005).
+mit der Bytefolge falsche Unterschiede meldet (\adr{005}).
 Für welche Bytes, die in einem Namen erlaubt sind, tritt das ausser \type{.} auf?
 \item (DUA) Geben Sie ein Muster mit $k$ Teilen \type{**} und einen Pfad an,
 für die ein naiver rekursiver Abgleich eine Zahl von Aufrufen braucht,
@@ -573,9 +592,9 @@ Welche Bewegungen ausserhalb des Logs erkennt das Log dann, welche nicht,
 und was kostet die Änderung beim Schreiben und beim Purge?
 \item (DUA) Sei $N$ die Zahl der Einträge im Log, $B$ die Zahl der Branches
 und $M$ die Zahl der Objekte im Speicher.
-Zeigen Sie, dass sich der Plan eines Purge in $O(N + B + M)$ Lesevorgängen berechnen lässt,
+Zeigen Sie, dass sich der \gl{plan} eines Purge in $O(N + B + M)$ Lesevorgängen berechnen lässt,
 wenn er jedes Objekt höchstens einmal liest
-(\in{Abschnitt}[sec:purge], ADR-014).
+(\in{Abschnitt}[sec:purge], \adr{014}).
 Warum durchsucht der Plan den ganzen Speicher, statt den Graphen nur von den Zeigern
 und den Einträgen aus zu durchlaufen?
 Nennen Sie ein Objekt, das ein solcher Durchlauf nicht fände, und den Schaden,
@@ -583,12 +602,12 @@ der entstünde, wenn der Purge es behielte.
 \item (AISE) Entwerfen Sie eine Regel, unter der ein Agent sicher purgen darf,
 etwa nur mit einer Freigabe seines Sponsors oder nur für Blobs, die eine Suche nach Geheimnissen
 meldet.
-Argumentieren Sie dann aus ADR-014 und ADR-002 dagegen:
+Argumentieren Sie dann aus \adr{014} und \adr{002} dagegen:
 Was kann eine eingeschleuste Anweisung unter Ihrer Regel noch erreichen,
 solange sich ein Akteur nicht nachweisen lässt,
 und was müssten die Risikostufen von Phase~4 dafür leisten?
 \item (AISE) Wählen Sie ein kleines Format, für das es noch keinen Leser gibt,
-und schreiben Sie zuerst einen Property-Test nach der Regel der strengen Leser:
+und schreiben Sie zuerst einen Property-Test nach der Regel der \gl[strict-reader]{strengen Leser}:
 Entweder lehnt der Leser eine Eingabe ab, oder ihr Kodieren ergibt genau die Eingabe
 (\in{Abschnitt}[sec:strict-readers]).
 Lassen Sie dann einen Agenten den Leser gegen den Test implementieren.
@@ -627,13 +646,13 @@ Begründen Sie, warum er dazu \type{diff --exit-code} auswertet und nicht den Te
 und warum er jeden Exit-Code ausser 0 und 4 als Fehler behandeln muss
 (1, 2, 3, 5 und 6; siehe Befehlsreferenz).
 Was geschieht im Skript, wenn es nur auf 1 prüft?
-Beachten Sie besonders den Exit-Code 3, bei dem der Snapshot schon angelegt ist.
+Beachten Sie besonders den Exit-Code 3, bei dem der \gl{snapshot} schon angelegt ist.
 \item (AISE) Die Erkennung von Binärdateien sucht ein NUL-Byte in den ersten 8000 Bytes.
 Nennen Sie je eine Datei, die sie falsch als Text, und eine, die sie falsch als binär einstuft
 (denken Sie an eine Datei, deren erstes NUL erst später steht, und an UTF-16).
 Welchen Schaden kann die falsche Einstufung anrichten, wenn ein Agent den Diff liest
 und danach entscheidet?
-Warum erreicht ein falsch eingestufter Diff den Merge-Pfad nicht (Stufe 1 nach ADR-004)?
+Warum erreicht ein falsch eingestufter Diff den Merge-Pfad nicht (Stufe 1 nach \adr{004})?
 \stopitemize
 
 \subsection{Phase 3}
@@ -644,7 +663,7 @@ die gemeinsamen Vorfahren, die kein Vorfahr eines anderen gemeinsamen Vorfahren 
 (\in{Abschnitt}[sec:merge-base]).
 Geben Sie die Kosten in der Zahl $V$ der erreichbaren Commits und $E$ der Elternkanten an.
 Warum darf die Suche das Datum der Commits nicht benutzen?
-Zeichnen Sie einen Verlauf, in dem ein Criss-Cross-Merge zwei Merge-Basen erzeugt,
+Zeichnen Sie einen Verlauf, in dem ein \gl{criss-cross-merge} zwei Merge-Basen erzeugt,
 und rechnen Sie die flache Summe $O + T - L - R + W$ (\in{Abschnitt}[sec:tree-merge])
 für eine Datei durch,
 die beide Seiten verschieden ändern.
@@ -734,7 +753,7 @@ den schon ein Branch erreichte, nicht als Schreiben,
 und welcher Ablauf des Reviewers wäre sonst unmöglich?
 \item (DUA) Eine Freigabe signiert die Bytes \type{pull <Nummer>}, \type{commit <ID>}.
 Heute hat keine andere Nutzlast diese Bytes: Ein Eintrag des Logs signiert seinen Hash,
-eine Mitzeichnung des Sponsors Agent, Rolle und Sponsor.
+eine \gl{co-signature} des Sponsors Agent, Rolle und Sponsor.
 Nehmen Sie an, ein künftiger Typ hätte eine Nutzlast, die mit den Bytes einer Freigabe
 übereinstimmt, und zeigen Sie ohne Kopfzeile, was der Angreifer damit erreicht.
 Zeigen Sie dann, dass die Kopfzeile aus Präfix, Typ und Version den Fall schliesst
@@ -758,7 +777,7 @@ oder das Verzeichnis des Registers unter Stufe 3 senkt, ohne dass der Leser es a
 Halten Sie fest, welche Muster der Leser ablehnt und welche die Auswertung auf Stufe 3 hebt,
 und begründen Sie, warum eine Policy die Anforderungen einer Stufe heben, aber nie senken darf.
 \item (AISE) Lassen Sie einen Agenten einen scheiternden Test beheben,
-und prüfen Sie seinen Diff gegen die Signale für abgeschwächte Tests (ADR-004, Regel 10),
+und prüfen Sie seinen Diff gegen die Signale für abgeschwächte Tests (\adr{004}, Regel 10),
 etwa mit \type{weakened::analyze} in einem Test des Kerns; kein Befehl ruft sie heute auf.
 Welche Signale schlagen an, und welche Abschwächung bleibt unerkannt
 (etwa ein Vergleich, der von \type{==} auf \type{>=} wechselt,
@@ -772,7 +791,8 @@ Begründen Sie, ob das unabhängig genug ist, wenn beide dasselbe Modell nutzen
 und denselben Auftrag erhalten haben.
 Schlagen Sie eine strengere Regel vor und prüfen Sie,
 welche Fälle sie über das Ziel hinaus trifft;
-vergleichen Sie sie mit der Regel für den Schreiber eines Prüfergebnisses (ADR-019).
+vergleichen Sie sie mit der Regel für den Schreiber
+eines \gl[check-result]{Prüfergebnisses} (\adr{019}).
 \item (AISE) Der Schlüssel eines Sponsors gilt als kompromittiert, und er wird widerrufen.
 Zeichnen Sie, welche Schlüssel, welche Freigaben und welche Einträge des Logs dadurch
 ihre Geltung verlieren und welche nicht, und was ein Pull Request tun muss, der gerade
@@ -792,17 +812,17 @@ Halten Sie fest, an welchen Stellen der Agent auf einen Menschen wartet,
 welche Regel jede Stelle auslöst (Stufe, Freigabe, Lease) und wo Sie als Mensch
 mit einer Regel allein nicht auskommen, sondern urteilen müssen.
 Heute nimmt \type{pr merge} die Stufe aus \type{--level} und verlangt keine Freigabe;
-vergleichen Sie, was Sie sehen, mit dem Zielzustand von ADR-004.
+vergleichen Sie, was Sie sehen, mit dem Zielzustand von \adr{004}.
 \stopitemize
 
 \subsection{Phase 5}
 
 Die Übungen der Phase 5 stützen sich auf \in{Kapitel}[chap:phase5];
 die Verfahren stehen in \in{Tabelle}[tab:algorithms].
-Für die Übungen der DUA genügen zwei Repositories, die über den Transport im Speicher
+Für die Übungen der DUA genügen zwei Repositories, die über den \gl{transport} im Speicher
 verbunden sind, wie in den Tests des Kerns.
 Diesen Transport erreicht nur Code in Rust; die Übungen der AISE rufen die Befehlszeile gegen
-einen Hub auf und brauchen deshalb einen laufenden \type{stemma-hub} (ADR-022).
+einen Hub auf und brauchen deshalb einen laufenden \type{stemma-hub} (\adr{022}).
 
 \startitemize[n]
 \item (DUA) Die Antwort auf einen Fetch sendet $R(W) \setminus R(H)$
@@ -846,12 +866,12 @@ kommutativ, assoziativ und idempotent ist und dass eine weitere Policy keine Gr�
 (\in{Abschnitt}[sec:namespaces]).
 Zeigen Sie dasselbe für die Gründe einer Eskalation, die Vereinigung auf der höchsten Stufe.
 Warum fallen die Gründe einer Policy weg, die eine niedrigere Stufe gibt?
-Eine Namespace-Policy soll in Repositories mit \type{src/}, \type{tests/} und \type{docs/}
+Eine \gl{namespace-policy} soll in Repositories mit \type{src/}, \type{tests/} und \type{docs/}
 nur den Pfad \type{tests/} auf Stufe~3 heben.
 Erklären Sie, warum eine Policy mit der einen Zeile für \type{tests/} das nicht leistet,
 und schreiben Sie eine, die es leistet.
 Was geschieht mit einem Verzeichnis, das ein Repository später neu anlegt?
-\item (DUA) Die Anmeldung signiert Adresse, Nonce und Schlüssel mit dem Typ \type{challenge}
+\item (DUA) Die \gl{sign-in} signiert Adresse, Nonce und Schlüssel mit dem Typ \type{challenge}
 (\in{Abschnitt}[sec:hub-auth]).
 Beschreiben Sie für jeden der vier Teile den Angriff, der ohne ihn gelänge.
 Warum prüft der Klon die Adresse, bevor er signiert, und nicht erst der Hub?
@@ -873,7 +893,7 @@ und begründen Sie, warum der Bericht diese Entscheidung nicht selbst trifft.
 \item (AISE) Ein Mensch hat einen Hardware-Schlüssel, seine Agenten haben Schlüssel in Dateien.
 Teilen Sie die Arbeit an einer Änderung der Stufe~3 so auf, dass jede Signatur, die ein Mensch
 verantworten muss, eine Berührung verlangt, und zählen Sie die Berührungen.
-Welche Annahme über das Hardware-Token prüft Stemma nicht (ADR-020),
+Welche Annahme über das Hardware-Token prüft Stemma nicht (\adr{020}),
 und wie würden Sie sie mit einem echten Hardware-Token prüfen?
 \item (AISE) Ein Agent setzt \type{main} in seinem Klon von Hand, am Kern vorbei, auf einen
 Commit, den niemand freigegeben hat, und versucht, \type{main} auf dem Hub ebenso zu bewegen.
@@ -885,7 +905,7 @@ zwanzig Studierenden, die je mit einem Agenten arbeiten (\in{Abschnitt}[sec:name
 Legen Sie die Namespace-Policy und die Zeile \type{demand-namespace-owners} fest.
 Ein Agent aus dem Kurs pusht in einer Schleife Branches und eröffnet Pull Requests,
 die das Repository füllen.
-Spielen Sie den Weg zurück durch und bestimmen Sie die Reihenfolge von Einfrieren,
+Spielen Sie den Weg zurück durch und bestimmen Sie die Reihenfolge von \gl{freeze},
 Aufheben, Widerruf des Schlüssels und Revert:
 Welche Schritte verlangen ein Repository, das nicht eingefroren ist, und warum?
 Warum kann die Lehrperson als Owner des Namespace die Referenzen nicht selbst zurücksetzen?
@@ -946,7 +966,7 @@ eine Regel, die ein Befehl prüft, hält auch für einen Agenten, der sie nie ge
 
 \subsection{Kleine Schritte auf dem Trunk}
 
-Die Entwicklung folgt dem Trunk-based Development von ADR-006.
+Die Entwicklung folgt dem Trunk-based Development von \adr{006}.
 Jeder Schritt hat einen eigenen Branch und einen eigenen Pull Request von \type{main} aus,
 lässt sich in einem Durchgang prüfen
 und wird mit einem Squash-Merge zu einem Commit auf \type{main}.
@@ -954,10 +974,10 @@ Ein Branch, der nach drei Arbeitstagen nicht gemergt ist, gilt als zu lang und w
 In der Praxis arbeitet jeder Agent in einem eigenen Worktree von Git,
 damit zwei Agenten nicht im selben Verzeichnis schreiben.
 Eine Regel des Repositories ist das nur für die Prüfung des Buches;
-es entspricht aber der Konvention, die Stemma für seine Arbeitskopien aufstellt (ADR-010).
+es entspricht aber der Konvention, die Stemma für seine Arbeitskopien aufstellt (\adr{010}).
 Stemma selbst läuft in einem solchen Worktree nicht:
 Ein Befehl dort läuft zwar, öffnet aber das \type{.stemma} der Wurzel
-und meldet das als Warnung (ADR-009),
+und meldet das als Warnung (\adr{009}),
 und ein eigenes \type{.stemma} im Worktree geht mit \type{git worktree remove} verloren,
 denn Git trägt das ignorierte Verzeichnis nicht in den Merge
 und der Merge von Stemma führt nur Branches desselben Repositories zusammen.
@@ -978,7 +998,7 @@ in dessen Auftrag der Agent handelte; als Autor des Commits steht der Mensch.
 Das Projekt verwendet die Zeile deshalb nicht mehr.
 Stemma trägt dagegen in jeden Commit und jeden Eintrag des Operation Log einen Akteur ein,
 \type{agent <id> model=<model> session=<session> sponsor=<sponsor>},
-der bei seiner Erzeugung geprüft wird (ADR-002, ADR-005).
+der bei seiner Erzeugung geprüft wird (\adr{002}, \adr{005}).
 Die Sitzung ist dort eine Kennung.
 Sie ordnet jede Änderung einer Sitzung zu, ohne deren Protokoll offenzulegen,
 und vermeidet so das Problem, das zum Verbot der Links geführt hat.
@@ -1019,10 +1039,10 @@ prüft die Zeilen der Dokumentation und führt die Tests aus,
 die Unit-Tests im Kern und die Integrationstests,
 die jeden Befehl als eigenen Prozess aufrufen.
 \type{just ci} muss vor jedem Commit durchlaufen.
-Der Workflow auf dem Server läuft nur, wenn der Mensch ihn von Hand startet (ADR-006);
+Der Workflow auf dem Server läuft nur, wenn der Mensch ihn von Hand startet (\adr{006});
 \quotation{\type{main} ist immer grün} beruht also auf dem lokalen Lauf.
 
-Die strengen Leser der Formate (ADR-005) prüfen zwei Verfahren mit erzeugten Eingaben.
+Die strengen Leser der Formate (\adr{005}) prüfen zwei Verfahren mit erzeugten Eingaben.
 Eigenschaftsbasierte Tests (\type{properties.rs}) laufen in \type{just ci}.
 Sie erzeugen Bäume, Commits (auch mit einer Liste von Bäumen), Indexe, Akteure,
 Einträge des Logs und Zeiger,
@@ -1068,10 +1088,10 @@ die Befehlsreferenz und die Kapitel \in{}[chap:teaching] und \in{}[chap:outlook]
 
 \subsection{Abhängigkeiten, Stufen und Oberflächen}
 
-Bei den Stufen der Prüfung nach ADR-004 gilt:
+Bei den Stufen der Prüfung nach \adr{004} gilt:
 Eine neue direkte Abhängigkeit zur Laufzeit gehört zur Stufe 2 und verlangt die Prüfung
 vor dem Merge.
-Die Oberfläche von \type{diff --tui} führte \type{ratatui} ein (ADR-016).
+Die Oberfläche von \type{diff --tui} führte \type{ratatui} ein (\adr{016}).
 Der Pull Request ging jedoch zuerst auf \type{main}, und die Prüfung folgte danach.
 Zwei unabhängige Agenten prüften je einen Teil, die Lieferkette mit der Sicherheit
 und die Wartung mit dem Umfang und der Architektur.
@@ -1090,7 +1110,7 @@ Ein Agent, der eine Abhängigkeit vorschlägt, belegt ihre Kosten deshalb am ech
 
 Ein Sicherheitshinweis kann auch eine Abhängigkeit treffen, die sich nicht sofort anheben lässt.
 So meldete RUSTSEC-2026-0620 einen Fehler im AVX-512-Backend von \type{curve25519-dalek} 4.1.3,
-das \type{ssh-key} 0.6 über \type{ed25519-dalek} 2 mitbrachte (ADR-020).
+das \type{ssh-key} 0.6 über \type{ed25519-dalek} 2 mitbrachte (\adr{020}).
 Behoben ist er erst in Version 5.1.
 Diese Version wurde Ende November 2026 erst von \type{ed25519-dalek} 3 verwendet,
 und \type{ed25519-dalek} 3 verwendete damals nur ein Release Candidate von \type{ssh-key} 0.7.
@@ -1130,15 +1150,15 @@ Pull Requests laufen weiter über Git und GitHub, und der Mensch mergt.
 Was die Phase über die Arbeit mit Agenten zeigt, liegt deshalb in den Entscheidungen
 und in der Art, wie sie entstanden.
 
-Das Merge-Gate ohne globale Sperre (ADR-019) entstand zuerst als Entscheidung
+Das Merge-Gate ohne globale Sperre (\adr{019}) entstand zuerst als Entscheidung
 und danach in Scheiben.
 Der Kopf des ADR führt Buch darüber, was umgesetzt ist
 und was dem Aufrufer des Gates bleibt, bis die Scheibe dazu fertig ist:
 die Freigaben, die Registrierung der Autoren und der Befehl.
 Ein Agent, der eine spätere Scheibe übernimmt, liest daraus den Stand
 und muss ihn nicht aus dem Code erraten.
-Zwei Abhängigkeiten der Phase kamen mit einem ADR: die Bibliothek für SSHSIG (ADR-020, Stufe 3,
-weil sie Signaturen prüft) und die Hervorhebung der Syntax in der Oberfläche (ADR-021, Stufe 2).
+Zwei Abhängigkeiten der Phase kamen mit einem ADR: die Bibliothek für SSHSIG (\adr{020}, Stufe 3,
+weil sie Signaturen prüft) und die Hervorhebung der Syntax in der Oberfläche (\adr{021}, Stufe 2).
 Der Mensch nahm beide an und trug das Datum ein.
 Beide ADRs nennen unter den offenen Punkten, was der Agent nicht geprüft hat:
 die Eigentümer der Crates auf crates.io und den Bau unter Windows.
@@ -1147,7 +1167,7 @@ das ihm zusteht.
 
 Der Entwurf der Policy dieses Repositorys (\type{.stemma-policy}) zeigt eine Grenze
 agentischer Arbeit.
-Er folgt der Tabelle der Pfade in ADR-004,
+Er folgt der Tabelle der Pfade in \adr{004},
 und die erste Zeile der Datei sagt, dass er ein Entwurf ist, nicht signiert und nicht in Kraft.
 Die Datei hat Stufe 3: Der Owner prüft sie, ändert sie nach Bedarf und signiert sie mit seinem
 Schlüssel.
@@ -1168,7 +1188,7 @@ und der Mensch prüft jeden Pull Request einzeln, bevor er mergt.
 
 Mit Phase~5 verteilt sich die Arbeit auf zwei Repositories.
 Der Kern, das Protokoll und der Klon liegen hier, der Hub liegt im getrennten Projekt
-stemma-hub (ADR-022).
+stemma-hub (\adr{022}).
 Ein Agent arbeitet in einer Sitzung in einem der beiden, und nur dessen Tests laufen in seiner
 Prüfung.
 Der Vertrag zwischen beiden steht deshalb in Dateien, die ein Test prüft:
@@ -1191,8 +1211,8 @@ Bevor eine Zahl in ein ADR kam, wurde gemessen, an echten Stemma-Speichern über
 Loopback-Adresse und an einem synthetischen Verlauf, den \type{scripts/synthetic-history.py}
 mit festem Startwert erzeugt (\type{docs/research/store-measurement.md}).
 Die Notiz leitet Schwellen ab, sagt für jede, ob die Messung sie erreicht, und entscheidet nichts;
-ihre Werte stehen als Vorschläge in ADR-015, ADR-023 und ADR-025.
-Ebenso entstanden Stufe und Fenster der Kompression in ADR-029 aus einer Messung.
+ihre Werte stehen als Vorschläge in \adr{015}, \adr{023} und \adr{025}.
+Ebenso entstanden Stufe und Fenster der Kompression in \adr{029} aus einer Messung.
 Die Notiz nennt auch die Bedingungen: ein Rechner mit macOS, andere Last auf derselben Maschine,
 einzelne Läufe oder Mediane aus fünf.
 Erst mit diesen Angaben kann der Mensch beurteilen, wie weit eine Zahl trägt.
@@ -1212,7 +1232,7 @@ Eine Grenze nennt die Phase ausdrücklich.
 Die Tests des Hardware-Schlüssels verwenden das nachgebildete Hardware-Token \type{sk-dummy}
 aus den Tests von OpenSSH.
 Ein Lauf mit einem echten Hardware-Token braucht einen Menschen, der es berührt;
-er geschah von Hand mit einem YubiKey (ADR-020), und eine PIN, ein Schlüssel im \type{ssh-agent}
+er geschah von Hand mit einem YubiKey (\adr{020}), und eine PIN, ein Schlüssel im \type{ssh-agent}
 und ein Lauf über das Programm \type{stemma} bleiben offen.
 \in{Kapitel}[chap:phase5] wiederholt das bei den Grenzen und in den offenen Fragen,
 damit kein Leser den Typ des Schlüssels für eine erprobte Eigenschaft hält.
@@ -1245,14 +1265,14 @@ statt eine Annahme eines Agenten oder des Menschen zu übernehmen.
 Die Skripte \type{scripts/measure-*.sh} bauen den Release-Build
 und messen in einem neuen temporären Verzeichnis.
 \type{scripts/measure-track.sh} misst das erste \type{track} vieler kleiner Dateien;
-die Zahlen begründen in ADR-007, dass die Objekte eines Snapshots gemeinsam gesichert werden.
+die Zahlen begründen in \adr{007}, dass die Objekte eines Snapshots gemeinsam gesichert werden.
 Weil es noch keine echte Sitzung eines Agenten mit Stemma gibt,
 spielt \type{scripts/measure-retention.sh} eine nach.
 Es überträgt den Verlauf dieses Repositories so in ein neues Stemma-Repository,
 wie ein Agent arbeiten würde, der nach jeder Änderung einen Befehl aufruft,
 mit dem Akteur \type{agent replay model=none session=replay sponsor=measure}.
 Das Ergebnis steht in \in{Tabelle}[tab:retention] und begründet,
-dass das Log in Phase~1 jeden Eintrag behält (ADR-011).
+dass das Log in Phase~1 jeden Eintrag behält (\adr{011}).
 Die Skripte liegen im Repository,
 damit jede Zahl im Buch und in einem ADR wiederholt werden kann.
 
@@ -1267,7 +1287,7 @@ Der erste Befund betrifft den Akteur.
 Ohne Angabe verweigert \type{init} jeden Befehl, und die Meldung nennt das Format des Akteurs,
 \type{human <id>} oder \type{agent <id> model=… session=… sponsor=…}, und die Variable
 \type{STEMMA\_ACTOR}. Die Variable gilt nur in der Shell, in der sie gesetzt wurde.
-Der zweite betrifft die Ausschlüsse. \type{.git} schliesst Stemma immer aus (ADR-012),
+Der zweite betrifft die Ausschlüsse. \type{.git} schliesst Stemma immer aus (\adr{012}),
 und das Verzeichnis \type{.stemma} steht in der \type{.gitignore}, damit Git es nicht sieht.
 Die Ausschlussdatei \type{.stemmaignore} hält Build-Ausgaben wie \type{target/} aus dem Verlauf.
 
@@ -1283,7 +1303,7 @@ nicht mehr, und der Verlauf beginnt ein drittes Mal neu.
 Der vierte Befund betrifft das Nachführen.
 Eine Datei, die über Git hereinkommt, verfolgt Stemma nicht von selbst, und \type{track .}
 nähme auch Dateien auf, die Git ignoriert.
-Deshalb ruft der Mensch, dem die Arbeitskopie der Wurzel gehört (ADR-010),
+Deshalb ruft der Mensch, dem die Arbeitskopie der Wurzel gehört (\adr{010}),
 nach jedem \type{git pull} oder Merge auf \type{main} \type{just stemma-sync} auf.
 Das Rezept verfolgt genau die Dateien, die \type{git ls-files} nennt,
 die für Stemma unverfolgt sind und die \type{.stemmaignore} nicht ausschliesst.
