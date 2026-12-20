@@ -1623,7 +1623,9 @@ pub use statement::{
 // The fetch of the statements of a hub (STEMMA-325).
 pub(super) use statement::{selection_of_fetch, ReceivedError};
 // The purges that a fetch recognizes, and the void statements of a clone (STEMMA-386).
-pub(super) use statement::{cuts, reached_from_all, reaches_past};
+pub(super) use statement::{
+    cuts, names_outside, reached_from_all, reached_until_gap_below, reaches_past, Reach,
+};
 
 // The preview of the verdict about `main` (ADR-031, STEMMA-452).
 mod preview;
