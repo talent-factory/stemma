@@ -1094,6 +1094,9 @@ fn the_namespace_policy_of_the_context_counts_beside_the_policy_of_the_tip() {
 // The namespace policy and the owners that it demands (ADR-027, STEMMA-311).
 mod namespace;
 
+// The preview of the verdict about `main` (ADR-031, STEMMA-452).
+mod preview;
+
 #[test]
 fn the_authorizer_is_asked_for_main_before_the_gate() {
     let mut g = gated();

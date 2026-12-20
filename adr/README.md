@@ -59,6 +59,7 @@ ADR itself.
 | [ADR-028](ADR-028-http-client-ureq-rustls.md) | `ureq` with rustls for the HTTP client | Implemented |
 | [ADR-029](ADR-029-zstd-stream-compression.md) | `zstd` for the compression of the object stream | Implemented |
 | [ADR-030](ADR-030-requests-above-the-repository.md) | Requests above the repository | Implemented |
+| [ADR-031](ADR-031-preview-of-the-verdict-about-main.md) | A preview of the verdict about `main` | Implemented |
 
 The decisions about the internals of the hub are the HUB-ADRs in `adr/` of the separate project
 stemma-hub; that repository is private.

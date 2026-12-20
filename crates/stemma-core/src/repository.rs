@@ -117,6 +117,8 @@ pub use accept::{
     held_in, last_visibility, record_in, statements_of_open_pulls, RangeError, ReadAccess,
     StatementDestination, StatementError,
 };
+// The preview of the verdict about `main` (STEMMA-452).
+pub use accept::{MainPreview, PreviewContext, PreviewError};
 // The anchors of a log (STEMMA-300).
 use crate::protocol::anchor::LogId;
 pub use accept::{anchors_in, AnchorDestination, AnchorError};
@@ -1127,6 +1129,16 @@ impl Repository {
     /// The object store of this repository.
     pub fn objects(&self) -> &FsObjectStore {
         &self.objects
+    }
+
+    /// The same repository with a store that writes no file ([`FsObjectStore::overlay`]): what
+    /// it writes stays in the memory of the returned value. The preview of the verdict about
+    /// `main` judges through it (ADR-031).
+    pub(crate) fn without_writes(&self) -> Self {
+        Self {
+            objects: self.objects.overlay(),
+            ..self.clone()
+        }
     }
 
     /// The references of this repository, for reading. A pointer is changed through

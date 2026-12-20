@@ -1593,6 +1593,11 @@ pub(super) use statement::{selection_of_fetch, ReceivedError};
 // The purges that a fetch recognizes, and the void statements of a clone (STEMMA-386).
 pub(super) use statement::{cuts, reached_from_all, reaches_past};
 
+// The preview of the verdict about `main` (ADR-031, STEMMA-452).
+mod preview;
+
+pub use preview::{MainPreview, PreviewContext, PreviewError};
+
 // The anchors of a log (ADR-026, STEMMA-300).
 mod anchor;
 

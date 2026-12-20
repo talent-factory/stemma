@@ -32,6 +32,8 @@ statement to a repository of a namespace whose rules cannot be told is answered 
 is, with `update namespace-rules` and 409 (STEMMA-370, see "The statements on a hub as built").
 The owner override on a hub is not built. The names of functions that are not built yet are a
 direction for the slices.
+ADR-031 amends it with a preview of the verdict about `main` that writes nothing
+(STEMMA-452).
 
 ## Context
 

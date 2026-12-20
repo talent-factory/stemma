@@ -26,6 +26,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::conflict::AnyCommit;
 use crate::fault;
@@ -524,9 +525,16 @@ const REPLACE_DAMAGED: bool = cfg!(any(unix, windows));
 /// again, but its directory is flushed, and so is the directory of an object that is removed,
 /// also when the file is gone (STEMMA-101). On other targets (WASI, for example) only the
 /// atomicity holds, not the durability of the directory entries.
+///
+/// An overlay of the store, which the crate makes for the preview of the verdict about `main`,
+/// keeps what it is given in memory instead: it reads the files and its own objects, and writes no
+/// file (ADR-031).
 #[derive(Debug, Clone)]
 pub struct FsObjectStore {
     root: PathBuf,
+    /// The objects that a store of [`overlay`](Self::overlay) was given, which no file holds.
+    /// `None` for a store that writes its files. The clones of an overlay share it.
+    overlay: Option<Arc<Mutex<HashMap<ObjectId, RawObject>>>>,
 }
 
 impl sealed::Sealed for FsObjectStore {}
@@ -535,7 +543,30 @@ impl FsObjectStore {
     /// Creates a store that keeps its files below `root`, the repository's metadata directory.
     /// The directory is not checked here; every operation checks it.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            overlay: None,
+        }
+    }
+
+    /// A store over the same files that writes none: an object that it is given and that no
+    /// file holds stays in its memory, where its reads find it, until the store and its clones
+    /// are dropped. The preview of the verdict about `main` reads through it, so that the tree
+    /// merge leaves nothing behind (ADR-031). A [`Batch`] of it is no overlay, so the overlay
+    /// is for code that writes through [`ObjectStore`] alone.
+    pub(crate) fn overlay(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            overlay: Some(Arc::default()),
+        }
+    }
+
+    /// The memory of an overlay. A lock that a panic poisoned holds objects that were complete
+    /// when they were inserted, so it is used as it is.
+    fn overlaid(&self) -> Option<MutexGuard<'_, HashMap<ObjectId, RawObject>>> {
+        self.overlay
+            .as_ref()
+            .map(|memory| memory.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Returns the path of the file for the object ID.
@@ -784,6 +815,18 @@ impl FsObjectStore {
     pub(crate) fn put_raw(&self, kind: Kind, body: &[u8]) -> Result<ObjectId, StoreError> {
         let id = hash_encoding(kind, body);
         self.require_root()?;
+        if self.overlay.is_some() {
+            if !self.present(&id)? {
+                let object = RawObject {
+                    kind,
+                    body: body.to_vec(),
+                };
+                if let Some(mut memory) = self.overlaid() {
+                    memory.insert(id, object);
+                }
+            }
+            return Ok(id);
+        }
         if self.present(&id)? {
             // An earlier call or another writer may have placed the object without flushing its
             // directory (the flush can fail after the rename); a caller that names the object in
@@ -823,6 +866,7 @@ impl FsObjectStore {
     /// (ADR-011), so such a batch runs without the lock of the references: the receiving side of
     /// an object stream uses it (ADR-023, [`crate::receive`]).
     pub(crate) fn batch_in(&self, scratch: PathBuf) -> Batch<'_> {
+        debug_assert!(self.overlay.is_none(), "a batch of an overlay writes files");
         Batch {
             store: self,
             scratch,
@@ -1020,10 +1064,19 @@ impl ObjectStore for FsObjectStore {
     }
 
     fn get(&self, id: &ObjectId) -> Result<Option<RawObject>, StoreError> {
+        if let Some(found) = self.overlaid().and_then(|memory| memory.get(id).cloned()) {
+            return Ok(Some(found));
+        }
         self.read_checked(id, &self.object_path(id))
     }
 
     fn contains(&self, id: &ObjectId) -> Result<bool, StoreError> {
+        if self
+            .overlaid()
+            .is_some_and(|memory| memory.contains_key(id))
+        {
+            return Ok(true);
+        }
         let path = self.object_path(id);
         match fs::symlink_metadata(&path) {
             Ok(metadata) => Ok(metadata.is_file()),
@@ -1636,6 +1689,35 @@ mod tests {
             Err(StoreError::Corrupt { reason, .. }) => reason,
             other => panic!("expected a corrupt object, got {other:?}"),
         }
+    }
+
+    // The overlay (STEMMA-452)
+
+    #[test]
+    fn an_overlay_reads_the_files_and_keeps_what_it_is_given_in_memory() {
+        let dir = TempDir::new();
+        let store = FsObjectStore::new(dir.path());
+        let stored = store.put_blob(&Blob::new("on disk\n")).unwrap();
+        let overlay = store.overlay();
+
+        assert_eq!(overlay.put_blob(&Blob::new("on disk\n")).unwrap(), stored);
+        let kept = overlay.put_blob(&Blob::new("in memory\n")).unwrap();
+
+        assert_eq!(
+            overlay.get(&stored.object_id()).unwrap().unwrap().body(),
+            b"on disk\n"
+        );
+        assert_eq!(
+            overlay.get(&kept.object_id()).unwrap().unwrap().body(),
+            b"in memory\n"
+        );
+        assert!(overlay.contains(&kept.object_id()).unwrap());
+        assert!(overlay.clone().contains(&kept.object_id()).unwrap());
+        // No file holds it, and the store over the same files does not see it.
+        assert!(!store.object_path(&kept.object_id()).exists());
+        assert!(!store.contains(&kept.object_id()).unwrap());
+        assert_eq!(store.get(&kept.object_id()).unwrap(), None);
+        assert_eq!(temp_entries(&dir), 0);
     }
 
     // Contract

@@ -42,3 +42,15 @@ in einem Entwurf auf den neusten Stand.
   und bewegt \type{main} danach mit einem Compare-and-Swap.
   Schranken lassen eine Änderung warten: die Pause an einer roten Spitze,
   das Fenster ungeprüfter Commits und die Reservierung.}
+
+\decision[number=031, file=ADR-031-preview-of-the-verdict-about-main.md,
+  title={Eine Vorschau des Urteils über main},
+  status={Umgesetzt}]
+  {Ein Hub beantwortet, was das Gate jetzt für einen Pull Request entscheiden würde:
+  den Tree, den der Merge-Commit haben muss, dass \type{main} die Änderung schon enthält,
+  oder die Ablehnung mit ihrem Grund.
+  Er ruft dafür dasselbe Urteil mit denselben Eingaben auf wie die annehmende Operation,
+  nimmt keine Sperre und schreibt nichts;
+  der Tree-Merge hält seine Objekte im Arbeitsspeicher.
+  Die Vorschau ist keine Freigabe: Das Gate entscheidet bei der Bewegung von \type{main} neu.
+  Das ADR ergänzt ADR-025.}

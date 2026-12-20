@@ -1653,7 +1653,12 @@ pub(super) fn read_destination(
             step: RecordStep::Read,
             source,
         })?;
-    let held = read_held(&bytes).map_err(|error| StatementError::Statements(Box::new(error)))?;
+    held_of(&bytes, last_entry)
+}
+
+/// The held statements in `bytes`, as [`read_destination`] reads them from a destination.
+pub(super) fn held_of(bytes: &[u8], last_entry: u64) -> Result<Vec<HeldStatement>, StatementError> {
+    let held = read_held(bytes).map_err(|error| StatementError::Statements(Box::new(error)))?;
     if let Some((position, number)) = out_of_order(&held, Some(last_entry)) {
         return Err(StatementError::Order { position, number });
     }
