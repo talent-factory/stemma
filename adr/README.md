@@ -45,7 +45,7 @@ ADR itself.
 | [ADR-014](ADR-014-purge.md) | Removing a secret from the history and the operation log | Implemented |
 | [ADR-015](ADR-015-relation-to-scion.md) | Relation to Scion | Accepted |
 | [ADR-016](ADR-016-tui-library.md) | The library of the terminal interface of `diff --tui` | Implemented |
-| [ADR-017](ADR-017-derived-data.md) | Derived data | Accepted |
+| [ADR-017](ADR-017-derived-data.md) | Derived data | Implemented |
 | [ADR-018](ADR-018-machine-readable-output.md) | The machine-readable contract of the command output | Implemented |
 | [ADR-019](ADR-019-merge-gate-without-global-lock.md) | The merge gate without a global lock | Accepted |
 | [ADR-020](ADR-020-ssh-key-crate.md) | The `ssh-key` crate for SSHSIG signatures | Implemented |

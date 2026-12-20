@@ -14,6 +14,7 @@ use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 
+use super::super::derived;
 use super::journal::{self, Journal, JournalError};
 use super::{check_remotes, check_tags, refuse_agent, Planner, PurgeError, PurgePlan, TagPolicy};
 use crate::object::{BlobId, CommitId, ObjectId};
@@ -101,7 +102,7 @@ pub enum PurgeStep {
     Entry,
     /// Replacing the entries by stubs.
     Stubs,
-    /// Deleting the delete set.
+    /// Deleting the delete set and the cache of derived data.
     Delete,
     /// Removing the journal.
     Finish,
@@ -1022,6 +1023,16 @@ impl Repository {
                 .remove(&id)
                 .map_err(stopped(PurgeStep::Delete, &entries, store))?;
         }
+        // The cache of derived data can hold what the purge removed: it goes completely, with the
+        // delete set and before the journal (ADR-017). A resume repeats it.
+        let dir = self.metadata_dir();
+        derived::remove_all(&dir)
+            .map_err(|source| StoreError::Io {
+                operation: "remove the cache of derived data",
+                path: dir.join(derived::DERIVED_DIR),
+                source,
+            })
+            .map_err(stopped(PurgeStep::Delete, &entries, store))?;
         if stop == Some(Stop::Delete) {
             lock.leak();
             return Ok(None);
@@ -1364,7 +1375,7 @@ mod tests {
         }
         assert!(!journal_exists(dir));
         assert!(!lock_exists(dir));
-        assert_eq!(format(dir), "stemma-repository 27\n");
+        assert_eq!(format(dir), "stemma-repository 28\n");
     }
 
     #[test]
@@ -1396,6 +1407,50 @@ mod tests {
         // The directory is not touched: the file stays, untracked, and the purge names it.
         assert!(dir.path().join("config").join("key").exists());
         assert_eq!(purged.paths(), ["config/key"]);
+    }
+
+    #[test]
+    fn a_purge_removes_the_cache_of_derived_data() {
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        let [_, _, third] = history(&dir, &repository);
+        let blame = repository.blame(third, "config/key").unwrap();
+        assert_eq!(blame.lines().len(), 1);
+        let cache = dir.path().join(".stemma").join(derived::DERIVED_DIR);
+        assert!(cache.exists(), "the blame stored its entries");
+        let purged = apply(&repository);
+        assert_purged(&dir, &repository, &purged);
+        assert!(!cache.exists(), "the purge removed the cache");
+    }
+
+    #[test]
+    fn a_purge_that_cannot_remove_the_cache_stops_and_a_resume_removes_it() {
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        let [_, _, third] = history(&dir, &repository);
+        repository.blame(third, "config/key").unwrap();
+        let cache = dir.path().join(".stemma").join(derived::DERIVED_DIR);
+        let error = {
+            let _denied = crate::fault::deny_writes_in(&cache);
+            repository
+                .apply_purge(secret(), &actor(), &AllowAll)
+                .unwrap_err()
+        };
+        assert!(
+            matches!(
+                error,
+                ApplyPurgeError::Stopped {
+                    step: PurgeStep::Delete,
+                    ..
+                }
+            ),
+            "{error}"
+        );
+        assert!(journal_exists(&dir));
+        assert!(cache.exists());
+        repository.resume_purge(&actor(), &AllowAll).unwrap();
+        assert!(!journal_exists(&dir));
+        assert!(!cache.exists());
     }
 
     #[test]
@@ -1863,7 +1918,7 @@ mod tests {
             repository.verify_refs().unwrap().is_empty(),
             "verify is clean"
         );
-        assert_eq!(format(&dir), "stemma-repository 27\n");
+        assert_eq!(format(&dir), "stemma-repository 28\n");
     }
 
     #[test]
@@ -2407,7 +2462,7 @@ mod tests {
         fs::write(dir.path().join(".stemma/format"), "stemma-repository 3\n").unwrap();
         let purged = repository.resume_purge(&actor(), &AllowAll).unwrap();
         assert_purged(&dir, &repository, &purged);
-        assert_eq!(format(&dir), "stemma-repository 27\n");
+        assert_eq!(format(&dir), "stemma-repository 28\n");
         assert!(repository.oplog().verify().is_ok());
     }
 
@@ -2529,7 +2584,7 @@ mod tests {
         assert!(!lock_exists(&dir));
         assert_eq!(
             format(&dir),
-            "stemma-repository 27\n",
+            "stemma-repository 28\n",
             "a format is never lowered"
         );
         // The repository can be written again, and purged.
@@ -3234,7 +3289,7 @@ mod tests {
             "the purge ran at the stop point"
         );
         // The writer moved the repository to the format of the chain; the purge left it alone.
-        assert_eq!(format(&dir), "stemma-repository 27\n");
+        assert_eq!(format(&dir), "stemma-repository 28\n");
         assert!(!lock_exists(&dir));
         assert!(repository.objects().contains(&secret()).unwrap());
         assert_reachable_objects_exist(&repository);

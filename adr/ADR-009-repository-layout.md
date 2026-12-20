@@ -16,8 +16,9 @@ receiving operation in `tmp/` (STEMMA-289) are implemented, and so are the signe
 entry `remote-pin` (STEMMA-297, format 18), the ID of the log with the last confirmation of an
 anchor (STEMMA-300, format 19), and the entries `remote-add` and `remote-remove` (STEMMA-305,
 format 20), the token key in the register (STEMMA-293, format 25), the line `purge` of the
-entry `fetch` (STEMMA-386, format 26), and the journal of a purge of several blobs (STEMMA-407,
-format 27); the others are not yet.
+entry `fetch` (STEMMA-386, format 26), the journal of a purge of several blobs (STEMMA-407,
+format 27), and the cache of derived data `derived/` (STEMMA-454, format 28, ADR-017); the
+others are not yet.
 
 ## Context
 
@@ -134,9 +135,9 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   newline, and nothing else. The version is decimal, without a leading zero. The reader accepts
   what the writer writes and nothing else, as for objects (ADR-005). `Repository::open` rejects a
   missing file, a file that is not in canonical form, and any version other than the ones it
-  supports: `init` and `init_bare` write version 27, the version of the journal `stemma-purge 4`
-  of a purge of several blobs (STEMMA-407, ADR-014), and `open` reads the versions 2 to 27.
-  Version 26 is the line `purge` of the entry `fetch` (STEMMA-386, ADR-011), version 25 the
+  supports: `init` and `init_bare` write version 28, the version of the cache of derived data
+  (STEMMA-454, ADR-017), and `open` reads the versions 2 to 28. Version 27 is the journal
+  `stemma-purge 4` of a purge of several blobs (STEMMA-407, ADR-014), version 26 the line `purge` of the entry `fetch` (STEMMA-386, ADR-011), version 25 the
   token key (STEMMA-293, ADR-020), version 24 the line `opening` of the
   entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331), version 23 the lines `statement`
   and `merge` of the entry `fetch` (STEMMA-325), version 22 the directory `namespaces/`
@@ -152,7 +153,8 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   the entry `remote-pin` (17), before the ID of the log (18), before the entries of a remote
   (19), before the entry `push` (20), before the directory `namespaces/` (21), or before the
   lines `statement` and `merge` of the entry `fetch` (22), before the line `opening` (23),
-  before the token key (24), or before the line `purge` (25) rises to the current version with its
+  before the token key (24), before the line `purge` (25), or before the journal of several
+  blobs (26) rises to the current version with its
   next entry or purge (ADR-014, ADR-011, ADR-010). Version 21 changes no file: a program that
   knows only version 20 would refuse the line `receipt` of a `push` entry as damage, so it
   refuses the repository instead.
@@ -188,6 +190,12 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   only version 26 would read it as a damaged journal and ask for a repair by hand, so it refuses
   the repository instead. A repository rises to 27 with its next entry or purge, and a purge
   rises before it writes its journal.
+  Version 28 adds the directory `derived/`, the cache of derived data (ADR-017, STEMMA-454). A
+  program that knows only version 27 would purge without removing the cache, which can hold what
+  the purge removes, and report success, so it refuses the repository instead. A repository rises
+  to 28 under the lock before the first entry of the cache is written, and with its next entry
+  or purge. A bare repository rises with the first entry of its cache as well, since a query on
+  a hub fills the cache as it does in a clone.
   Version 19 adds the file `log-id` and the directory `anchors/` (ADR-026, see "The layout in
   Phase 5"). `init` and `clone` write the ID; a repository of version 18 or before rises to 19
   when it gets its ID or keeps a confirmation, and with its next entry or purge, as every
@@ -380,8 +388,10 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
     `refs.lock.guard` (while a writer holds the lock, and the guard stays) come with the first
     writer of a reference, which is the accepting operation of ADR-025 (STEMMA-296). It has no `HEAD`, no `working-copy`
     (so no index, which is the tree of the working-copy commit, ADR-010), no `oplog/` and
-    `oplog-tip` (ADR-011), no `leases/`, no `worktrees/`, no `purge-pending`, no
-    `fetch-pending`, and no `derived/`. The first purge of `main` that the accepting operation
+    `oplog-tip` (ADR-011), no `leases/`, no `worktrees/`, no `purge-pending`, and no
+    `fetch-pending`. The first query that stores derived data adds `derived/` (ADR-017), as in a
+    repository with a working copy; the removal of unreachable objects removes the entries of the
+    commits that it removes. The first purge of `main` that the accepting operation
     accepts adds `purges/`, with two files per purge, named by the hash of its purge
     statement, `<hash>.void` and `<hash>.removed`: the statements that the purge voids and the
     commits that it removes, as the hub fixed them before it wrote the entry, and `since`, the

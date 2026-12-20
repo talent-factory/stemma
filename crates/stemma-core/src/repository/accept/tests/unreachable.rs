@@ -568,3 +568,25 @@ fn a_reference_to_an_object_of_another_kind_or_to_no_object_is_damage() {
     );
     assert!(uploaded.is_subset(&stored(&wire)));
 }
+
+#[test]
+fn the_removal_takes_the_entries_of_the_cache_for_the_commits_it_removed() {
+    let (wire, root) = started();
+    let clone = Hub::new();
+    let feature = clone.commit(&[("b.txt", "two\n")], vec![root]);
+    upload(&wire, &clone);
+    let hub = &wire.side().repository;
+    let blame = hub.blame(feature, "b.txt").unwrap();
+    assert_eq!(blame.lines()[0].origin(), feature);
+    let entry = crate::repository::derived::entry_path(
+        &hub.metadata_dir(),
+        crate::repository::blame::BLAME,
+        feature,
+        Some(b"b.txt"),
+    );
+    assert!(entry.is_file(), "the blame stored its entry");
+    let removed = remove_at(&wire, later()).unwrap();
+    assert!(removed.removed().contains(&feature.object_id()));
+    assert!(!entry.exists(), "the entry went with its commit");
+    assert!(!entry.parent().unwrap().exists());
+}

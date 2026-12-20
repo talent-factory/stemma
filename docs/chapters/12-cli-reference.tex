@@ -265,7 +265,8 @@ die nur lesen. Dasselbe gilt für Format 6, das die Zeilen \type{worktree} und \
 im Log und das \gl{journal} des \gl{purge} über mehrere Worktrees einführt
 (\adr{009}, \adr{011}, \adr{014}),
 und für jede spätere Stufe: Das ältere Programm meldet die unbekannte Version und keinen Schaden.
-Die neueste Stufe ist Format 27, das das Journal eines Purge mehrerer Blobs einführt;
+Die neueste Stufe ist Format 28, das den Cache abgeleiteter Daten \type{.stemma/derived/}
+einführt (\adr{017}, \in{Abschnitt}[sec:derived]);
 was die Stufen dazwischen einführen, steht in \adr{009}.
 Dieses Programm hebt ein älteres Repository mit dem nächsten Eintrag oder Purge direkt auf
 diese Stufe.
@@ -4464,8 +4465,8 @@ gelten wie unten, und der Authorizer wird für jeden Blob gefragt.
 Bleibt der Purge stehen, gilt für alle Blobs zusammen, was für einen Purge gilt:
 \type{stemma purge --resume} macht ihn für alle fertig, und vor seinem Eintrag macht
 \type{stemma purge --abort} ihn für alle rückgängig. Bei mehreren Blobs hat das Journal den Kopf
-\type{stemma-purge 4} und eine Zeile \type{blob} je Blob; mit ihm steigt das Repository-Format
-auf Version 27 (\adr{009}).
+\type{stemma-purge 4} und eine Zeile \type{blob} je Blob; es gibt ihn seit Version 27 des
+Repository-Formats, auf die der Purge das Repository vorher mindestens hebt (\adr{009}).
 Ist nichts gepurgt und kein Journal da, ist auch kein Eintrag ein Stub; dann sagt die
 Meldung, dass \type{--follow NAME --apply} noch einmal laufen kann.
 Ist der Eintrag des Purge geschrieben, geht nur \type{stemma purge --resume} weiter; die Meldung

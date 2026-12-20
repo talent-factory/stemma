@@ -1,0 +1,375 @@
+use std::fs;
+
+use super::*;
+use crate::change::sample_change;
+use crate::failure::{Classify, FailureKind};
+use crate::object::{Blob, Commit, Commit2, FileMode, Tree, TreeEntry};
+use crate::repository::derived::entry_path;
+use crate::repository::InitOptions;
+use crate::testutil::TempDir;
+use crate::{Actor, AllowAll};
+
+fn actor() -> Actor {
+    Actor::human("daniel").unwrap()
+}
+
+fn bare(dir: &TempDir) -> Repository {
+    Repository::init_bare(dir.path().join("hub"), &actor(), &AllowAll).unwrap()
+}
+
+/// A file of a test tree: its path and its content.
+type File<'a> = (&'a str, &'a [u8]);
+
+/// Stores a tree with the files `files`, each a path and its content. A path with `/` makes the
+/// directories on the way.
+fn tree(store: &dyn ObjectStore, files: &[(&str, &[u8])]) -> TreeId {
+    let mut entries = Vec::new();
+    let mut directories: Vec<(&str, Vec<File<'_>>)> = Vec::new();
+    for (path, content) in files {
+        match path.split_once('/') {
+            Some((directory, rest)) => {
+                match directories.iter_mut().find(|(name, _)| *name == directory) {
+                    Some((_, below)) => below.push((rest, content)),
+                    None => directories.push((directory, vec![(rest, content)])),
+                }
+            }
+            None => {
+                let blob = store.put_blob(&Blob::new(content.to_vec())).unwrap();
+                entries.push(TreeEntry::file(*path, FileMode::File, blob).unwrap());
+            }
+        }
+    }
+    for (name, below) in directories {
+        entries.push(TreeEntry::directory(name, tree(store, &below)).unwrap());
+    }
+    store.put_tree(&Tree::try_new(entries).unwrap()).unwrap()
+}
+
+/// Stores a commit of `files` with `parents`; `time` makes it unique.
+fn commit(
+    repository: &Repository,
+    parents: &[CommitId],
+    time: i64,
+    files: &[(&str, &[u8])],
+) -> CommitId {
+    let store = repository.objects();
+    let commit = Commit::try_new(
+        tree(store, files),
+        parents.to_vec(),
+        sample_change(),
+        actor(),
+        time,
+        format!("commit {time}"),
+    )
+    .unwrap();
+    store.put_commit(&commit).unwrap()
+}
+
+/// The origin of each line as (commit, line number).
+fn origins(blame: &Blame) -> Vec<(CommitId, usize)> {
+    blame
+        .lines()
+        .iter()
+        .map(|line| (line.origin(), line.origin_line()))
+        .collect()
+}
+
+fn entry_exists(repository: &Repository, commit: CommitId, path: &str) -> bool {
+    entry_path(
+        &repository.metadata_dir(),
+        BLAME,
+        commit,
+        Some(path.as_bytes()),
+    )
+    .is_file()
+}
+
+#[test]
+fn each_line_comes_from_the_commit_that_brought_it() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("a.txt", b"one\ntwo\nthree\n")]);
+    let second = commit(&repository, &[first], 2, &[("a.txt", b"one\nTWO\nthree\n")]);
+    let third = commit(
+        &repository,
+        &[second],
+        3,
+        &[("a.txt", b"zero\none\nTWO\nthree\nfour")],
+    );
+    let blame = repository.blame(third, "a.txt").unwrap();
+    assert_eq!(blame.commit(), third);
+    assert_eq!(blame.path(), "a.txt");
+    assert_eq!(
+        origins(&blame),
+        [(third, 1), (first, 1), (second, 2), (first, 3), (third, 5)]
+    );
+    let contents: Vec<&[u8]> = blame.lines().iter().map(BlameLine::content).collect();
+    assert_eq!(
+        contents,
+        [&b"zero\n"[..], b"one\n", b"TWO\n", b"three\n", b"four"]
+    );
+}
+
+#[test]
+fn a_cold_and_a_warm_cache_give_the_same_blame() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("src/a.rs", b"a\nb\nc\n")]);
+    let second = commit(&repository, &[first], 2, &[("src/a.rs", b"a\nB\nc\n")]);
+    let third = commit(
+        &repository,
+        &[second],
+        3,
+        &[("src/a.rs", b"a\nB\nc\n"), ("other", b"x\n")],
+    );
+    let cold = repository.blame(third, "src/a.rs").unwrap();
+    // The commits that changed the file, and the start, are stored.
+    for stored in [first, second, third] {
+        assert!(entry_exists(&repository, stored, "src/a.rs"), "{stored}");
+    }
+    let warm = repository.blame(third, "src/a.rs").unwrap();
+    assert_eq!(cold, warm);
+    // Without the cache, the value is computed again and is the same.
+    derived::remove_all(&repository.metadata_dir()).unwrap();
+    assert_eq!(repository.blame(third, "src/a.rs").unwrap(), cold);
+}
+
+#[test]
+fn a_damaged_entry_is_computed_again() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("a", b"x\ny\n")]);
+    let second = commit(&repository, &[first], 2, &[("a", b"x\nY\n")]);
+    let expected = repository.blame(second, "a").unwrap();
+    let path = entry_path(&repository.metadata_dir(), BLAME, second, Some(b"a"));
+    for damage in [
+        &b""[..],
+        b"stemma-blame 1\npath b\nlines 2\norigins 1\n",
+        b"stemma-blame 1\npath a\nlines 3\norigins 0\n",
+        b"\xff\xfe",
+    ] {
+        fs::write(&path, damage).unwrap();
+        assert_eq!(repository.blame(second, "a").unwrap(), expected);
+    }
+    // An entry of the wrong length for the file is not taken either.
+    let one_line = encode("a", &[(first, 1)]);
+    fs::write(&path, one_line).unwrap();
+    assert_eq!(repository.blame(second, "a").unwrap(), expected);
+}
+
+#[test]
+fn a_merge_takes_the_lines_of_both_parents() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let base = commit(&repository, &[], 1, &[("f", b"1\n2\n3\n")]);
+    let left = commit(&repository, &[base], 2, &[("f", b"L\n1\n2\n3\n")]);
+    let right = commit(&repository, &[base], 3, &[("f", b"1\n2\n3\nR\n")]);
+    let merge = commit(
+        &repository,
+        &[left, right],
+        4,
+        &[("f", b"L\n1\n2\n3\nR\nM\n")],
+    );
+    let blame = repository.blame(merge, "f").unwrap();
+    assert_eq!(
+        origins(&blame),
+        [
+            (left, 1),
+            (base, 1),
+            (base, 2),
+            (base, 3),
+            (right, 4),
+            (merge, 6)
+        ]
+    );
+}
+
+#[test]
+fn a_commit_that_leaves_the_file_has_the_value_of_its_parent() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("a", b"x\n")]);
+    let second = commit(&repository, &[first], 2, &[("a", b"x\n"), ("b", b"y\n")]);
+    let merge_side = commit(&repository, &[], 3, &[("a", b"other\n")]);
+    // A merge that keeps the file of its second parent takes that parent's value.
+    let merge = commit(&repository, &[merge_side, second], 4, &[("a", b"x\n")]);
+    assert_eq!(
+        origins(&repository.blame(second, "a").unwrap()),
+        [(first, 1)]
+    );
+    assert_eq!(
+        origins(&repository.blame(merge, "a").unwrap()),
+        [(first, 1)]
+    );
+}
+
+#[test]
+fn a_file_that_was_binary_before_starts_at_the_commit_that_made_it_text() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("a", b"x\0y")]);
+    let second = commit(&repository, &[first], 2, &[("a", b"x\ny\n")]);
+    assert_eq!(
+        origins(&repository.blame(second, "a").unwrap()),
+        [(second, 1), (second, 2)]
+    );
+    let error = repository.blame(first, "a").unwrap_err();
+    assert!(matches!(error, BlameError::Binary { .. }), "{error}");
+}
+
+#[test]
+fn the_blame_before_a_change_is_the_blame_of_its_first_parent() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("b", b"0\n")]);
+    let second = commit(&repository, &[first], 2, &[("a", b"x\n"), ("b", b"0\n")]);
+    let third = commit(&repository, &[second], 3, &[("a", b"X\n"), ("b", b"0\n")]);
+    assert_eq!(repository.blame_before(first, "b").unwrap(), None);
+    assert_eq!(repository.blame_before(second, "a").unwrap(), None);
+    let before = repository.blame_before(third, "a").unwrap().unwrap();
+    assert_eq!(before, repository.blame(second, "a").unwrap());
+    assert_eq!(origins(&before), [(second, 1)]);
+}
+
+#[test]
+fn a_wrong_path_or_commit_is_refused() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("dir/a", b"x\n")]);
+    for path in [
+        "", "/dir/a", "dir//a", "dir/./a", "dir/../a", "dir/a/", "a\nb",
+    ] {
+        let error = repository.blame(first, path).unwrap_err();
+        assert!(matches!(error, BlameError::InvalidPath { .. }), "{path:?}");
+        let error = repository.blame_before(first, path).unwrap_err();
+        assert!(matches!(error, BlameError::InvalidPath { .. }), "{path:?}");
+    }
+    for path in ["dir", "missing", "dir/a/b"] {
+        let error = repository.blame(first, path).unwrap_err();
+        assert!(
+            matches!(error, BlameError::NoSuchFile { .. }),
+            "{path}: {error}"
+        );
+        assert_eq!(error.kind(), FailureKind::Other);
+    }
+    let unknown = CommitId::new(ObjectId::from_digest(blake3::hash(b"unknown")));
+    let error = repository.blame(unknown, "dir/a").unwrap_err();
+    assert!(matches!(error, BlameError::UnknownCommit { .. }), "{error}");
+    let error = repository.blame_before(unknown, "dir/a").unwrap_err();
+    assert!(matches!(error, BlameError::UnknownCommit { .. }), "{error}");
+}
+
+#[test]
+fn a_missing_parent_is_damage() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let absent = CommitId::new(ObjectId::from_digest(blake3::hash(b"absent")));
+    let orphan = commit(&repository, &[absent], 1, &[("a", b"x\n")]);
+    let error = repository.blame(orphan, "a").unwrap_err();
+    assert!(matches!(error, BlameError::History(_)), "{error}");
+    assert_eq!(error.kind(), FailureKind::Damaged);
+}
+
+#[test]
+fn a_commit_with_a_conflict_is_blamed_by_the_text_that_shows_it() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let base = commit(&repository, &[], 1, &[("a", b"one\n")]);
+    let store = repository.objects();
+    let conflict = Commit2::try_new(
+        vec![
+            tree(store, &[("a", b"left\n")]),
+            tree(store, &[("a", b"one\n")]),
+            tree(store, &[("a", b"right\n")]),
+        ],
+        vec![base],
+        sample_change(),
+        actor(),
+        2,
+        "conflict",
+    )
+    .unwrap();
+    let conflict = CommitId::new(store.put_raw(Kind::Commit2, &conflict.encode()).unwrap());
+    let objects_before = store.ids().unwrap().len();
+    let blame = repository.blame(conflict, "a").unwrap();
+    assert!(blame.lines().len() > 1, "the markers are lines");
+    // The line of the base comes from the parent, every other line from the conflict.
+    for (number, line) in blame.lines().iter().enumerate() {
+        let expected = if line.content() == b"one\n" {
+            (base, 1)
+        } else {
+            (conflict, number + 1)
+        };
+        assert_eq!((line.origin(), line.origin_line()), expected, "{line:?}");
+    }
+    assert!(blame.lines().iter().any(|line| line.content() == b"left\n"));
+    // The view of the conflict wrote no object.
+    assert_eq!(store.ids().unwrap().len(), objects_before);
+}
+
+#[test]
+fn the_working_copy_commit_is_not_stored() {
+    let dir = TempDir::new();
+    let repository =
+        Repository::init(dir.path(), &InitOptions::default(), &actor(), &AllowAll).unwrap();
+    fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    repository
+        .track(&["a.txt".to_owned()], &actor(), &AllowAll)
+        .unwrap();
+    let committed = repository
+        .commit("first", &actor(), &AllowAll)
+        .unwrap()
+        .commit;
+    let working = repository.refs().working_copy().unwrap();
+    assert_ne!(working, committed);
+    let blame = repository.blame(working, "a.txt").unwrap();
+    assert_eq!(origins(&blame), [(committed, 1)]);
+    assert!(entry_exists(&repository, committed, "a.txt"));
+    assert!(!entry_exists(&repository, working, "a.txt"));
+}
+
+#[test]
+fn the_first_entry_raises_the_format_of_a_bare_repository() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let format = repository.metadata_dir().join("format");
+    fs::write(&format, "stemma-repository 15\n").unwrap();
+    let first = commit(&repository, &[], 1, &[("a", b"x\n")]);
+    repository.blame(first, "a").unwrap();
+    assert_eq!(
+        fs::read_to_string(&format).unwrap(),
+        format!("stemma-repository {}\n", super::super::FORMAT_VERSION)
+    );
+    Repository::open_bare(dir.path().join("hub")).unwrap();
+}
+
+#[test]
+fn the_encoding_is_canonical() {
+    let a = CommitId::new(ObjectId::from_digest(blake3::hash(b"a")));
+    let b = CommitId::new(ObjectId::from_digest(blake3::hash(b"b")));
+    let value = [(b, 1), (b, 2), (a, 7), (b, 3), (b, 9)];
+    let bytes = encode("p", &value);
+    assert_eq!(
+        String::from_utf8(bytes.clone()).unwrap(),
+        format!(
+            "stemma-blame 1\npath p\nlines 5\norigins 2\n{b}\n{a}\n0 1 2\n1 7 1\n0 3 1\n0 9 1\n"
+        )
+    );
+    assert_eq!(decode("p", &bytes).unwrap(), value);
+    assert_eq!(decode("q", &bytes), None);
+    // A run that the encoder would have joined is not canonical.
+    let split = format!("stemma-blame 1\npath p\nlines 2\norigins 1\n{b}\n0 1 1\n0 2 1\n");
+    assert_eq!(decode("p", split.as_bytes()), None);
+    for bad in [
+        format!("stemma-blame 1\npath p\nlines 1\norigins 1\n{b}\n0 0 1\n"),
+        format!("stemma-blame 1\npath p\nlines 1\norigins 1\n{b}\n1 1 1\n"),
+        format!("stemma-blame 1\npath p\nlines 1\norigins 1\n{b}\n0 01 1\n"),
+        format!("stemma-blame 1\npath p\nlines 1\norigins 1\n{b}\n0 1 2\n"),
+        format!("stemma-blame 1\npath p\nlines 01\norigins 1\n{b}\n0 1 1\n"),
+        format!("stemma-blame 2\npath p\nlines 1\norigins 1\n{b}\n0 1 1\n"),
+        format!("stemma-blame 1\npath p\nlines 1\norigins 1\n{b}\n0 4294967295 2\n"),
+    ] {
+        assert_eq!(decode("p", bad.as_bytes()), None, "{bad}");
+    }
+    assert_eq!(decode("p", &encode("p", &[])).unwrap(), []);
+}

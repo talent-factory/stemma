@@ -1,0 +1,393 @@
+//! The cache of derived data in `.stemma/derived/` (ADR-017).
+//!
+//! A value of derived data is a function of a commit and its ancestors, and of a sub-key for a
+//! kind that needs one, such as the path of a blame. It lives outside the object model: no
+//! object, no reference, and no entry of the log names it, and a repository without the
+//! directory is complete. An entry is the file
+//! `derived/<kind>-v<n>/<algorithm>/<first 2 hex digits>/<remaining hex digits>` for the ID of
+//! the commit, the path form of ADR-007. A kind with a sub-key makes that path a directory and
+//! names the entry inside it by the 64 hex digits of the BLAKE3 hash of the sub-key.
+//!
+//! Commits do not change, so an entry needs no invalidation. A reader distrusts an entry: one
+//! that is not a regular file, is larger than the limit of its kind, or that the decoder of the
+//! kind rejects, is computed again. A writer stores best effort under the lock of the references
+//! ([`Repository::store_derived`]); a purge removes the directory ([`remove_all`]), and the
+//! removal of unreachable objects removes the entries of the commits it removed
+//! ([`remove_objects`]).
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use super::{raise_format, Repository, FORMAT_VERSION};
+use crate::fault;
+use crate::object::{CommitId, ObjectId};
+use crate::store::{create_dirs_synced, create_temp, unique_temp_name, ObjectStore};
+
+/// The name of the directory of the cache in the metadata directory (ADR-009, ADR-017).
+pub(super) const DERIVED_DIR: &str = "derived";
+
+/// A kind of derived data: its name and the version of its algorithm and its encoding. The
+/// version rises when either changes; entries of another version are never read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DerivedKind {
+    name: &'static str,
+    version: u32,
+}
+
+impl DerivedKind {
+    pub(super) const fn new(name: &'static str, version: u32) -> Self {
+        Self { name, version }
+    }
+
+    /// The directory of the kind below `derived/`: `<name>-v<version>`.
+    fn directory(self) -> String {
+        format!("{}-v{}", self.name, self.version)
+    }
+}
+
+/// The path of the entry of `kind` for `commit` and `sub`, in the metadata directory `dir`.
+pub(super) fn entry_path(
+    dir: &Path,
+    kind: DerivedKind,
+    commit: CommitId,
+    sub: Option<&[u8]>,
+) -> PathBuf {
+    let path = commit_path(&dir.join(DERIVED_DIR).join(kind.directory()), commit);
+    match sub {
+        Some(sub) => path.join(blake3::hash(sub).to_hex().as_str()),
+        None => path,
+    }
+}
+
+/// The path form of ADR-007 for `commit` below `base`.
+fn commit_path(base: &Path, commit: CommitId) -> PathBuf {
+    id_path(base, &commit.object_id())
+}
+
+/// The path form of ADR-007 for `id` below `base`.
+fn id_path(base: &Path, id: &ObjectId) -> PathBuf {
+    let hex = id.hex();
+    base.join(id.algorithm()).join(&hex[..2]).join(&hex[2..])
+}
+
+/// Reads the entry of `kind` for `commit` and `sub`, at most `limit` bytes. Returns `None` for an
+/// entry that is absent, that is not a regular file, that is larger than `limit`, or that cannot
+/// be read: every such entry is computed again, so no error is returned.
+pub(super) fn read(
+    dir: &Path,
+    kind: DerivedKind,
+    commit: CommitId,
+    sub: Option<&[u8]>,
+    limit: u64,
+) -> Option<Vec<u8>> {
+    let path = entry_path(dir, kind, commit, sub);
+    // A link is not followed: the cache holds only what a writer of this module put there.
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fault::open(&path)
+        .ok()?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+/// One entry that a query computed and wants to store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct NewEntry {
+    pub(super) kind: DerivedKind,
+    pub(super) commit: CommitId,
+    pub(super) sub: Option<Vec<u8>>,
+    pub(super) bytes: Vec<u8>,
+}
+
+impl Repository {
+    /// Stores `entries` in the cache, best effort (ADR-017), and returns how many were stored.
+    ///
+    /// The lock of the references is taken for the writes only. If it is held, also by a purge
+    /// that stopped, nothing is stored. Under the lock, an entry is stored only if the object of
+    /// its commit still exists, so that a query that began before a purge does not put back a
+    /// value for a commit the purge deleted. Before the first entry the repository moves to
+    /// [`FORMAT_VERSION`], the first version that knows `derived/`, so that an older program
+    /// refuses the repository instead of a purge that leaves the cache behind. Each entry is
+    /// written to `tmp/`, flushed, and renamed into place. The first failure ends the writes;
+    /// what was stored stays, and the next query computes the rest again.
+    pub(super) fn store_derived(&self, entries: &[NewEntry]) -> usize {
+        if entries.is_empty() {
+            return 0;
+        }
+        let Ok(_lock) = self.refs_store().lock_held() else {
+            return 0;
+        };
+        let dir = self.metadata_dir();
+        let mut raised = false;
+        let mut stored = 0;
+        for entry in entries {
+            match self.objects().contains(&entry.commit.object_id()) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => return stored,
+            }
+            if !raised {
+                if raise_format(&dir, FORMAT_VERSION).is_err() {
+                    return stored;
+                }
+                raised = true;
+            }
+            let path = entry_path(&dir, entry.kind, entry.commit, entry.sub.as_deref());
+            if write_entry(&dir, &path, &entry.bytes).is_err() {
+                return stored;
+            }
+            stored += 1;
+        }
+        stored
+    }
+}
+
+/// Writes `bytes` to a new file in `tmp/`, flushes it, and renames it to `path`. The directories
+/// on the way are made as needed. A temporary file that is left by a failure is removed.
+fn write_entry(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let to_io = |error: crate::store::StoreError| io::Error::other(error.to_string());
+    let temp_dir = dir.join("tmp");
+    create_dirs_synced(dir, &temp_dir).map_err(to_io)?;
+    let parent = path.parent().expect("an entry lies below `derived/`");
+    create_dirs_synced(dir, parent).map_err(to_io)?;
+    let (mut file, mut temp) = create_temp(&temp_dir, &mut unique_temp_name).map_err(to_io)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fault::rename(&temp.path, path)?;
+    temp.disarm();
+    Ok(())
+}
+
+/// Removes the cache of the metadata directory `dir` completely: step 8 of a purge (ADR-014,
+/// ADR-017). A cache that is not there is no failure.
+///
+/// # Errors
+///
+/// Returns the error of the file system if the directory cannot be removed. Part of it may be
+/// gone; a repeat removes the rest.
+pub(super) fn remove_all(dir: &Path) -> io::Result<()> {
+    match fault::remove_dir_all(&dir.join(DERIVED_DIR)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// Removes the entries of every kind for the objects `ids` from the cache of the metadata
+/// directory `dir`, best effort: the removal of unreachable objects calls it for the objects it
+/// removed, so that no entry outlives its commit. Only a commit has entries; the ID of another
+/// object finds none. An entry that stays costs space and nothing else, as no query asks for a
+/// commit that is gone.
+pub(super) fn remove_objects(dir: &Path, ids: &[ObjectId]) {
+    if ids.is_empty() {
+        return;
+    }
+    let Ok(kinds) = fault::read_dir(&dir.join(DERIVED_DIR)) else {
+        return;
+    };
+    for kind in kinds.flatten() {
+        if !kind.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        for id in ids {
+            let path = id_path(&kind.path(), id);
+            // Best effort: what stays is never asked for.
+            let _ = match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_dir() => fault::remove_dir_all(&path),
+                Ok(_) => fault::remove_file(&path),
+                Err(_) => continue,
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change::sample_change;
+    use crate::object::{Commit, Tree};
+    use crate::testutil::TempDir;
+    use crate::{Actor, AllowAll};
+
+    const KIND: DerivedKind = DerivedKind::new("test", 1);
+
+    fn bare(dir: &TempDir) -> Repository {
+        let actor = Actor::human("daniel").unwrap();
+        Repository::init_bare(dir.path().join("hub"), &actor, &AllowAll).unwrap()
+    }
+
+    fn commit(repository: &Repository, message: &str) -> CommitId {
+        let store = repository.objects();
+        let tree = store.put_tree(&Tree::try_new(vec![]).unwrap()).unwrap();
+        let commit = Commit::try_new(
+            tree,
+            vec![],
+            sample_change(),
+            Actor::human("daniel").unwrap(),
+            0,
+            message,
+        )
+        .unwrap();
+        store.put_commit(&commit).unwrap()
+    }
+
+    fn entry(commit: CommitId, sub: Option<&[u8]>, bytes: &[u8]) -> NewEntry {
+        NewEntry {
+            kind: KIND,
+            commit,
+            sub: sub.map(<[u8]>::to_vec),
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    fn set_format(repository: &Repository, version: u32) {
+        fs::write(
+            repository.metadata_dir().join("format"),
+            format!("stemma-repository {version}\n"),
+        )
+        .unwrap();
+    }
+
+    fn format(repository: &Repository) -> String {
+        fs::read_to_string(repository.metadata_dir().join("format")).unwrap()
+    }
+
+    #[test]
+    fn an_entry_lies_at_the_path_form_of_its_commit_and_its_sub_key() {
+        let dir = Path::new("meta");
+        let commit = CommitId::new(ObjectId::from_digest(blake3::hash(b"c")));
+        let hex = commit.object_id().hex();
+        let plain = entry_path(dir, KIND, commit, None);
+        assert_eq!(
+            plain,
+            dir.join("derived")
+                .join("test-v1")
+                .join("b3")
+                .join(&hex[..2])
+                .join(&hex[2..])
+        );
+        let sub = entry_path(dir, KIND, commit, Some(b"src/lib.rs"));
+        assert_eq!(
+            sub,
+            plain.join(blake3::hash(b"src/lib.rs").to_hex().as_str())
+        );
+    }
+
+    #[test]
+    fn a_stored_entry_is_read_back_and_raises_the_format() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        set_format(&repository, 15);
+        let first = commit(&repository, "first");
+        let stored = repository.store_derived(&[entry(first, Some(b"a"), b"value")]);
+        assert_eq!(stored, 1);
+        assert_eq!(
+            format(&repository),
+            format!("stemma-repository {FORMAT_VERSION}\n")
+        );
+        let dir_path = repository.metadata_dir();
+        assert_eq!(
+            read(&dir_path, KIND, first, Some(b"a"), 64).as_deref(),
+            Some(&b"value"[..])
+        );
+        assert_eq!(read(&dir_path, KIND, first, Some(b"b"), 64), None);
+        assert_eq!(
+            read(&dir_path, KIND, first, Some(b"a"), 4),
+            None,
+            "over the limit"
+        );
+        // Another version of the kind is never read.
+        let next = DerivedKind::new("test", 2);
+        assert_eq!(read(&dir_path, next, first, Some(b"a"), 64), None);
+        // Nothing is left in `tmp/`.
+        let left: Vec<_> = fs::read_dir(dir_path.join("tmp")).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn nothing_is_stored_for_a_commit_that_is_gone_and_the_format_stays() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        set_format(&repository, 15);
+        let gone = CommitId::new(ObjectId::from_digest(blake3::hash(b"gone")));
+        assert_eq!(repository.store_derived(&[entry(gone, None, b"x")]), 0);
+        assert_eq!(format(&repository), "stemma-repository 15\n");
+        assert!(!repository.metadata_dir().join(DERIVED_DIR).exists());
+    }
+
+    #[test]
+    fn nothing_is_stored_while_the_lock_is_held() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        let first = commit(&repository, "first");
+        let lock = repository.refs_store().lock_held().unwrap();
+        assert_eq!(repository.store_derived(&[entry(first, None, b"x")]), 0);
+        drop(lock);
+        assert_eq!(repository.store_derived(&[entry(first, None, b"x")]), 1);
+    }
+
+    #[test]
+    fn a_failed_write_stores_nothing_and_fails_nothing() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        let first = commit(&repository, "first");
+        let _guard = fault::deny_writes_in(&repository.metadata_dir());
+        assert_eq!(repository.store_derived(&[entry(first, None, b"x")]), 0);
+    }
+
+    #[test]
+    fn a_link_or_a_directory_in_the_place_of_an_entry_is_not_read() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        let first = commit(&repository, "first");
+        let meta = repository.metadata_dir();
+        let path = entry_path(&meta, KIND, first, None);
+        fs::create_dir_all(&path).unwrap();
+        assert_eq!(read(&meta, KIND, first, None, 64), None);
+        fs::remove_dir(&path).unwrap();
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("elsewhere");
+            fs::write(&target, b"outside").unwrap();
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            assert_eq!(read(&meta, KIND, first, None, 64), None);
+        }
+    }
+
+    #[test]
+    fn the_removal_of_objects_takes_the_entries_of_their_commits() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        let first = commit(&repository, "first");
+        let second = commit(&repository, "second");
+        let other = DerivedKind::new("other", 3);
+        let mut with_other = entry(first, None, b"o");
+        with_other.kind = other;
+        assert_eq!(
+            repository.store_derived(&[
+                entry(first, Some(b"a"), b"1"),
+                entry(second, Some(b"a"), b"2"),
+                with_other,
+            ]),
+            3
+        );
+        let meta = repository.metadata_dir();
+        remove_objects(&meta, &[first.object_id()]);
+        assert_eq!(read(&meta, KIND, first, Some(b"a"), 64), None);
+        assert_eq!(read(&meta, other, first, None, 64), None);
+        assert_eq!(
+            read(&meta, KIND, second, Some(b"a"), 64).as_deref(),
+            Some(&b"2"[..])
+        );
+        remove_all(&meta).unwrap();
+        assert!(!meta.join(DERIVED_DIR).exists());
+        // A second removal finds nothing and is no failure.
+        remove_all(&meta).unwrap();
+    }
+}

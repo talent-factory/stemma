@@ -291,6 +291,16 @@ Kosten $O(V\log V + E)$ \stopxcell
 Abschnitt 2.4, Vorrangwarteschlangen \stopxcell
 \stopxrow
 \startxrow
+\startxcell Blame (\in{Abschnitt}[sec:derived]): rekursiv aus den Werten der Eltern, mit einem
+eigenen Stapel statt Rekursion; ein Commit mit demselben Blob übernimmt den Wert, sonst erbt jede
+Zeile, die der Myers-Diff mit einem Elternteil behält, dessen Wert; berechnete Werte liegen im
+Cache unter dem Commit und dem Pfad \stopxcell
+\startxcell \type{Walk::walk}, \type{Walk::compute} (\type{blame.rs}),
+\type{store_derived} (\type{derived.rs}) \stopxcell
+\startxcell Abschnitt 4.2, gerichtete azyklische Graphen und Tiefensuche;
+Abschnitt 3.4, Hashtabellen als Speicher bekannter Werte; Myers \cite[myers1986ond] \stopxcell
+\stopxrow
+\startxrow
 \startxcell Merge-Basis (\in{Abschnitt}[sec:merge-base]): die Vorfahrenmengen beider Commits,
 je mit einer Tiefensuche mit Stapel,
 dann die Schnittmenge, aus der alle Kandidaten fallen, die Vorfahr eines anderen sind;

@@ -1,14 +1,15 @@
 # ADR-017: Derived data
 
-**Status:** Accepted
+**Status:** Implemented
 
 Accepted. Decisions marked *(confirmed)* agreed with the author on
-2026-10-27 (STEMMA-18). Nothing here is implemented. Phase 2 shipped without a cache: the diff
+2026-10-27 (STEMMA-18). Nothing here was implemented then. Phase 2 shipped without a cache: the diff
 reads both sides anew on every call and writes nothing under `.stemma/derived/`. `log` of phase 3
 (STEMMA-164) ships without one as well, as the alternatives below allow. The first slice that
 needs derived data, such as blame or the history of a path, turns it into code. The ADR amends ADR-009 (the layout
 names `derived/`) and ADR-014 (step 8 of the purge deletes it). The open items below are questions
-for later slices; none of them changes a decision above.
+for later slices; none of them changes a decision above. STEMMA-454 built the cache with its first
+kind, blame, and raised the format to 28 (see "As built").
 
 ## Context
 
@@ -142,11 +143,59 @@ documented in the book chapter of that slice.
 - **One database file** (for example SQLite). A new dependency (level 2 under ADR-004), a lock
   of its own, and a second durability story. Rejected for now; files by key are enough.
 
+## As built
+
+Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
+`repository/blame.rs` for the first kind):
+
+- **The cache.** `Repository::store_derived` stores the entries of one query as the rules above
+  say: best effort, under `refs.lock` for the writes only, only for a commit whose object still
+  exists, each entry written to `tmp/`, flushed, and renamed into place. Before the first entry
+  the repository rises to format 28 (ADR-009); a repository that never stores one keeps its
+  version until its next entry of the log or its next purge, which raise it to 28 as well. A
+  reader follows no link, reads at most the limit of the kind, and computes an entry again that
+  is not a regular file or that the decoder rejects; it reports no error for one.
+- **The first kind: blame.** The value of the kind `blame` (version 1) for a commit is the blame
+  of every file of the commit. Only the files that a query asked for are stored, so the entry
+  of a commit, `derived/blame-v1/b3/<2>/<62>`, is a directory, and the value for one path is the
+  file in it that is named by the 64 hexadecimal digits of the BLAKE3 hash of the path. This is
+  the format of the value that the slice decides; the key stays the kind, its version, and the
+  commit. The path holds no `/` and no colon of an ID.
+- **The value of a blame.** For each line of the file, the commit that brought the line and its
+  number there. A commit whose parent holds the same blob at the path has the value of the first
+  such parent; otherwise a line that the edit script of the diff keeps from a parent takes the
+  value of that line of the parent, the parents tried in their order, and every other line comes
+  from the commit itself. A parent without the file, or with a binary or too large file, gives no
+  line. A path is followed as it is, without rename detection. A commit with an open conflict is
+  read as the tree that shows it (ADR-010), built in memory.
+- **The encoding of a blame.** Text: `stemma-blame 1`, `path <path>`, `lines <n>`,
+  `origins <k>`, the `k` commit IDs in the order of their first line, and one line
+  `<origin index> <first line> <count>` for each maximal run of lines that come from following
+  lines of one origin. The decoder accepts only that form: it encodes the value again and
+  compares the bytes, and checks the path and that the number of lines is that of the file. An
+  entry holds IDs and line numbers, no content of a file.
+- **The operations.** `Repository::blame(commit, path)` and `Repository::blame_before(commit,
+  path)`, the blame at the first parent: the blame before the change. They take no actor and ask
+  no authorizer, as no read does (ADR-002), and they work on a bare repository. The walk keeps
+  its own stack, so a long history does not grow the call stack. It stores the value of every
+  commit that it computed, and of the commit it was asked for, except the working-copy commit of
+  the worktree that asks.
+- **The purge.** Step 8 removes `derived/` after the delete set and before the journal (ADR-014).
+  A failure stops the purge at that step, and `--resume` repeats it.
+- **The removal of unreachable objects** (ADR-007) on a bare repository removes the entries of
+  every kind for the commits that it removed, best effort. This settles the first open item for
+  a bare repository.
+- No command of the command line reads the cache yet; the operations are for the API (ADR-015).
+
 ## Open items
 
-- [ ] Whether entries of commits that a rewrite left unreachable, and entries of an older
-      version, are removed by a command of their own or only by the purge. They cost space and
-      nothing else.
+- [ ] Whether entries of commits that a rewrite left unreachable in a repository with a working
+      copy, and entries of an older version, are removed by a command of their own or only by
+      the purge. They cost space and nothing else. On a bare repository, the removal of
+      unreachable objects removes the entries of the commits it removes (STEMMA-454).
 - [ ] A size bound of the cache, if the directory grows beyond what a machine should carry.
-- [ ] The first kind to implement, and whether a cache is part of that slice. The format
-      version it raises is the next one after the version of the log chain.
+- [x] The first kind to implement, and whether a cache is part of that slice. The format
+      version it raises is the next one after the version of the log chain. Settled in
+      STEMMA-454: blame, with the cache, at format 28.
+- [ ] The second kind, an index of the commit messages for a search over them (STEMMA-454, in a
+      pull request of its own).

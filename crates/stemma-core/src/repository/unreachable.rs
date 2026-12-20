@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use super::accept::RecordDestination;
+use super::derived;
 use super::Repository;
 use crate::object::{CommitId, EntryMode, Kind, ObjectId, TreeId};
 use crate::protocol::record::{read_record, RecordParseError};
@@ -215,6 +216,8 @@ impl Repository {
                 removed.push(id);
             }
         }
+        // An entry of the cache outlives no commit that it is for (ADR-017).
+        derived::remove_objects(&self.metadata_dir(), &removed);
         Ok(RemovedObjects {
             removed,
             young,

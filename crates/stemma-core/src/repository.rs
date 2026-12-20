@@ -5,8 +5,8 @@
 //!
 //! ```text
 //! .stemma/
-//! ├── format          "stemma-repository 27" and a newline; 2 to 26 before the journal of
-//! │                   several blobs
+//! ├── format          "stemma-repository 28" and a newline; 2 to 27 before the cache of
+//! │                   derived data
 //! ├── log-id          "stemma-log-id 1" and the ID of the log, made by `init` (ADR-026)
 //! ├── HEAD            "branch <name>" and a newline (the branch may not exist yet)
 //! ├── working-copy    the ID of the working-copy commit and a newline (ADR-010)
@@ -24,6 +24,7 @@
 //! ├── statements/     the signed statements, one file per statement, by its hash (ADR-025)
 //! ├── purge-pending   the journal of a purge, only while it runs or after it stopped (ADR-014)
 //! ├── fetch-pending   the journal of a fetch, only while it runs or after it stopped (ADR-023)
+//! ├── derived/        the cache of derived data, made by its first entry (ADR-017)
 //! ├── worktrees/      one state directory for each linked worktree (ADR-009)
 //! │   └── <name>/     its own `HEAD` and `working-copy`, and `location`, the path of the worktree
 //! └── tmp/            temporary files of the object store, the references, and the log
@@ -38,12 +39,13 @@
 //!
 //! ```text
 //! <directory>/
-//! ├── format          "stemma-repository 27" and a newline
+//! ├── format          "stemma-repository 28" and a newline
 //! ├── bare            "stemma-bare" and a newline: the marker of a bare repository
 //! ├── objects/        loose objects (ADR-007)
 //! ├── refs/heads/     branches (ADR-008)
 //! ├── refs/tags/      tags, made by the first tag (ADR-008)
-//! └── tmp/            temporary files of the object store and the references
+//! ├── derived/        the cache of derived data, made by its first entry (ADR-017)
+//! └── tmp/            temporary files of the object store, the references, and the cache
 //!     └── receive-…/  those of one upload, which holds no lock (ADR-023)
 //! ```
 //!
@@ -66,11 +68,15 @@ mod accept;
 mod activity;
 // The anchors of a log in a clone (ADR-026, STEMMA-300).
 mod anchor;
+// Blame on the cache of derived data (ADR-017, STEMMA-454).
+mod blame;
 mod bounds;
 mod check;
 mod checkout;
 mod commit;
 mod conflicted;
+// The cache of derived data (ADR-017, STEMMA-454).
+mod derived;
 mod difference;
 mod fetch;
 mod follow;
@@ -123,6 +129,8 @@ pub use accept::{MainPreview, PreviewContext, PreviewError};
 use crate::protocol::anchor::LogId;
 pub use accept::{anchors_in, AnchorDestination, AnchorError};
 pub use anchor::{AnchorCheck, AnchorFinding, LogAnchorError};
+// Blame on the cache of derived data (STEMMA-454).
+pub use blame::{Blame, BlameError, BlameLine};
 pub use bounds::Pause;
 pub use check::CheckError;
 pub use checkout::{remove_temp_files_for_exit, CheckoutError, CheckoutPlan, PlannedWrite};
@@ -196,9 +204,11 @@ use crate::{Actor, ActorRef, Allowed, Authorizer};
 
 use worktree::POINTER_PREFIX;
 
-/// The version of the repository format that `init` and `init_bare` write, and that a purge and
-/// every new entry of the log move a repository to: version 27, the journal `stemma-purge 4` of
-/// a purge of several blobs (STEMMA-407, ADR-014, ADR-009). Version 26 was the line `purge` of the
+/// The version of the repository format that `init` and `init_bare` write, and that a purge,
+/// every new entry of the log, and the first entry of the cache move a repository to: version 28,
+/// the cache of derived data in `derived/` (STEMMA-454, ADR-017, ADR-009). Version 27 was the
+/// journal `stemma-purge 4` of a purge of several blobs (STEMMA-407, ADR-014, ADR-009). Version 26
+/// was the line `purge` of the
 /// entry `fetch` (STEMMA-386, ADR-011, ADR-009). Version 25 was the token key in the register, in a
 /// signed statement, and in a signature (STEMMA-293, ADR-020, ADR-009). Version 24 was the line
 /// `opening` of the entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331, ADR-011,
@@ -222,7 +232,7 @@ use worktree::POINTER_PREFIX;
 /// ADR-014), version 11 was the entry `check` (ADR-019, ADR-011),
 /// version 10 was the entry `pr-approve` (ADR-004, ADR-011), version 9 the pull request entries
 /// `pr-open`, `pr-close`, and `pr-merge`, version 8 the lease of a branch (ADR-009).
-const FORMAT_VERSION: u32 = 27;
+const FORMAT_VERSION: u32 = 28;
 
 /// The versions of the repository format that this code reads. Version 3 adds the stub and the
 /// `purge` entry to the operation log and the journal `purge-pending` (ADR-014). A repository
@@ -303,9 +313,15 @@ const FORMAT_VERSION: u32 = 27;
 /// (STEMMA-407, ADR-014). A program that knows only version 26 would read it as a damaged journal
 /// and ask for a repair by hand, so the repository rises before the journal is written, as with
 /// every purge, and that program refuses the repository instead. A bare repository writes no
-/// entry, so it keeps the version it was made with, until a purge.
-const READ_VERSIONS: [u32; 26] = [
+/// entry, so it keeps the version it was made with, until a purge. Version 28 adds the cache of
+/// derived data in `derived/` (STEMMA-454, ADR-017). A program that knows only version 27 would
+/// purge without removing the cache, which can hold what the purge removes, and report success;
+/// the repository rises before the first entry of the cache is written, with its next entry of
+/// the log, and with its next purge, and that program refuses it instead. A bare repository rises
+/// with the first entry of its cache as well.
+const READ_VERSIONS: [u32; 27] = [
     2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+    28,
 ];
 
 /// The name that the temporary directory of `init_bare` starts with. It differs from
@@ -1045,11 +1061,13 @@ impl Repository {
     /// leaves ([`remove_receive_leftovers`](Self::remove_receive_leftovers)), the
     /// connectivity check ([`check_connectivity`](Self::check_connectivity)), and the removal
     /// of unreachable objects
-    /// ([`remove_unreachable_objects`](Self::remove_unreachable_objects)), besides
+    /// ([`remove_unreachable_objects`](Self::remove_unreachable_objects)), blame on the cache of
+    /// derived data ([`blame`](Self::blame) and [`blame_before`](Self::blame_before)), besides
     /// the functions of the crate that take an object store, such as the tree merge
     /// ([`crate::merge`]), the register of a commit
     /// ([`Register::at_commit`](crate::register::Register::at_commit)), and the verification of
-    /// trees and commits ([`crate::verify`]). None of them takes the lock but the removal. The
+    /// trees and commits ([`crate::verify`]). None of them takes the lock but the removal, and
+    /// blame for the writes of the cache only. The
     /// remotes and the remote references are read as well ([`remotes`](Self::remotes) and the
     /// references of [`refs`](Self::refs)); a bare repository has none. The accessors
     /// ([`path`](Self::path), [`metadata_dir`](Self::metadata_dir), and
@@ -3622,7 +3640,7 @@ mod tests {
         );
         assert_eq!(
             fs::read(meta.join("format")).unwrap(),
-            b"stemma-repository 27\n"
+            b"stemma-repository 28\n"
         );
         assert_eq!(fs::read(meta.join("HEAD")).unwrap(), b"branch main\n");
         let first = FsOpLog::new(&meta).read(1).unwrap();
@@ -4955,7 +4973,7 @@ mod tests {
         for version in [
             "0",
             "1",
-            "28",
+            "29",
             "99",
             "4294967295",
             "4294967296",
@@ -5005,7 +5023,7 @@ mod tests {
         assert_eq!(entry.chain(), Chain::Start);
         assert_eq!(
             fs::read_to_string(meta.join("format")).unwrap(),
-            "stemma-repository 27\n"
+            "stemma-repository 28\n"
         );
         assert_eq!(repository.oplog().entries().unwrap().len(), 2);
     }
@@ -5031,7 +5049,7 @@ mod tests {
         // A program that knows only version 5 refuses what the entry may now carry.
         assert_eq!(
             fs::read_to_string(dir.path().join(METADATA_DIR).join("format")).unwrap(),
-            "stemma-repository 27\n"
+            "stemma-repository 28\n"
         );
     }
 
@@ -5062,7 +5080,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(dir.path().join(".stemma/format")).unwrap(),
-            "stemma-repository 27\n"
+            "stemma-repository 28\n"
         );
     }
 
@@ -5095,7 +5113,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(dir.path().join(".stemma/format")).unwrap(),
-            "stemma-repository 27\n"
+            "stemma-repository 28\n"
         );
         // The move of the working-copy commit kept the owner.
         let id = repository.refs().working_copy().unwrap();
@@ -5339,7 +5357,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(dir.path().join(".stemma/format")).unwrap(),
-            "stemma-repository 27\n"
+            "stemma-repository 28\n"
         );
     }
 
@@ -5416,7 +5434,7 @@ mod tests {
         let meta = dir.path().join(METADATA_DIR);
         let read = || fs::read_to_string(meta.join("format")).unwrap();
         raise_format(&meta, 3).unwrap();
-        assert_eq!(read(), "stemma-repository 27\n");
+        assert_eq!(read(), "stemma-repository 28\n");
         set_format(dir.path(), "stemma-repository 2\n");
         raise_format(&meta, 3).unwrap();
         assert_eq!(read(), "stemma-repository 3\n");
@@ -5468,6 +5486,8 @@ mod tests {
         assert_eq!(read(), "stemma-repository 26\n");
         raise_format(&meta, 27).unwrap();
         assert_eq!(read(), "stemma-repository 27\n");
+        raise_format(&meta, 28).unwrap();
+        assert_eq!(read(), "stemma-repository 28\n");
     }
 
     #[test]
@@ -5512,7 +5532,7 @@ mod tests {
         let dir = TempDir::new();
         init(dir.path()).unwrap();
         let format = fs::read_to_string(dir.path().join(".stemma/format")).unwrap();
-        assert_eq!(format, "stemma-repository 27\n");
+        assert_eq!(format, "stemma-repository 28\n");
         for version in ["2", "3", "4", "5"] {
             set_format(dir.path(), format!("stemma-repository {version}\n"));
             Repository::open(dir.path()).unwrap();
@@ -5684,14 +5704,14 @@ mod tests {
             ),
             (
                 OpenError::MalformedFormat { path: path.clone() },
-                "stemma-repository 27",
+                "stemma-repository 28",
             ),
             (
                 OpenError::UnsupportedFormat {
                     path: path.clone(),
-                    found: "28".to_string(),
+                    found: "29".to_string(),
                 },
-                "version 28, but this code supports versions 2 to 27",
+                "version 29, but this code supports versions 2 to 28",
             ),
         ];
         for (error, text) in cases {

@@ -367,6 +367,34 @@ impl Classify for HistoryError {
     }
 }
 
+impl Classify for crate::repository::BlameError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            // The caller named a path or a commit that does not fit, or a file without lines.
+            Self::InvalidPath { .. }
+            | Self::UnknownCommit { .. }
+            | Self::NoSuchFile { .. }
+            | Self::Binary { .. }
+            | Self::TooLarge { .. } => FailureKind::Other,
+            Self::History(error) => error.kind(),
+            // A tree or a blob that the history names is absent or does not read: damage, as for
+            // a commit in `HistoryError`, unless the storage itself failed.
+            Self::Missing { .. } => FailureKind::Damaged,
+            Self::Read(error) => match error.store_error() {
+                Some(StoreError::Io { .. }) => FailureKind::Other,
+                Some(StoreError::Corrupt { .. } | StoreError::KindMismatch { .. }) | None => {
+                    FailureKind::Damaged
+                }
+            },
+            Self::Store(StoreError::Io { .. }) => FailureKind::Other,
+            Self::Store(StoreError::Corrupt { .. } | StoreError::KindMismatch { .. }) => {
+                FailureKind::Damaged
+            }
+            Self::View { source, .. } => source.kind(),
+        }
+    }
+}
+
 impl Classify for crate::receive::ConnectivityError {
     fn kind(&self) -> FailureKind {
         match self {

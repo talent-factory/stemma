@@ -67,6 +67,8 @@ Die zweite Arbeitskopie baut darauf auf.
 ein \gl{worktree} mit eigenem \gl{head}, eigenem Working-Copy-Commit und eigenem Eigentümer,
 auf einem Branch, den sonst kein Worktree ausgecheckt hat.
 Umgesetzt; \in{Abschnitt}[sec:worktree] beschreibt ihn.
+\item \gl[derived-data]{Abgeleitete Daten} in einem Cache ausserhalb des Objektmodells
+(\adr{017}), mit Blame als erster Art (\in{Abschnitt}[sec:derived]).
 \item \type{switch}, \type{rebase} und \type{merge} lösen nur Branch-Namen auf, nie Tags.
 Dass ein Name auf einen Tag zeigen darf, ist ein offener Punkt von \adr{008}.
 \stopitemize
@@ -198,7 +200,96 @@ erreichbaren Commits.
 \item Mit \type{--first-parent} folgt der Befehl nur dem ersten Elternteil. Das Ergebnis ist eine
 Kette und kostet mit \type{-n} höchstens so viele Lesevorgänge, wie \type{-n} nennt.
 \item Ein Commit mit offenem Konflikt trägt in der Kopfzeile \type{conflict (N sides)}.
-\item Der Befehl führt keinen Cache. Ein Index für schnellere Abfragen ist Sache von \adr{017}.
+\item Der Befehl führt keinen Cache. Ein Index für schnellere Abfragen ist Sache von \adr{017}
+(\in{Abschnitt}[sec:derived]).
+\stopitemize
+\stopinfobox
+
+\section[sec:derived]{Abgeleitete Daten: der Cache und Blame}
+
+Manche Fragen an den Verlauf haben eine Antwort, die nur vom Commit und seinen Vorfahren abhängt:
+von welchem Commit eine Zeile einer Datei stammt, oder welche Commits ein Wort in der Nachricht
+tragen. Solche Werte sind \gl[derived-data]{abgeleitete Daten} (\adr{017}).
+Sie lassen sich aus den Werten der Eltern berechnen und ändern sich nie, weil ein Commit sich nie
+ändert. Stemma hält sie deshalb in einem Cache unter \type{.stemma/derived/}, der nicht zum
+Objektmodell gehört: Kein Objekt, kein \gl{pointer} und kein \gl{entry} des Logs verweist auf
+ihn, und ein Repository ohne das Verzeichnis ist vollständig. Die erste Art im Cache ist Blame.
+
+{\bf Definition.} Der Blame einer Datei $p$ im Commit $c$ ordnet jeder Zeile den Commit zu, der
+sie gebracht hat, und ihre Nummer dort. Hält ein Elternteil an $p$ denselben Blob, hat $c$ dort
+nichts geändert, und $c$ übernimmt den Wert des ersten solchen Elternteils.
+Sonst vergleicht der Kern die Datei mit der Datei jedes Elternteils, in der Reihenfolge der Eltern,
+mit dem Myers-Diff (\in{Abschnitt}[sec:myers]). Eine Zeile, die der Vergleich behält, erbt den Wert
+ihrer Zeile im Elternteil; jede andere Zeile stammt aus $c$ selbst.
+Ein Elternteil ohne die Datei, oder mit einer binären oder zu grossen Datei, gibt keine Zeile.
+Der Pfad wird so verfolgt, wie er ist: Nach einer Umbenennung beginnt die Datei neu.
+
+Eine Abfrage läuft so ab (\type{Repository::blame}):
+
+\startitemize[n]
+\item Der Kern liest den Commit und sucht den Blob am Pfad. Ein Commit mit offenem \gl{conflict}
+zählt als der Tree, der ihn zeigt, mit den Markierungen, wie im \type{diff}; dieser Tree entsteht
+im Arbeitsspeicher und wird nicht geschrieben.
+\item Er geht von dort zu den Eltern, mit einem eigenen Stapel statt Rekursion, sodass ein langer
+Verlauf den Aufrufstapel nicht erschöpft. Ein Commit, dessen Eintrag im Cache liegt, beendet den
+Abstieg; ein Commit ohne Eintrag wird berechnet, sobald die Werte seiner Eltern bekannt sind.
+\item Am Ende nimmt er die \gl[reference-lock]{Sperre der Referenzen}, nur für das Schreiben,
+und legt den Wert jedes Commits ab, den er berechnet hat, und den des gefragten Commits.
+Den \gl{working-copy-commit} des eigenen Worktrees legt er nicht ab, denn er wird bald ersetzt.
+\stopitemize
+
+Die Abfrage \type{Repository::blame_before} gibt den Blame derselben Datei im ersten Elternteil:
+den Zustand vor der Änderung. Fehlt das Elternteil oder dort die Datei, ist die Antwort leer.
+Beide Abfragen fragen keinen Authorizer, wie kein Lesen (\adr{002}), und laufen auch auf einem
+\gl{bare-repository}. Einen Befehl dafür gibt es noch nicht.
+
+{\bf Invariante.} Ein Eintrag hängt nur von seinem Schlüssel ab: der Art mit ihrer Version, dem
+Commit und dem Pfad. Er liegt unter
+\type{derived/blame-v1/b3/<2 Hexziffern>/<62 Hexziffern>/<BLAKE3 des Pfads>}.
+Weil ein Commit sich nie ändert, braucht ein Eintrag keine Invalidierung; ein neuer Commit fügt
+Einträge hinzu und macht keinen ungültig. Ändert sich der Algorithmus oder die Kodierung, steigt
+die Version der Art, und ältere Einträge werden nie mehr gelesen.
+Ein Eintrag hält nur IDs und Zeilennummern, keinen Inhalt einer Datei.
+
+{\bf Kosten.} Mit $V$ Commits, die die Abfrage besucht, liest der kalte Cache jeden Commit und
+jeden Tree auf dem Pfad einmal. Für jeden Commit, der die Datei ändert, kommt ein Diff je
+Elternteil mit Datei hinzu, $O((N+M)\,D)$ für Dateien der Länge $N$ und $M$ mit $D$
+Unterschieden. Der Speicher hält die Werte der besuchten Commits, die die Datei geändert haben,
+mit acht Byte je Zeile. Mit warmem Cache liest die Abfrage einen Eintrag und den Blob.
+
+{\bf Korrektheit.} Die Werte der Eltern stehen fest, bevor ein Commit berechnet wird, und der
+Graph hat keinen Kreis; also endet der Abstieg, und jeder Wert folgt der Definition.
+Ein Eintrag im Cache ersetzt nur eine Rechnung, deren Ergebnis er ist.
+Der Leser misstraut ihm trotzdem: Er folgt keinem Link, liest höchstens eine feste Grösse,
+prüft den Pfad und die Zahl der Zeilen und kodiert den Wert neu, um die Bytes zu vergleichen.
+Was er ablehnt, berechnet er neu; ein Fehler entsteht daraus nicht.
+Nach einem Absturz liegt höchstens eine halbe temporäre Datei in \type{tmp/}, die der nächste
+Schreiber unter der Sperre entfernt; ein Eintrag ist da oder fehlt, weil er erst nach dem
+Sichern umbenannt wird.
+
+{\bf Garantien.} Der Cache ändert kein Ergebnis: Kalt und warm liefert eine Abfrage denselben
+Blame, und ein gelöschtes \type{derived/} kostet nur Zeit.
+Das Speichern geschieht \gl[best-effort]{nach bestem Bemühen}.
+Hält ein anderer Befehl die Sperre, auch ein angehaltener Purge, oder scheitert ein Schreiben,
+liefert die Abfrage ihren Wert und legt nichts ab.
+Unter der Sperre legt sie einen Eintrag nur ab, wenn das Objekt seines Commits noch existiert;
+eine Abfrage, die vor einem Purge begann, legt also keinen Wert für einen gelöschten Commit
+zurück.
+Ein \gl{purge} entfernt \type{derived/} ganz, nach den Objekten und vor dem Journal (\adr{014});
+scheitert das, hält der Purge an diesem Schritt an, und \type{--resume} wiederholt ihn.
+Die Entfernung unerreichbarer Objekte auf einem Repository ohne Arbeitskopie entfernt die
+Einträge der Commits, die sie löscht.
+
+\startinfobox
+{\bf Grenzfälle des Cache.}
+\startitemize
+\item Der erste Eintrag hebt das Repository auf Format 28 (\adr{009}), unter der Sperre und vor dem
+Schreiben. Ein Programm, das \type{derived/} nicht kennt, lehnt das Repository dann ab, statt bei
+einem Purge den Cache liegen zu lassen und Erfolg zu melden.
+\item Eine binäre oder zu grosse Datei hat keinen Blame; die Abfrage lehnt sie ab.
+Ein Pfad, der ein Verzeichnis oder nichts nennt, wird ebenso abgelehnt.
+\item Einträge von Commits, die eine Umschreibung in einem Klon unerreichbar macht, bleiben bis zum
+nächsten Purge liegen. Sie kosten Platz und sonst nichts.
 \stopitemize
 \stopinfobox
 
@@ -1671,11 +1762,9 @@ Ein \type{op restore} lehnt die Einträge beider Befehle ab.
 \startitemize
 \item Ein Log je Worktree statt eines gemeinsamen, und ein \type{op restore}, der die Zeiger
 eines anderen Worktrees versteht; heute gilt er nur für den Worktree, in dem er läuft.
-\item Abgeleitete Daten, etwa Indizes für \type{log} oder später Blame.
-\adr{017} legt einen Cache unter \type{.stemma/derived/} fest, der nie zum
-Objektmodell gehört. Er wird bei der ersten Abfrage aus den Werten der Eltern gefüllt, ein
-Löschen kostet nur Zeit, und ein Purge entfernt ihn. Offen bleiben die erste Art, die
-gespeichert wird, und die Bereinigung alter Einträge.
+\item Weitere Arten abgeleiteter Daten (\in{Abschnitt}[sec:derived]): ein Index der
+Commit-Nachrichten für die Suche, später Indizes für \type{log}. Offen bleibt die Bereinigung
+alter Einträge in einem Repository mit Arbeitskopie.
 Ein Kandidat ist eine Generationsnummer, die die Suche nach der Merge-Basis früh beenden
 würde; sie kommt erst, wenn eine Messung sie verlangt.
 \item Ein \type{worktree repair} für einen Worktree, dessen Verzeichnis verschoben wurde.

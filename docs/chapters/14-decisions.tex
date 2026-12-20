@@ -210,7 +210,7 @@ in einem Entwurf auf den neusten Stand.
 
 \decision[number=017, file=ADR-017-derived-data.md,
   title={Abgeleitete Daten},
-  status={Angenommen}]
+  status={Umgesetzt}]
   {Abgeleitete Daten sind ein Cache in \type{.stemma/derived/}, ausserhalb des Objektmodells:
   Kein Objekt, keine Referenz und kein Eintrag des Operation Logs verweist auf sie,
   und ein Repository ohne das Verzeichnis ist vollständig.
@@ -218,7 +218,9 @@ in einem Entwurf auf den neusten Stand.
   da sich Commits nie ändern, braucht er keine andere Invalidierung.
   Berechnet wird erst bei einer Abfrage, aus den Werten der Eltern.
   Gespeichert wird der Wert jedes Commits ausser dem Working-Copy-Commit,
-  unter der Sperre der Referenzen, und ein Purge entfernt den Cache.}
+  unter der Sperre der Referenzen, und ein Purge entfernt den Cache.
+  Die erste Art ist Blame, abgelegt je Commit und Pfad;
+  mit dem ersten Eintrag steigt das Repository auf Format 28.}
 
 \decision[number=018, file=ADR-018-machine-readable-output.md,
   title={Der maschinenlesbare Vertrag der Ausgabe},

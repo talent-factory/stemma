@@ -116,7 +116,7 @@ fn a_purge_between_two_fetches_is_reported_once_with_its_tips() {
         text.contains(&format!("purge {merged} {root} human daniel\n")),
         "{text}"
     );
-    assert_eq!(format_of(&clone), "stemma-repository 27\n");
+    assert_eq!(format_of(&clone), "stemma-repository 28\n");
     let read = clone.oplog().verify().unwrap();
     assert_eq!(read.last(), Some(&entry));
 
