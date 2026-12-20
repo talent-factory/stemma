@@ -20,10 +20,11 @@ use crate::evidence;
 use crate::object::CommitId;
 use crate::policy::{self, Policy};
 use crate::protocol::held::HeldStatement;
-use crate::protocol::record::Move;
+use crate::protocol::record::{Move, StatementHash};
 use crate::protocol::refusal::{GateRefusal, RefusalReason};
 use crate::protocol::statement::{Statement, StatementKind};
 use crate::protocol::Reason;
+use crate::refs::BranchName;
 use crate::register::{Identity, KeyState, ModeError, ProofError, Register};
 use crate::repository::verdict::{Case, Proofs, Refusal, Rules, Verdict};
 use crate::repository::{GateError, LevelError, NamespaceError, Pause, PolicyError, Repository};
@@ -146,6 +147,10 @@ pub(super) struct HubState<'a> {
     pub(super) now: i64,
     /// Whether the repository is a namespace repository (STEMMA-367).
     pub(super) namespace_repository: bool,
+    /// The heads of the branches as the record leaves them, which the preview passes
+    /// ([`preview_main`](Repository::preview_main)). `None` reads the references, which the
+    /// accepting operation has brought into agreement with the record under its lock.
+    pub(super) heads: Option<&'a BTreeMap<BranchName, CommitId>>,
 }
 
 impl Repository {
@@ -183,6 +188,47 @@ impl Repository {
         let Some(opening) = moved.evidence() else {
             return refuse(GateRefusal::NoPull);
         };
+        let merge = match self.verdict_on_hub(opening, state)? {
+            Ok(Verdict::Merge(merge)) => merge,
+            // The head is on `main` already: an `M` that changes nothing is no change, and one that
+            // changes files is not the merge.
+            Ok(Verdict::Landed) => {
+                let tip_tree = self
+                    .objects()
+                    .get_commit(&tip)
+                    .map_err(|error| failed(GateError::Read(error)))?
+                    .map(|commit| commit.tree());
+                if tip_tree == Some(merge_tree) {
+                    return refuse(GateRefusal::Level(Reason::from_message(
+                        &LevelError::NoChange,
+                    )));
+                }
+                return refuse(GateRefusal::NotTheMerge);
+            }
+            Err(refusal) => return refuse(refusal),
+        };
+        if merge.tree != merge_tree {
+            return refuse(GateRefusal::NotTheMerge);
+        }
+        Ok(self
+            .usable(&merged, "the merge", state.namespace_repository)?
+            .map(|_| ())
+            .map_err(|reason| RefusalReason::Verdict(GateRefusal::Unusable(reason))))
+    }
+
+    /// The verdict of the gate on a hub about the pull request of `opening` (see the module),
+    /// without the commit `M`: the tree that `M` must have, that `main` holds the change already,
+    /// or the refusal. [`gate_on_hub`](Self::gate_on_hub) judges a move of `main` with it, and
+    /// [`preview_main`](Self::preview_main) answers with it. The inner error refuses; the outer
+    /// one is a failure of the hub.
+    pub(super) fn verdict_on_hub(
+        &self,
+        opening: StatementHash,
+        state: &HubState<'_>,
+    ) -> Result<Result<Verdict, GateRefusal>, AcceptError> {
+        let refuse = |verdict: GateRefusal| Ok(Err(verdict));
+        let failed = |error: GateError| AcceptError::Verdict(Box::new(error));
+        let tip = state.tip;
         // A statement about a commit that a purge removed no longer counts (STEMMA-310).
         let live = self
             .live(state.held, &state.record.entries)
@@ -210,7 +256,10 @@ impl Repository {
         if !pull.is_open() {
             return refuse(GateRefusal::NotOpen);
         }
-        let heads: BTreeMap<_, _> = self.refs().branches()?.into_iter().collect();
+        let heads: BTreeMap<_, _> = match state.heads {
+            Some(heads) => heads.clone(),
+            None => self.refs().branches()?.into_iter().collect(),
+        };
         // The verdict refuses a branch that moved or is gone as well; it is refused here before
         // the history of the head is read, because the branch no longer names that head, no
         // reference may still reach it, and the removal of unreachable objects may have taken it (ADR-007).
@@ -261,28 +310,7 @@ impl Repository {
             return Err(AcceptError::Register(Box::new(error)));
         }
         let refusal = match judged {
-            Ok(Verdict::Merge(merge)) if merge.tree == merge_tree => {
-                return Ok(self
-                    .usable(&merged, "the merge", state.namespace_repository)?
-                    .map(|_| ())
-                    .map_err(|reason| RefusalReason::Verdict(GateRefusal::Unusable(reason))));
-            }
-            Ok(Verdict::Merge(_)) => return refuse(GateRefusal::NotTheMerge),
-            // The head is on `main` already: an `M` that changes nothing is no change, and one that
-            // changes files is not the merge.
-            Ok(Verdict::Landed) => {
-                let tip_tree = self
-                    .objects()
-                    .get_commit(&tip)
-                    .map_err(|error| failed(GateError::Read(error)))?
-                    .map(|commit| commit.tree());
-                if tip_tree == Some(merge_tree) {
-                    return refuse(GateRefusal::Level(Reason::from_message(
-                        &LevelError::NoChange,
-                    )));
-                }
-                return refuse(GateRefusal::NotTheMerge);
-            }
+            Ok(verdict) => return Ok(Ok(verdict)),
             Err(refusal) => refusal,
         };
         let verdict = match refusal {

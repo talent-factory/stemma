@@ -181,6 +181,7 @@ this table and to `GLOSSARY.md` (the English domain glossary) in the same pull r
 | verfolgt, unverfolgt | getrackt | A file in the tree of the Working-Copy-Commit, or not |
 | Ausschlussdatei | Ignore-Datei | `.stemmaignore` (ADR-012) |
 | Merge-Gate | Merge-Queue | The rule that decides whether a change lands on `main` (ADR-019) |
+| Vorschau des Urteils | Probelauf, Vorabfreigabe | What the gate on a hub would decide now for a pull request; it writes nothing and is no approval (ADR-031) |
 | Prüfergebnis | Build-Status | A statement about one commit and the tip of `main` it was tested on (ADR-019) |
 | Prüfung, Lauf | Check, Build (in prose; `check` only as the command or entry) | A run of the tests on one commit; the run is one *Lauf*, its recorded outcome a *Prüfergebnis* |
 | geprüfte Spitze | | The newest commit of `main` that a finished run covered (ADR-019) |

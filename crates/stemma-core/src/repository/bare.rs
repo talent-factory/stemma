@@ -1217,7 +1217,7 @@ fn a_link_is_no_marker_and_no_free_place_for_a_bare_repository() {
 
 /// The public methods of `Repository` that run on a bare repository, or that make or open a
 /// repository. Every other public method starts with the check of the bare repository.
-const WITHOUT_CHECK: [&str; 31] = [
+const WITHOUT_CHECK: [&str; 32] = [
     "init",
     "init_bare",
     "open",
@@ -1247,6 +1247,8 @@ const WITHOUT_CHECK: [&str; 31] = [
     "accept_ref_update",
     "accept_statement",
     "accept_anchor",
+    // The preview of the verdict about `main` runs on a bare repository only (STEMMA-452).
+    "preview_main",
     "clone_remote",
     // The namespace policy (ADR-027, STEMMA-311).
     "namespace",

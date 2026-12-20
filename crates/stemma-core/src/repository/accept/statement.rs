@@ -47,8 +47,9 @@ use crate::{Actor, AllowAll, Authorizer};
 /// way to them with every call, as it does for the record ([`RecordDestination`]).
 ///
 /// [`Repository::accept_statement`] calls both methods under the lock of the references. The
-/// reader of a range ([`held_in`]) calls [`read`](Self::read) without the lock, beside a
-/// writer, so `read` answers what is durable and nothing that is still being written.
+/// reader of a range ([`held_in`]) and the preview of the verdict about `main`
+/// ([`Repository::preview_main`]) call [`read`](Self::read) without the lock, beside a writer,
+/// so `read` answers what is durable and nothing that is still being written.
 pub trait StatementDestination {
     /// The held statements: the bytes of every one whose [`append`](Self::append) returned
     /// `Ok`, in their order, and nothing else. A repository without an accepted statement has
@@ -1653,7 +1654,12 @@ pub(super) fn read_destination(
             step: RecordStep::Read,
             source,
         })?;
-    let held = read_held(&bytes).map_err(|error| StatementError::Statements(Box::new(error)))?;
+    held_of(&bytes, last_entry)
+}
+
+/// The held statements in `bytes`, as [`read_destination`] reads them from a destination.
+pub(super) fn held_of(bytes: &[u8], last_entry: u64) -> Result<Vec<HeldStatement>, StatementError> {
+    let held = read_held(bytes).map_err(|error| StatementError::Statements(Box::new(error)))?;
     if let Some((position, number)) = out_of_order(&held, Some(last_entry)) {
         return Err(StatementError::Order { position, number });
     }

@@ -530,6 +530,55 @@ anderen Änderungen.
 Eine Signatur beurteilt der Halter der Erklärungen: Der Klon fragt das Register nach der Nummer
 des Eintrags, der eine Erklärung platziert, der Hub nach ihrem Platz in seiner Reihenfolge.
 
+\subsection[sec:verdict-preview]{Eine Vorschau des Urteils}
+
+Ein Leser ohne Klon möchte wissen, ob ein Pull Request jetzt landen würde und warum nicht.
+Ein Agent ohne Klon baut den Merge-Commit $M$ selbst und braucht vorher den Tree, den $M$ haben
+muss (ADR-015).
+Das Urteil über \type{main} schreibt aber die Blobs und Trees seines Merges in den Speicher, und
+auf dem Hub fragt es nur die annehmende Operation, wenn $M$ schon da ist.
+Die Vorschau des Urteils (\adr{031}) beantwortet die Frage vorher und schreibt nichts.
+
+\startitemize[n]
+\item Der Hub prüft, ob der Anfragende das Repository lesen darf.
+Darf er es nicht, ist die Antwort für jeden Pull Request dieselbe.
+\item Er liest ohne Sperre die gehaltenen Erklärungen und danach die Aufzeichnung.
+Die Referenzen müssen zu ihr passen, wie es die annehmende Operation verlangt;
+die Spitze $T$ von \type{main} und die Köpfe der Branches stehen dort, wo die Aufzeichnung sie
+hinterlässt.
+Ein Ref-Update, dessen Eintrag geschrieben ist und dessen Bewegungen noch fehlen, zählt als
+ausgeführt.
+Steht eine Referenz anderswo, ist der Hub beschädigt, und die Vorschau scheitert, statt
+abzulehnen.
+\item Er ruft dasselbe Urteil auf wie das Gate auf dem Hub (\in{Abschnitt}[sec:hub-gate]),
+mit denselben Eingaben, darunter der Policy des Namespace und seiner Zeit.
+Der Tree-Merge schreibt in einen Speicher, der die Dateien des Repositorys liest und das Neue im
+Arbeitsspeicher hält.
+\item Die Antwort nennt $T$ und eines von drei Ergebnissen: den Tree, den $M$ haben muss; dass
+\type{main} die Änderung schon enthält; oder die Ablehnung mit ihrem Grund, in derselben Form wie
+die Ablehnung eines Ref-Updates.
+\stopitemize
+
+Nach einer Vorschau sind die Dateien des Repositorys, die Aufzeichnung und die gehaltenen
+Erklärungen unverändert, auch wenn der Merge neue Trees ergibt.
+Die Vorschau ist keine Freigabe und kein Versprechen.
+Zwischen ihr und der Bewegung von \type{main} kann eine andere Änderung landen, eine Erklärung
+eintreffen oder eine Reservierung beginnen;
+das Gate entscheidet bei der Bewegung neu, aus dem Zustand seines eigenen Aufrufs, und nur diese
+Entscheidung steht in der Aufzeichnung.
+Der Hub signiert keine Vorschau, und keine Vorschau zählt als Beleg.
+
+\startinfobox
+Die Vorschau sieht kein $M$.
+Die drei Ablehnungen, die $M$ selbst betreffen, kommen in ihr nicht vor: $M$ hat nicht den
+einzigen Elternteil $T$, sein Tree ist nicht der saubere Merge, oder sein Register oder seine
+Policy sind nicht lesbar.
+Hat \type{main} noch keinen Commit, hält der Hub keinen Pull Request, und die Vorschau lehnt ab,
+ohne eine Spitze zu nennen.
+Eine Vorschau kostet so viel wie ein Urteil, hält aber keine Sperre und hält damit kein
+Ref-Update auf (\type{Repository::preview_main}).
+\stopinfobox
+
 \subsection{Der Ablauf}
 
 \startitemize[n]

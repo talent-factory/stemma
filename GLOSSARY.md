@@ -159,6 +159,13 @@ commits, and the reservation. The policy sets the values of the last two; changi
 (Schranke)
 _Avoid_: Limit
 
+**Preview of the verdict**:
+What the gate on a hub would decide now for an open pull request: the tree that the merge commit
+must have, that `main` holds the change already, or the reason of the refusal. It writes nothing
+and is no approval; the gate decides again when the move of `main` arrives (ADR-031). (Vorschau
+des Urteils)
+_Avoid_: Dry run, pre-approval
+
 **Approval**:
 A reviewer signs the head of a pull request. It binds that head, so a new commit on the branch
 voids it, and a reviewer never approves their own work. The signed part is a statement that

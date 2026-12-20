@@ -44,7 +44,8 @@ use crate::{lease, AllowAll, Authorizer};
 ///
 /// The accepting operation calls both methods under the lock of the references, so no other
 /// writer of the same repository runs between them. The reader of a range
-/// ([`record_in`](crate::repository::record_in)) calls [`read`](Self::read) without the lock.
+/// ([`record_in`](crate::repository::record_in)) and the preview of the verdict about `main`
+/// ([`Repository::preview_main`]) call [`read`](Self::read) without the lock.
 pub trait RecordDestination {
     /// The whole record: the bytes of every entry whose [`append`](Self::append) returned `Ok`,
     /// in their order, and nothing else. A repository without an accepted update has an empty
@@ -1006,6 +1007,7 @@ impl Repository {
                             policies: &further,
                             now: context.time,
                             namespace_repository: context.namespace_repository,
+                            heads: None,
                         };
                         let verdict = self.gate_on_hub(moved, &state)?;
                         if verdict.is_ok() {
@@ -1474,34 +1476,64 @@ impl Repository {
     /// leaves at a commit is a reference. The record is the order of the hub, so an update is
     /// judged only on a store that agrees with it.
     fn require_agreement(&self, record: &Record) -> Result<(), AcceptError> {
+        self.agreement(record, false).map(|_| ())
+    }
+
+    /// The branches and tags with their commits, as the references hold them.
+    fn found_references(&self) -> Result<BTreeMap<QualifiedName, CommitId>, AcceptError> {
         let refs = self.refs();
         let branches = refs
             .branches()?
             .into_iter()
             .map(|found| (RefKind::Branch, found));
         let tags = refs.tags()?.into_iter().map(|found| (RefKind::Tag, found));
-        let found: BTreeMap<QualifiedName, CommitId> = branches
+        Ok(branches
             .chain(tags)
             .map(|(kind, (name, commit))| (QualifiedName::new(kind, name), commit))
+            .collect())
+    }
+
+    /// The references as the record leaves them, after the check that the references agree
+    /// with it: each name stands where its last entry set it. With `pending`, a name of the last
+    /// entry may also stand where that entry found it, as a reader without the lock finds the
+    /// moves of an update that has written its entry and not moved yet; the record counts then.
+    ///
+    /// # Errors
+    ///
+    /// [`AcceptError::Diverged`] for a reference that stands elsewhere, and the error of the
+    /// references if they cannot be read.
+    fn agreement(
+        &self,
+        record: &Record,
+        pending: bool,
+    ) -> Result<BTreeMap<QualifiedName, CommitId>, AcceptError> {
+        let found = self.found_references()?;
+        let recorded: BTreeMap<QualifiedName, CommitId> = record
+            .owners
+            .iter()
+            .filter_map(|(name, owners)| {
+                owners
+                    .last()
+                    .and_then(|owner| owner.commit)
+                    .map(|commit| (name.clone(), commit))
+            })
             .collect();
-        let recorded = record.owners.iter().filter_map(|(name, owners)| {
-            owners
-                .last()
-                .and_then(|owner| owner.commit)
-                .map(|commit| (name, commit))
-        });
-        let names: BTreeSet<&QualifiedName> = found
-            .keys()
-            .chain(recorded.clone().map(|(name, _)| name))
-            .collect();
+        let last = record.last().filter(|_| pending);
+        let names: BTreeSet<&QualifiedName> = found.keys().chain(recorded.keys()).collect();
         for name in names {
-            let recorded = record
-                .owners
-                .get(name)
-                .and_then(|owners| owners.last())
-                .and_then(|owner| owner.commit);
+            let recorded = recorded.get(name).copied();
             let found = found.get(name).copied();
-            if found != recorded {
+            if found == recorded {
+                continue;
+            }
+            let not_moved_yet = last.is_some_and(|entry| {
+                entry.update().payload().moves().iter().any(|moved| {
+                    moved.name() == name
+                        && moved.new_commit() == recorded
+                        && moved.old_commit() == found
+                })
+            });
+            if !not_moved_yet {
                 return Err(AcceptError::Diverged {
                     name: name.clone(),
                     recorded,
@@ -1509,7 +1541,7 @@ impl Repository {
                 });
             }
         }
-        Ok(())
+        Ok(recorded)
     }
 
     /// Whether a policy that could not be read is damage of the store: the commit, its tree, or
@@ -1592,6 +1624,11 @@ pub use statement::{
 pub(super) use statement::{selection_of_fetch, ReceivedError};
 // The purges that a fetch recognizes, and the void statements of a clone (STEMMA-386).
 pub(super) use statement::{cuts, reached_from_all, reaches_past};
+
+// The preview of the verdict about `main` (ADR-031, STEMMA-452).
+mod preview;
+
+pub use preview::{MainPreview, PreviewContext, PreviewError};
 
 // The anchors of a log (ADR-026, STEMMA-300).
 mod anchor;
