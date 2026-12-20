@@ -7,11 +7,15 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use super::*;
+use crate::history::HistoryError;
 use crate::object::{Blob, BlobId, ObjectId, Tree, TreeId};
 use crate::oplog::ReceivedPurge;
 use crate::refs::RefKind;
 use crate::repository::accept::{reached_from_all, selection_of_fetch};
-use crate::repository::{FetchStatementsError, Fetched, HubPurge, Restored};
+use crate::repository::{
+    FetchStatementsError, Fetched, FollowPurgeError, HubPurge, PurgeError, Restored, TagPolicy,
+    UnfollowedError,
+};
 use crate::store::{sealed, RawObject, StoreError};
 use crate::testutil::DISK_MESSAGE;
 
@@ -578,6 +582,9 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
     let side = Opening::try_new(Some(repository_id()), branch("side"), root, vec![], None).unwrap();
     let side = Statement::sign(Body::Opening(side), &mia()).unwrap();
     p.submit(&side).unwrap();
+    // The clone fetches it before the purges, so its fold places the opening before them.
+    let clone = p.m.f.clone.clone();
+    p.fetch_into(&clone);
     let (_, fork) = p.fork_and_open();
     // A third branch has a commit of its own on the root. The walk would keep its opening, as
     // its head reaches no removed commit, but the kept history does not reach the head.
@@ -590,6 +597,8 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
     // there back to the root.
     let between = p.child_of("daniel", root, "docs/between.md");
     let rewritten = p.child_of("daniel", between, "docs/rewritten.md");
+    // A commit of the clone that forks below the rewritten commit, from its parent.
+    let below = p.child_of("mia", between, "docs/below.md");
     let tips = [(merged, rewritten), (rewritten, root)];
     for (index, (old, new)) in tips.into_iter().enumerate() {
         let purge = Purge::try_new(Some(repository_id()), old, new, REASON).unwrap();
@@ -601,7 +610,6 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
         }
         p.send(moves, &daniel()).unwrap();
     }
-    let clone = p.m.f.clone.clone();
     // A local branch of the clone names the new tip, so the check of the fetch finds every
     // listed commit complete without a read of the history below the own references.
     p.m.f.set("base", root);
@@ -618,7 +626,9 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
     )
     .unwrap();
     let entries = p.hub().entries();
-    let live = reached_from_all(clone.objects(), [root]).unwrap();
+    // What the listed references of the hub reach, as the fetch passes it.
+    let listed = ["main", "feature", "side", "own"].map(|name| p.hub().branch(name).unwrap());
+    let live = reached_from_all(clone.objects(), listed).unwrap();
 
     // The walks of the tips cannot judge the cuts, so the selection voids every statement before
     // them that names a commit outside the kept history, and no more (STEMMA-413).
@@ -648,6 +658,35 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
     // The fetch goes on and records both purges, where it failed before.
     let fetched = p.fetch_into(&clone);
     assert_eq!(fetched.purges.len(), 2);
+    // The fold of the clone judges by the same rule, also for the opening that an earlier
+    // fetch placed before the purges, and the plan of a local purge can read its verdict.
     assert!(!holds_open(&clone, &fork));
+    assert!(!holds_open(&clone, &own));
     assert!(holds_open(&clone, &side));
+    let log = clone.oplog().entries().unwrap();
+    assert!(clone.evidence_and_void(&log, None).unwrap().1.is_ok());
+    // The guard lets a commit on the kept history through, and refuses one that reaches the
+    // old history or the missing parent below it.
+    clone
+        .refuse_unfollowed(&[p.hub().branch("own").unwrap()])
+        .unwrap();
+    for commit in [rewritten, below] {
+        let refused = clone.refuse_unfollowed(&[commit]).unwrap_err();
+        assert!(
+            matches!(refused, UnfollowedError::Refused(_)),
+            "{refused:?}"
+        );
+    }
+    // The follow cannot rewrite a commit without its parent and fails; a new clone is the way
+    // out.
+    let follow = clone.plan_follow(&origin(), &human("ana"), &AllowAll, TagPolicy::Refuse);
+    assert!(
+        matches!(
+            follow,
+            Err(FollowPurgeError::Plan(PurgeError::History(
+                HistoryError::Missing { .. }
+            )))
+        ),
+        "{follow:?}"
+    );
 }

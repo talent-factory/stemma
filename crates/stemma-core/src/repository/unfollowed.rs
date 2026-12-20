@@ -22,7 +22,9 @@
 //! reaches the new tip of the purge, or the new tip of a later purge whose cut is judged in turn.
 //! The walk counts a commit that the command names and the store lacks as kept, as a clone may
 //! lack any commit, and a local purge removes the old objects; a missing parent of a held commit
-//! is damage.
+//! is damage, except one below a tip of the purge (STEMMA-413): the walks end there, and a commit
+//! whose history reaches such a parent counts as kept below the new history and as one that
+//! brings a removed commit below the old history only.
 //!
 //! The rule of removed and kept is the one of the local fold (STEMMA-386) and of the hub
 //! (STEMMA-384), except for an absent commit (above). The guard ends when the clone has purged
@@ -42,7 +44,7 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
-use super::accept::{reached_from_all, reaches_past};
+use super::accept::{reached_until_gap, reaches_past};
 use super::statements::recorded_cuts;
 use super::Repository;
 use crate::history::HistoryError;
@@ -138,23 +140,32 @@ impl Repository {
         }
         let store = self.objects();
         for cut in &cuts {
-            let old = reached_from_all(store, cut.old_tips()).map_err(UnfollowedError::History)?;
+            // A store that lacks a parent below a tip, as a crash while a batch of objects is put
+            // in place can leave it, ends the walk there (STEMMA-413): a commit that reaches a
+            // missing parent below the new history reaches kept history, and one that reaches a
+            // missing parent below the old history only counts as removed.
+            let old = reached_until_gap(store, cut.old_tips()).map_err(UnfollowedError::History)?;
+            let (gaps, old) = (old.gaps, old.reached);
             if old.is_empty() {
                 // The clone holds nothing of the old history: a local purge removed it, or the
                 // clone never held it.
                 continue;
             }
-            let kept: HashSet<CommitId> =
-                reached_from_all(store, cut.new_tips()).map_err(UnfollowedError::History)?;
+            let new = reached_until_gap(store, cut.new_tips()).map_err(UnfollowedError::History)?;
+            let (below_kept, kept): (HashSet<CommitId>, HashSet<CommitId>) =
+                (new.gaps, new.reached);
             if old.iter().all(|commit| kept.contains(commit)) {
                 continue;
             }
             for &commit in commits {
                 // A commit that the command names and the store lacks counts as kept: absence
-                // proves nothing in a clone. A missing parent of a held commit is damage, as in
-                // `reached_from_all`.
-                let reached = reaches_past(store, commit, &kept, &old, |_, error| match error {
+                // proves nothing in a clone. A missing parent below the new history counts as
+                // kept, one below the old history only as removed; any other missing parent of a
+                // held commit is damage, as in `reached_from_all`.
+                let reached = reaches_past(store, commit, &kept, &old, |id, error| match error {
                     HistoryError::Missing { child: None, .. } => Ok(false),
+                    HistoryError::Missing { .. } if below_kept.contains(&id) => Ok(false),
+                    HistoryError::Missing { .. } if gaps.contains(&id) => Ok(true),
                     error => Err(error),
                 })
                 .map_err(UnfollowedError::History)?;

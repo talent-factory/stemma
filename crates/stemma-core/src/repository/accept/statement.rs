@@ -514,7 +514,8 @@ pub(crate) fn cuts(held: &[HeldStatement], entries: &[RecordEntry]) -> Vec<Cut> 
 
 /// The commits that `tip` reaches, `tip` included, as far as the store holds them: none if it
 /// does not hold `tip`, which a purge and the removal of unreachable objects leave so. A missing
-/// parent of a commit that is there is damage of the history.
+/// parent of a commit that is there fails the walk; whether that is damage is for the caller to
+/// say ([`Gap`]), and [`reached_until_gap`] walks on.
 pub(super) fn reached_from(
     store: &dyn ObjectStore,
     tip: CommitId,
@@ -545,6 +546,50 @@ pub(crate) fn reached_from_all(
         }
     }
     Ok(reached)
+}
+
+/// What a walk of tips reaches in a store that may lack a parent of a commit that it holds, as
+/// that of a clone can after a crash while a batch of objects is put in place ([`Gap`],
+/// STEMMA-413).
+#[derive(Debug, Default)]
+pub(crate) struct Reach {
+    /// The commits that the tips reach, as [`reached_from_all`] gives them, where the walk ends
+    /// at a missing parent instead of failing.
+    pub(crate) reached: HashSet<CommitId>,
+    /// The missing parents of commits in `reached`.
+    pub(crate) gaps: HashSet<CommitId>,
+}
+
+/// [`reached_from_all`], where a missing parent of a held commit ends the walk on its path and is
+/// kept in [`Reach::gaps`] instead of failing it. A failure of the store still fails the walk.
+///
+/// # Errors
+///
+/// The error of the history if the store fails or a commit cannot be read.
+pub(crate) fn reached_until_gap(
+    store: &dyn ObjectStore,
+    tips: impl IntoIterator<Item = CommitId>,
+) -> Result<Reach, HistoryError> {
+    let mut reach = Reach::default();
+    let mut stack: Vec<(CommitId, Option<CommitId>)> =
+        tips.into_iter().map(|tip| (tip, None)).collect();
+    while let Some((id, child)) = stack.pop() {
+        if reach.reached.contains(&id) {
+            continue;
+        }
+        match history::read_commit(store, id, child) {
+            Ok(commit) => {
+                reach.reached.insert(id);
+                stack.extend(commit.parents().iter().map(|&parent| (parent, Some(id))));
+            }
+            Err(HistoryError::Missing { child: None, .. }) => {}
+            Err(HistoryError::Missing { child: Some(_), .. }) => {
+                reach.gaps.insert(id);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(reach)
 }
 
 /// The held statements that no longer count because a purge removed a commit that they name
@@ -626,7 +671,7 @@ pub(super) fn present_of(
 /// What a walk of the old and the new tip of a purge makes of a missing parent of a commit that
 /// the store holds (STEMMA-413).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Gap {
+pub(crate) enum Gap {
     /// Damage of the history, an error: the store of a hub holds the whole history of its
     /// references, and the verdict of a purge rests on it.
     Damage,
@@ -634,10 +679,11 @@ pub(super) enum Gap {
     /// objects is put in place, or a hub that sent a child before its parent, can leave a tip
     /// without its parents, and the hub no longer serves the removed history. Every statement
     /// before the cut that names a commit which the new tip and the present tip of `main` do not
-    /// reach is void then, as a failure must not let a statement count; the fetch goes on. Where
-    /// the walk of the new tip fails itself, only the new tip and what the present tip of `main`
-    /// reaches are kept. What the listed references of the hub reach is not: a branch can still
-    /// reach the removed history, and the hub voids a statement about it (ADR-025).
+    /// reach is void then, as a failure must not let a statement count; the fetch goes on. The
+    /// walks end at the missing parent ([`reached_until_gap`]), so the kept history is what the
+    /// new tip reaches above it. What the listed references of the hub reach is not kept: a
+    /// branch can still reach the removed history, and the hub voids a statement about it
+    /// (ADR-025).
     Unjudged,
 }
 
@@ -660,21 +706,22 @@ pub(super) fn voided_by_cut(
     if statements_before(held, cut.entry, void).is_empty() {
         return Ok(HashSet::new());
     }
-    let mut kept = HashSet::new();
-    let old = reached_from(store, cut.new).and_then(|new| {
-        kept = new;
-        reached_from(store, cut.old)
-    });
-    kept.extend(present.iter().copied());
-    match old {
-        Ok(old) => voided_within(held, cut.entry, store, live, &kept, &old, void),
-        Err(HistoryError::Missing { child: Some(_), .. }) if gap == Gap::Unjudged => {
-            // The new tip is kept by definition, even where its own walk failed.
-            kept.insert(cut.new);
-            Ok(outside_kept(held, cut.entry, &kept, void))
-        }
-        Err(error) => Err(error),
+    if gap == Gap::Damage {
+        let mut kept = reached_from(store, cut.new)?;
+        kept.extend(present.iter().copied());
+        let old = reached_from(store, cut.old)?;
+        return voided_within(held, cut.entry, store, live, &kept, &old, void);
     }
+    let new = reached_until_gap(store, [cut.new])?;
+    let old = reached_until_gap(store, [cut.old])?;
+    let mut kept = new.reached;
+    kept.extend(present.iter().copied());
+    if new.gaps.is_empty() && old.gaps.is_empty() {
+        return voided_within(held, cut.entry, store, live, &kept, &old.reached, void);
+    }
+    // The new tip is kept by definition, even where the store does not hold it.
+    kept.insert(cut.new);
+    Ok(outside_kept(held, cut.entry, &kept, void))
 }
 
 /// The held statements before the record entry `entry`, without those in `void`, that name a
@@ -687,15 +734,19 @@ fn outside_kept(
 ) -> HashSet<StatementHash> {
     statements_before(held, entry, void)
         .into_iter()
-        .filter(|one| {
-            one.statement()
-                .body()
-                .commits()
-                .iter()
-                .any(|commit| !kept.contains(commit))
-        })
+        .filter(|one| names_outside(one.statement(), kept))
         .map(HeldStatement::hash)
         .collect()
+}
+
+/// Whether `statement` names a commit outside `kept`, the rule for a cut that the walk could not
+/// judge ([`Gap::Unjudged`]); the fold of a clone applies it as well.
+pub(crate) fn names_outside(statement: &Statement, kept: &HashSet<CommitId>) -> bool {
+    statement
+        .body()
+        .commits()
+        .iter()
+        .any(|commit| !kept.contains(commit))
 }
 
 /// The held statements that lie before the record entry `entry`, name a commit, and are not in
@@ -921,7 +972,7 @@ fn evidence_of(
 /// clone fails, none that lies before a purge and names a commit is, as this selection has no way
 /// to report the error. The fetch of a clone fails instead (STEMMA-405). Where a parent below a
 /// tip of a purge is missing, none is that lies before that purge and names a commit outside the
-/// kept history, as in the fetch ([`Gap::Unjudged`], STEMMA-413).
+/// kept history, as in the fetch (`Gap::Unjudged`, STEMMA-413).
 ///
 /// `held` and `record` are what the hub answered to the two reading requests from number 1 on,
 /// `register` is the one at the tip of `main`, and `store` the store of the clone; both name

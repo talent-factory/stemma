@@ -2139,15 +2139,19 @@ Ein Klon, der sich selbst gepurgt hat oder die alte Spitze nie hatte, bekommt di
 Erklärungen also nicht zurück.
 Versagt dabei der Speicher des Klons, scheitert der Fetch, bevor sich eine Remote-Referenz oder
 das Log bewegt.
-Fehlt dagegen unter der alten oder der neuen Spitze eines Purge ein Elternteil, kann der Fetch
-diesen Purge nicht beurteilen.
+Fehlt dagegen unter der alten oder der neuen Spitze eines Purge ein Elternteil, und erreicht
+keine Referenz der Liste diese Spitze, kann der Fetch den Purge nicht beurteilen.
 Das kommt nur nach einem Absturz beim Ablegen der Objekte vor, oder wenn ein Hub ein Kind vor
 seinem Elternteil sendet, und der Hub liefert die entfernte Geschichte nicht mehr.
 Die Auswahl lässt dann jede Erklärung vor dem Purge weg, die einen Commit nennt, den weder die
-neue Spitze noch der heutige Stand von \type{main} erreicht, und der Fetch geht weiter
-(ADR-025).
+neue Spitze oberhalb der Lücke noch der heutige Stand von \type{main} erreicht, und der Fetch
+geht weiter (ADR-025).
+Der lokale Fold urteilt nach derselben Regel, auch über Erklärungen, die ein früherer Fetch
+platziert hat.
 Ohne diese Regel scheiterte jeder weitere Fetch des Klons am selben Fehler, und nur ein neuer
 Klon half.
+Fehlt der Elternteil unter einer Spitze, die eine Referenz der Liste erreicht, scheitert der Fetch
+weiterhin, denn dann fehlt dem Klon ein Teil der Geschichte, die der Hub noch hat.
 Auf dem Hub bleibt ein fehlender Elternteil ein Schaden, denn sein Speicher hält die ganze
 Geschichte seiner Referenzen.
 
@@ -2170,6 +2174,11 @@ Geschichte noch nennen.
 Ein Commit, den der Befehl nennt und der dem Speicher fehlt, gilt hier als erhalten, denn das
 Fehlen beweist in einem Klon nichts; fehlt der Elternteil eines gehaltenen Commits, ist das ein
 Schaden (Exit-Code 5).
+Ausgenommen ist ein Elternteil, der unter einer Spitze des Purge fehlt, wie oben beim Fetch:
+Die Wege enden dort, und ein Commit, dessen Geschichte ihn erreicht, gilt unter der neuen
+Geschichte als erhalten und unter der alten als entfernt.
+\type{purge --follow} kann einen Commit ohne seinen Elternteil nicht umschreiben und lehnt dann
+mit Exit-Code 5 ab; der Ausweg ist ein neuer Klon.
 Welche Commits ein Befehl mitbringt:
 \startitemize
 \item \type{merge}: die Spitzen beider Branches, ausser wenn der Branch den anderen schon hat.

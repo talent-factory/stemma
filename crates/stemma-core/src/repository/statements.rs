@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 
-use super::accept::{reached_from_all, reaches_past};
+use super::accept::{names_outside, reached_until_gap, reaches_past};
 use super::Repository;
 use crate::evidence::{self, Evidence, Merge, Placed};
 use crate::history::HistoryError;
@@ -604,9 +604,11 @@ pub(super) fn recorded_cuts(entries: &[Entry]) -> Vec<RecordedCut> {
 /// A commit that the store of the clone lacks counts as removed, as in the selection of a fetch,
 /// where no listed reference reaches it: every commit that a placed statement names came into the
 /// store with the fetch or the command that placed it, and only a purge or a damage takes it
-/// away. Where the store fails, the walk returns the failure, and the fold voids every statement
-/// before a recorded purge that names a commit ([`void_when_unjudged`]), as a failure must not
-/// let a statement count.
+/// away. Where the store lacks a parent below a tip of a purge, the walk cannot judge that purge,
+/// and every statement before it that names a commit outside the kept history is void, as in the
+/// selection of a fetch (STEMMA-413). Where the store fails, the walk returns the failure, and the
+/// fold voids every statement before a recorded purge that names a commit
+/// ([`void_when_unjudged`]), as a failure must not let a statement count.
 ///
 /// A failing run is never void: it only makes its commit red, and the line `purge` names no
 /// statement that a reader could check, so a line that no fetch wrote must not take a red tip
@@ -630,8 +632,23 @@ fn judge_void(
         if before.is_empty() {
             continue;
         }
-        let kept = reached_from_all(store, cut.new_tips())?;
-        let old = reached_from_all(store, cut.old_tips())?;
+        let new = reached_until_gap(store, cut.new_tips())?;
+        let old = reached_until_gap(store, cut.old_tips())?;
+        let mut kept = new.reached;
+        if !new.gaps.is_empty() || !old.gaps.is_empty() {
+            // The store lacks a parent below a tip, so the walk cannot judge the cut: every
+            // statement before it that names a commit outside the kept history is void, as in
+            // the selection of a fetch (`Gap::Unjudged`, STEMMA-413).
+            kept.extend(cut.new_tips());
+            void.extend(
+                before
+                    .iter()
+                    .filter(|one| names_outside(one.statement(), &kept))
+                    .map(|one| one.hash()),
+            );
+            continue;
+        }
+        let old = old.reached;
         let mut removed: HashMap<CommitId, bool> = HashMap::new();
         for one in before {
             for commit in one.statement().body().commits() {
