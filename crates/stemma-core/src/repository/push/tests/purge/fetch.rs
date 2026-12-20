@@ -650,10 +650,11 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
     assert!(!selected(&fork));
     // The cost of the rule (ADR-025): an opening that the walk would keep is void as well.
     assert!(!selected(&own));
-    // The public selection, which judges an absent commit as kept, follows the same rule.
+    // The public selection has no list, so it cannot rule out that a listed reference reaches
+    // the missing parent, and voids every statement before the purges.
     let public = statements_of_open_pulls(&held, &entries, &register_of(), clone.objects());
     let names = |opening: &Statement| public.iter().any(|one| one.hash() == opening.hash());
-    assert!(names(&side) && !names(&fork) && !names(&own));
+    assert!(!names(&side) && !names(&fork) && !names(&own));
 
     // The fetch goes on and records both purges, where it failed before.
     let fetched = p.fetch_into(&clone);
@@ -689,4 +690,49 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
         ),
         "{follow:?}"
     );
+}
+
+#[test]
+fn a_clone_that_lacks_a_parent_below_a_listed_tip_of_a_purge_fails_the_fetch() {
+    let mut p = Purging::new();
+    let (root, merged) = (p.root(), p.merged);
+    // The purge moves `main` to a rewritten history of two commits, and `main` stays there.
+    let between = p.child_of("daniel", root, "docs/between.md");
+    let rewritten = p.child_of("daniel", between, "docs/rewritten.md");
+    let purge = Purge::try_new(Some(repository_id()), merged, rewritten, REASON).unwrap();
+    let purge = Statement::sign(Body::Purge(purge), &daniel()).unwrap();
+    p.submit(&purge).unwrap();
+    p.send(vec![p.main_to(rewritten, Some(purge.hash()))], &daniel())
+        .unwrap();
+    let below = p.child_of("mia", between, "docs/below.md");
+    // The clone fetches the purge whole, and loses the parent of the new tip afterwards, which
+    // the hub still serves.
+    let clone = p.m.f.clone.clone();
+    assert_eq!(p.fetch_into(&clone).purges.len(), 1);
+    std::fs::remove_file(clone.objects().object_path(&between.object_id())).unwrap();
+    let refs = |clone: &Repository| clone.refs().remote_refs().unwrap();
+    let before = refs(&clone);
+
+    // The guard reports the damage below the remote reference `main` instead of judging a
+    // commit that reaches it (STEMMA-413).
+    let guarded = clone.refuse_unfollowed(&[below]).unwrap_err();
+    assert!(
+        matches!(
+            guarded,
+            UnfollowedError::History(HistoryError::Missing { .. })
+        ),
+        "{guarded:?}"
+    );
+
+    let error = clone
+        .fetch(&origin(), &mut p.m.f.wire, &human("ana"), &AllowAll)
+        .unwrap_err();
+
+    // The history that a listed reference reaches is damaged, not unjudged (STEMMA-413).
+    assert!(
+        matches!(&error, FetchError::Statements(inner)
+            if matches!(**inner, FetchStatementsError::History(HistoryError::Missing { .. }))),
+        "{error:?}"
+    );
+    assert_eq!(refs(&clone), before);
 }

@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 
-use super::accept::{names_outside, reached_until_gap, reaches_past};
+use super::accept::{names_outside, reached_until_gap_below, reaches_past, Reach};
 use super::Repository;
 use crate::evidence::{self, Evidence, Merge, Placed};
 use crate::history::HistoryError;
@@ -559,6 +559,32 @@ impl RecordedCut {
     pub(super) fn new_tips(&self) -> impl Iterator<Item = CommitId> + '_ {
         std::iter::once(self.purge.new).chain(self.present.iter().copied())
     }
+
+    /// What the old tips reach, where a missing parent below the old tip of the purge ends the
+    /// walk (STEMMA-413); one below the remote references `main` alone is damage.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`reached_until_gap_below`].
+    pub(super) fn old_reach(
+        &self,
+        store: &dyn crate::store::ObjectStore,
+    ) -> Result<Reach, HistoryError> {
+        reached_until_gap_below(store, [self.purge.old], self.followed.iter().copied())
+    }
+
+    /// What the new tips reach, where a missing parent below the new tip of the purge ends the
+    /// walk (STEMMA-413); one below the remote references `main` alone is damage.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`reached_until_gap_below`].
+    pub(super) fn new_reach(
+        &self,
+        store: &dyn crate::store::ObjectStore,
+    ) -> Result<Reach, HistoryError> {
+        reached_until_gap_below(store, [self.purge.new], self.present.iter().copied())
+    }
 }
 
 /// The purges that the entries `fetch` of the log recorded, and the entries `push` of `purge
@@ -632,8 +658,8 @@ fn judge_void(
         if before.is_empty() {
             continue;
         }
-        let new = reached_until_gap(store, cut.new_tips())?;
-        let old = reached_until_gap(store, cut.old_tips())?;
+        let new = cut.new_reach(store)?;
+        let old = cut.old_reach(store)?;
         let mut kept = new.reached;
         if !new.gaps.is_empty() || !old.gaps.is_empty() {
             // The store lacks a parent below a tip, so the walk cannot judge the cut: every

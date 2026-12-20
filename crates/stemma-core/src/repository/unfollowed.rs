@@ -39,12 +39,11 @@
 //!
 //! The level of this code is 3 by ADR-004 (the merge gate).
 
-use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 use std::io;
 
-use super::accept::{reached_until_gap, reaches_past};
+use super::accept::reaches_past;
 use super::statements::recorded_cuts;
 use super::Repository;
 use crate::history::HistoryError;
@@ -144,16 +143,15 @@ impl Repository {
             // in place can leave it, ends the walk there (STEMMA-413): a commit that reaches a
             // missing parent below the new history reaches kept history, and one that reaches a
             // missing parent below the old history only counts as removed.
-            let old = reached_until_gap(store, cut.old_tips()).map_err(UnfollowedError::History)?;
+            let old = cut.old_reach(store).map_err(UnfollowedError::History)?;
             let (gaps, old) = (old.gaps, old.reached);
             if old.is_empty() {
                 // The clone holds nothing of the old history: a local purge removed it, or the
                 // clone never held it.
                 continue;
             }
-            let new = reached_until_gap(store, cut.new_tips()).map_err(UnfollowedError::History)?;
-            let (below_kept, kept): (HashSet<CommitId>, HashSet<CommitId>) =
-                (new.gaps, new.reached);
+            let new = cut.new_reach(store).map_err(UnfollowedError::History)?;
+            let (below_kept, kept) = (new.gaps, new.reached);
             if old.iter().all(|commit| kept.contains(commit)) {
                 continue;
             }
@@ -164,8 +162,8 @@ impl Repository {
                 // held commit is damage, as in `reached_from_all`.
                 let reached = reaches_past(store, commit, &kept, &old, |id, error| match error {
                     HistoryError::Missing { child: None, .. } => Ok(false),
-                    HistoryError::Missing { .. } if below_kept.contains(&id) => Ok(false),
-                    HistoryError::Missing { .. } if gaps.contains(&id) => Ok(true),
+                    HistoryError::Missing { .. } if below_kept.contains_key(&id) => Ok(false),
+                    HistoryError::Missing { .. } if gaps.contains_key(&id) => Ok(true),
                     error => Err(error),
                 })
                 .map_err(UnfollowedError::History)?;
