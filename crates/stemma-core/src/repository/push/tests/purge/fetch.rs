@@ -579,6 +579,13 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
     let side = Statement::sign(Body::Opening(side), &mia()).unwrap();
     p.submit(&side).unwrap();
     let (_, fork) = p.fork_and_open();
+    // A third branch has a commit of its own on the root. The walk would keep its opening, as
+    // its head reaches no removed commit, but the kept history does not reach the head.
+    let own = p.child_of("mia", root, "docs/own.md");
+    p.create("heads/own", own, &mia());
+    let own = Opening::try_new(Some(repository_id()), branch("own"), own, vec![], None).unwrap();
+    let own = Statement::sign(Body::Opening(own), &mia()).unwrap();
+    p.submit(&own).unwrap();
     // The first purge moves `main` to a rewritten history of two commits, the second one from
     // there back to the root.
     let between = p.child_of("daniel", root, "docs/between.md");
@@ -629,6 +636,12 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
     };
     assert!(selected(&side));
     assert!(!selected(&fork));
+    // The cost of the rule (ADR-025): an opening that the walk would keep is void as well.
+    assert!(!selected(&own));
+    // The public selection, which judges an absent commit as kept, follows the same rule.
+    let public = statements_of_open_pulls(&held, &entries, &register_of(), clone.objects());
+    let names = |opening: &Statement| public.iter().any(|one| one.hash() == opening.hash());
+    assert!(names(&side) && !names(&fork) && !names(&own));
 
     // The fetch goes on and records both purges, where it failed before.
     let fetched = p.fetch_into(&clone);

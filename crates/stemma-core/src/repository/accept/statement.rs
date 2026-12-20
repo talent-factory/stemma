@@ -634,7 +634,8 @@ pub(super) enum Gap {
     /// objects is put in place, or a hub that sent a child before its parent, can leave a tip
     /// without its parents, and the hub no longer serves the removed history. Every statement
     /// before the cut that names a commit which the new tip and the present tip of `main` do not
-    /// reach is void then, as a failure must not let a statement count; the fetch goes on.
+    /// reach is void then, as a failure must not let a statement count; the fetch goes on. Where
+    /// the walk of the new tip fails itself, only what the present tip of `main` reaches is kept.
     Unjudged,
 }
 
