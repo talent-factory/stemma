@@ -2262,8 +2262,21 @@ Purge weiterging, bleibt es bei der Regel über die neue Geschichte
 Die Commits dazwischen kamen nicht mit einem Abruf von \type{main} in den Klon, also berührt
 sein Purge nichts, was er nicht prüfen kann.
 Eine Ausnahme ist ein eigener Commit, der \type{main} auf dem Hub über einen anderen Branch
-erreicht hat: \type{--follow} sieht ihn nicht und meldet, es gebe nichts zu purgen; für ihn
-nennt die Meldung \type{purge BLOB --apply} mit der ID des Blobs vom Owner.
+erreicht hat: \type{--follow} sieht ihn nicht, und für ihn bleibt \type{purge BLOB --apply}
+mit der ID des Blobs vom Owner.
+Der Befehl erkennt den Fall aber (entschieden mit dem Autor am 19.~Dezember 2026).
+Der Purge auf dem Hub muss jeden Branch bewegen oder löschen, der einen entfernten Commit
+erreicht, und der Eintrag \type{fetch} der Aufzeichnung hält den alten Commit dieses Branches
+fest.
+Findet \type{--follow} nichts zu purgen, hält der Klon aber einen solchen alten Commit, den
+weder die neue Geschichte noch ein Remote-Branch des Remotes erreicht, nach dem Fetch oder heute,
+warnt der Befehl, statt zu melden, es gebe nichts zu purgen.
+Leitet \type{--follow} Blobs ab, sucht es nicht nach solchen Branches.
+Die Warnung nennt den Branch und \type{purge BLOB --apply}.
+Die alte und die neue Geschichte und der Schutz vor dem Mitbringen bleiben dabei, wie sie sind:
+Ein Branch, den der Hub aus einem anderen Grund neu aufgespielt oder gelöscht hat, sieht gleich
+aus und würde sonst \type{--follow}, \type{push} und \type{merge} zu Unrecht ablehnen lassen.
+Als Warnung ist er nur ein Hinweis.
 \stopitemize
 
 Stimmt eine Umschreibung nicht, hat der Owner die Geschichte anders umgeschrieben als ein Purge,

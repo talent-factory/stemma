@@ -41,11 +41,18 @@ impl Purging {
     /// Lands a second pull request of Mia on `main` of the hub through the clone of Daniel, so
     /// that `main` moves past the merge, and returns its tip.
     pub(super) fn land_another(&mut self) -> CommitId {
+        self.land_another_with(|_| {})
+    }
+
+    /// [`land_another`](Self::land_another), which calls `pushed` once the branch `second` is on
+    /// the hub and before it is merged into `main`.
+    pub(super) fn land_another_with(&mut self, pushed: impl FnOnce(&mut Self)) -> CommitId {
         let tip = self.merged;
         let head = self.child_of("mia", tip, "docs/b.md");
         self.m.f.set("second", head);
         let target = PushTarget::new(name("heads/second"), Some(head));
         self.m.f.push_by(&mia(), &[target], PIECE_BYTES).unwrap();
+        pushed(self);
         let clone = self.m.f.clone.clone();
         let opening =
             Opening::try_new(Some(repository_id()), branch("second"), head, vec![], None).unwrap();
