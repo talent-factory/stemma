@@ -3735,9 +3735,17 @@ eine andere Eröffnung (ADR-025).
 \type{close} beendet einen offenen Pull Request ohne Merge; das darf der Eröffner und, wo ein
 Register besteht, ein Owner.
 \type{approve} gibt den Kopf frei, den der Branch beim Aufruf hat. Die Freigabe bindet sich an
-diesen Kopf; jeder spätere Commit macht sie ungültig. Wer den Pull Request öffnete oder einen
-Commit darin schrieb, gibt ihn nicht selbst frei. Die Signatur der Freigabe ist Teil ihrer
-Erklärung; eine Beweisdatei schreibt der Befehl nicht.
+diesen Kopf; jeder spätere Commit macht sie ungültig.
+Hat der Klon keinen Branch dieses Namens und nennt die Eröffnung das Repository eines Hubs,
+ist der Kopf der Commit von \type{remotes/REMOTE/heads/BRANCH}:
+bei \type{approve} der des Remotes, an das die Erklärung geht (\type{--remote}),
+sonst der aller Remotes mit diesem Repository, wenn sie sich einig sind.
+So gibt ein Reviewer einen geholten Pull Request ohne eigenen Branch frei,
+und \type{list} zählt dessen Freigaben ebenso.
+Ein lokaler Branch geht vor, auch wenn \type{--remote} ein Remote nennt.
+Für \type{merge} braucht der Klon den Branch dagegen noch.
+Wer den Pull Request öffnete oder einen Commit darin schrieb, gibt ihn nicht selbst frei.
+Die Signatur der Freigabe ist Teil ihrer Erklärung; eine Beweisdatei schreibt der Befehl nicht.
 \type{merge} führt den Pull Request durch das Merge-Gate (ADR-019): Das Gate mergt den Branch auf
 die Spitze von \type{main}, prüft, ob ein Ergebnis einer Prüfung für diese Stufe und diese Spitze
 zählt, bewegt \type{main} in einem Schritt und schreibt \type{pr-merge}. Hat \type{main} die
@@ -3874,7 +3882,12 @@ denn \type{op restore} setzt den Eintrag nur in diesem Worktree zurück.
 \type{main} ist, wenn für den Branch schon ein Pull Request offen ist, wenn der Akteur den
 Branch nicht schreiben darf, wenn die Nummer unbekannt ist oder der Pull Request nicht mehr offen
 ist, wenn dieselbe Eröffnung schon einen Pull Request ergab, der beendet ist,
-wenn ein Reviewer im Register fehlt, wenn die Freigabe gegen das Verbot der
+wenn ein Reviewer im Register fehlt,
+wenn bei \type{approve} ohne lokalen Branch keine Remote-Referenz des Branches besteht
+(\type{fetch it, or make the branch}) oder zwei Remotes verschiedene Köpfe nennen
+(\type{name different heads}; ein \type{fetch}, nach dem sie sich einig sind,
+\type{--remote} oder ein lokaler Branch am geprüften Kopf löst das),
+wenn die Freigabe gegen das Verbot der
 Selbstfreigabe verstösst, wenn in einem durchsetzenden Repository der Schlüssel fehlt oder die
 Signatur das Register nicht überzeugt, wenn der Branch sich während der Signatur bewegte, wenn
 der Branch seit dem Öffnen einen neuen Kopf hat, wenn der Merge einen Konflikt enthält und wenn
@@ -3914,7 +3927,8 @@ und die Meldung beginnt mit \type{pull request N is merged}.
 Diesen Aufruf wiederholt man nicht, denn der Pull Request ist nicht mehr offen;
 nach einem gescheiterten Wechsel schliesst \type{switch main} im Worktree ihn ab.
 Kann \type{pr list} die Freigaben eines Pull Requests nicht zählen (der Branch fehlt zum
-Beispiel), nennt die Zeile den Grund statt der Zahl, und die übrigen Zeilen bleiben.
+Beispiel im Klon und als Remote-Referenz), nennt die Zeile den Grund statt der Zahl,
+und die übrigen Zeilen bleiben.
 
 {\bf Merge über einen Hub.}
 Nennt die Eröffnung das Repository eines Hubs, landet \type{pr merge} den Pull Request zuerst auf

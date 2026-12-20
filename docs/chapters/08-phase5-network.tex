@@ -4045,13 +4045,13 @@ Daniel soll sie danach über den Hub nach \type{main} bringen.
 {\bf Die Befehle.}
 Ana schreibt das Ergebnis ihrer Prüfung für den Kopf des Pull Request, auf der Spitze von
 \type{main}, wie sie der Hub hat.
-Für die Freigabe braucht sie den Branch auch lokal, denn \type{pr list} und \type{pr approve}
-lesen den Kopf aus dem lokalen Branch:
+Einen lokalen Branch braucht sie dafür nicht: Fehlt er, lesen \type{pr list} und
+\type{pr approve} den Kopf aus der Remote-Referenz \type{remotes/origin/heads/feat}.
+Ana legt ihn trotzdem an, weil sie die Änderung in ihrem Arbeitsverzeichnis ansehen will:
 
 \starttyping
 $ stemma pr list
-4 open feat df0e2f6a72ba by human daniel approvals unknown (the branch
-  `feat` does not exist) id 765615da03b8 hub
+4 open feat df0e2f6a72ba by human daniel approvals 0 id 765615da03b8 hub
 $ stemma check record remotes/origin/heads/feat \
 >     --base remotes/origin/heads/main --result pass \
 >     --key ../keys/ana --remote origin
@@ -4390,7 +4390,8 @@ Submitted to `origin`:
   pr-approval 13bbb0640285: held as 6 (record 6, human ana)
 \stoptyping
 
-Ana legt den Branch \type{schluessel} an, damit \type{pr approve} den Kopf findet.
+Ana legt den Branch \type{schluessel} an, um die Änderung anzusehen;
+\type{pr approve} fände den Kopf auch ohne ihn in der Remote-Referenz.
 Ein Befehl, der eine Erklärung für einen Hub signiert, prüft die Signatur wie der Hub gegen das
 Register von $T$, das die Remote-Referenz \type{remotes/origin/heads/main} seit dem letzten Fetch
 nennt.

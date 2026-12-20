@@ -1116,7 +1116,10 @@ fn a_branch_at_a_fetched_commit_makes_its_maker_no_writer_of_it() {
     repository
         .update_branch(&operation, &feat, None, feature, &ana, &AllowAll)
         .unwrap();
-    assert_eq!(repository.pull_authors(&feature).unwrap(), vec![daniel()]);
+    assert_eq!(
+        repository.pull_authors(&feature, None).unwrap(),
+        vec![daniel()]
+    );
 
     // A commit that Ana puts on top of the fetched ones is hers, although it names Daniel as its
     // author: only the entry of her branch can count her.
@@ -1137,7 +1140,7 @@ fn a_branch_at_a_fetched_commit_makes_its_maker_no_writer_of_it() {
         .update_branch(&operation, &feat, Some(feature), more, &ana, &AllowAll)
         .unwrap();
     assert_eq!(
-        repository.pull_authors(&more).unwrap(),
+        repository.pull_authors(&more, None).unwrap(),
         vec![daniel(), ana.clone()]
     );
 
@@ -1148,7 +1151,10 @@ fn a_branch_at_a_fetched_commit_makes_its_maker_no_writer_of_it() {
         .fetch(&origin(), &mut hub.transport(), &ana, &AllowAll)
         .unwrap();
     assert!(fetched.entry.is_some());
-    assert_eq!(repository.pull_authors(&more).unwrap(), vec![daniel(), ana]);
+    assert_eq!(
+        repository.pull_authors(&more, None).unwrap(),
+        vec![daniel(), ana]
+    );
 }
 
 /// A remote reference that names a commit which the store does not hold any more (a purge removed
@@ -1194,7 +1200,7 @@ fn a_fetched_commit_that_the_store_lost_does_not_stop_the_count_of_writers() {
         .unwrap();
     // The clone has no local `main`, so the commit of Daniel below is brought as well.
     assert_eq!(
-        repository.pull_authors(&other).unwrap(),
+        repository.pull_authors(&other, None).unwrap(),
         vec![ana, daniel()]
     );
 }

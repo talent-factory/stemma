@@ -366,6 +366,18 @@ Erklärung.
 Die Freigabe ist an diesen Kopf gebunden: Kommt ein Commit auf den Branch, ist der Kopf ein
 anderer, und jede Freigabe des alten zählt nicht mehr.
 Wer den neuen Kopf geprüft hat, gibt ihn neu frei.
+Den aktuellen Kopf liest der Kern aus dem Branch des Klons.
+Hat der Klon keinen Branch dieses Namens und nennt die Eröffnung das Repository eines Hubs,
+liest er ihn aus der Remote-Referenz \type{remotes/<remote>/heads/<branch>}:
+aus der des Remotes, an das die Freigabe geht, oder, wenn keins genannt ist,
+aus denen aller Remotes, die dieses Repository haben.
+Wer einen Pull Request mit \type{fetch} geholt hat, gibt ihn also frei,
+ohne zuerst einen Branch anzulegen; \type{pr list} zählt seine Freigaben ebenso.
+Ein lokaler Branch geht vor, auch vor einem genannten Remote, denn ihn sieht der Reviewer an.
+Den Merge macht der Klon dagegen weiterhin nur über einen lokalen Branch.
+Nennen zwei solche Remotes verschiedene Commits, ist der Kopf unklar,
+und der Kern schreibt nichts, bis ein \type{fetch} die Remotes einig macht
+oder ein genanntes Remote oder ein lokaler Branch ihn festlegt.
 Der Kern prüft beim Schreiben unter \type{refs.lock}:
 
 \startitemize
@@ -375,6 +387,13 @@ keine Signatur und damit keinen Zeitraum, in dem sich der Kopf bewegen könnte.
 \item Niemand gibt seine eigene Arbeit frei: Der Reviewer ist weder der Eröffner noch der Autor
 eines Commits, den der Pull Request mitbringt (das sind die Commits, die der Kopf erreicht und
 \type{main} nicht).
+Bei einem Pull Request eines Hubs zählt neben dem lokalen \type{main} auch \type{main} des Hubs,
+wie der Klon es zuletzt geholt hat (\type{remotes/<remote>/heads/main}):
+das des Remotes, an das die Freigabe oder der Merge geht, sonst das aller Remotes des Hubs,
+denn der Hub urteilt nach seinem eigenen \type{main}.
+Ein Commit davon, den ein Purge entfernt hat, beendet nur den Weg durch die Geschichte.
+Wer nur geholt hat und dessen eigener Commit über einen anderen Klon schon in \type{main} des
+Hubs liegt, gilt deshalb nicht als Autor des Pull Request.
 Als Schreiber eines solchen Commits zählt auch der Akteur des Eintrags im Log, der den Commit
 als erster unter irgendeinen Branch, ein Tag oder die Working Copy gebracht hat; ein späterer
 Branch auf demselben Commit, etwa zum Ansehen, zählt nicht.

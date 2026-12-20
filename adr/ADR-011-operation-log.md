@@ -637,7 +637,10 @@ branch main b3:8cb4…b3e8 b3:b5f2…e662
     in between leaves an approval without a proof, which does not count.
   - **The recount does not trust the writer** (`Repository::recount_approvals`,
     `pull::recount`). Only an open pull request is recounted: the authors are the commits that
-    `main` lacks, and after a merge `main` has them all. An approval counts if it names the head
+    `main` lacks, and after a merge `main` has them all. For a pull request of a hub, `main` is
+    also `main` of the hub as the clone last fetched it (`remotes/<remote>/heads/main` of the
+    remote that the approval or the merge goes to, else of every remote of the hub), since the
+    hub judges by its own `main` (STEMMA-418). An approval counts if it names the head
     of the branch now, its reviewer passes the ban on self-approval again, its
     proof holds against the register, and no earlier approval of the same identity counts. So an
     entry that was written by hand counts only if it passes the same questions. The recount

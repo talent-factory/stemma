@@ -706,9 +706,9 @@ impl Repository {
             .map_err(GateError::Unfollowed)?;
         let heads: BTreeMap<BranchName, CommitId> = self.refs().branches()?.into_iter().collect();
         // The writers are read for the ban on self-approval, which only a register and a policy
-        // ask for.
+        // ask for. This gate merges into the local `main`, so only that `main` is known.
         let writers = match (fixed, register) {
-            (None, Some(_)) => self.pull_authors(&head)?,
+            (None, Some(_)) => self.pull_authors(&head, None)?,
             _ => Vec::new(),
         };
 

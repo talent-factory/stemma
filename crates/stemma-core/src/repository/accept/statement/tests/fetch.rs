@@ -795,3 +795,421 @@ fn op_verify_counts_a_received_statement_without_a_signature_as_unsigned() {
         .unwrap();
     assert_eq!((verified.unsigned, verified.unproven), (1, 0));
 }
+
+/// A reviewer who fetched a pull request of a hub reviews it without a local branch of its head:
+/// the head is the commit of the remote reference (STEMMA-418). The opener and the author of
+/// its commit are still refused (ADR-004 rule 4), and a local branch of that name comes first.
+#[test]
+fn a_fetched_pull_request_is_reviewed_without_a_local_branch_of_its_head() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    assert!(clone.refs().branch(&branch("feature")).unwrap().is_none());
+
+    // The list knows the pull request, and the recount reads its head from the remote.
+    let pulls = clone.pull_requests(None).unwrap();
+    assert_eq!(pulls.len(), 1);
+    assert_eq!(pulls[0].id(), held.hash());
+    assert_eq!(
+        clone.recount_approvals(held.hash(), None).unwrap().count(),
+        0
+    );
+
+    // Mia opened it and Ana wrote its commit: neither approves it, and nothing is written.
+    let before = state(&clone);
+    for (reviewer, reason) in [
+        ("mia", crate::allowed::SelfApproval::Opener),
+        ("ana", crate::allowed::SelfApproval::Author),
+    ] {
+        let error = clone
+            .approve_pull(
+                held.hash(),
+                &Actor::human(reviewer).unwrap(),
+                None,
+                None,
+                &AllowAll,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&error, PullError::SelfApproval { reason: found, .. } if *found == reason),
+            "{reviewer}: {error}"
+        );
+    }
+    assert_eq!(state(&clone), before);
+
+    // Zoe approves the head that the remote reference names, and the approval counts.
+    let entry = clone
+        .approve_pull(
+            held.hash(),
+            &Actor::human("zoe").unwrap(),
+            None,
+            None,
+            &AllowAll,
+        )
+        .unwrap();
+    assert_eq!(entry.pull().unwrap().commit(), Some(&started.feature));
+    assert_eq!(
+        clone.recount_approvals(held.hash(), None).unwrap().count(),
+        1
+    );
+
+    // A local branch of that name is what a reviewer looks at, and it comes first.
+    let operation = crate::oplog::OperationName::try_new("branch").unwrap();
+    clone
+        .update_branch(
+            &operation,
+            &branch("feature"),
+            None,
+            started.root,
+            &Actor::human("zoe").unwrap(),
+            &AllowAll,
+        )
+        .unwrap();
+    let recount = clone.recount_approvals(held.hash(), None).unwrap();
+    assert_eq!(recount.count(), 0);
+}
+
+/// Two remotes of the same repository that name different heads for the branch of a pull
+/// request leave its head unclear: the approval is refused and nothing is written (STEMMA-418).
+#[test]
+fn remotes_that_disagree_on_the_head_refuse_the_approval() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    // A second remote of the same repository, whose reference names the root.
+    let meta = dir.path().join("clone").join(crate::object::METADATA_DIR);
+    fs::copy(meta.join("remotes/origin"), meta.join("remotes/mirror")).unwrap();
+    let origin_ref = meta.join("refs/remotes/origin/heads/feature");
+    let mut value = crate::remote::RemoteRef::parse(&fs::read(&origin_ref).unwrap()).unwrap();
+    value.commit = started.root;
+    let mirror_ref = meta.join("refs/remotes/mirror/heads/feature");
+    fs::create_dir_all(mirror_ref.parent().unwrap()).unwrap();
+    fs::write(&mirror_ref, value.encode()).unwrap();
+
+    let before = state(&clone);
+    let error = clone
+        .approve_pull(
+            held.hash(),
+            &Actor::human("zoe").unwrap(),
+            None,
+            None,
+            &AllowAll,
+        )
+        .unwrap_err();
+    let PullError::UnclearHead {
+        branch: named,
+        heads,
+    } = &error
+    else {
+        panic!("{error}");
+    };
+    assert_eq!(named, &branch("feature"));
+    let mirror = RemoteName::try_new("mirror").unwrap();
+    assert_eq!(
+        heads,
+        &[(mirror, started.root), (origin(), started.feature)]
+    );
+    assert!(
+        error.to_string().contains(&started.root.to_string()),
+        "{error}"
+    );
+    assert_eq!(state(&clone), before);
+
+    // The remote that is named decides, and a remote without the reference gives no head.
+    let zoe = Actor::human("zoe").unwrap();
+    let other = RemoteName::try_new("other").unwrap();
+    let error = clone
+        .approve_pull_from(held.hash(), Some(&other), &zoe, None, None, &AllowAll)
+        .unwrap_err();
+    assert!(
+        matches!(&error, PullError::NoSuchHead { remote: Some(named), .. } if *named == other),
+        "{error}"
+    );
+    assert!(error.to_string().contains("the remote `other`"), "{error}");
+    assert_eq!(state(&clone), before);
+    let entry = clone
+        .approve_pull_from(held.hash(), Some(&origin()), &zoe, None, None, &AllowAll)
+        .unwrap();
+    assert_eq!(entry.pull().unwrap().commit(), Some(&started.feature));
+    // The recount names no remote, so it stays unclear until the remotes agree.
+    assert!(matches!(
+        clone.recount_approvals(held.hash(), None),
+        Err(PullError::UnclearHead { .. })
+    ));
+    value.commit = started.feature;
+    fs::write(&mirror_ref, value.encode()).unwrap();
+    assert_eq!(
+        clone.recount_approvals(held.hash(), None).unwrap().count(),
+        1
+    );
+}
+
+/// A remote of another repository gives no head of the pull request, whether it is named or
+/// not; and without any remote reference of the branch the head is missing, with the advice to
+/// fetch it (STEMMA-418).
+#[test]
+fn only_a_remote_of_the_repository_of_the_pull_request_gives_its_head() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    // A remote of another hub, whose branch of the same name is at the root.
+    let meta = dir.path().join("clone").join(crate::object::METADATA_DIR);
+    let config = fs::read_to_string(meta.join("remotes/origin")).unwrap();
+    let foreign = config.replace(REPOSITORY, &"ff".repeat(16));
+    assert_ne!(foreign, config);
+    fs::write(meta.join("remotes/foreign"), foreign).unwrap();
+    let origin_ref = meta.join("refs/remotes/origin/heads/feature");
+    let mut value = crate::remote::RemoteRef::parse(&fs::read(&origin_ref).unwrap()).unwrap();
+    value.commit = started.root;
+    let foreign_ref = meta.join("refs/remotes/foreign/heads/feature");
+    fs::create_dir_all(foreign_ref.parent().unwrap()).unwrap();
+    fs::write(&foreign_ref, value.encode()).unwrap();
+
+    // Unnamed, it is left out, and the head is clear.
+    assert_eq!(
+        clone.recount_approvals(held.hash(), None).unwrap().count(),
+        0
+    );
+    // Named, it gives no head, and nothing is written.
+    let zoe = Actor::human("zoe").unwrap();
+    let before = state(&clone);
+    let error = clone
+        .approve_pull_from(
+            held.hash(),
+            Some(&RemoteName::try_new("foreign").unwrap()),
+            &zoe,
+            None,
+            None,
+            &AllowAll,
+        )
+        .unwrap_err();
+    assert!(matches!(error, PullError::NoSuchHead { .. }), "{error}");
+    assert_eq!(state(&clone), before);
+    let entry = clone
+        .approve_pull(held.hash(), &zoe, None, None, &AllowAll)
+        .unwrap();
+    assert_eq!(entry.pull().unwrap().commit(), Some(&started.feature));
+
+    // Without the reference of `origin`, no remote of the repository gives the head.
+    fs::remove_file(&origin_ref).unwrap();
+    let before = state(&clone);
+    let error = clone
+        .approve_pull(held.hash(), &zoe, None, None, &AllowAll)
+        .unwrap_err();
+    assert!(matches!(error, PullError::NoSuchHead { .. }), "{error}");
+    assert!(
+        error.to_string().contains("fetch it, or make the branch"),
+        "{error}"
+    );
+    assert_eq!(state(&clone), before);
+    assert!(matches!(
+        clone.recount_approvals(held.hash(), None),
+        Err(PullError::NoSuchHead { .. })
+    ));
+}
+
+/// A remote reference that moves between the signature and the lock refuses the approval, as a
+/// branch that moves does: the head is read again under the lock (STEMMA-418). The move comes
+/// from the authorizer, which the approval asks between the two.
+#[test]
+fn a_remote_reference_that_moves_while_approving_refuses_the_approval() {
+    struct Moving {
+        reference: std::path::PathBuf,
+        to: crate::remote::RemoteRef,
+    }
+
+    impl crate::Authorizer for Moving {
+        fn authorize(
+            &self,
+            _actor: &Actor,
+            _operation: &crate::oplog::OperationName,
+            _target: &str,
+        ) -> crate::Decision {
+            fs::write(&self.reference, self.to.encode()).unwrap();
+            crate::Decision::Allow
+        }
+    }
+
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    let meta = dir.path().join("clone").join(crate::object::METADATA_DIR);
+    let reference = meta.join("refs/remotes/origin/heads/feature");
+    let mut to = crate::remote::RemoteRef::parse(&fs::read(&reference).unwrap()).unwrap();
+    to.commit = started.root;
+
+    let before = state(&clone);
+    let zoe = Actor::human("zoe").unwrap();
+    let error = clone
+        .approve_pull(held.hash(), &zoe, None, None, &Moving { reference, to })
+        .unwrap_err();
+    assert!(matches!(error, PullError::HeadMoved { .. }), "{error}");
+    // Only the reference moved: no entry and no statement.
+    let after = state(&clone);
+    assert_eq!((after.0, &after.1), (before.0, &before.1));
+    // A new try approves the new head.
+    let entry = clone
+        .approve_pull(held.hash(), &zoe, None, None, &AllowAll)
+        .unwrap();
+    assert_eq!(entry.pull().unwrap().commit(), Some(&started.root));
+}
+
+/// A pull request of the clone itself names no hub, so a remote reference of its branch gives
+/// no head: without the branch it is still the branch that is missing (STEMMA-418).
+#[test]
+fn a_pull_request_without_a_hub_takes_no_head_from_a_remote_reference() {
+    let (mut started, _) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    let zoe = Actor::human("zoe").unwrap();
+    let operation = crate::oplog::OperationName::try_new("branch").unwrap();
+    let solo = branch("solo");
+    clone
+        .update_branch(&operation, &solo, None, started.feature, &zoe, &AllowAll)
+        .unwrap();
+    let number = clone
+        .open_pull(&solo, &zoe, vec![], None, None, None, &AllowAll)
+        .unwrap()
+        .number();
+    assert!(clone
+        .pull_requests(None)
+        .unwrap()
+        .iter()
+        .any(|pull| pull.number() == number && pull.repository().is_none()));
+    // The remote reference of `origin` for the same name, at the same commit.
+    let meta = dir.path().join("clone").join(crate::object::METADATA_DIR);
+    fs::create_dir_all(meta.join("refs/remotes/origin/heads")).unwrap();
+    fs::copy(
+        meta.join("refs/remotes/origin/heads/feature"),
+        meta.join("refs/remotes/origin/heads/solo"),
+    )
+    .unwrap();
+    clone
+        .delete_branch(
+            &operation,
+            &solo,
+            started.feature.object_id(),
+            &zoe,
+            &AllowAll,
+        )
+        .unwrap();
+
+    let before = state(&clone);
+    let error = clone
+        .approve_pull(number, &Actor::human("ana").unwrap(), None, None, &AllowAll)
+        .unwrap_err();
+    assert!(matches!(error, PullError::NoSuchBranch { .. }), "{error}");
+    assert_eq!(state(&clone), before);
+    assert!(matches!(
+        clone.recount_approvals(number, None),
+        Err(PullError::NoSuchBranch { .. })
+    ));
+}
+
+/// A commit that reached `main` on the hub is no part of a pull request of that hub, even where
+/// the local `main` of the clone lacks it: its author may approve what the pull request brings on
+/// top of it (STEMMA-418). The `main` of a remote of another repository does not count.
+#[test]
+fn a_commit_in_main_of_the_hub_makes_its_author_no_writer_of_the_pull_request() {
+    let (mut started, held) = opened();
+    let dir = TempDir::new();
+    let (clone, _) = clone_of(&dir, &mut started.wire);
+    // Daniel's commit on top of Ana's, as the new head of the pull request.
+    let objects = clone.objects();
+    let tree = objects
+        .get_commit(&started.feature)
+        .unwrap()
+        .unwrap()
+        .tree();
+    let commit = crate::object::Commit::try_new(
+        tree,
+        vec![started.feature],
+        crate::change::ChangeId::generate().unwrap(),
+        actor(),
+        2,
+        "more",
+    )
+    .unwrap();
+    let more = objects.put_commit(&commit).unwrap();
+    let meta = dir.path().join("clone").join(crate::object::METADATA_DIR);
+    let origin_ref = meta.join("refs/remotes/origin/heads/feature");
+    let mut value = crate::remote::RemoteRef::parse(&fs::read(&origin_ref).unwrap()).unwrap();
+    value.commit = more;
+    fs::write(&origin_ref, value.encode()).unwrap();
+    let ana = Actor::human("ana").unwrap();
+    let refused = |clone: &Repository| {
+        let error = clone
+            .approve_pull(held.hash(), &ana, None, None, &AllowAll)
+            .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                PullError::SelfApproval {
+                    reason: crate::allowed::SelfApproval::Author,
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    };
+    // Ana's commit is not in `main` anywhere the clone knows of: she wrote part of the head.
+    refused(&clone);
+
+    // `main` of a remote of another hub holds her commit; that hub judges no such statement.
+    let config = fs::read_to_string(meta.join("remotes/origin")).unwrap();
+    fs::write(
+        meta.join("remotes/foreign"),
+        config.replace(REPOSITORY, &"ff".repeat(16)),
+    )
+    .unwrap();
+    value.commit = started.feature;
+    let foreign_main = meta.join("refs/remotes/foreign/heads/main");
+    fs::create_dir_all(foreign_main.parent().unwrap()).unwrap();
+    fs::write(&foreign_main, value.encode()).unwrap();
+    refused(&clone);
+
+    // A second remote of the hub, `mirror`, has the same head, and its `main` names a commit that
+    // a purge removed (ADR-014): the walk ends there and refuses nothing for it.
+    fs::write(meta.join("remotes/mirror"), &config).unwrap();
+    let mirror_feature = meta.join("refs/remotes/mirror/heads/feature");
+    fs::create_dir_all(mirror_feature.parent().unwrap()).unwrap();
+    fs::write(&mirror_feature, fs::read(&origin_ref).unwrap()).unwrap();
+    let lost = crate::object::Commit::try_new(
+        tree,
+        vec![started.root],
+        crate::change::ChangeId::generate().unwrap(),
+        actor(),
+        3,
+        "lost",
+    )
+    .unwrap();
+    let lost = objects.put_commit(&lost).unwrap();
+    assert!(objects.remove(&lost.object_id()).unwrap());
+    value.commit = lost;
+    fs::write(meta.join("refs/remotes/mirror/heads/main"), value.encode()).unwrap();
+    refused(&clone);
+
+    // The fetch of `origin` shows her commit in `main` of the hub: the pull request brings only
+    // Daniel's commit. Named, `mirror` judges by its own `main`, which lacks her commit; unnamed,
+    // every remote of the hub counts, and Ana approves.
+    value.commit = started.feature;
+    fs::write(meta.join("refs/remotes/origin/heads/main"), value.encode()).unwrap();
+    let mirror = RemoteName::try_new("mirror").unwrap();
+    let error = clone
+        .approve_pull_from(held.hash(), Some(&mirror), &ana, None, None, &AllowAll)
+        .unwrap_err();
+    assert!(matches!(error, PullError::SelfApproval { .. }), "{error}");
+    let entry = clone
+        .approve_pull(held.hash(), &ana, None, None, &AllowAll)
+        .unwrap();
+    assert_eq!(entry.pull().unwrap().commit(), Some(&more));
+    assert_eq!(
+        clone.recount_approvals(held.hash(), None).unwrap().count(),
+        1
+    );
+    // Daniel wrote the head, so he still does not approve it.
+    let error = clone
+        .approve_pull(held.hash(), &actor(), None, None, &AllowAll)
+        .unwrap_err();
+    assert!(matches!(error, PullError::SelfApproval { .. }), "{error}");
+}

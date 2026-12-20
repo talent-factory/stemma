@@ -510,6 +510,12 @@ impl Destination {
         self.repository
     }
 
+    /// The name of the remote that the statement goes to, if one is known: its reference of the
+    /// branch gives the head of a pull request where the clone has no such branch (STEMMA-418).
+    pub(super) fn remote_name(&self) -> Option<&RemoteName> {
+        self.remote.as_ref().map(|(name, _)| name)
+    }
+
     /// The register by which the hub judges the statement: that of the tip of `main` on the hub
     /// ([`register_of_hub`]), not that of HEAD (STEMMA-415). Without a known remote, with
     /// `--offline`, it is the register of HEAD.
