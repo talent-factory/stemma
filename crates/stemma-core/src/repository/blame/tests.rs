@@ -208,6 +208,39 @@ fn a_start_without_a_change_is_stored_from_the_cached_value_of_its_parent() {
 }
 
 #[test]
+fn every_commit_that_the_walk_passed_is_stored() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("a", b"x\n")]);
+    let second = commit(&repository, &[first], 2, &[("a", b"x\n"), ("b", b"1\n")]);
+    let third = commit(&repository, &[second], 3, &[("a", b"x\n"), ("b", b"2\n")]);
+    repository.blame(third, "a").unwrap();
+    for passed in [first, second, third] {
+        assert!(entry_exists(&repository, passed, "a"), "{passed}");
+    }
+}
+
+#[test]
+fn a_symbolic_link_is_no_file_to_blame() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let store = repository.objects();
+    let blob = store.put_blob(&Blob::new(b"target\n".to_vec())).unwrap();
+    let tree = store
+        .put_tree(
+            &Tree::try_new(vec![
+                TreeEntry::file("link", FileMode::Symlink, blob).unwrap()
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+    let commit = Commit::try_new(tree, vec![], sample_change(), actor(), 1, "link").unwrap();
+    let commit = store.put_commit(&commit).unwrap();
+    let error = repository.blame(commit, "link").unwrap_err();
+    assert!(matches!(error, BlameError::NoSuchFile { .. }), "{error}");
+}
+
+#[test]
 fn a_merge_takes_the_lines_of_both_parents() {
     let dir = TempDir::new();
     let repository = bare(&dir);

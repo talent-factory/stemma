@@ -233,9 +233,11 @@ im Arbeitsspeicher und wird nicht geschrieben.
 \item Er geht von dort zu den Eltern, mit einem eigenen Stapel statt Rekursion, sodass ein langer
 Verlauf den Aufrufstapel nicht erschöpft. Ein Commit, dessen Eintrag im Cache liegt, beendet den
 Abstieg; ein Commit ohne Eintrag wird berechnet, sobald die Werte seiner Eltern bekannt sind.
-\item Am Ende nimmt er die \gl[reference-lock]{Sperre der Referenzen}, nur für das Schreiben,
-und legt den Wert jedes Commits ab, den er berechnet hat, und den des gefragten Commits.
-Den \gl{working-copy-commit} des eigenen Worktrees legt er nicht ab, denn er wird bald ersetzt.
+\item Am Ende legt er den Wert jedes Commits ab, den er auf dem Weg fand und nicht schon im
+Cache las. Die \gl[reference-lock]{Sperre der Referenzen} nimmt er nur für das Schreiben und
+nur für 32 Einträge auf einmal, damit ein schreibender Befehl, der nicht auf sie wartet,
+dazwischen durchkommt. Die Working-Copy-Commits der Worktrees legt er nicht ab,
+denn jeder wird mit dem nächsten Snapshot ersetzt.
 \stopitemize
 
 Die Abfrage \type{Repository::blame_before} gibt den Blame derselben Datei im ersten Elternteil:
@@ -263,9 +265,10 @@ Ein Eintrag im Cache ersetzt nur eine Rechnung, deren Ergebnis er ist.
 Der Leser misstraut ihm trotzdem: Er folgt keinem Link, liest höchstens eine feste Grösse,
 prüft den Pfad und die Zahl der Zeilen und kodiert den Wert neu, um die Bytes zu vergleichen.
 Was er ablehnt, berechnet er neu; ein Fehler entsteht daraus nicht.
-Nach einem Absturz liegt höchstens eine halbe temporäre Datei in \type{tmp/}, die der nächste
-Schreiber unter der Sperre entfernt; ein Eintrag ist da oder fehlt, weil er erst nach dem
-Sichern umbenannt wird.
+Ein Eintrag wird in \type{tmp/} geschrieben und umbenannt, aber nicht gesichert,
+denn er ersetzt nur eine Rechnung.
+Nach einem Absturz kann er leer oder gekürzt sein; der Leser lehnt ihn ab und rechnet neu.
+Eine halbe temporäre Datei in \type{tmp/} entfernt der nächste Schreiber unter der Sperre.
 
 {\bf Garantien.} Der Cache ändert kein Ergebnis: Kalt und warm liefert eine Abfrage denselben
 Blame, und ein gelöschtes \type{derived/} kostet nur Zeit.
@@ -287,7 +290,8 @@ Einträge der Commits, die sie löscht.
 Schreiben. Ein Programm, das \type{derived/} nicht kennt, lehnt das Repository dann ab, statt bei
 einem Purge den Cache liegen zu lassen und Erfolg zu melden.
 \item Eine binäre oder zu grosse Datei hat keinen Blame; die Abfrage lehnt sie ab.
-Ein Pfad, der ein Verzeichnis oder nichts nennt, wird ebenso abgelehnt.
+Ein Pfad, der ein Verzeichnis, einen symbolischen Link oder nichts nennt, wird ebenso
+abgelehnt.
 \item Einträge von Commits, die eine Umschreibung in einem Klon unerreichbar macht, bleiben bis zum
 nächsten Purge liegen. Sie kosten Platz und sonst nichts.
 \stopitemize

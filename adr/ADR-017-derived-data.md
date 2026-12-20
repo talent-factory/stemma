@@ -150,7 +150,10 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
 
 - **The cache.** `Repository::store_derived` stores the entries of one query as the rules above
   say: best effort, under `refs.lock` for the writes only, only for a commit whose object still
-  exists, each entry written to `tmp/`, flushed, and renamed into place. Before the first entry
+  exists, each entry written to `tmp/` and renamed into place. The lock is held for 32 entries at
+  a time, because a writer of the references does not wait for it. An entry is not flushed: it
+  replaces only a computation, and one that a crash leaves empty or cut short is refused by its
+  decoder and computed again. An entry that cannot be written is skipped. Before the first entry
   the repository rises to format 28 (ADR-009); a repository that never stores one keeps its
   version until its next entry of the log or its next purge, which raise it to 28 as well. A
   reader follows no link, reads at most the limit of the kind, and computes an entry again that
@@ -166,7 +169,8 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   such parent; otherwise a line that the edit script of the diff keeps from a parent takes the
   value of that line of the parent, the parents tried in their order, and every other line comes
   from the commit itself. A parent without the file, or with a binary or too large file, gives no
-  line. A path is followed as it is, without rename detection. A commit with an open conflict is
+  line. A path is followed as it is, without rename detection. A symbolic link is no file to
+  blame. A commit with an open conflict is
   read as the tree that shows it (ADR-010), built in memory.
 - **The encoding of a blame.** Text: `stemma-blame 1`, `path <path>`, `lines <n>`,
   `origins <k>`, the `k` commit IDs in the order of their first line, and one line
@@ -178,8 +182,9 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   path)`, the blame at the first parent: the blame before the change. They take no actor and ask
   no authorizer, as no read does (ADR-002), and they work on a bare repository. The walk keeps
   its own stack, so a long history does not grow the call stack. It stores the value of every
-  commit that it computed, and of the commit it was asked for, except the working-copy commit of
-  the worktree that asks.
+  commit that it passed and did not read from the cache, also of a commit that took the value of
+  a parent, except the working-copy commits of all worktrees. It reads each blob once to learn
+  whether it is text and how many lines it has.
 - **The purge.** Step 8 removes `derived/` after the delete set and before the journal (ADR-014).
   A failure stops the purge at that step, and `--resume` repeats it.
 - **The removal of unreachable objects** (ADR-007) on a bare repository removes the entries of

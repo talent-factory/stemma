@@ -10,8 +10,8 @@
 //!
 //! Commits do not change, so an entry needs no invalidation. A reader distrusts an entry: one
 //! that is not a regular file, is larger than the limit of its kind, or that the decoder of the
-//! kind rejects, is computed again. A writer stores best effort under the lock of the references
-//! ([`Repository::store_derived`]); a purge removes the directory ([`remove_all`]), and the
+//! kind rejects, is computed again. A writer stores best effort under the lock of the references, a batch
+//! at a time ([`Repository::store_derived`]); a purge removes the directory ([`remove_all`]), and the
 //! removal of unreachable objects removes the entries of the commits it removed
 //! ([`remove_objects`]).
 
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use super::{raise_format, Repository, FORMAT_VERSION};
 use crate::fault;
 use crate::object::{CommitId, ObjectId};
-use crate::store::{create_dirs_synced, create_temp, unique_temp_name, ObjectStore};
+use crate::store::{create_temp, unique_temp_name, ObjectStore};
 
 /// The name of the directory of the cache in the metadata directory (ADR-009, ADR-017).
 pub(super) const DERIVED_DIR: &str = "derived";
@@ -107,64 +107,84 @@ pub(super) struct NewEntry {
     pub(super) bytes: Vec<u8>,
 }
 
+/// How many entries one hold of the lock writes at most. A writer of the references does not
+/// wait for the lock, so a query that stores many entries lets it go between batches.
+const BATCH: usize = 32;
+
 impl Repository {
     /// Stores `entries` in the cache, best effort (ADR-017), and returns how many were stored.
     ///
-    /// The lock of the references is taken for the writes only. If it is held, also by a purge
-    /// that stopped, nothing is stored. Under the lock, an entry is stored only if the object of
-    /// its commit still exists, so that a query that began before a purge does not put back a
-    /// value for a commit the purge deleted. Before the first entry the repository moves to
-    /// [`FORMAT_VERSION`], the first version that knows `derived/`, so that an older program
-    /// refuses the repository instead of a purge that leaves the cache behind. Each entry is
-    /// written to `tmp/`, flushed, and renamed into place. The first failure ends the writes;
-    /// what was stored stays, and the next query computes the rest again.
+    /// The lock of the references is taken for the writes only, for [`BATCH`] entries at a time,
+    /// so that a writer of the references finds it free between them. If it is held, also by a
+    /// purge that stopped, the rest is not stored. Under the lock, an entry is stored only if the
+    /// object of its commit still exists, so that a query that began before a purge does not put
+    /// back a value for a commit the purge deleted. Before the first entry the repository moves
+    /// to [`FORMAT_VERSION`], the first version that knows `derived/`, so that an older program
+    /// refuses the repository instead of a purge that leaves the cache behind.
+    ///
+    /// Each entry is written to `tmp/` and renamed into place. It is not flushed: after a crash
+    /// an entry may be empty or cut short, which its decoder refuses, and the next query computes
+    /// it again. An entry that cannot be written is skipped; a failure of the lock, of the store,
+    /// or of the format ends the writes. What was stored stays.
     pub(super) fn store_derived(&self, entries: &[NewEntry]) -> usize {
-        if entries.is_empty() {
-            return 0;
-        }
-        let Ok(_lock) = self.refs_store().lock_held() else {
-            return 0;
-        };
         let dir = self.metadata_dir();
         let mut raised = false;
         let mut stored = 0;
-        for entry in entries {
-            match self.objects().contains(&entry.commit.object_id()) {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(_) => return stored,
-            }
-            if !raised {
-                if raise_format(&dir, FORMAT_VERSION).is_err() {
-                    return stored;
-                }
-                raised = true;
-            }
-            let path = entry_path(&dir, entry.kind, entry.commit, entry.sub.as_deref());
-            if write_entry(&dir, &path, &entry.bytes).is_err() {
+        for batch in entries.chunks(BATCH) {
+            let Ok(_lock) = self.refs_store().lock_held() else {
                 return stored;
+            };
+            for entry in batch {
+                match self.objects().contains(&entry.commit.object_id()) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return stored,
+                }
+                if !raised {
+                    if raise_format(&dir, FORMAT_VERSION).is_err() {
+                        return stored;
+                    }
+                    raised = true;
+                }
+                let path = entry_path(&dir, entry.kind, entry.commit, entry.sub.as_deref());
+                if write_entry(&dir, &path, &entry.bytes).is_ok() {
+                    stored += 1;
+                }
             }
-            stored += 1;
         }
         stored
     }
 }
 
-/// Writes `bytes` to a new file in `tmp/`, flushes it, and renames it to `path`. The directories
-/// on the way are made as needed. A temporary file that is left by a failure is removed.
+/// Writes `bytes` to a new file in `tmp/` and renames it to `path`, without a flush. The
+/// directories on the way are made as needed. A temporary file that is left by a failure is
+/// removed.
 fn write_entry(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let to_io = |error: crate::store::StoreError| io::Error::other(error.to_string());
     let temp_dir = dir.join("tmp");
-    create_dirs_synced(dir, &temp_dir).map_err(to_io)?;
-    let parent = path.parent().expect("an entry lies below `derived/`");
-    create_dirs_synced(dir, parent).map_err(to_io)?;
-    let (mut file, mut temp) = create_temp(&temp_dir, &mut unique_temp_name).map_err(to_io)?;
+    make_dirs(&temp_dir)?;
+    make_dirs(path.parent().expect("an entry lies below `derived/`"))?;
+    let (mut file, mut temp) = create_temp(&temp_dir, &mut unique_temp_name)
+        .map_err(|error| io::Error::other(error.to_string()))?;
     file.write_all(bytes)?;
-    file.sync_all()?;
     drop(file);
     fault::rename(&temp.path, path)?;
     temp.disarm();
     Ok(())
+}
+
+/// Makes `path` and the directories above it that are missing. A directory of the cache needs no
+/// flush, as its entries need none.
+fn make_dirs(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        make_dirs(parent)?;
+    }
+    match fault::create_dir(path) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        other => other,
+    }
 }
 
 /// Removes the cache of the metadata directory `dir` completely: step 8 of a purge (ADR-014,
@@ -337,6 +357,34 @@ mod tests {
         assert_eq!(
             read(&meta, KIND, present, None, 64).as_deref(),
             Some(&b"y"[..])
+        );
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_written_is_skipped_and_the_rest_is_stored() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        let meta = repository.metadata_dir();
+        let commits: Vec<CommitId> = (0..BATCH + 3)
+            .map(|number| commit(&repository, &format!("commit {number}")))
+            .collect();
+        // A directory in the place of the first entry: its rename fails.
+        fs::create_dir_all(entry_path(&meta, KIND, commits[0], None).join("x")).unwrap();
+        let entries: Vec<NewEntry> = commits
+            .iter()
+            .map(|commit| entry(*commit, None, b"v"))
+            .collect();
+        assert_eq!(repository.store_derived(&entries), BATCH + 2);
+        assert_eq!(read(&meta, KIND, commits[0], None, 64), None);
+        for commit in &commits[1..] {
+            assert_eq!(
+                read(&meta, KIND, *commit, None, 64).as_deref(),
+                Some(&b"v"[..])
+            );
+        }
+        assert!(
+            !repository.refs().is_locked().unwrap(),
+            "the lock is free again"
         );
     }
 

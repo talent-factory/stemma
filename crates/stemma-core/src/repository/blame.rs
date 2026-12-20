@@ -13,9 +13,10 @@
 //! contributes no line. The path is followed as it is: a file that was renamed starts at the
 //! commit of the rename.
 //!
-//! The value of every commit that the walk computed is stored in the cache, keyed by the commit
-//! and the path (kind `blame`, version 1), unless it is the working-copy commit of this worktree.
-//! An entry holds commit IDs and line numbers, no content.
+//! The value of every commit that the walk passed and did not find in the cache is stored, keyed by
+//! the commit and the path (kind `blame`, version 1), unless it is the working-copy commit of a
+//! worktree. An entry holds commit IDs and line numbers, no content. A symbolic link is no file
+//! to blame.
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -28,6 +29,7 @@ use crate::conflict::AnyCommit;
 use crate::diff::{diff_byte_lines, is_binary, is_too_large, Edit};
 use crate::history::{read_commit, HistoryError};
 use crate::object::{CommitId, EntryMode, Kind, ObjectId, TreeId};
+use crate::refs::{parse_working_copy, WORKTREES_DIR};
 use crate::store::{FsObjectStore, ObjectStore, ReadError, StoreError};
 
 /// The kind of the cache that holds a blame. The version rises when the algorithm or the encoding
@@ -104,6 +106,14 @@ struct Origin {
     line: u32,
 }
 
+/// What a walk keeps of a blob that it read: whether it can be blamed, neither binary nor too
+/// large, and its number of lines.
+#[derive(Debug, Clone, Copy)]
+struct Shape {
+    text: bool,
+    lines: usize,
+}
+
 /// What a walk knows about one commit: the blob at the path, if it is a file, and the parents.
 #[derive(Debug, Clone)]
 struct Node {
@@ -170,8 +180,8 @@ struct Walk<'a> {
     objects: FsObjectStore,
     path: &'a str,
     nodes: HashMap<CommitId, Rc<Node>>,
-    /// Whether a blob can be blamed: neither binary nor too large.
-    text: HashMap<ObjectId, bool>,
+    /// What the walk knows of a blob without keeping its content.
+    shapes: HashMap<ObjectId, Shape>,
     commits: Vec<CommitId>,
     index: HashMap<CommitId, u32>,
 }
@@ -183,7 +193,7 @@ impl<'a> Walk<'a> {
             objects: repository.objects().overlay(),
             path,
             nodes: HashMap::new(),
-            text: HashMap::new(),
+            shapes: HashMap::new(),
             commits: Vec::new(),
             index: HashMap::new(),
         }
@@ -245,8 +255,8 @@ impl<'a> Walk<'a> {
     fn walk(&mut self, start: CommitId) -> Result<(Rc<[Origin]>, Vec<NewEntry>), BlameError> {
         let mut values: HashMap<CommitId, Rc<[Origin]>> = HashMap::new();
         let mut looked: HashSet<CommitId> = HashSet::new();
-        let mut from_cache: HashSet<CommitId> = HashSet::new();
-        let mut computed: Vec<CommitId> = Vec::new();
+        // The commits whose value the walk found without the cache, in the order it found them.
+        let mut found: Vec<CommitId> = Vec::new();
         let mut stack = vec![start];
         while let Some(&commit) = stack.last() {
             if values.contains_key(&commit) {
@@ -260,7 +270,6 @@ impl<'a> Walk<'a> {
             if looked.insert(commit) {
                 if let Some(value) = self.cached(commit, blob)? {
                     values.insert(commit, value);
-                    from_cache.insert(commit);
                     stack.pop();
                     continue;
                 }
@@ -277,6 +286,7 @@ impl<'a> Walk<'a> {
                 match values.get(&parent) {
                     Some(value) => {
                         values.insert(commit, Rc::clone(value));
+                        found.push(commit);
                         stack.pop();
                     }
                     None => stack.push(parent),
@@ -297,23 +307,14 @@ impl<'a> Walk<'a> {
             }
             let value = self.compute(commit, blob, &sources, &values)?;
             values.insert(commit, value);
-            computed.push(commit);
+            found.push(commit);
             stack.pop();
         }
         let value = Rc::clone(&values[&start]);
-        // A start that took the value of a parent with the same blob is stored as well, so that
-        // the next query reads it at once.
-        if !computed.contains(&start) && !from_cache.contains(&start) {
-            computed.push(start);
-        }
-        let working_copy = if self.repository.is_bare() {
-            None
-        } else {
-            self.repository.refs().working_copy().ok()
-        };
-        let entries = computed
+        let working_copies = self.working_copies();
+        let entries = found
             .into_iter()
-            .filter(|commit| Some(*commit) != working_copy)
+            .filter(|commit| !working_copies.contains(commit))
             .map(|commit| NewEntry {
                 kind: BLAME,
                 commit,
@@ -369,7 +370,7 @@ impl<'a> Walk<'a> {
         commit: CommitId,
         blob: ObjectId,
     ) -> Result<Option<Rc<[Origin]>>, BlameError> {
-        let count = split_lines(&self.blob(blob)?).len();
+        let count = self.shape(blob)?.lines;
         let limit = HEAD_BYTES + self.path.len() as u64 + BYTES_PER_LINE * count as u64;
         let Some(bytes) = derived::read(
             &self.repository.metadata_dir(),
@@ -449,8 +450,9 @@ impl<'a> Walk<'a> {
             };
             match (entry.mode(), parts.peek()) {
                 (EntryMode::Directory, Some(_)) => tree = TreeId::new(entry.id()),
-                (EntryMode::Directory, None) | (_, Some(_)) => return Ok(None),
-                (_, None) => return Ok(Some(entry.id())),
+                (EntryMode::File | EntryMode::Executable, None) => return Ok(Some(entry.id())),
+                // A directory, a symbolic link, or a file on the way to a deeper path.
+                _ => return Ok(None),
             }
         }
         Ok(None)
@@ -466,13 +468,45 @@ impl<'a> Walk<'a> {
     }
 
     fn is_text(&mut self, id: ObjectId) -> Result<bool, BlameError> {
-        if let Some(text) = self.text.get(&id) {
-            return Ok(*text);
+        Ok(self.shape(id)?.text)
+    }
+
+    /// The shape of a blob, read once per walk.
+    fn shape(&mut self, id: ObjectId) -> Result<Shape, BlameError> {
+        if let Some(shape) = self.shapes.get(&id) {
+            return Ok(*shape);
         }
         let content = self.blob(id)?;
-        let text = !is_binary(&content) && !is_too_large(&content);
-        self.text.insert(id, text);
-        Ok(text)
+        let shape = Shape {
+            text: !is_binary(&content) && !is_too_large(&content),
+            lines: split_lines(&content).len(),
+        };
+        self.shapes.insert(id, shape);
+        Ok(shape)
+    }
+
+    /// The working-copy commits of all worktrees, which are not stored (ADR-017): each is
+    /// replaced with the next snapshot. A bare repository has none. A file that cannot be read
+    /// names none; its commit is then stored, which costs space and nothing else.
+    fn working_copies(&self) -> HashSet<CommitId> {
+        if self.repository.is_bare() {
+            return HashSet::new();
+        }
+        let shared = self.repository.metadata_dir();
+        let mut files = vec![shared.join("working-copy")];
+        if let Ok(states) = std::fs::read_dir(shared.join(WORKTREES_DIR)) {
+            files.extend(
+                states
+                    .flatten()
+                    .map(|state| state.path().join("working-copy")),
+            );
+        }
+        files
+            .into_iter()
+            .filter_map(|file| std::fs::read(file).ok())
+            .filter_map(|bytes| parse_working_copy(&bytes).ok())
+            .map(|(commit, _)| commit)
+            .collect()
     }
 }
 
@@ -599,7 +633,7 @@ pub enum BlameError {
         /// The commit.
         commit: CommitId,
     },
-    /// The commit holds no file at the path: nothing, or a directory.
+    /// The commit holds no file at the path: nothing, a directory, or a symbolic link.
     NoSuchFile {
         /// The commit.
         commit: CommitId,
