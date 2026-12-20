@@ -13,7 +13,8 @@ in einem Entwurf auf den neusten Stand.
   status={Umgesetzt}]
   {Jeder Worktree eines Repositories hat einen Working-Copy-Commit,
   dessen Tree die verfolgten Dateien seines Verzeichnisses sind.
-  Vor jedem Befehl baut Stemma den Tree des Arbeitsverzeichnisses;
+  Vor jedem Befehl, der das Arbeitsverzeichnis liest oder ändert,
+  baut Stemma den Tree des Arbeitsverzeichnisses;
   weicht er ab, ersetzt ein neuer Working-Copy-Commit den alten,
   mit denselben Eltern und derselben Change-ID.
   Einen Index zum Vormerken gibt es nicht.

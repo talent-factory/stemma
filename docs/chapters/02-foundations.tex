@@ -82,12 +82,12 @@ Zwischen zwei Aufrufen sichert Stemma nichts, denn einen Dateiwächter gibt es b
 Git bricht einen Vorgang ab, wenn ein Konflikt entsteht.
 Jujutsu speichert Konflikte dagegen im Commit selbst \cite[jujutsu].
 Ein Agent kann so weiterarbeiten und den Konflikt später lösen.
-Ein \gl{operation-log} protokolliert jeden Schritt und ermöglicht das Zurücksetzen beliebiger
+Ein Operation Log protokolliert jeden Schritt und ermöglicht das Zurücksetzen beliebiger
 Operationen. Beide Ideen passen zu Agenten, die viele Schritte ohne Aufsicht ausführen:
 Ein Konflikt hält den Agenten nicht an,
 und jeder Schritt lässt sich danach nachvollziehen und zurücknehmen.
 
-In Stemma ist das Log lokal und gehört nicht zum Verlauf (ADR-005, \adr{011}).
+In Stemma ist das \gl{operation-log} lokal und gehört nicht zum Verlauf (ADR-005, \adr{011}).
 Es hält fest, welche Zeiger eine Operation von welchem auf welchen Wert gesetzt hat, wer sie
 ausgeführt hat und wann. Damit bleibt jeder ersetzte Commit erreichbar, auch der
 Working-Copy-Commit, den ein Snapshot ablöst. Der Eintrag wird geschrieben, bevor der Zeiger sich
