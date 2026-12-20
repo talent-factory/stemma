@@ -1,6 +1,8 @@
 # ADR-015: Relation to Scion
 
-**Status:** Accepted. The decisions marked *(confirmed)* were agreed with the author on
+**Status:** Accepted
+
+Accepted. The decisions marked *(confirmed)* were agreed with the author on
 2026-10-23 (STEMMA-17). The open items at the end are questions for later phases; none of them
 changes a decision above. The decisions of phase 5 on merges on the hub (STEMMA-278) and on the
 lock on the hub (STEMMA-272, STEMMA-273) were added on 2026-11-24; STEMMA-323 measured their

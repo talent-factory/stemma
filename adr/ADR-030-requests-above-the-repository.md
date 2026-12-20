@@ -1,6 +1,8 @@
 # ADR-030: Requests above the repository
 
-**Status:** Accepted for phase 5. Decided by the author on 2026-12-05 in the review of STEMMA-360
+**Status:** Implemented
+
+Accepted for phase 5. Decided by the author on 2026-12-05 in the review of STEMMA-360
 (the requests of a namespace) and STEMMA-341 (the accounts of a hub), which were cut into a
 shared slice and two slices on top of it (decision 19). The shared slice is built (STEMMA-363):
 the two prefixes of the path space, the trait `SignIn` with the sign-in below every prefix, the traits `HubTransport`

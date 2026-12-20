@@ -1,6 +1,8 @@
 # ADR-009: Repository layout and `init`
 
-**Status:** Accepted. The layout, the format file, the initial branch, the actor of `init`, and
+**Status:** Accepted
+
+Accepted. The layout, the format file, the initial branch, the actor of `init`, and
 the bundle of the stores were confirmed by the author on 2026-10-19, the other decisions on
 2026-10-24 (STEMMA-9); all are implemented in Phase 1, and the linked worktrees of Phase 3
 (STEMMA-175, STEMMA-176) came on top. The reason for a denial moves to Phase 4, bare

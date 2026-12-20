@@ -1,6 +1,8 @@
 # ADR-010: The working copy is a commit
 
-**Status:** Accepted. The decisions marked *(confirmed)* were agreed with the author on
+**Status:** Implemented
+
+Accepted. The decisions marked *(confirmed)* were agreed with the author on
 2026-10-19, `commit` and the tracked set on 2026-10-21, and the actor of a snapshot on
 2026-10-21 (STEMMA-38). The open items at the end are limits that the first version has and
 questions for later; none of them changes a decision above.

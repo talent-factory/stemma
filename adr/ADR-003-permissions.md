@@ -1,6 +1,8 @@
 # ADR-003: Location of Permissions
 
-**Status:** Accepted for phase 4 (STEMMA-233). The decisions are made in STEMMA-221 to STEMMA-232
+**Status:** Implemented
+
+Accepted for phase 4 (STEMMA-233). The decisions are made in STEMMA-221 to STEMMA-232
 and are implemented in the slices of phase 4. What concerns the hub goes to the private project
 stemma-hub (see Hand-over); the decisions on it were made for phase 5 on the map STEMMA-266 and
 carried into the ADRs by STEMMA-280.

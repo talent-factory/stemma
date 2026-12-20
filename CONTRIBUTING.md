@@ -9,7 +9,8 @@ and its formats, its commands, and its API may still change without notice.
 - Open an issue on GitHub before you start a larger change,
   so that we can agree on the approach first.
 - Read the architecture decisions in `adr/` and the glossary in `GLOSSARY.md`.
-  A change that contradicts an accepted ADR needs a new or revised ADR first.
+  A change that contradicts an accepted ADR needs a new ADR first, which supersedes or amends it
+  (see `adr/README.md`).
 
 ## Contributor License Agreement
 

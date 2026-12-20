@@ -1,6 +1,8 @@
 # ADR-008: References: Branches, Tags, and HEAD
 
-**Status:** Accepted. Decisions marked *(confirmed)* earlier keep their date; the rest were
+**Status:** Implemented
+
+Accepted. Decisions marked *(confirmed)* earlier keep their date; the rest were
 confirmed by the author on 2026-10-24 (STEMMA-9). All are implemented in Phase 1. The decision on
 tags (STEMMA-54) was taken on 2026-10-29 and implemented in the store; the operation `tag` and
 the command followed on 2026-10-30 (STEMMA-183), and so did the deletion of a tag (STEMMA-184).
@@ -332,7 +334,7 @@ in parallel (ADR-004), so the second case is not rare. The implementation is
     stays (decided in STEMMA-378, ADR-014), and its message names the ways out (STEMMA-388): a
     fetch after the purge on the hub brings the remote references to the new history, `remote
     remove` takes away those of a remote that is not purged, and `purge --remote`, which purges
-    the hub first, is not built.
+    the hub first, was built in STEMMA-389.
   - **The compare-and-swap on a hub** names the hash of the last record entry of the reference in
     place of the bare commit ID, so an update counts once even when an old value returns
     (ADR-025). The local compare-and-swap is unchanged.

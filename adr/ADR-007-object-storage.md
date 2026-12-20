@@ -1,6 +1,8 @@
 # ADR-007: Object Storage
 
-**Status:** Accepted. Decisions marked *(confirmed)* earlier keep their date; the rest were
+**Status:** Implemented
+
+Accepted. Decisions marked *(confirmed)* earlier keep their date; the rest were
 confirmed by the author on 2026-10-24 (STEMMA-9). All are implemented in Phase 1.
 Pack files, streaming, and the cheaper flush move to a later phase; garbage collection comes with
 the retention of snapshot entries in a later phase (ADR-011). For a bare repository on a hub,

@@ -1,6 +1,8 @@
 # ADR-020: The `ssh-key` crate for SSHSIG signatures
 
-**Status:** Accepted by the human maintainer on 2026-11-14 (STEMMA-234), including the
+**Status:** Implemented
+
+Accepted by the human maintainer on 2026-11-14 (STEMMA-234), including the
 `BSD-3-Clause` exceptions. The dependency is a level 3 change (ADR-004: the level 3 row names
 signatures and keys, and rule 7 names cryptography crates). The scheme itself, SSHSIG with
 Ed25519, is decided in STEMMA-224 and recorded in ADR-003; the research note
