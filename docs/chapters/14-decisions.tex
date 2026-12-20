@@ -24,7 +24,8 @@ in einem Entwurf auf den neusten Stand.
   Jeder Commit und jeder Eintrag des Operation Logs hält den Akteur fest.
   Jede Operation, die ein Repository ändert oder eine Änderung plant,
   fragt den Autorisierer mit \type{authorize(actor, operation, target)},
-  und ohne seine Antwort \type{Allowed} kann kein Schreiben beginnen, was der Compiler prüft.
+  und ohne seine Antwort \type{Allowed} kann kein Schreiben beginnen;
+  für die Schreibpfade des Repositories prüft das der Compiler.
   Rollen gehören ins Modell der Policy, mit einer Ausnahme im Kern:
   Nur ein Mensch darf einen Purge ausführen.
   Die Kommandozeile nimmt den Akteur aus \type{--actor} oder einer Umgebungsvariablen
@@ -61,7 +62,8 @@ in einem Entwurf auf den neusten Stand.
   {Die Felder eines Akteurs bestehen aus sichtbarem ASCII,
   damit sich keine Identität mit unsichtbaren oder ähnlich aussehenden Zeichen fälschen lässt.
   Ein Name im Tree ist UTF-8, wird weder normalisiert noch umkodiert
-  und enthält weder \type{/} noch Steuerzeichen oder unsichtbare Zeichen;
+  und enthält weder \type{/} noch Steuerzeichen oder unsichtbare Zeichen,
+  bis auf einen Variantenselektor nach einem Zeichen ausserhalb von ASCII;
   der Name \type{.stemma} ist reserviert.
   Die Einträge eines Trees sind nach den Bytes ihres Namens sortiert,
   und ein Commit trägt einen Zeitstempel und eine Change-ID.
@@ -74,9 +76,10 @@ in einem Entwurf auf den neusten Stand.
   {\type{main} ist der Trunk: geschützt, nur über Pull Requests geändert
   (\goto{ADR-004}[adr:004]) und immer grün.
   Gearbeitet wird auf kurzlebigen Branches, einer für jeden Arbeitsschritt,
-  die nach einem oder zwei Tagen gemergt sind;
-  nach drei Arbeitstagen gilt ein Branch als zu lang und wird aufgeteilt.
-  Was unfertig auf \type{main} landen muss, bleibt inaktiv hinter einem Feature-Flag.
+  die idealerweise nach einem oder zwei Tagen gemergt sind.
+  Nach drei Arbeitstagen gilt ein Branch als zu lang:
+  Er wird in kleinere Schritte aufgeteilt,
+  oder sein unfertiger Teil landet inaktiv hinter einem Feature-Flag auf \type{main}.
   Jeder Merge nach \type{main} ist ein Squash-Merge,
   sodass ein Arbeitsschritt ein Commit auf \type{main} ist.}
 
@@ -286,7 +289,8 @@ in einem Entwurf auf den neusten Stand.
   und nennt dann in einer einzigen Runde die Commits, die er will, und die, die er hat.
   Ein Push ist ein idempotenter Upload, gefolgt von einem kleinen Ref-Update.
   Der Empfänger prüft Hash, strenges Lesen und die vollständige Verbindung der Objekte;
-  weil Vorfahren im Strom zuerst kommen, setzt eine unterbrochene Übertragung fort.
+  weil Vorfahren im Strom zuerst kommen,
+  lässt sich eine unterbrochene Übertragung fortsetzen.
   Eine Protokollversion gilt für alle Nachrichten.}
 
 \decision[number=024, file=ADR-024-authentication-towards-a-hub.md,

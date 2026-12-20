@@ -131,7 +131,7 @@
 \glossaryentry{freeze}{Einfrieren}
   {Der Zustand, in dem ein Hub jedes Ref-Update und jede Erklärung an ein Repository ablehnt,
   während das Lesen weitergeht.
-  Ein Eigentümer des Namespace setzt und hebt ihn mit einer signierten Erklärung auf.}
+  Ein Owner des Namespace setzt und hebt ihn mit einer signierten Erklärung auf.}
 
 \glossaryentry{entry}{Eintrag}
   {Ein Datensatz des Operation Log: die Operation, ihr Akteur und ihre Zeit
@@ -165,13 +165,13 @@
   Die Commits danach bilden das Fenster ungeprüfter Commits.}
 
 \glossaryentry{grant}{Gewährung}
-  {Das Recht \type{create} oder \type{read}, das ein Eigentümer eines Namespace
+  {Das Recht \type{create} oder \type{read}, das ein Owner eines Namespace
   einem Konto mit einer signierten Erklärung gibt.
-  Seine Eigentümer haben beide Rechte ohne Gewährung.}
+  Die Owner des Namespace haben beide Rechte ohne Gewährung.}
 
 \glossaryentry{founding-commit}{Gründungs-Commit}
   {Der Commit des ersten Push in ein Namespace-Repository, mit dem der Namespace entsteht.
-  Er hält das Akteursregister mit dem Schlüssel der Reservierung als Eigentümer,
+  Er hält das Akteursregister mit dem Schlüssel der Reservierung als Owner,
   \type{.stemma-policy} und \type{.stemma-namespace-policy};
   fehlt eines davon, lehnt der Hub den Push ab.}
 
@@ -295,7 +295,7 @@
   Sie liest die Spitze von \type{main}, führt die Änderung darauf zusammen,
   wendet die Regel der Risikostufe auf die vorliegenden Prüfergebnisse an
   und bewegt \type{main} mit einem Compare-and-Swap.
-  Ein Konflikt landet nie, und eine globale Sperre gibt es nicht.}
+  Ein Konflikt landet nie, und während einer Prüfung wird keine Sperre gehalten.}
 
 \glossaryentry{merkle-graph}{Merkle-Graph}
   {Der gerichtete azyklische Graph der Trees und Commits,
@@ -310,7 +310,7 @@
 \glossaryentry{co-signature}{Mitzeichnung}
   {Die Signatur eines Sponsors über den Registereintrag eines Agenten:
   den Agenten, seine Rolle und den Sponsor.
-  Der Eigentümer, der das Register ändert, signiert den Eintrag, indem er den Commit freigibt.}
+  Der Owner, der das Register ändert, signiert den Eintrag, indem er den Commit freigibt.}
 
 \glossaryentry{best-effort}{Nach bestem Bemühen}
   {Ein Schritt, dessen Fehlschlag den Befehl nicht scheitern lässt;
@@ -328,7 +328,7 @@
 
 \glossaryentry{namespace-repository}{Namespace-Repository}
   {Das eine Stemma-Repository eines Namespace, das sein Register und die Namespace-Policy hält.
-  Die menschlichen Eigentümer seines Registers sind die Eigentümer des Namespace.
+  Die menschlichen Owner seines Registers sind die Owner des Namespace.
   Es trägt den reservierten Namen \type{namespace}.}
 
 \glossaryentry{object}{Objekt}
@@ -413,7 +413,7 @@
   {Eine Operation, die einen Blob aus jedem Commit, der ihn hält, und aus dem Operation Log
   entfernt.
   Auf einem Hub ist sie die eine Bewegung von \type{main} am Gate vorbei:
-  Ein menschlicher Eigentümer reicht eine Purge-Erklärung ein (alte Spitze, neue Spitze, Grund)
+  Ein menschlicher Owner reicht eine Purge-Erklärung ein (alte Spitze, neue Spitze, Grund)
   und sendet das Ref-Update, das ihren Hash nennt.}
 
 \glossaryentry{receipt}{Quittung}
@@ -465,7 +465,8 @@
   {Der älteste Commit nach der letzten grünen Spitze, den eine abgeschlossene Prüfung
   mit Fehlschlag abgedeckt hat.
   Solange der neueste geprüfte Commit rot ist, landet eine Änderung der Stufe 2 oder 3 nur,
-  wenn sie einen Commit zwischen der letzten grünen und der roten Spitze repariert.}
+  wenn sie einen Commit nach der letzten grünen Spitze
+  bis und mit der roten Spitze repariert.}
 
 \glossaryentry{clean-merge}{Sauberer Merge}
   {Ein Tree-Merge, der einen einzigen Tree zurückgibt und keine Summe mehrerer.}
@@ -497,7 +498,7 @@
 \glossaryentry{statement}{Signierte Erklärung}
   {Ein signierter Beweis, der für sich steht und ein Repository bindet, nicht das Log eines Klons:
   die Eröffnung eines Pull Requests, eine Freigabe, ein Prüfergebnis, ein Schliessen,
-  ein Owner-Override, ein Purge von \type{main} und die Erklärungen eines Namespace-Eigentümers.
+  ein Owner-Override, ein Purge von \type{main} und die Erklärungen eines Owners des Namespace.
   Klon und Hub falten dieselben Erklärungen mit einer Funktion.
   Im offenen Modus trägt eine Erklärung weder Schlüssel noch Signatur und zählt nur dort.}
 

@@ -15,7 +15,7 @@ und stützt sich für das \gl{merge-gate} auf \adr{019}.
 mit Begründung und \gl{entry} im \gl{operation-log}, ohne Umgehung des Merge-Gates.
 \item Pull Request mit Reviewern, \gl[check-run]{Prüfungen} und Merge-Regeln; seine Belege sind
 \gl[statement]{signierte Erklärungen}, und das Operation Log hält die Handlung fest (\adr{025}).
-\item Ein \gl{merge-gate} ohne globale Sperre (\adr{019}).
+\item Ein Merge-Gate ohne globale Sperre (\adr{019}).
 \item Freigaben mit \gl{actor}, Modellversion, geprüftem \gl{commit} und Ergebnis, signiert.
 \item Verbot der Selbstfreigabe.
 \item \gl[risk-level]{Risikostufen} 0 bis 3, festgelegt in einer Policy-Datei,
@@ -712,7 +712,7 @@ der Selbstfreigabe.
 Es zählt die Identität; \type{model} und \type{session} beschreiben nur, daher lässt sich eine
 stärkere Unabhängigkeit nicht prüfen,
 und zwei Agenten desselben Sponsors zählen als zwei Prüfungen und zwei Freigaben.
-Der Mensch bei den Stufen 2 und 3 bleibt der Anker (\adr{019}).
+Der Mensch bei den Stufen 2 und 3 bleibt der Anker (\adr{004}, \adr{019}).
 
 In einem Repository mit Register zählt ein Ergebnis ausserdem nur mit einer Signatur:
 Der Schreiber signiert die Erklärung mit einem Schlüssel, den das Register für ihn führt,

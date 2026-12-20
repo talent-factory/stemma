@@ -152,8 +152,8 @@ The macros are defined in `docs/terms.tex`.
   status changes the status of its entry. A new term of `GLOSSARY.md` that the book uses gets a
   glossary entry in the same pull request.
 - `just book-refs` (part of `just ci`) checks that every ADR has an entry, that every entry is
-  used in a chapter and thus lists its pages, that every `\gl` and `\adr` names an entry, and
-  that no chapter writes an ADR as plain text.
+  used in a chapter and thus lists its pages, that every `\gl` and `\adr` names an entry, that
+  the appendices use neither, and that no chapter writes an ADR as plain text.
 
 ## Terminology
 
