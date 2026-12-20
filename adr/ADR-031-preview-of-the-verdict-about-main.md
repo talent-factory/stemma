@@ -73,7 +73,14 @@ Built in STEMMA-452 in `stemma-core`:
   entry may still stand where that entry found it: an update in flight, or one that stopped and
   that the next accepting call completes, counts as made, as it will be when the gate judges. A
   reference that stands anywhere else, a `main` that is gone among them, is damage of the hub
-  (`AcceptError::Diverged` in `PreviewError::Hub`) and no refusal.
+  (`AcceptError::Diverged` in `PreviewError::Hub`) and no refusal. An update that is accepted
+  between the read of the record and the read of the references leaves a reference ahead of the
+  record that was read, so the preview reads both again, three times in all, before a
+  disagreement counts as damage.
+- After a purge, whether a statement names a removed commit is judged by what the references
+  reach (ADR-025, "The purge on a hub as built"). That walk reads the references as they stand,
+  also where the last entry has not moved them yet; the gate walks them after it completed the
+  entry. The two can differ only in that moment, and only after a purge.
 - `FsObjectStore::overlay` is the store of decision 3. The preview reaches the verdict through a
   copy of the repository with that store (`Repository::without_writes`). A batch of objects
   (ADR-007) on it would write files, and so would a removal; both are ruled out by an assertion.

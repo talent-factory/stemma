@@ -19,9 +19,10 @@ use super::{AcceptError, Record, RecordDestination, RecordStep, StatementDestina
 use crate::namespace::Namespace;
 use crate::object::{CommitId, TreeId};
 use crate::policy::Policy;
+use crate::protocol::held::HeldStatement;
 use crate::protocol::record::StatementHash;
 use crate::protocol::refusal::GateRefusal;
-use crate::protocol::{ErrorMessage, RepositoryId};
+use crate::protocol::{ErrorMessage, QualifiedName, RepositoryId};
 use crate::refs::{BranchName, RefKind};
 use crate::register::{ModeError, Register};
 use crate::repository::verdict::Verdict;
@@ -159,6 +160,18 @@ impl From<AcceptError> for PreviewError {
     }
 }
 
+/// How often the preview reads the state before a disagreement of the references with the
+/// record counts as damage ([`Repository::read_hub_state`]).
+const READS: u32 = 3;
+
+/// What the preview reads of a hub: the held statements, the record, and the references as the
+/// record leaves them.
+type HubRead = (
+    Vec<HeldStatement>,
+    Record,
+    BTreeMap<QualifiedName, CommitId>,
+);
+
 impl Repository {
     /// What the gate on a hub would decide now about a move of `main` for the pull request whose
     /// opening is `pull` (ADR-031): the tree that the merge commit `M` must have, that `main`
@@ -189,7 +202,7 @@ impl Repository {
     pub fn preview_main(
         &self,
         pull: StatementHash,
-        context: PreviewContext<'_>,
+        mut context: PreviewContext<'_>,
         access: ReadAccess,
     ) -> Result<MainPreview, PreviewError> {
         if access == ReadAccess::Denied {
@@ -201,24 +214,7 @@ impl Repository {
             }
             .into());
         }
-        // The held statements are read before the record and checked after it: the record only
-        // grows, so every statement that was held lies before its last entry, as the accepting
-        // operation finds them under its lock.
-        let bytes = context
-            .statements
-            .read()
-            .map_err(|source| StatementError::StatementsIo {
-                step: RecordStep::Read,
-                source,
-            })
-            .map_err(StatementError::into_accept)?;
-        let record = Record::read(context.record, context.repository)?;
-        let held =
-            held_of(&bytes, record.chain.last_number()).map_err(StatementError::into_accept)?;
-        // The record decides where the references stand, and the references must agree with it:
-        // a reference that stands elsewhere is damage of the hub, which the accepting operation
-        // reports as well, and no answer about a pull request.
-        let references = self.agreement(&record, true)?;
+        let (held, record, references) = self.read_hub_state(&mut context)?;
         let heads: BTreeMap<BranchName, CommitId> = references
             .iter()
             .filter(|(name, _)| name.kind() == RefKind::Branch)
@@ -262,5 +258,37 @@ impl Repository {
                 reason,
             },
         })
+    }
+
+    /// The held statements, the record, and the references as the record leaves them, read
+    /// without the lock and checked as the accepting operation checks them under it.
+    ///
+    /// The held statements are read before the record and checked after it: the record only
+    /// grows, so every statement that was held lies before its last entry. The references are
+    /// read after the record and must agree with it ([`agreement`](Self::agreement)); a
+    /// reference that stands elsewhere is damage of the hub and no answer about a pull request.
+    /// An update that is accepted between the reads can leave a reference ahead of the record
+    /// that was read, so a disagreement is read again, [`READS`] times in all, before it counts
+    /// as damage.
+    fn read_hub_state(&self, context: &mut PreviewContext<'_>) -> Result<HubRead, AcceptError> {
+        let mut reads = 1;
+        loop {
+            let bytes = context
+                .statements
+                .read()
+                .map_err(|source| StatementError::StatementsIo {
+                    step: RecordStep::Read,
+                    source,
+                })
+                .map_err(StatementError::into_accept)?;
+            let record = Record::read(context.record, context.repository)?;
+            let held =
+                held_of(&bytes, record.chain.last_number()).map_err(StatementError::into_accept)?;
+            match self.agreement(&record, true) {
+                Ok(references) => return Ok((held, record, references)),
+                Err(AcceptError::Diverged { .. }) if reads < READS => reads += 1,
+                Err(error) => return Err(error),
+            }
+        }
     }
 }

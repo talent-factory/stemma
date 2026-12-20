@@ -509,3 +509,64 @@ fn held_statements_that_are_damaged_fail_the_preview() {
     let error = hub_failure(&g);
     assert!(matches!(error, AcceptError::Statements(_)), "{error:?}");
 }
+
+/// A record that answers `stale` for its first `reads` reads and the record of the hub after
+/// them, as a reader without the lock finds it when an update is accepted between its reads.
+struct Racing<'a> {
+    stale: Vec<u8>,
+    reads: Cell<u32>,
+    hub: &'a Hub,
+}
+
+impl RecordDestination for Racing<'_> {
+    fn read(&mut self) -> io::Result<Vec<u8>> {
+        match self.reads.get() {
+            0 => Ok(self.hub.record.borrow().0.clone()),
+            left => {
+                self.reads.set(left - 1);
+                Ok(self.stale.clone())
+            }
+        }
+    }
+
+    fn append(&mut self, _entry: &[u8]) -> io::Result<()> {
+        panic!("a preview appends nothing");
+    }
+}
+
+/// The preview of `g` with a record that is stale for `reads` reads, behind an update of a new
+/// branch that the references already hold.
+fn preview_racing(g: &mut Gated, reads: u32) -> Result<MainPreview, PreviewError> {
+    let stale = g.wire.side().record.borrow().0.clone();
+    let moved = to(&g.wire, "heads/extra", Some(g.root), None);
+    push(&mut g.wire, &mia(), vec![moved]).unwrap();
+    let hub = g.wire.side();
+    let mut record = Racing {
+        stale,
+        reads: Cell::new(reads),
+        hub,
+    };
+    let mut statements = hub.statements.borrow_mut();
+    let context = PreviewContext::new(repository_id(), &mut record, &mut *statements, START);
+    hub.repository
+        .preview_main(g.pull, context, ReadAccess::Granted)
+}
+
+#[test]
+fn an_update_between_the_reads_of_a_preview_is_read_again_and_no_damage() {
+    let mut g = gated();
+    g.approve(g.head, &bot());
+    g.check(g.head, Some(g.root), CheckResult::Pass);
+    let preview = preview_racing(&mut g, 2).unwrap();
+    assert!(matches!(preview, MainPreview::Merge { .. }), "{preview:?}");
+}
+
+#[test]
+fn a_record_that_stays_behind_the_references_is_damage() {
+    let mut g = gated();
+    let error = preview_racing(&mut g, 3).unwrap_err();
+    assert!(
+        matches!(&error, PreviewError::Hub(inner) if matches!(**inner, AcceptError::Diverged { .. })),
+        "{error:?}"
+    );
+}

@@ -557,7 +557,8 @@ impl FsObjectStore {
     pub(crate) fn overlay(&self) -> Self {
         Self {
             root: self.root.clone(),
-            overlay: Some(Arc::default()),
+            // An overlay of an overlay keeps the memory that it has.
+            overlay: Some(self.overlay.clone().unwrap_or_default()),
         }
     }
 
@@ -653,6 +654,12 @@ impl FsObjectStore {
     pub(crate) fn kind_of(&self, id: &ObjectId) -> Result<Option<Kind>, StoreError> {
         // The longest header: the longest kind name, a space, the digits of `usize::MAX`, NUL.
         const MAX_HEADER: u64 = 6 + 1 + 20 + 1;
+        if let Some(found) = self
+            .overlaid()
+            .and_then(|memory| memory.get(id).map(RawObject::kind))
+        {
+            return Ok(Some(found));
+        }
         let path = self.object_path(id);
         let corrupt = |reason| StoreError::Corrupt {
             id: *id,
