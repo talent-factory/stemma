@@ -155,8 +155,9 @@ The macros are defined in `docs/terms.tex`.
   used in a chapter and thus lists its pages, that every `\gl` and `\adr` names an entry, that
   the appendices use neither, and that no chapter writes an ADR as plain text.
   It also checks that the term of every glossary entry is the German term that `GLOSSARY.md`
-  names in parentheses for its key, and that neither `docs/` nor `GLOSSARY.md` cites a decision
-  of the hub, by macro or by name: the book cites only the decisions in `adr/`.
+  names in parentheses for its key, or one part of it where a comma separates two forms, and
+  that no file under `docs/` (these guides included) and not `GLOSSARY.md` cites a decision of
+  the hub, by macro or by name: the book cites only the decisions in `adr/`.
   The command line reference is an appendix of the book but counts as text: it uses `\gl` and
   `\adr` like a chapter, and its pages appear in the lists of the entries.
 
