@@ -45,7 +45,7 @@ ADR itself.
 | [ADR-014](ADR-014-purge.md) | Removing a secret from the history and the operation log | Implemented |
 | [ADR-015](ADR-015-relation-to-scion.md) | Relation to Scion | Accepted |
 | [ADR-016](ADR-016-tui-library.md) | The library of the terminal interface of `diff --tui` | Implemented |
-| [ADR-017](ADR-017-derived-data.md) | Derived data | Accepted |
+| [ADR-017](ADR-017-derived-data.md) | Derived data | Implemented |
 | [ADR-018](ADR-018-machine-readable-output.md) | The machine-readable contract of the command output | Implemented |
 | [ADR-019](ADR-019-merge-gate-without-global-lock.md) | The merge gate without a global lock | Accepted |
 | [ADR-020](ADR-020-ssh-key-crate.md) | The `ssh-key` crate for SSHSIG signatures | Implemented |
@@ -60,6 +60,7 @@ ADR itself.
 | [ADR-029](ADR-029-zstd-stream-compression.md) | `zstd` for the compression of the object stream | Implemented |
 | [ADR-030](ADR-030-requests-above-the-repository.md) | Requests above the repository | Implemented |
 | [ADR-031](ADR-031-preview-of-the-verdict-about-main.md) | A preview of the verdict about `main` | Implemented |
+| [ADR-032](ADR-032-sub-keys-of-derived-data.md) | Sub-keys of derived data | Implemented |
 
 The decisions about the internals of the hub are the HUB-ADRs in `adr/` of the separate project
 stemma-hub; that repository is private.

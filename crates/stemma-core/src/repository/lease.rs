@@ -1113,7 +1113,7 @@ mod tests {
         let format = repository.metadata_dir().join("format");
         assert_eq!(
             fs::read_to_string(&format).unwrap(),
-            "stemma-repository 27\n"
+            "stemma-repository 28\n"
         );
         // A repository of version 7 moves to the current version with its next entry, a lease
         // entry among them.
@@ -1123,14 +1123,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             fs::read_to_string(&format).unwrap(),
-            "stemma-repository 27\n"
+            "stemma-repository 28\n"
         );
-        // A program that reads up to version 27 refuses version 28: the number is not one of
+        // A program that reads up to version 28 refuses version 29: the number is not one of
         // its own.
-        fs::write(&format, "stemma-repository 28\n").unwrap();
+        fs::write(&format, "stemma-repository 29\n").unwrap();
         let error = Repository::open(dir.path()).map(|_| ()).unwrap_err();
         assert!(
-            matches!(error, crate::repository::OpenError::UnsupportedFormat { ref found, .. } if found == "28"),
+            matches!(error, crate::repository::OpenError::UnsupportedFormat { ref found, .. } if found == "29"),
             "{error:?}"
         );
     }
