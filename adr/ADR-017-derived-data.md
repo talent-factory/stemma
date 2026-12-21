@@ -203,7 +203,8 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   as the kind `messages` (version 1) without a sub-key: one file per commit,
   `derived/messages-v1/b3/<2>/<62>`. A full index per commit would repeat the index of every
   ancestor and grow with the square of the history; the parts grow with it linearly. A word is a
-  maximal run of alphanumeric characters (Unicode), in lower case.
+  maximal run of alphanumeric characters (Unicode), in lower case. A combining mark is not
+  alphanumeric, so it ends a word and is dropped: a decomposed `café` holds the word `cafe`.
 - **The encoding of a part.** Text: `stemma-messages 1`, `time <commit date>`, `parents <k>`,
   the `k` parent IDs in their order, `words <n>`, and the `n` words, sorted by their bytes and
   each once. The decoder accepts only that form: it refuses an empty word and one with a space
@@ -218,7 +219,10 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   store, so that an unknown start is refused although the cache may hold its entry, and then
   the part of every other commit from the cache, or the commit from the store if the cache has
   none. A warm search therefore reads no other commit: the date orders the list, and the parents
-  continue the walk. The order needs the whole reachable set, so the search reads all of it before
+  continue the walk. Commits form no cycle, as their IDs follow from their content, but parts
+  from the cache can, if a damaged entry is well formed and names a descendant as a parent; the
+  commits on the cycle would never be listed. The search therefore lists the whole set, also past
+  the limit, and if a commit is left over, walks again from the store and stores the parts anew. The order needs the whole reachable set, so the search reads all of it before
   it lists the first commit. It stores the part of every commit that it read from the store,
   except the working-copy commits of all worktrees. It takes no actor and asks no authorizer,
   and it works on a bare repository. An unknown start is

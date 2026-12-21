@@ -374,8 +374,15 @@ Einträge mit dem ganzen Cache.
 \item Ein Commit mit offenem \gl{conflict} wird über seine Nachricht gefunden wie jeder andere.
 \item Ein Teil, dessen Kodierung grösser als 1~MiB ist, wird nicht abgelegt und bei jeder Suche
 neu berechnet.
-\item Wörter werden nach Unicode in Kleinbuchstaben verglichen, aber nicht weiter normalisiert:
-\type{é} als ein Zeichen und als \type{e} mit Akzent sind verschiedene Wörter.
+\item Wörter werden nach Unicode in Kleinbuchstaben verglichen, aber nicht weiter normalisiert.
+Ein kombinierendes Zeichen wie der Akzent eines zerlegten \type{é} ist kein Buchstabe:
+Es beendet das Wort und fällt weg. Ein zerlegtes \type{café} hält also das Wort \type{cafe},
+und die Anfrage \type{café} mit dem einen Zeichen \type{é} findet es nicht.
+\item Bilden Einträge im Cache einen Kreis,
+weil ein beschädigter, aber wohlgeformter Eintrag einen Nachfahren als Elternteil nennt,
+käme ein Teil des Verlaufs nie an die Reihe. Die Suche erkennt das, geht den Verlauf noch einmal
+aus dem Speicher der Objekte durch und legt die Teile neu ab;
+Commits selbst bilden keinen Kreis, weil ihre IDs aus ihrem Inhalt folgen.
 \item Ein Fehlen eines Elternteils oder ein beschädigter Commit im Verlauf bricht die Suche mit
 einem Fehler ab, wie bei \type{log}.
 \stopitemize

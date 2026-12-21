@@ -134,7 +134,6 @@ pub use anchor::{AnchorCheck, AnchorFinding, LogAnchorError};
 // Blame on the cache of derived data (STEMMA-454).
 pub use blame::{Blame, BlameError, BlameLine};
 pub use bounds::Pause;
-// The index of commit messages on the cache of derived data (STEMMA-454).
 pub use check::CheckError;
 pub use checkout::{remove_temp_files_for_exit, CheckoutError, CheckoutPlan, PlannedWrite};
 pub use commit::{CommitError, Committed};
@@ -146,6 +145,7 @@ pub use fetch::{
 };
 pub use follow::{Behind, Followed};
 pub use gate::{Dropped, DroppedReason, GateError, GateMerge, Retry, MAX_ATTEMPTS};
+// The index of commit messages on the cache of derived data (STEMMA-454).
 pub use messages::MessageSearchError;
 // The checks of a clone against the hub of a remote (STEMMA-313).
 pub use hub_check::{HubCheckError, RecordCheck, MAX_HUB_LIST};

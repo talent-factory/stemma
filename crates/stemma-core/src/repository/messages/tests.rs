@@ -43,6 +43,11 @@ fn path(repository: &Repository, commit: CommitId) -> std::path::PathBuf {
     entry_path(&repository.metadata_dir(), MESSAGES, commit, None)
 }
 
+/// Removes the object of `commit` from the store, as if it were never there.
+fn remove_object(repository: &Repository, commit: CommitId) {
+    fs::remove_file(repository.objects().object_path(&commit.object_id())).unwrap();
+}
+
 fn search(repository: &Repository, starts: &[CommitId], query: &str) -> Vec<CommitId> {
     repository.search_messages(starts, query, None).unwrap()
 }
@@ -201,25 +206,6 @@ fn an_unknown_start_or_a_missing_parent_is_refused() {
         "{error}"
     );
 
-    // A start that is gone is refused although the cache still holds its entry.
-    let gone = commit(&repository, &[], 1, "gone");
-    assert_eq!(search(&repository, &[gone], "gone"), [gone]);
-    fs::remove_file(
-        repository
-            .metadata_dir()
-            .join("objects")
-            .join("b3")
-            .join(&gone.object_id().hex()[..2])
-            .join(&gone.object_id().hex()[2..]),
-    )
-    .unwrap();
-    assert!(path(&repository, gone).is_file());
-    let error = repository.search_messages(&[gone], "x", None).unwrap_err();
-    assert!(
-        matches!(error, MessageSearchError::UnknownCommit { .. }),
-        "{error}"
-    );
-
     let absent = CommitId::new(ObjectId::from_digest(blake3::hash(b"absent")));
     let orphan = commit(&repository, &[absent], 2, "orphan");
     let error = repository
@@ -321,4 +307,117 @@ fn the_encoding_is_canonical() {
             words: vec![],
         })
     );
+}
+
+#[test]
+fn a_start_that_is_gone_is_refused_although_the_cache_holds_its_entry() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let gone = commit(&repository, &[], 1, "gone");
+    assert_eq!(search(&repository, &[gone], "gone"), [gone]);
+    remove_object(&repository, gone);
+    assert!(path(&repository, gone).is_file());
+    let error = repository.search_messages(&[gone], "x", None).unwrap_err();
+    assert!(
+        matches!(error, MessageSearchError::UnknownCommit { commit } if commit == gone),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_damaged_start_is_damage_and_not_an_unknown_commit() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let start = commit(&repository, &[], 1, "start");
+    // An object file is read-only: it is replaced, not written over.
+    let object = repository.objects().object_path(&start.object_id());
+    fs::remove_file(&object).unwrap();
+    fs::write(&object, b"garbage").unwrap();
+    let error = repository.search_messages(&[start], "x", None).unwrap_err();
+    assert!(matches!(error, MessageSearchError::History(_)), "{error}");
+    assert_eq!(error.kind(), FailureKind::Damaged);
+}
+
+#[test]
+fn a_warm_search_reads_no_commit_but_the_starts() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, "fix one");
+    let second = commit(&repository, &[first], 2, "fix two");
+    let third = commit(&repository, &[second], 3, "fix three");
+    assert_eq!(search(&repository, &[third], "fix"), [third, second, first]);
+    // The walk below the start comes from the cache alone.
+    remove_object(&repository, first);
+    remove_object(&repository, second);
+    assert_eq!(search(&repository, &[third], "fix"), [third, second, first]);
+    // A new commit on a cached history is the only one read from the store.
+    let fourth = commit(&repository, &[third], 4, "fix four");
+    assert_eq!(
+        search(&repository, &[fourth], "fix"),
+        [fourth, third, second, first]
+    );
+    assert!(path(&repository, fourth).is_file());
+}
+
+#[test]
+fn the_order_is_that_of_log_with_equal_dates_and_a_skewed_clock() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let root = commit(&repository, &[], 10, "root");
+    // Two children on the same date: the greater ID comes first.
+    let left = commit(&repository, &[root], 20, "left");
+    let right = commit(&repository, &[root], 20, "right");
+    // A child dated before its parent still comes before it.
+    let early = commit(&repository, &[right], 5, "early");
+    let merge = commit(&repository, &[left, early], 15, "merge");
+    let tip = commit(&repository, &[merge], 30, "tip");
+    let log: Vec<CommitId> = crate::history::ancestors(
+        repository.objects(),
+        tip,
+        crate::history::Parents::All,
+        None,
+    )
+    .unwrap()
+    .into_iter()
+    .map(|(id, _)| id)
+    .collect();
+    assert_eq!(log.len(), 6);
+    let cold = search(&repository, &[tip], "");
+    assert_eq!(cold, log);
+    let warm = search(&repository, &[tip], "");
+    assert_eq!(warm, log);
+}
+
+#[test]
+fn parts_from_the_cache_that_form_a_cycle_are_computed_again() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, "fix one");
+    let second = commit(&repository, &[first], 2, "fix two");
+    assert_eq!(search(&repository, &[second], "fix"), [second, first]);
+    // A well-formed entry that names a descendant as a parent.
+    let looped = Part {
+        timestamp: 1,
+        parents: vec![second],
+        words: vec!["fix".to_owned(), "one".to_owned()],
+    };
+    fs::write(path(&repository, first), encode(&looped)).unwrap();
+    assert_eq!(search(&repository, &[second], "fix"), [second, first]);
+    assert_eq!(
+        repository
+            .search_messages(&[second], "fix", Some(1))
+            .unwrap(),
+        [second]
+    );
+    // The walk from the store stored the true part again.
+    let stored = decode(&fs::read(path(&repository, first)).unwrap()).unwrap();
+    assert!(stored.parents.is_empty());
+}
+
+#[test]
+fn a_combining_mark_ends_a_word_and_is_dropped() {
+    // `cafe` with a combining acute accent (U+0301), and the precomposed form.
+    assert_eq!(words("cafe\u{301}"), ["cafe"]);
+    assert_eq!(words("caf\u{e9}"), ["caf\u{e9}"]);
+    assert_eq!(words("nai\u{308}ve"), ["nai", "ve"]);
 }

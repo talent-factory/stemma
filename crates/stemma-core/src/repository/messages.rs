@@ -12,10 +12,14 @@
 //! The index of a commit is the index of its parents with the words of its own message: a value
 //! of the commit and its ancestors. The cache holds the part that each commit adds (kind
 //! `messages`, version 1, without a sub-key): its date, its parents, and its words. A search on a
-//! warm cache walks the history from these entries alone and reads no commit, so a search costs
-//! one small read per commit instead of the read and the check of the object. The part of every
-//! commit that the walk read from the store is stored, best effort, unless it is the
-//! working-copy commit of a worktree.
+//! warm cache walks the history from these entries and reads no commit but the starts, so a
+//! search costs one small read per commit instead of the read and the check of the object. The
+//! part of every commit that the walk read from the store is stored, best effort, unless it is
+//! the working-copy commit of a worktree. Parts from the cache that form a cycle, which only a
+//! damaged entry can do, make the search walk again from the store and store the parts anew.
+//!
+//! A combining mark, such as the accent of a decomposed `é`, is no alphanumeric character: it
+//! ends a word and is dropped, so a decomposed `café` holds the word `cafe`.
 
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::error::Error;
@@ -102,7 +106,8 @@ impl Repository {
     ///
     /// The walk reads the part of the index of each commit from the cache, or the commit from
     /// the store if the cache has none, and stores what it read from the store, best effort
-    /// (ADR-017); a failure to store changes nothing in the result. The order needs the whole
+    /// (ADR-017); a failure to store changes nothing in the result. If the parts from the cache
+    /// form a cycle, the walk is repeated from the store. The order needs the whole
     /// reachable set, so the walk reads all of it before it lists the first commit.
     ///
     /// # Errors
@@ -141,77 +146,15 @@ impl Repository {
             read.insert(start, commit);
         }
 
-        // The first pass finds every reachable commit once and counts, for each, the edges from
-        // its children, as `history::ancestors` does.
-        let dir = self.metadata_dir();
-        let mut nodes: HashMap<CommitId, Node> = HashMap::new();
-        let mut waiting: HashMap<CommitId, usize> = HashMap::new();
-        let mut found: Vec<(CommitId, Part)> = Vec::new();
-        let mut pending: Vec<(CommitId, Option<CommitId>)> =
-            starts.iter().rev().map(|&start| (start, None)).collect();
-        while let Some((id, child)) = pending.pop() {
-            if nodes.contains_key(&id) {
-                continue;
-            }
-            let cached = derived::read(&dir, MESSAGES, id, None, ENTRY_LIMIT)
-                .and_then(|bytes| decode(&bytes));
-            let part = match cached {
-                Some(part) => part,
-                None => {
-                    let part = match read.remove(&id) {
-                        Some(commit) => Part::of(&commit),
-                        None => Part::of(
-                            &read_commit(objects, id, child)
-                                .map_err(MessageSearchError::History)?,
-                        ),
-                    };
-                    found.push((id, part.clone()));
-                    part
-                }
-            };
-            for &parent in &part.parents {
-                *waiting.entry(parent).or_insert(0) += 1;
-                pending.push((parent, Some(id)));
-            }
-            let matches = part.matches(&query);
-            nodes.insert(
-                id,
-                Node {
-                    timestamp: part.timestamp,
-                    parents: part.parents,
-                    matches,
-                },
-            );
-        }
-
-        // A start that no other commit of the set names as a parent is ready first.
-        let mut ready = BinaryHeap::new();
-        let mut seen = HashSet::new();
-        for &start in starts {
-            if seen.insert(start) && !waiting.contains_key(&start) {
-                ready.push((nodes[&start].timestamp, start));
-            }
-        }
-        let mut hits = Vec::new();
-        while let Some((_, id)) = ready.pop() {
-            if limit.is_some_and(|limit| hits.len() >= limit) {
-                break;
-            }
-            let node = nodes
-                .remove(&id)
-                .expect("a ready commit is found and not yet listed");
-            if node.matches {
-                hits.push(id);
-            }
-            for parent in &node.parents {
-                let count = waiting.get_mut(parent).expect("every parent was counted");
-                *count -= 1;
-                if *count == 0 {
-                    ready.push((nodes[parent].timestamp, *parent));
-                }
-            }
-        }
-
+        // Commits are content-addressed, so the commits of the store form no cycle. Parts from
+        // the cache may: a damaged but well-formed entry can name a descendant as a parent. The
+        // commits on such a cycle are never ready, so the search walks again from the store.
+        let (hits, found) = match self.walk_messages(starts, &query, limit, &read, true)? {
+            Some(walked) => walked,
+            None => self
+                .walk_messages(starts, &query, limit, &read, false)?
+                .expect("the commits of the store form no cycle"),
+        };
         let working_copies = derived::working_copies(self);
         let entries: Vec<NewEntry> = found
             .into_iter()
@@ -227,7 +170,95 @@ impl Repository {
         self.store_derived(&entries);
         Ok(hits)
     }
+
+    /// Walks the history from `starts` and returns the commits that match `query` in the order
+    /// of `stemma log`, at most `limit`, with the parts that it read from the store. `read` holds
+    /// the starts. With `cached`, the part of a commit comes from the cache where it is there.
+    /// Returns `None` if the parts form a cycle, which only parts from the cache can do.
+    fn walk_messages(
+        &self,
+        starts: &[CommitId],
+        query: &[String],
+        limit: Option<usize>,
+        read: &HashMap<CommitId, AnyCommit>,
+        cached: bool,
+    ) -> Result<Option<Walked>, MessageSearchError> {
+        // The first pass finds every reachable commit once and counts, for each, the edges from
+        // its children, as `history::ancestors` does.
+        let dir = self.metadata_dir();
+        let mut nodes: HashMap<CommitId, Node> = HashMap::new();
+        let mut waiting: HashMap<CommitId, usize> = HashMap::new();
+        let mut found: Vec<(CommitId, Part)> = Vec::new();
+        let mut pending: Vec<(CommitId, Option<CommitId>)> =
+            starts.iter().rev().map(|&start| (start, None)).collect();
+        while let Some((id, child)) = pending.pop() {
+            if nodes.contains_key(&id) {
+                continue;
+            }
+            let from_cache = cached
+                .then(|| derived::read(&dir, MESSAGES, id, None, ENTRY_LIMIT))
+                .flatten()
+                .and_then(|bytes| decode(&bytes));
+            let part = match from_cache {
+                Some(part) => part,
+                None => {
+                    let part = match read.get(&id) {
+                        Some(commit) => Part::of(commit),
+                        None => Part::of(
+                            &read_commit(self.objects(), id, child)
+                                .map_err(MessageSearchError::History)?,
+                        ),
+                    };
+                    found.push((id, part.clone()));
+                    part
+                }
+            };
+            for &parent in &part.parents {
+                *waiting.entry(parent).or_insert(0) += 1;
+                pending.push((parent, Some(id)));
+            }
+            let matches = part.matches(query);
+            nodes.insert(
+                id,
+                Node {
+                    timestamp: part.timestamp,
+                    parents: part.parents,
+                    matches,
+                },
+            );
+        }
+
+        // A start that no other commit of the set names as a parent is ready first. The list
+        // runs to its end also past `limit`, so that a cycle cannot hide behind it.
+        let mut ready = BinaryHeap::new();
+        let mut seen = HashSet::new();
+        for &start in starts {
+            if seen.insert(start) && !waiting.contains_key(&start) {
+                ready.push((nodes[&start].timestamp, start));
+            }
+        }
+        let mut hits = Vec::new();
+        while let Some((_, id)) = ready.pop() {
+            let node = nodes
+                .remove(&id)
+                .expect("a ready commit is found and not yet listed");
+            if node.matches && limit.is_none_or(|limit| hits.len() < limit) {
+                hits.push(id);
+            }
+            for parent in &node.parents {
+                let count = waiting.get_mut(parent).expect("every parent was counted");
+                *count -= 1;
+                if *count == 0 {
+                    ready.push((nodes[parent].timestamp, *parent));
+                }
+            }
+        }
+        Ok(nodes.is_empty().then_some((hits, found)))
+    }
 }
+
+/// The result of one walk: the matching commits in order, and the parts read from the store.
+type Walked = (Vec<CommitId>, Vec<(CommitId, Part)>);
 
 /// Encodes the part of the index for one commit for an entry of the cache.
 ///
