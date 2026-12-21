@@ -9,11 +9,11 @@
 //! names the entry inside it by the 64 hex digits of the BLAKE3 hash of the sub-key (ADR-032).
 //!
 //! Commits do not change, so an entry needs no invalidation. A reader distrusts an entry: one
-//! that is not a regular file, is larger than the limit of its kind, or that the decoder of the
-//! kind rejects, is computed again. A writer stores best effort under the lock of the references, a batch
-//! at a time ([`Repository::store_derived`]); a purge removes the directory ([`remove_all`]), and the
-//! removal of unreachable objects removes the entries of the commits it removed
-//! ([`remove_objects`]).
+//! that is not a regular file, is larger than the limit that the query gives, or that the
+//! decoder of the kind rejects, is computed again. A writer stores best effort under the lock of
+//! the references, a batch at a time ([`Repository::store_derived`]); a purge removes the
+//! directory ([`remove_all`]), and the removal of unreachable objects removes the entries of the
+//! commits it removed ([`remove_objects`]).
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -27,17 +27,37 @@ use crate::store::{create_temp, unique_temp_name, ObjectStore};
 /// The name of the directory of the cache in the metadata directory (ADR-009, ADR-017).
 pub(super) const DERIVED_DIR: &str = "derived";
 
-/// A kind of derived data: its name and the version of its algorithm and its encoding. The
-/// version rises when either changes; entries of another version are never read.
+/// A kind of derived data: its name, the version of its algorithm and its encoding, and whether
+/// it has a sub-key (ADR-032). The version rises when any of them changes; entries of another
+/// version are never read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DerivedKind {
     name: &'static str,
     version: u32,
+    keyed: bool,
 }
 
 impl DerivedKind {
-    pub(super) const fn new(name: &'static str, version: u32) -> Self {
-        Self { name, version }
+    /// A kind whose entry for a commit is one file.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the first kind, blame, has a sub-key")
+    )]
+    pub(super) const fn plain(name: &'static str, version: u32) -> Self {
+        Self {
+            name,
+            version,
+            keyed: false,
+        }
+    }
+
+    /// A kind with a sub-key: its entry for a commit is a directory with one file per sub-key.
+    pub(super) const fn keyed(name: &'static str, version: u32) -> Self {
+        Self {
+            name,
+            version,
+            keyed: true,
+        }
     }
 
     /// The directory of the kind below `derived/`: `<name>-v<version>`.
@@ -47,12 +67,20 @@ impl DerivedKind {
 }
 
 /// The path of the entry of `kind` for `commit` and `sub`, in the metadata directory `dir`.
+/// `sub` is given exactly for a kind with a sub-key, so that one path is never both a file and a
+/// directory.
 pub(super) fn entry_path(
     dir: &Path,
     kind: DerivedKind,
     commit: CommitId,
     sub: Option<&[u8]>,
 ) -> PathBuf {
+    debug_assert_eq!(
+        kind.keyed,
+        sub.is_some(),
+        "the sub-key of kind {}",
+        kind.name
+    );
     let path = commit_path(&dir.join(DERIVED_DIR).join(kind.directory()), commit);
     match sub {
         Some(sub) => path.join(blake3::hash(sub).to_hex().as_str()),
@@ -130,7 +158,10 @@ impl Repository {
         let dir = self.metadata_dir();
         let mut raised = false;
         let mut stored = 0;
-        for batch in entries.chunks(BATCH) {
+        for (index, batch) in entries.chunks(BATCH).enumerate() {
+            if index > 0 {
+                between_batches(self);
+            }
             let Ok(_lock) = self.refs_store().lock_held() else {
                 return stored;
             };
@@ -154,6 +185,27 @@ impl Repository {
         }
         stored
     }
+}
+
+#[cfg(not(test))]
+fn between_batches(_: &Repository) {}
+
+/// What a test does between two batches of [`Repository::store_derived`], with the lock free.
+#[cfg(test)]
+type BatchHook = Option<Box<dyn FnMut(&Repository)>>;
+
+#[cfg(test)]
+thread_local! {
+    static BETWEEN_BATCHES: std::cell::RefCell<BatchHook> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn between_batches(repository: &Repository) {
+    BETWEEN_BATCHES.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook(repository);
+        }
+    });
 }
 
 /// Writes `bytes` to a new file in `tmp/` and renames it to `path`, without a flush. The
@@ -237,7 +289,8 @@ mod tests {
     use crate::testutil::TempDir;
     use crate::{Actor, AllowAll};
 
-    const KIND: DerivedKind = DerivedKind::new("test", 1);
+    const KIND: DerivedKind = DerivedKind::plain("test", 1);
+    const KEYED: DerivedKind = DerivedKind::keyed("keyed", 1);
 
     fn bare(dir: &TempDir) -> Repository {
         let actor = Actor::human("daniel").unwrap();
@@ -261,7 +314,7 @@ mod tests {
 
     fn entry(commit: CommitId, sub: Option<&[u8]>, bytes: &[u8]) -> NewEntry {
         NewEntry {
-            kind: KIND,
+            kind: if sub.is_some() { KEYED } else { KIND },
             commit,
             sub: sub.map(<[u8]>::to_vec),
             bytes: bytes.to_vec(),
@@ -294,10 +347,15 @@ mod tests {
                 .join(&hex[..2])
                 .join(&hex[2..])
         );
-        let sub = entry_path(dir, KIND, commit, Some(b"src/lib.rs"));
+        let sub = entry_path(dir, KEYED, commit, Some(b"src/lib.rs"));
         assert_eq!(
             sub,
-            plain.join(blake3::hash(b"src/lib.rs").to_hex().as_str())
+            dir.join("derived")
+                .join("keyed-v1")
+                .join("b3")
+                .join(&hex[..2])
+                .join(&hex[2..])
+                .join(blake3::hash(b"src/lib.rs").to_hex().as_str())
         );
     }
 
@@ -315,17 +373,17 @@ mod tests {
         );
         let dir_path = repository.metadata_dir();
         assert_eq!(
-            read(&dir_path, KIND, first, Some(b"a"), 64).as_deref(),
+            read(&dir_path, KEYED, first, Some(b"a"), 64).as_deref(),
             Some(&b"value"[..])
         );
-        assert_eq!(read(&dir_path, KIND, first, Some(b"b"), 64), None);
+        assert_eq!(read(&dir_path, KEYED, first, Some(b"b"), 64), None);
         assert_eq!(
-            read(&dir_path, KIND, first, Some(b"a"), 4),
+            read(&dir_path, KEYED, first, Some(b"a"), 4),
             None,
             "over the limit"
         );
         // Another version of the kind is never read.
-        let next = DerivedKind::new("test", 2);
+        let next = DerivedKind::keyed("keyed", 2);
         assert_eq!(read(&dir_path, next, first, Some(b"a"), 64), None);
         // Nothing is left in `tmp/`.
         let left: Vec<_> = fs::read_dir(dir_path.join("tmp")).unwrap().collect();
@@ -400,6 +458,52 @@ mod tests {
     }
 
     #[test]
+    fn the_lock_is_free_between_batches_and_a_writer_there_ends_the_writes() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        let commits: Vec<CommitId> = (0..BATCH + 1)
+            .map(|number| commit(&repository, &format!("commit {number}")))
+            .collect();
+        let entries: Vec<NewEntry> = commits
+            .iter()
+            .map(|commit| entry(*commit, None, b"v"))
+            .collect();
+        // Another writer takes the lock between the first and the second batch.
+        let held = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let taken = std::rc::Rc::clone(&held);
+        BETWEEN_BATCHES.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |repository: &Repository| {
+                assert!(
+                    !repository.refs().is_locked().unwrap(),
+                    "free between batches"
+                );
+                *taken.borrow_mut() = Some(repository.refs_store().lock_held().unwrap());
+            }));
+        });
+        let stored = repository.store_derived(&entries);
+        BETWEEN_BATCHES.with(|hook| hook.borrow_mut().take());
+        assert!(held.borrow().is_some(), "the hook ran");
+        assert_eq!(stored, BATCH);
+        let meta = repository.metadata_dir();
+        assert!(read(&meta, KIND, commits[BATCH - 1], None, 64).is_some());
+        assert_eq!(read(&meta, KIND, commits[BATCH], None, 64), None);
+    }
+
+    #[test]
+    fn a_failed_rise_of_the_format_stores_nothing() {
+        let dir = TempDir::new();
+        let repository = bare(&dir);
+        set_format(&repository, 15);
+        let first = commit(&repository, "first");
+        let meta = repository.metadata_dir();
+        let guard = fault::deny_reads_of(&meta.join("format"));
+        assert_eq!(repository.store_derived(&[entry(first, None, b"x")]), 0);
+        drop(guard);
+        assert_eq!(format(&repository), "stemma-repository 15\n");
+        assert!(!meta.join(DERIVED_DIR).exists());
+    }
+
+    #[test]
     fn a_failed_write_stores_nothing_and_fails_nothing() {
         let dir = TempDir::new();
         let repository = bare(&dir);
@@ -433,7 +537,7 @@ mod tests {
         let repository = bare(&dir);
         let first = commit(&repository, "first");
         let second = commit(&repository, "second");
-        let other = DerivedKind::new("other", 3);
+        let other = DerivedKind::plain("other", 3);
         let mut with_other = entry(first, None, b"o");
         with_other.kind = other;
         assert_eq!(
@@ -446,10 +550,10 @@ mod tests {
         );
         let meta = repository.metadata_dir();
         remove_objects(&meta, &[first.object_id()]);
-        assert_eq!(read(&meta, KIND, first, Some(b"a"), 64), None);
+        assert_eq!(read(&meta, KEYED, first, Some(b"a"), 64), None);
         assert_eq!(read(&meta, other, first, None, 64), None);
         assert_eq!(
-            read(&meta, KIND, second, Some(b"a"), 64).as_deref(),
+            read(&meta, KEYED, second, Some(b"a"), 64).as_deref(),
             Some(&b"2"[..])
         );
         remove_all(&meta).unwrap();

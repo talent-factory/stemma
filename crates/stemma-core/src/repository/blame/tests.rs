@@ -135,6 +135,66 @@ fn a_cold_and_a_warm_cache_give_the_same_blame() {
 }
 
 #[test]
+fn a_valid_entry_is_read_and_its_value_taken() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("src/a.rs", b"x\ny\n")]);
+    let second = commit(&repository, &[first], 2, &[("src/a.rs", b"x\nY\n")]);
+    repository.blame(second, "src/a.rs").unwrap();
+    // An entry that differs from what a computation gives shows that the query read it.
+    let path = entry_path(&repository.metadata_dir(), BLAME, second, Some(b"src/a.rs"));
+    fs::write(&path, encode("src/a.rs", &[(first, 1), (first, 2)])).unwrap();
+    let blame = repository.blame(second, "src/a.rs").unwrap();
+    assert_eq!(origins(&blame), [(first, 1), (first, 2)]);
+}
+
+#[test]
+fn a_cached_parent_ends_the_walk() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, &[("a", b"x\n")]);
+    let second = commit(&repository, &[first], 2, &[("a", b"x\ny\n")]);
+    repository.blame(second, "a").unwrap();
+    let third = commit(&repository, &[second], 3, &[("a", b"x\ny\nz\n")]);
+    // The walk stops at the cached value of `second` and never reads `first`.
+    fs::remove_file(repository.objects().object_path(&first.object_id())).unwrap();
+    let blame = repository.blame(third, "a").unwrap();
+    assert_eq!(origins(&blame), [(first, 1), (second, 2), (third, 3)]);
+}
+
+#[test]
+fn a_long_history_is_walked_without_recursion() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    // One batch flushes the objects of the history together.
+    let lock = repository.refs_store().lock_held().unwrap();
+    let batch = repository.objects().batch();
+    let mut parents = Vec::new();
+    let mut first = None;
+    for time in 0..300 {
+        let other = time.to_string();
+        let tree = tree(&batch, &[("a", b"x\n"), ("b", other.as_bytes())]);
+        let next = Commit::try_new(tree, parents, sample_change(), actor(), time, "step").unwrap();
+        let id = batch.put_commit(&next).unwrap();
+        first.get_or_insert(id);
+        parents = vec![id];
+    }
+    batch.finish().unwrap();
+    drop(lock);
+    let (first, tip) = (first.unwrap(), parents[0]);
+    // A small stack: a walk that recursed once per commit would overflow it.
+    let blame = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn_scoped(scope, || repository.blame(tip, "a").unwrap())
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+    assert_eq!(origins(&blame), [(first, 1)]);
+}
+
+#[test]
 fn a_damaged_entry_is_computed_again() {
     let dir = TempDir::new();
     let repository = bare(&dir);
@@ -417,6 +477,45 @@ fn the_working_copy_commit_is_not_stored() {
         .commit;
     let working = repository.refs().working_copy().unwrap();
     assert_ne!(working, committed);
+    let blame = repository.blame(working, "a.txt").unwrap();
+    assert_eq!(origins(&blame), [(committed, 1)]);
+    assert!(entry_exists(&repository, committed, "a.txt"));
+    assert!(!entry_exists(&repository, working, "a.txt"));
+}
+
+#[test]
+fn the_working_copy_commit_of_a_linked_worktree_is_not_stored() {
+    let dir = TempDir::new();
+    let root = dir.path().join("root");
+    fs::create_dir(&root).unwrap();
+    let repository = Repository::init(&root, &InitOptions::default(), &actor(), &AllowAll).unwrap();
+    fs::write(root.join("a.txt"), "one\n").unwrap();
+    repository
+        .track(&["a.txt".to_owned()], &actor(), &AllowAll)
+        .unwrap();
+    let committed = repository
+        .commit("first", &actor(), &AllowAll)
+        .unwrap()
+        .commit;
+    let path = dir.path().join("linked");
+    let feat = crate::refs::BranchName::try_new("feat").unwrap();
+    let _added = repository
+        .add_worktree(
+            &path,
+            &crate::repository::WorktreeBranch::Create(feat),
+            Some(&actor()),
+            &actor(),
+            &AllowAll,
+        )
+        .unwrap();
+    let linked = Repository::open(&path).unwrap();
+    fs::write(path.join("b.txt"), "two\n").unwrap();
+    linked
+        .track(&["b.txt".to_owned()], &actor(), &AllowAll)
+        .unwrap();
+    let working = linked.refs().working_copy().unwrap();
+    assert_ne!(working, committed);
+    assert_ne!(working, repository.refs().working_copy().unwrap());
     let blame = repository.blame(working, "a.txt").unwrap();
     assert_eq!(origins(&blame), [(committed, 1)]);
     assert!(entry_exists(&repository, committed, "a.txt"));

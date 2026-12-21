@@ -379,13 +379,7 @@ impl Classify for crate::repository::BlameError {
             Self::History(error) => error.kind(),
             // A tree or a blob that the history names is absent or does not read: damage, as for
             // a commit in `HistoryError`, unless the storage itself failed.
-            Self::Missing { .. } => FailureKind::Damaged,
-            Self::Read(error) => match error.store_error() {
-                Some(StoreError::Io { .. }) => FailureKind::Other,
-                Some(StoreError::Corrupt { .. } | StoreError::KindMismatch { .. }) | None => {
-                    FailureKind::Damaged
-                }
-            },
+            Self::Missing { .. } | Self::Damaged { .. } => FailureKind::Damaged,
             Self::Store(StoreError::Io { .. }) => FailureKind::Other,
             Self::Store(StoreError::Corrupt { .. } | StoreError::KindMismatch { .. }) => {
                 FailureKind::Damaged

@@ -155,11 +155,15 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   exists, each entry written to `tmp/` and renamed into place. The lock is held for 32 entries at
   a time, because a writer of the references does not wait for it. An entry is not flushed: it
   replaces only a computation, and one that a crash leaves empty or cut short is refused by its
-  decoder and computed again. An entry that cannot be written is skipped. Before the first entry
+  decoder and computed again. An entry that cannot be written is skipped, and the others are
+  stored; a lock that is held when a batch begins ends the writes, and what earlier batches
+  stored stays. This narrows "stores nothing" of the rule above to the entries that are not
+  written yet. Before the first entry
   the repository rises to format 28 (ADR-009); a repository that never stores one keeps its
   version until its next entry of the log or its next purge, which raise it to 28 as well. A
-  reader follows no link, reads at most the limit of the kind, and computes an entry again that
-  is not a regular file or that the decoder rejects; it reports no error for one.
+  reader does not read a link that it finds at the path of an entry, reads at most the limit
+  that the query gives (for blame, from the number of lines of the file), and computes an entry
+  again that is not a regular file or that the decoder rejects; it reports no error for one.
 - **The first kind: blame.** The value of the kind `blame` (version 1) for a commit is the blame
   of every file of the commit. Only the files that a query asked for are stored, so the entry
   of a commit, `derived/blame-v1/b3/<2>/<62>`, is a directory, and the value for one path is the
@@ -184,8 +188,10 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   no authorizer, as no read does (ADR-002), and they work on a bare repository. The walk keeps
   its own stack, so a long history does not grow the call stack. It stores the value of every
   commit that it passed and did not read from the cache, also of a commit that took the value of
-  a parent, except the working-copy commits of all worktrees. It reads each blob once to learn
-  whether it is text and how many lines it has.
+  a parent, except the working-copy commits of all worktrees. It learns once per blob whether
+  it is text and how many lines it has. Every object that cannot be read is reported as
+  `BlameError::Store`, `Missing`, or `Damaged`, also on the way through the tree that shows a
+  conflict; `BlameError::store_error` finds the error of the store, also for a commit.
 - **The purge.** Step 8 removes `derived/` after the delete set and before the journal (ADR-014).
   A failure stops the purge at that step, and `--resume` repeats it.
 - **The removal of unreachable objects** (ADR-007) on a bare repository removes the entries of

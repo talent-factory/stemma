@@ -137,8 +137,9 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   missing file, a file that is not in canonical form, and any version other than the ones it
   supports: `init` and `init_bare` write version 28, the version of the cache of derived data
   (STEMMA-454, ADR-017), and `open` reads the versions 2 to 28. Version 27 is the journal
-  `stemma-purge 4` of a purge of several blobs (STEMMA-407, ADR-014), version 26 the line `purge` of the entry `fetch` (STEMMA-386, ADR-011), version 25 the
-  token key (STEMMA-293, ADR-020), version 24 the line `opening` of the
+  `stemma-purge 4` of a purge of several blobs (STEMMA-407, ADR-014), version 26 the line
+  `purge` of the entry `fetch` (STEMMA-386, ADR-011), version 25 the token key
+  (STEMMA-293, ADR-020), version 24 the line `opening` of the
   entries `pr-close`, `pr-approve`, and `pr-merge` (STEMMA-331), version 23 the lines `statement`
   and `merge` of the entry `fetch` (STEMMA-325), version 22 the directory `namespaces/`
   (STEMMA-311), and version 21 the entry `push` with its line `receipt` (STEMMA-309).

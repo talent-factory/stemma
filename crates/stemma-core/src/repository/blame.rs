@@ -34,7 +34,7 @@ use crate::store::{FsObjectStore, ObjectStore, ReadError, StoreError};
 
 /// The kind of the cache that holds a blame. The version rises when the algorithm or the encoding
 /// changes.
-pub(super) const BLAME: DerivedKind = DerivedKind::new("blame", 1);
+pub(super) const BLAME: DerivedKind = DerivedKind::keyed("blame", 1);
 
 /// The first line of an entry of [`BLAME`].
 const HEADER: &str = "stemma-blame 1";
@@ -44,8 +44,8 @@ const HEADER: &str = "stemma-blame 1";
 /// ten digits, two spaces, and a newline).
 const BYTES_PER_LINE: u64 = 68 + 33;
 
-/// The bytes of an entry of [`BLAME`] besides its lines: the four lines of its head with the
-/// path.
+/// The bytes of an entry of [`BLAME`] besides its lines and its path: the four lines of its
+/// head without the path itself, which the reader adds.
 const HEAD_BYTES: u64 = 64;
 
 /// The blame of one file at one commit.
@@ -137,8 +137,9 @@ impl Repository {
     /// [`BlameError::UnknownCommit`] if the store lacks `commit`, [`BlameError::NoSuchFile`] if
     /// the commit holds no file at the path, [`BlameError::Binary`] and [`BlameError::TooLarge`]
     /// for a file that has no lines to blame, and [`BlameError::History`],
-    /// [`BlameError::Read`], [`BlameError::Store`], [`BlameError::Missing`], and
-    /// [`BlameError::View`] if an object of the history cannot be read.
+    /// [`BlameError::Store`], [`BlameError::Missing`], [`BlameError::Damaged`], and
+    /// [`BlameError::View`] if an object of the history cannot be read;
+    /// [`BlameError::store_error`] finds the error of the store in any of them.
     pub fn blame(&self, commit: CommitId, path: &str) -> Result<Blame, BlameError> {
         if !is_file_path(path) {
             return Err(BlameError::InvalidPath {
@@ -154,7 +155,9 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// Those of [`blame`](Self::blame), for the parent.
+    /// Those of [`blame`](Self::blame), for the parent. A first parent with a binary or too large
+    /// file at the path is [`BlameError::Binary`] or [`BlameError::TooLarge`] for the parent, not
+    /// `None`: it holds a file, but one without lines.
     pub fn blame_before(&self, commit: CommitId, path: &str) -> Result<Option<Blame>, BlameError> {
         if !is_file_path(path) {
             return Err(BlameError::InvalidPath {
@@ -419,12 +422,8 @@ impl<'a> Walk<'a> {
             return Ok(Rc::clone(node));
         }
         let read = read_commit(&self.objects, commit, child).map_err(BlameError::History)?;
-        let view = conflicted::view(&self.objects, &read.tree_sum()).map_err(|source| {
-            BlameError::View {
-                commit,
-                source: Box::new(source),
-            }
-        })?;
+        let view = conflicted::view(&self.objects, &read.tree_sum())
+            .map_err(|source| view_error(commit, source))?;
         let node = Rc::new(Node {
             file: self.file_in(view.tree)?,
             parents: read.parents().to_vec(),
@@ -438,13 +437,13 @@ impl<'a> Walk<'a> {
         let mut tree = root;
         let mut parts = self.path.split('/').peekable();
         while let Some(part) = parts.next() {
-            let read = self
-                .objects
-                .get_tree(&tree)
-                .map_err(BlameError::Read)?
-                .ok_or(BlameError::Missing {
-                    id: tree.object_id(),
-                })?;
+            let read =
+                self.objects
+                    .get_tree(&tree)
+                    .map_err(read_error)?
+                    .ok_or(BlameError::Missing {
+                        id: tree.object_id(),
+                    })?;
             let Some(entry) = read.entries().iter().find(|entry| entry.name() == part) else {
                 return Ok(None);
             };
@@ -507,6 +506,42 @@ impl<'a> Walk<'a> {
             .filter_map(|bytes| parse_working_copy(&bytes).ok())
             .map(|(commit, _)| commit)
             .collect()
+    }
+}
+
+/// The error of reading a tree on the way to the file.
+fn read_error(error: ReadError) -> BlameError {
+    match error {
+        ReadError::Store(error) => BlameError::Store(*error),
+        ReadError::Tree { id, source } => BlameError::Damaged {
+            id: id.object_id(),
+            reason: source.to_string(),
+        },
+        ReadError::Commit { id, source } => BlameError::Damaged {
+            id: id.object_id(),
+            reason: source.to_string(),
+        },
+        error @ ReadError::IdMismatch { requested, .. } => BlameError::Damaged {
+            id: requested,
+            reason: error.to_string(),
+        },
+    }
+}
+
+/// The error of building the tree that shows a commit with a conflict: an object that cannot be
+/// read is reported as for a commit without one.
+fn view_error(commit: CommitId, error: SnapshotError) -> BlameError {
+    match error {
+        SnapshotError::Store(error) => BlameError::Store(*error),
+        SnapshotError::Missing { id, .. } => BlameError::Missing { id },
+        SnapshotError::Tree { id, source } => BlameError::Damaged {
+            id: id.object_id(),
+            reason: source.to_string(),
+        },
+        other => BlameError::View {
+            commit,
+            source: Box::new(other),
+        },
     }
 }
 
@@ -656,22 +691,42 @@ pub enum BlameError {
     },
     /// A commit of the history cannot be read, or a parent is absent.
     History(HistoryError),
-    /// A tree on the way to the file cannot be read.
-    Read(ReadError),
-    /// A blob of the file cannot be read.
+    /// The store cannot return a tree or a blob: the storage failed, or the object is damaged or
+    /// of another kind.
     Store(StoreError),
     /// A tree or a blob that the history names is absent.
     Missing {
         /// The object.
         id: ObjectId,
     },
-    /// The tree that shows a commit with a conflict cannot be built.
+    /// A tree is intact in the store, but its body is not in canonical form.
+    Damaged {
+        /// The object.
+        id: ObjectId,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The tree that shows a commit with a conflict cannot be built, for a reason other than an
+    /// object that cannot be read.
     View {
         /// The commit.
         commit: CommitId,
         /// Why.
         source: Box<SnapshotError>,
     },
+}
+
+impl BlameError {
+    /// The error of the store behind this one, if the store failed: for a commit of the history
+    /// as for a tree or a blob.
+    #[must_use]
+    pub fn store_error(&self) -> Option<&StoreError> {
+        match self {
+            Self::History(source) => source.store_error(),
+            Self::Store(source) => Some(source),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for BlameError {
@@ -698,9 +753,9 @@ impl fmt::Display for BlameError {
                 crate::diff::DIFF_SIZE_LIMIT
             ),
             Self::History(source) => write!(f, "{source}"),
-            Self::Read(source) => write!(f, "{source}"),
             Self::Store(source) => write!(f, "{source}"),
             Self::Missing { id } => write!(f, "object {id} is not in the object store"),
+            Self::Damaged { id, reason } => write!(f, "object {id} is damaged: {reason}"),
             Self::View { commit, source } => {
                 write!(f, "cannot show the conflict of commit {commit}: {source}")
             }
@@ -714,7 +769,6 @@ impl Error for BlameError {
         // their cause (see the crate documentation).
         match self {
             Self::History(source) => source.source(),
-            Self::Read(source) => source.source(),
             Self::Store(source) => source.source(),
             Self::View { source, .. } => source.source(),
             Self::InvalidPath { .. }
@@ -722,7 +776,8 @@ impl Error for BlameError {
             | Self::NoSuchFile { .. }
             | Self::Binary { .. }
             | Self::TooLarge { .. }
-            | Self::Missing { .. } => None,
+            | Self::Missing { .. }
+            | Self::Damaged { .. } => None,
         }
     }
 }

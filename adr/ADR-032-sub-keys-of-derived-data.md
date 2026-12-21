@@ -33,8 +33,8 @@ grows in parts.
    its commit, and its sub-key only. Commits do not change, so a part needs no invalidation
    either; a new part adds to the entry and changes none of the others. Every rule of ADR-017
    for an entry holds for each part: it is written best effort under the lock to `tmp/` and
-   renamed into place, it is read without following a link and up to the limit of the kind, and
-   one that its decoder rejects is computed again.
+   renamed into place, a link found at its path is not read, it is read up to the limit that the
+   query gives, and one that its decoder rejects is computed again.
 3. **Removal takes the whole entry.** Whatever removes the entry of a commit (the purge of
    ADR-014, the removal of unreachable objects of ADR-007) removes the directory with all of its
    parts.
@@ -48,8 +48,10 @@ grows in parts.
 Built in STEMMA-454 in `stemma-core` (`repository/derived.rs`): `NewEntry` carries an optional
 sub-key, and `entry_path` adds the hashed name of the part below the path of the commit. Blame
 (version 1) has the path of the file as its sub-key; its encoding holds the line `path <path>`,
-which the decoder compares (ADR-017, "As built"). `remove_objects` and the purge remove the path
-of the commit, file or directory.
+which the decoder compares (ADR-017, "As built"). `remove_objects` removes the path of the
+commit, file or directory; the purge removes `derived/` as a whole (ADR-017). `DerivedKind`
+records whether a kind has a sub-key (`DerivedKind::keyed` or `DerivedKind::plain`), and
+`entry_path` asserts in a debug build that a sub-key is given exactly for such a kind.
 
 ## Consequences
 

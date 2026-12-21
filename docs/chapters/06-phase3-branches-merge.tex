@@ -258,13 +258,15 @@ Ein Eintrag hält nur IDs und Zeilennummern, keinen Inhalt einer Datei.
 jeden Tree auf dem Pfad einmal. Für jeden Commit, der die Datei ändert, kommt ein Diff je
 Elternteil mit Datei hinzu, $O((N+M)\,D)$ für Dateien der Länge $N$ und $M$ mit $D$
 Unterschieden. Der Speicher hält die Werte der besuchten Commits, die die Datei geändert haben,
-mit acht Byte je Zeile. Mit warmem Cache liest die Abfrage einen Eintrag und den Blob.
+mit acht Byte je Zeile. Mit warmem Cache liest die Abfrage den Commit, die Trees auf dem Pfad,
+einen Eintrag und den Blob.
 
 {\bf Korrektheit.} Die Werte der Eltern stehen fest, bevor ein Commit berechnet wird, und der
 Graph hat keinen Kreis; also endet der Abstieg, und jeder Wert folgt der Definition.
 Ein Eintrag im Cache ersetzt nur eine Rechnung, deren Ergebnis er ist.
-Der Leser misstraut ihm trotzdem: Er folgt keinem Link, liest höchstens eine feste Grösse,
-prüft den Pfad und die Zahl der Zeilen und kodiert den Wert neu, um die Bytes zu vergleichen.
+Der Leser misstraut ihm trotzdem: Einen Link am Ort des Eintrags liest er nicht, er liest
+höchstens so viele Bytes, wie die Zeilen der Datei erlauben, prüft den Pfad und die Zahl der
+Zeilen und kodiert den Wert neu, um die Bytes zu vergleichen.
 Was er ablehnt, berechnet er neu; ein Fehler entsteht daraus nicht.
 Ein Eintrag wird in \type{tmp/} geschrieben und umbenannt, aber nicht gesichert,
 denn er ersetzt nur eine Rechnung.
@@ -274,8 +276,10 @@ Eine halbe temporäre Datei in \type{tmp/} entfernt der nächste Schreiber unter
 {\bf Garantien.} Der Cache ändert kein Ergebnis: Kalt und warm liefert eine Abfrage denselben
 Blame, und ein gelöschtes \type{derived/} kostet nur Zeit.
 Das Speichern geschieht \gl[best-effort]{nach bestem Bemühen}.
-Hält ein anderer Befehl die Sperre, auch ein angehaltener Purge, oder scheitert ein Schreiben,
-liefert die Abfrage ihren Wert und legt nichts ab.
+Die Abfrage liefert ihren Wert in jedem Fall.
+Scheitert das Schreiben eines Eintrags, überspringt sie ihn und legt die übrigen ab.
+Hält ein anderer Befehl die Sperre, auch ein angehaltener Purge, legt sie ab dort nichts mehr ab;
+was schon abgelegt ist, bleibt.
 Unter der Sperre legt sie einen Eintrag nur ab, wenn das Objekt seines Commits noch existiert;
 eine Abfrage, die vor einem Purge begann, legt also keinen Wert für einen gelöschten Commit
 zurück.
