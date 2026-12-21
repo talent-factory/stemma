@@ -8,6 +8,10 @@
 //! tips. A generation number would shorten the walk; ADR-017 names it as an optimisation for the
 //! day that a measurement asks for it.
 //!
+//! A caller that needs the merge base often, and must keep the cost of each call bounded, uses
+//! [`merge_bases_within`]: the same walk, which gives up once it would read more commits than the
+//! caller allows.
+//!
 //! A history with a criss-cross merge has more than one best common ancestor. The function returns
 //! all of them, and the caller combines them.
 
@@ -34,7 +38,43 @@ pub fn merge_bases(
     a: CommitId,
     b: CommitId,
 ) -> Result<Vec<CommitId>, HistoryError> {
-    let mut walk = Walk::new(store);
+    match bases(&mut Walk::new(store, None), a, b) {
+        Ok(found) => Ok(found),
+        Err(Stop::History(error)) => Err(error),
+        Err(Stop::Bound) => unreachable!("a walk without a bound never reaches one"),
+    }
+}
+
+/// Returns the best common ancestors of two commits like [`merge_bases`], but reads at most
+/// `max_commits` commits from the store.
+///
+/// The walk reads each commit once, and it counts every commit it reads, the two tips included.
+/// It returns `Ok(None)` as soon as it would read one more commit than `max_commits`, so the
+/// cost of a call is bounded by the bound and not by the length of the history. Within the bound
+/// the result is `Some` of exactly the result of [`merge_bases`]; `Some` of an empty list means,
+/// as there, that the two commits share no ancestor. A bound of 0 always gives `None`, because
+/// the walk reads at least one tip. A bound that one call exceeds says nothing about another
+/// pair: the number of commits read depends on the whole reachable history of both tips.
+///
+/// # Errors
+///
+/// The errors of [`merge_bases`], for a commit that the walk reaches within the bound. A commit
+/// beyond the bound is not read, so a damage there gives `Ok(None)` and no error.
+pub fn merge_bases_within(
+    store: &dyn ObjectStore,
+    a: CommitId,
+    b: CommitId,
+    max_commits: usize,
+) -> Result<Option<Vec<CommitId>>, HistoryError> {
+    match bases(&mut Walk::new(store, Some(max_commits)), a, b) {
+        Ok(found) => Ok(Some(found)),
+        Err(Stop::History(error)) => Err(error),
+        Err(Stop::Bound) => Ok(None),
+    }
+}
+
+/// The algorithm of [`merge_bases`] over a walk, with or without a bound on its reads.
+fn bases(walk: &mut Walk<'_>, a: CommitId, b: CommitId) -> Result<Vec<CommitId>, Stop> {
     let from_a = walk.ancestors(&[a])?;
     let from_b = walk.ancestors(&[b])?;
     // Sorted for the result, which the function promises in the order of the IDs.
@@ -43,9 +83,9 @@ pub fn merge_bases(
 
     // A candidate that is an ancestor of another one is not a best ancestor. The proper ancestors
     // of all candidates are the ancestors of their parents, found in one walk. Every candidate and
-    // all of its ancestors are in `from_a`, so every lookup here is a hit in the memory of the walk
-    // and cannot fail on a damaged history. The `?` stays, so that a later change that breaks this
-    // fails loudly.
+    // all of its ancestors are in `from_a`, so every lookup here is a hit in the memory of the walk:
+    // it cannot fail on a damaged history and reads nothing against the bound. The `?` stays, so
+    // that a later change that breaks this fails loudly.
     let mut parents = Vec::new();
     for candidate in &candidates {
         parents.extend_from_slice(&walk.parents(*candidate, None)?);
@@ -56,31 +96,50 @@ pub fn merge_bases(
     Ok(candidates)
 }
 
+/// Why a walk stops before its result: the history fails, or the walk would read more commits
+/// than its bound allows.
+enum Stop {
+    History(HistoryError),
+    Bound,
+}
+
+impl From<HistoryError> for Stop {
+    fn from(error: HistoryError) -> Self {
+        Self::History(error)
+    }
+}
+
 /// Reads the parents of commits from a store and remembers them, so that no commit is read twice.
 /// The memory cannot go stale: a commit is addressed by its content and never changes.
 struct Walk<'a> {
     store: &'a dyn ObjectStore,
     parents: HashMap<CommitId, Rc<[CommitId]>>,
+    /// The most commits the walk reads, or `None` for no bound. The memory holds every commit read
+    /// so far, so its size is the count that the bound limits.
+    max_commits: Option<usize>,
 }
 
 impl<'a> Walk<'a> {
-    fn new(store: &'a dyn ObjectStore) -> Self {
+    fn new(store: &'a dyn ObjectStore, max_commits: Option<usize>) -> Self {
         Self {
             store,
             parents: HashMap::new(),
+            max_commits,
         }
     }
 
     /// The parents of `id`. `child` is the commit that `id` was reached from, for the error: a
     /// commit that is absent is a defect of the history if it is a parent, and a wrong argument
-    /// if it is a tip.
-    fn parents(
-        &mut self,
-        id: CommitId,
-        child: Option<CommitId>,
-    ) -> Result<Rc<[CommitId]>, HistoryError> {
+    /// if it is a tip. Stops with [`Stop::Bound`] instead of a read that would exceed the bound.
+    fn parents(&mut self, id: CommitId, child: Option<CommitId>) -> Result<Rc<[CommitId]>, Stop> {
         if let Some(known) = self.parents.get(&id) {
             return Ok(Rc::clone(known));
+        }
+        if self
+            .max_commits
+            .is_some_and(|max| self.parents.len() >= max)
+        {
+            return Err(Stop::Bound);
         }
         let commit = read_commit(self.store, id, child)?;
         let parents: Rc<[CommitId]> = commit.parents().into();
@@ -89,7 +148,7 @@ impl<'a> Walk<'a> {
     }
 
     /// The commits reachable from `starts` through parents, the starts included.
-    fn ancestors(&mut self, starts: &[CommitId]) -> Result<HashSet<CommitId>, HistoryError> {
+    fn ancestors(&mut self, starts: &[CommitId]) -> Result<HashSet<CommitId>, Stop> {
         let mut seen = HashSet::new();
         let mut pending = Vec::new();
         for &start in starts {
@@ -466,6 +525,75 @@ mod tests {
         assert!(error.store_error().is_some());
     }
 
+    #[test]
+    fn a_bound_of_zero_gives_no_result_even_for_a_commit_and_itself() {
+        let dir = TempDir::new();
+        let store = dir.store();
+        let root = commit(&store, &[], 0);
+        let counting = CountingStore {
+            inner: &store,
+            reads: Cell::new(0),
+        };
+        assert_eq!(merge_bases_within(&counting, root, root, 0).unwrap(), None);
+        assert_eq!(counting.reads.get(), 0);
+        assert_eq!(
+            merge_bases_within(&store, root, root, 1).unwrap(),
+            Some(vec![root])
+        );
+    }
+
+    #[test]
+    fn a_walk_over_the_bound_stops_after_reading_that_many_commits() {
+        const LENGTH: i64 = 200;
+        const BOUND: usize = 30;
+        let dir = TempDir::new();
+        let store = dir.store();
+        let root = commit(&store, &[], 0);
+        let mut tip = root;
+        for n in 1..LENGTH {
+            tip = commit(&store, &[tip], n);
+        }
+        let counting = CountingStore {
+            inner: &store,
+            reads: Cell::new(0),
+        };
+        assert_eq!(
+            merge_bases_within(&counting, tip, root, BOUND).unwrap(),
+            None
+        );
+        // The cost follows the bound, not the length of the history.
+        assert_eq!(counting.reads.get(), BOUND);
+        // The whole history fits into a bound of its length, and not into one less.
+        assert_eq!(
+            merge_bases_within(&store, tip, root, LENGTH as usize).unwrap(),
+            Some(vec![root])
+        );
+        assert_eq!(
+            merge_bases_within(&store, tip, root, LENGTH as usize - 1).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_bounded_walk_reports_a_defect_within_the_bound_and_not_beyond_it() {
+        let dir = TempDir::new();
+        let store = dir.store();
+        let other = TempDir::new();
+        let absent = commit(&other.store(), &[], 0);
+        let child = commit(&store, &[absent], 1);
+        let tip = commit(&store, &[child], 2);
+        // `tip` and `child` are read; the next read would be the absent commit.
+        assert_eq!(merge_bases_within(&store, tip, tip, 2).unwrap(), None);
+        let error = merge_bases_within(&store, tip, tip, 3).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                HistoryError::Missing { id, child: Some(c) } if id == absent && c == child
+            ),
+            "{error}"
+        );
+    }
+
     /// Every ancestor of `id`, `id` included, computed without the store.
     fn reference_ancestors(history: &[Vec<usize>], id: usize) -> HashSet<usize> {
         let mut seen = HashSet::from([id]);
@@ -554,6 +682,28 @@ mod tests {
                 shadowed += usize::from(common > found.len());
                 // Symmetry.
                 assert_eq!(merge_bases(&store, ids[b], ids[a]).unwrap(), found);
+                // The bounded walk gives the same result with a bound of the commits that the
+                // full walk reads, and no result with one less.
+                let counting = CountingStore {
+                    inner: &store,
+                    reads: Cell::new(0),
+                };
+                merge_bases(&counting, ids[a], ids[b]).unwrap();
+                let read = counting.reads.get();
+                assert_eq!(
+                    merge_bases_within(&store, ids[a], ids[b], read).unwrap(),
+                    Some(found.clone())
+                );
+                assert_eq!(
+                    merge_bases_within(&store, ids[a], ids[b], read + 1).unwrap(),
+                    Some(found.clone())
+                );
+                assert_eq!(
+                    merge_bases_within(&store, ids[a], ids[b], read - 1).unwrap(),
+                    None,
+                    "seed {}, round {round}, {a} and {b}",
+                    seed()
+                );
                 // The result is an antichain: no base is an ancestor of another one.
                 let bases: Vec<usize> = found
                     .iter()

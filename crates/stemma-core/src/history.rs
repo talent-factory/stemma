@@ -36,6 +36,11 @@ pub enum Parents {
 /// With [`Parents::First`], the result is the chain from `start` down to a root, or to the commit
 /// where `limit` cuts it. The list of any `limit` is the beginning of the list without one.
 ///
+/// `limit` bounds the list, and it bounds the commits read only with [`Parents::First`]. With
+/// [`Parents::All`] the walk reads every reachable commit before it lists the first one, because
+/// the order needs the whole set. A caller that needs the merge base at a bounded number of reads
+/// uses [`merge_bases_within`](crate::merge_base::merge_bases_within), not this function.
+///
 /// # Errors
 ///
 /// Returns [`HistoryError::Missing`] if the store lacks a commit that the walk reaches, and
