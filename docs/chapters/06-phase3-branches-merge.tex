@@ -68,7 +68,8 @@ ein \gl{worktree} mit eigenem \gl{head}, eigenem Working-Copy-Commit und eigenem
 auf einem Branch, den sonst kein Worktree ausgecheckt hat.
 Umgesetzt; \in{Abschnitt}[sec:worktree] beschreibt ihn.
 \item \gl[derived-data]{Abgeleitete Daten} in einem Cache ausserhalb des Objektmodells
-(\adr{017}), mit Blame als erster Art (\in{Abschnitt}[sec:derived]).
+(\adr{017}), mit Blame als erster Art (\in{Abschnitt}[sec:derived]) und einem Index der
+Commit-Nachrichten als zweiter (\in{Abschnitt}[sec:message-index]).
 \item \type{switch}, \type{rebase} und \type{merge} lösen nur Branch-Namen auf, nie Tags.
 Dass ein Name auf einen Tag zeigen darf, ist ein offener Punkt von \adr{008}.
 \stopitemize
@@ -213,7 +214,8 @@ tragen. Solche Werte sind \gl[derived-data]{abgeleitete Daten} (\adr{017}).
 Sie lassen sich aus den Werten der Eltern berechnen und ändern sich nie, weil ein Commit sich nie
 ändert. Stemma hält sie deshalb in einem Cache unter \type{.stemma/derived/}, der nicht zum
 Objektmodell gehört: Kein Objekt, kein \gl{pointer} und kein \gl{entry} des Logs verweist auf
-ihn, und ein Repository ohne das Verzeichnis ist vollständig. Die erste Art im Cache ist Blame.
+ihn, und ein Repository ohne das Verzeichnis ist vollständig. Die erste Art im Cache ist Blame,
+die zweite ein Index der Commit-Nachrichten (\in{Abschnitt}[sec:message-index]).
 
 {\bf Definition.} Der Blame einer Datei $p$ im Commit $c$ ordnet jeder Zeile den Commit zu, der
 sie gebracht hat, und ihre Nummer dort. Hält ein Elternteil an $p$ denselben Blob, hat $c$ dort
@@ -299,6 +301,83 @@ Ein Pfad, der ein Verzeichnis, einen symbolischen Link oder nichts nennt, wird e
 abgelehnt.
 \item Einträge von Commits, die eine Umschreibung in einem Klon unerreichbar macht, bleiben bis zum
 nächsten Purge liegen. Sie kosten Platz und sonst nichts.
+\stopitemize
+\stopinfobox
+
+\section[sec:message-index]{Der Index der Commit-Nachrichten}
+
+Wer einen Commit sucht, erinnert sich oft an ein Wort seiner Nachricht: einen Namen, eine
+Fehlernummer, ein Stichwort. Die zweite Art im Cache abgeleiteter Daten (\adr{017}) ist ein Index
+der Nachrichten, über den eine Suche den Verlauf durchgeht, ohne jeden Commit aus dem Speicher der
+Objekte zu lesen und zu prüfen.
+
+{\bf Definition.} Ein Wort ist eine maximale Folge von Buchstaben und Ziffern (Unicode), in
+Kleinbuchstaben: \type{Fix STEMMA-454} hat die Wörter \type{fix}, \type{stemma} und \type{454}.
+Der Index eines Commits $c$ ist der Index seiner Eltern, ergänzt um die Wörter der Nachricht von
+$c$. Im Cache liegt nur dieser Teil, den $c$ hinzufügt, zusammen mit dem Datum und den Eltern von
+$c$: Mit ihnen geht eine Suche weiter, ohne den Commit zu lesen.
+Ein Wort der Anfrage passt auf ein Wort der Nachricht, das mit ihm beginnt; \type{refact} findet
+also \type{refactor}, \type{arser} findet \type{parser} nicht.
+Ein Commit passt, wenn jedes Wort der Anfrage passt; eine Anfrage ohne Wort passt auf jeden.
+
+Eine Suche läuft so ab (\type{Repository::search_messages}):
+
+\startitemize[n]
+\item Der Kern liest die Startcommits aus dem Speicher der Objekte. Ein Start, der dort fehlt
+oder kein Commit ist, wird abgelehnt, auch wenn der Cache noch einen Eintrag für ihn hat.
+\item Er geht von den Starts zu allen erreichbaren Commits, mit einem eigenen Stapel. Für jeden
+liest er den Teil aus dem Cache; fehlt er oder lehnt der Decoder ihn ab, liest er den Commit und
+berechnet den Teil. Dabei zählt er für jeden Commit die Kanten von seinen Kindern.
+\item Er ordnet die Commits wie \type{log} (\in{Abschnitt}[sec:log]): jeder vor seinen Eltern,
+unter den bereiten der mit dem neuesten Datum zuerst, bei gleichem Datum die grössere ID. Er
+gibt die passenden zurück, höchstens so viele, wie die Grenze erlaubt. Ein Commit, den mehrere
+Starts erreichen, erscheint einmal.
+\item Am Ende legt er den Teil jedes Commits ab, den er aus dem Speicher las, nach denselben
+Regeln wie Blame (\in{Abschnitt}[sec:derived]); die Working-Copy-Commits der Worktrees legt er
+nicht ab.
+\stopitemize
+
+Die Suche fragt keinen Authorizer (\adr{002}) und läuft auch auf einem \gl{bare-repository}, etwa
+dem eines Hubs. Einen Befehl dafür gibt es noch nicht.
+
+{\bf Invariante.} Der Eintrag eines Commits ist eine Datei ohne Teilschlüssel unter
+\type{derived/messages-v1/b3/<2 Hexziffern>/<62 Hexziffern>}. Er beginnt mit
+\type{stemma-messages 1} und hält das Datum, die IDs der Eltern in ihrer Reihenfolge und die
+Wörter, nach ihren Bytes sortiert und jedes einmal; derselbe Teil gibt also dieselben Bytes. Er
+hält keinen Inhalt einer Datei.
+Ein voller Index je Commit würde den Index jedes Vorfahren wiederholen und mit dem Quadrat der
+Länge des Verlaufs wachsen; die Teile wachsen linear mit ihm.
+
+{\bf Kosten.} Mit $V$ erreichbaren Commits, $E$ Kanten zwischen ihnen, $q$ Wörtern der Anfrage
+und höchstens $w$ Wörtern je Nachricht kostet die Suche $O(V\log V + E + V\,q\log w)$: die
+Ordnung wie bei \type{log} und für jedes Wort der Anfrage eine binäre Suche in den sortierten
+Wörtern eines Commits. Mit warmem Cache liest sie die Starts und je Commit einen kleinen Eintrag,
+mit kaltem jeden Commit und schreibt je Commit einen Eintrag. Weil die Ordnung die ganze
+erreichbare Menge braucht, liest sie auch mit einer Grenze alles, bevor sie den ersten Commit
+nennt; der Speicher hält Datum und Eltern jedes Commits.
+
+{\bf Korrektheit.} Ein Teil hängt nur vom Commit ab, und ein Commit ändert sich nie; der Index
+eines Commits ist die Vereinigung der Teile seiner Vorfahren und seines eigenen, und genau diese
+Commits besucht die Suche. Der Decoder misstraut einem Eintrag wie bei Blame: Er liest höchstens
+1~MiB, lehnt ein leeres Wort, ein Wort mit Leerraum oder Steuerzeichen und eine falsche Ordnung
+ab und kodiert den Teil neu, um die Bytes zu vergleichen. Was er ablehnt, berechnet die Suche neu
+und legt es wieder ab.
+
+{\bf Garantien.} Kalt und warm liefert die Suche dieselben Commits in derselben Reihenfolge. Das
+Speichern geschieht \gl[best-effort]{nach bestem Bemühen} und ändert kein Ergebnis. Der erste
+Eintrag hebt das Repository auf Format 28, wie bei Blame, und ein \gl{purge} entfernt die
+Einträge mit dem ganzen Cache.
+
+\startinfobox
+{\bf Grenzfälle der Suche.}
+\startitemize
+\item Ein Commit mit offenem \gl{conflict} wird über seine Nachricht gefunden wie jeder andere.
+\item Ein Teil, dessen Kodierung grösser als 1~MiB ist, wird nicht abgelegt und bei jeder Suche
+neu berechnet.
+\item Wörter werden nach Unicode in Kleinbuchstaben verglichen, aber nicht weiter normalisiert:
+\type{é} als ein Zeichen und als \type{e} mit Akzent sind verschiedene Wörter.
+\item Ein Fehlen eines Elternteils oder ein beschädigter Commit im Verlauf bricht die Suche mit
+einem Fehler ab, wie bei \type{log}.
 \stopitemize
 \stopinfobox
 
@@ -1771,8 +1850,8 @@ Ein \type{op restore} lehnt die Einträge beider Befehle ab.
 \startitemize
 \item Ein Log je Worktree statt eines gemeinsamen, und ein \type{op restore}, der die Zeiger
 eines anderen Worktrees versteht; heute gilt er nur für den Worktree, in dem er läuft.
-\item Weitere Arten abgeleiteter Daten (\in{Abschnitt}[sec:derived]): ein Index der
-Commit-Nachrichten für die Suche, später Indizes für \type{log}. Offen bleibt die Bereinigung
+\item Weitere Arten abgeleiteter Daten (\in{Abschnitt}[sec:derived]), etwa Indizes für
+\type{log}. Offen bleibt die Bereinigung
 alter Einträge in einem Repository mit Arbeitskopie.
 Ein Kandidat ist eine Generationsnummer, die die Suche nach der Merge-Basis früh beenden
 würde; sie kommt erst, wenn eine Messung sie verlangt.

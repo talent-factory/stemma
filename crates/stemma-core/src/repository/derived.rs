@@ -15,6 +15,7 @@
 //! directory ([`remove_all`]), and the removal of unreachable objects removes the entries of the
 //! commits it removed ([`remove_objects`]).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ use std::path::{Path, PathBuf};
 use super::{raise_format, Repository, FORMAT_VERSION};
 use crate::fault;
 use crate::object::{CommitId, ObjectId};
+use crate::refs::{parse_working_copy, WORKTREES_DIR};
 use crate::store::{create_temp, unique_temp_name, ObjectStore};
 
 /// The name of the directory of the cache in the metadata directory (ADR-009, ADR-017).
@@ -39,10 +41,6 @@ pub(super) struct DerivedKind {
 
 impl DerivedKind {
     /// A kind whose entry for a commit is one file.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the first kind, blame, has a sub-key")
-    )]
     pub(super) const fn plain(name: &'static str, version: u32) -> Self {
         Self {
             name,
@@ -185,6 +183,30 @@ impl Repository {
         }
         stored
     }
+}
+
+/// The working-copy commits of all worktrees of `repository`, whose values a query does not store
+/// (ADR-017): each is replaced with the next snapshot. A bare repository has none. A file that
+/// cannot be read names none; its commit is then stored, which costs space and nothing else.
+pub(super) fn working_copies(repository: &Repository) -> HashSet<CommitId> {
+    if repository.is_bare() {
+        return HashSet::new();
+    }
+    let shared = repository.metadata_dir();
+    let mut files = vec![shared.join("working-copy")];
+    if let Ok(states) = fs::read_dir(shared.join(WORKTREES_DIR)) {
+        files.extend(
+            states
+                .flatten()
+                .map(|state| state.path().join("working-copy")),
+        );
+    }
+    files
+        .into_iter()
+        .filter_map(|file| fs::read(file).ok())
+        .filter_map(|bytes| parse_working_copy(&bytes).ok())
+        .map(|(commit, _)| commit)
+        .collect()
 }
 
 #[cfg(not(test))]

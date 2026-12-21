@@ -1217,7 +1217,7 @@ fn a_link_is_no_marker_and_no_free_place_for_a_bare_repository() {
 
 /// The public methods of `Repository` that run on a bare repository, or that make or open a
 /// repository. Every other public method starts with the check of the bare repository.
-const WITHOUT_CHECK: [&str; 34] = [
+const WITHOUT_CHECK: [&str; 35] = [
     "init",
     "init_bare",
     "open",
@@ -1257,6 +1257,8 @@ const WITHOUT_CHECK: [&str; 34] = [
     // Blame reads the store and the cache of derived data (ADR-017, STEMMA-454).
     "blame",
     "blame_before",
+    // The search over the index of commit messages reads the same (ADR-017, STEMMA-454).
+    "search_messages",
 ];
 
 /// The public methods of the `impl Repository` blocks in `source`, each with the first statement

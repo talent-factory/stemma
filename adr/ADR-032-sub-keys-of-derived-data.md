@@ -51,7 +51,9 @@ sub-key, and `entry_path` adds the hashed name of the part below the path of the
 which the decoder compares (ADR-017, "As built"). `remove_objects` removes the path of the
 commit, file or directory; the purge removes `derived/` as a whole (ADR-017). `DerivedKind`
 records whether a kind has a sub-key (`DerivedKind::keyed` or `DerivedKind::plain`), and
-`entry_path` asserts in a debug build that a sub-key is given exactly for such a kind.
+`entry_path` asserts in a debug build that a sub-key is given exactly for such a kind. The
+second kind, the index of commit messages (version 1), has no sub-key and keeps the file of
+ADR-017: its value for a commit is one part, which every search needs whole.
 
 ## Consequences
 

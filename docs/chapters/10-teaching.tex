@@ -301,6 +301,14 @@ Cache unter dem Commit und dem Pfad \stopxcell
 Abschnitt 3.4, Hashtabellen als Speicher bekannter Werte; Myers \cite[myers1986ond] \stopxcell
 \stopxrow
 \startxrow
+\startxcell Index der Commit-Nachrichten (\in{Abschnitt}[sec:message-index]): je Commit die
+sortierten Wörter seiner Nachricht im Cache; die Suche ordnet wie \type{log} und findet ein Wort
+als Präfix mit binärer Suche, Kosten $O(V\log V + E + V\,q\log w)$ \stopxcell
+\startxcell \type{search_messages}, \type{Part::matches} (\type{messages.rs}) \stopxcell
+\startxcell Abschnitt 4.2, topologische Ordnung; Abschnitt 2.4, Vorrangwarteschlangen;
+Abschnitt 1.1 und 3.1, binäre Suche \stopxcell
+\stopxrow
+\startxrow
 \startxcell Merge-Basis (\in{Abschnitt}[sec:merge-base]): die Vorfahrenmengen beider Commits,
 je mit einer Tiefensuche mit Stapel,
 dann die Schnittmenge, aus der alle Kandidaten fallen, die Vorfahr eines anderen sind;
