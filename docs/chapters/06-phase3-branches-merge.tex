@@ -364,6 +364,9 @@ und meldet, dass die Schranke nicht reicht.
 Das ist ein eigenes Ergebnis, verschieden von der leeren Liste ohne gemeinsamen Vorfahren.
 Reicht die Schranke, ist das Ergebnis genau das von \type{merge_bases}; eine neue Regel gibt es
 nicht.
+Ob sie reicht, hängt nicht von der Reihenfolge der Argumente ab.
+Beide Spitzen liest die Funktion zuerst, damit eine falsche Spitze in jeder Reihenfolge
+ein Fehler ist.
 In jedem Fall kostet ein Aufruf $O(k + E_k)$ mit den Elternkanten $E_k$ der gelesenen Commits,
 dazu bei Erfolg die Sortierung in $O(c \log c)$, unabhängig von der Länge des Verlaufs.
 Die Schranke gilt für die Lesezugriffe, nicht für das Ergebnis:
@@ -384,7 +387,8 @@ Jeder Kandidat liegt unter einem maximalen, und die maximalen sind das Ergebnis.
 Weil die Funktion nichts schreibt, gibt es keinen Absturzpunkt:
 Ein Abbruch an beliebiger Stelle ändert kein Repository.
 Fehlt dem Speicher ein Commit, den ein Durchlauf erreicht, oder ist einer beschädigt,
-endet die Funktion mit einem Fehler und liefert keine Teilmenge.
+endet \type{merge_bases} mit einem Fehler und liefert keine Teilmenge;
+mit Schranke gilt das für jeden Commit, den der Durchlauf liest.
 
 \startinfobox
 {\bf Grenzfälle der Merge-Basis.}
@@ -395,9 +399,13 @@ endet die Funktion mit einem Fehler und liefert keine Teilmenge.
 \item Nach einem Criss-Cross-Merge kann es mehrere geben, und keine ist besser als eine andere.
 \item Mit der Schranke 0 liefert die Funktion nie ein Ergebnis, auch nicht für einen Commit und
 sich selbst, denn der Durchlauf liest mindestens eine Spitze.
-\item Fehlt ein Commit, den der Durchlauf erst nach $k$ Lesezugriffen erreichen würde,
+Mit der Schranke 1 gilt das für zwei verschiedene Commits.
+\item Fehlt ein Vorfahr, den der Durchlauf erst nach $k$ Lesezugriffen erreichen würde,
 oder ist er beschädigt, meldet die Funktion die Schranke und keinen Fehler,
 weil sie diesen Commit nie liest.
+Welche Vorfahren das sind, hängt von der Reihenfolge des Durchlaufs ab;
+bei einem beschädigten Verlauf können die beiden Reihenfolgen der Argumente
+also das eine Mal die Schranke und das andere Mal einen Fehler melden.
 \stopitemize
 \stopinfobox
 

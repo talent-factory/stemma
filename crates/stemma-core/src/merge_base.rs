@@ -54,7 +54,8 @@ pub fn merge_bases(
 /// cost of a call is bounded by the bound and not by the length of the history. Within the bound
 /// the result is `Some` of exactly the result of [`merge_bases`]; `Some` of an empty list means,
 /// as there, that the two commits share no ancestor. A bound of 0 always gives `None`, because
-/// the walk reads at least one tip.
+/// the walk reads at least one tip, and so does a bound of 1 for two different commits. Whether
+/// the result is `Some` does not depend on the order of the arguments.
 ///
 /// The walk reads every commit that either tip reaches, so the result is `Some` only if the bound
 /// covers all of them, however near the fork of the two tips is. The bound caps the cost of a
@@ -62,9 +63,12 @@ pub fn merge_bases(
 ///
 /// # Errors
 ///
-/// The errors of [`merge_bases`], for a commit that the walk reads within the bound. A commit that
-/// the walk would reach only after `max_commits` reads is not read, so a missing or damaged
-/// commit there, a missing tip included, gives `Ok(None)` and no error.
+/// The errors of [`merge_bases`], for a commit that the walk reads within the bound. The walk reads
+/// both tips first, so a missing or damaged tip is an error in either order whenever the bound
+/// holds both tips. A commit that the walk would reach only after `max_commits` reads is not
+/// read, so a missing or damaged parent there gives `Ok(None)` and no error. Which parents lie
+/// there depends on the order of the walk, so for a damaged history the two orders of the
+/// arguments can give `Ok(None)` and an error.
 pub fn merge_bases_within(
     store: &dyn ObjectStore,
     a: CommitId,
@@ -80,6 +84,9 @@ pub fn merge_bases_within(
 
 /// The algorithm of [`merge_bases`] over a walk, with or without a bound on its reads.
 fn bases(walk: &mut Walk<'_>, a: CommitId, b: CommitId) -> Result<Vec<CommitId>, Stop> {
+    // Both tips are read before either walk, so that a wrong argument is an error in either order
+    // and never looks like a bound that is too small.
+    walk.tips(a, b)?;
     let from_a = walk.ancestors(&[a])?;
     let from_b = walk.ancestors(&[b])?;
     // Sorted for the result, which the function promises in the order of the IDs.
@@ -150,6 +157,18 @@ impl<'a> Walk<'a> {
         let parents: Rc<[CommitId]> = commit.parents().into();
         self.parents.insert(id, Rc::clone(&parents));
         Ok(parents)
+    }
+
+    /// Reads the two tips, or stops with [`Stop::Bound`] before any read if the bound cannot hold
+    /// both of them.
+    fn tips(&mut self, a: CommitId, b: CommitId) -> Result<(), Stop> {
+        let count = if a == b { 1 } else { 2 };
+        if self.max_commits.is_some_and(|max| max < count) {
+            return Err(Stop::Bound);
+        }
+        self.parents(a, None)?;
+        self.parents(b, None)?;
+        Ok(())
     }
 
     /// The commits reachable from `starts` through parents, the starts included.
@@ -600,21 +619,23 @@ mod tests {
     }
 
     #[test]
-    fn an_absent_tip_is_an_error_within_the_bound_and_none_beyond_it() {
+    fn an_absent_tip_is_an_error_in_either_order_once_the_bound_holds_both_tips() {
         let dir = TempDir::new();
         let store = dir.store();
         let other = TempDir::new();
         let absent = commit(&other.store(), &[], 0);
         let root = commit(&store, &[], 1);
         let tip = commit(&store, &[root], 2);
-        // The walk from `tip` reads two commits before it would read the absent tip.
-        assert_eq!(merge_bases_within(&store, tip, absent, 2).unwrap(), None);
+        // The tips are read before the walks, so the history of `tip` cannot fill the bound and
+        // hide the absent tip in either order.
         for (a, b) in [(tip, absent), (absent, tip)] {
-            let error = merge_bases_within(&store, a, b, 3).unwrap_err();
+            let error = merge_bases_within(&store, a, b, 2).unwrap_err();
             assert!(
                 matches!(error, HistoryError::Missing { id, child: None } if id == absent),
                 "{error}"
             );
+            // A bound that cannot hold both tips reads nothing.
+            assert_eq!(merge_bases_within(&store, a, b, 1).unwrap(), None);
         }
     }
 
