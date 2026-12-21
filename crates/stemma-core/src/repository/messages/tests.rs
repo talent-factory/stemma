@@ -421,3 +421,79 @@ fn a_combining_mark_ends_a_word_and_is_dropped() {
     assert_eq!(words("caf\u{e9}"), ["caf\u{e9}"]);
     assert_eq!(words("nai\u{308}ve"), ["nai", "ve"]);
 }
+
+#[test]
+fn each_letter_is_lowered_on_its_own() {
+    // A final sigma is lowered like any other, so the two forms are one word.
+    assert_eq!(words("ΟΔΟΣ"), ["οδοσ"]);
+    assert_eq!(words("ΟΔΟΣΟΣ οδοσ"), ["οδοσ", "οδοσοσ"]);
+    // The dot that lowering `İ` adds is no letter and is dropped.
+    assert_eq!(words("İstanbul"), ["istanbul"]);
+}
+
+#[test]
+fn an_entry_that_names_a_parent_the_store_lacks_is_computed_again() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, "fix one");
+    let second = commit(&repository, &[first], 2, "fix two");
+    assert_eq!(search(&repository, &[second], "fix"), [second, first]);
+    let bogus = CommitId::new(ObjectId::from_digest(blake3::hash(b"bogus")));
+    let wrong = Part {
+        timestamp: 1,
+        parents: vec![bogus],
+        words: vec!["fix".to_owned(), "one".to_owned()],
+    };
+    fs::write(path(&repository, first), encode(&wrong)).unwrap();
+    assert_eq!(search(&repository, &[second], "fix"), [second, first]);
+    let stored = decode(&fs::read(path(&repository, first)).unwrap()).unwrap();
+    assert!(stored.parents.is_empty(), "the entry is replaced");
+}
+
+#[test]
+fn a_start_takes_its_part_from_its_commit_and_replaces_a_wrong_entry() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, "fix one");
+    let second = commit(&repository, &[first], 2, "fix two");
+    assert_eq!(search(&repository, &[second], "fix"), [second, first]);
+    let wrong = Part {
+        timestamp: 2,
+        parents: vec![first],
+        words: vec!["planted".to_owned()],
+    };
+    fs::write(path(&repository, second), encode(&wrong)).unwrap();
+    assert!(search(&repository, &[second], "planted").is_empty());
+    assert_eq!(search(&repository, &[second], "two"), [second]);
+    let stored = decode(&fs::read(path(&repository, second)).unwrap()).unwrap();
+    assert_eq!(stored.words, ["fix", "two"]);
+    // Below the start, the cache is believed: `first` still comes from its entry.
+    let planted = Part {
+        timestamp: 1,
+        parents: vec![],
+        words: vec!["planted".to_owned()],
+    };
+    fs::write(path(&repository, first), encode(&planted)).unwrap();
+    assert_eq!(search(&repository, &[second], "planted"), [first]);
+}
+
+#[test]
+fn the_entries_of_a_cycle_are_removed_although_the_new_ones_cannot_be_stored() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let first = commit(&repository, &[], 1, "fix one");
+    let second = commit(&repository, &[first], 2, "fix two");
+    let third = commit(&repository, &[second], 3, "fix three");
+    assert_eq!(search(&repository, &[third], "fix"), [third, second, first]);
+    let looped = Part {
+        timestamp: 1,
+        parents: vec![second],
+        words: vec!["fix".to_owned(), "one".to_owned()],
+    };
+    fs::write(path(&repository, first), encode(&looped)).unwrap();
+    // Another writer holds the lock: nothing is stored.
+    let lock = repository.refs_store().lock_held().unwrap();
+    assert_eq!(search(&repository, &[third], "fix"), [third, second, first]);
+    drop(lock);
+    assert!(!path(&repository, first).exists());
+}

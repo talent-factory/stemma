@@ -311,8 +311,9 @@ Fehlernummer, ein Stichwort. Die zweite Art im Cache abgeleiteter Daten (\adr{01
 der Nachrichten, über den eine Suche den Verlauf durchgeht, ohne jeden Commit aus dem Speicher der
 Objekte zu lesen und zu prüfen.
 
-{\bf Definition.} Ein Wort ist eine maximale Folge von Buchstaben und Ziffern (Unicode), in
-Kleinbuchstaben: \type{Fix STEMMA-454} hat die Wörter \type{fix}, \type{stemma} und \type{454}.
+{\bf Definition.} Ein Wort ist eine maximale Folge von Buchstaben und Ziffern (Unicode),
+jedes Zeichen für sich in Kleinbuchstaben:
+\type{Fix STEMMA-454} hat die Wörter \type{fix}, \type{stemma} und \type{454}.
 Der Index eines Commits $c$ ist der Index seiner Eltern, ergänzt um die Wörter der Nachricht von
 $c$. Im Cache liegt nur dieser Teil, den $c$ hinzufügt, zusammen mit dem Datum und den Eltern von
 $c$: Mit ihnen geht eine Suche weiter, ohne den Commit zu lesen.
@@ -325,9 +326,11 @@ Eine Suche läuft so ab (\type{Repository::search_messages}):
 \startitemize[n]
 \item Der Kern liest die Startcommits aus dem Speicher der Objekte. Ein Start, der dort fehlt
 oder kein Commit ist, wird abgelehnt, auch wenn der Cache noch einen Eintrag für ihn hat.
+Den Teil eines Starts berechnet er aus dem Commit; ein Eintrag, der davon abweicht, wird ersetzt.
 \item Er geht von den Starts zu allen erreichbaren Commits, mit einem eigenen Stapel. Für jeden
-liest er den Teil aus dem Cache; fehlt er oder lehnt der Decoder ihn ab, liest er den Commit und
-berechnet den Teil. Dabei zählt er für jeden Commit die Kanten von seinen Kindern.
+anderen liest er den Teil aus dem Cache;
+fehlt er oder lehnt der Decoder ihn ab, liest er den Commit und berechnet den Teil.
+Dabei zählt er für jeden Commit die Kanten von seinen Kindern.
 \item Er ordnet die Commits wie \type{log} (\in{Abschnitt}[sec:log]): jeder vor seinen Eltern,
 unter den bereiten der mit dem neuesten Datum zuerst, bei gleichem Datum die grössere ID. Er
 gibt die passenden zurück, höchstens so viele, wie die Grenze erlaubt. Ein Commit, den mehrere
@@ -363,8 +366,9 @@ Commits besucht die Suche. Der Decoder misstraut einem Eintrag wie bei Blame: Er
 ab und kodiert den Teil neu, um die Bytes zu vergleichen. Was er ablehnt, berechnet die Suche neu
 und legt es wieder ab.
 
-{\bf Garantien.} Kalt und warm liefert die Suche dieselben Commits in derselben Reihenfolge. Das
-Speichern geschieht \gl[best-effort]{nach bestem Bemühen} und ändert kein Ergebnis. Der erste
+{\bf Garantien.} Auf einem intakten Speicher der Objekte liefert die Suche kalt und warm
+dieselben Commits in derselben Reihenfolge.
+Das Speichern geschieht \gl[best-effort]{nach bestem Bemühen} und ändert kein Ergebnis. Der erste
 Eintrag hebt das Repository auf Format 28, wie bei Blame, und ein \gl{purge} entfernt die
 Einträge mit dem ganzen Cache.
 
@@ -374,17 +378,22 @@ Einträge mit dem ganzen Cache.
 \item Ein Commit mit offenem \gl{conflict} wird über seine Nachricht gefunden wie jeder andere.
 \item Ein Teil, dessen Kodierung grösser als 1~MiB ist, wird nicht abgelegt und bei jeder Suche
 neu berechnet.
-\item Wörter werden nach Unicode in Kleinbuchstaben verglichen, aber nicht weiter normalisiert.
+\item Wörter werden nach Unicode in Kleinbuchstaben verglichen, jedes Zeichen für sich, aber
+nicht weiter normalisiert. Ein \type{Σ} am Wortende wird also \type{σ} wie überall, und der
+Punkt, den das Kleinschreiben von \type{İ} anfügt, fällt weg.
 Ein kombinierendes Zeichen wie der Akzent eines zerlegten \type{é} ist kein Buchstabe:
 Es beendet das Wort und fällt weg. Ein zerlegtes \type{café} hält also das Wort \type{cafe},
 und die Anfrage \type{café} mit dem einen Zeichen \type{é} findet es nicht.
-\item Bilden Einträge im Cache einen Kreis,
-weil ein beschädigter, aber wohlgeformter Eintrag einen Nachfahren als Elternteil nennt,
-käme ein Teil des Verlaufs nie an die Reihe. Die Suche erkennt das, geht den Verlauf noch einmal
-aus dem Speicher der Objekte durch und legt die Teile neu ab;
+\item Ein beschädigter, aber wohlgeformter Eintrag kann einen Nachfahren als Elternteil nennen,
+sodass die Commits auf dem Kreis nie an die Reihe kämen, oder ein Elternteil, das im Speicher
+fehlt. Die Suche erkennt beides, entfernt im ersten Fall die Einträge des Kreises,
+geht den Verlauf noch einmal allein aus dem Speicher der Objekte durch und legt die Teile neu ab.
 Commits selbst bilden keinen Kreis, weil ihre IDs aus ihrem Inhalt folgen.
-\item Ein Fehlen eines Elternteils oder ein beschädigter Commit im Verlauf bricht die Suche mit
-einem Fehler ab, wie bei \type{log}.
+Jeden anderen wohlgeformten Eintrag glaubt sie, wie Blame.
+\item Ein fehlendes Elternteil oder ein beschädigter Commit, den die Suche aus dem Speicher
+liest, bricht sie mit einem Fehler ab, wie bei \type{log}. Mit warmem Cache liest sie aber
+unterhalb der Starts keinen Commit und bemerkt deshalb nicht, dass das Objekt eines Vorfahren
+verloren ist.
 \stopitemize
 \stopinfobox
 

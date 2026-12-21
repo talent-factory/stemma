@@ -24,6 +24,7 @@
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
+use std::fs;
 
 use super::derived::{self, DerivedKind, NewEntry};
 use super::Repository;
@@ -77,11 +78,25 @@ impl Part {
 /// The words of `text`: the maximal runs of alphanumeric characters, in lower case, sorted, and
 /// each once.
 fn words(text: &str) -> Vec<String> {
-    let mut words: Vec<String> = text
-        .split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect();
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for character in text.chars() {
+        if character.is_alphanumeric() {
+            // Each character is lowered on its own, so that a letter has one lower form wherever
+            // it stands (a final `Σ` is `σ` as well), and what the lowering adds that is not
+            // alphanumeric (the dot of `İ`) is dropped.
+            word.extend(
+                character
+                    .to_lowercase()
+                    .filter(|lowered| lowered.is_alphanumeric()),
+            );
+        } else if !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
     words.sort_unstable();
     words.dedup();
     words
@@ -146,14 +161,21 @@ impl Repository {
             read.insert(start, commit);
         }
 
-        // Commits are content-addressed, so the commits of the store form no cycle. Parts from
-        // the cache may: a damaged but well-formed entry can name a descendant as a parent. The
-        // commits on such a cycle are never ready, so the search walks again from the store.
-        let (hits, found) = match self.walk_messages(starts, &query, limit, &read, true)? {
-            Some(walked) => walked,
-            None => self
-                .walk_messages(starts, &query, limit, &read, false)?
-                .expect("the commits of the store form no cycle"),
+        // A damaged but well-formed entry can name a parent that the store lacks, or a
+        // descendant as a parent, so that the commits on the cycle are never ready. Either makes
+        // the search walk again from the store, which holds neither: commits are
+        // content-addressed and form no cycle. The parts of that walk replace the entries.
+        let dir = self.metadata_dir();
+        let (hits, found) = match self.walk_messages(starts, &query, limit, &read, true) {
+            Ok(Walk::Listed(walked)) => walked,
+            Ok(Walk::Cycle(left)) => {
+                // Best effort, so that a write that fails below does not keep the cycle.
+                for commit in left {
+                    let _ = fs::remove_file(derived::entry_path(&dir, MESSAGES, commit, None));
+                }
+                self.walk_from_store(starts, &query, limit, &read)?
+            }
+            Err(_) => self.walk_from_store(starts, &query, limit, &read)?,
         };
         let working_copies = derived::working_copies(self);
         let entries: Vec<NewEntry> = found
@@ -171,10 +193,25 @@ impl Repository {
         Ok(hits)
     }
 
+    /// Walks the history from the store alone, without the cache.
+    fn walk_from_store(
+        &self,
+        starts: &[CommitId],
+        query: &[String],
+        limit: Option<usize>,
+        read: &HashMap<CommitId, AnyCommit>,
+    ) -> Result<Walked, MessageSearchError> {
+        match self.walk_messages(starts, query, limit, read, false)? {
+            Walk::Listed(walked) => Ok(walked),
+            Walk::Cycle(_) => unreachable!("the commits of the store form no cycle"),
+        }
+    }
+
     /// Walks the history from `starts` and returns the commits that match `query` in the order
     /// of `stemma log`, at most `limit`, with the parts that it read from the store. `read` holds
-    /// the starts. With `cached`, the part of a commit comes from the cache where it is there.
-    /// Returns `None` if the parts form a cycle, which only parts from the cache can do.
+    /// the starts, whose part always comes from their commit. With `cached`, the part of every
+    /// other commit comes from the cache where it is there. Returns [`Walk::Cycle`] if the parts
+    /// form a cycle, which only parts from the cache can do.
     fn walk_messages(
         &self,
         starts: &[CommitId],
@@ -182,7 +219,7 @@ impl Repository {
         limit: Option<usize>,
         read: &HashMap<CommitId, AnyCommit>,
         cached: bool,
-    ) -> Result<Option<Walked>, MessageSearchError> {
+    ) -> Result<Walk, MessageSearchError> {
         // The first pass finds every reachable commit once and counts, for each, the edges from
         // its children, as `history::ancestors` does.
         let dir = self.metadata_dir();
@@ -199,16 +236,22 @@ impl Repository {
                 .then(|| derived::read(&dir, MESSAGES, id, None, ENTRY_LIMIT))
                 .flatten()
                 .and_then(|bytes| decode(&bytes));
-            let part = match from_cache {
-                Some(part) => part,
-                None => {
-                    let part = match read.get(&id) {
-                        Some(commit) => Part::of(commit),
-                        None => Part::of(
-                            &read_commit(self.objects(), id, child)
-                                .map_err(MessageSearchError::History)?,
-                        ),
-                    };
+            let part = match (read.get(&id), from_cache) {
+                // A start was read from the store anyway: its part comes from its commit, and an
+                // entry that differs from it is replaced.
+                (Some(commit), from_cache) => {
+                    let part = Part::of(commit);
+                    if from_cache.as_ref() != Some(&part) {
+                        found.push((id, part.clone()));
+                    }
+                    part
+                }
+                (None, Some(part)) => part,
+                (None, None) => {
+                    let part = Part::of(
+                        &read_commit(self.objects(), id, child)
+                            .map_err(MessageSearchError::History)?,
+                    );
                     found.push((id, part.clone()));
                     part
                 }
@@ -253,12 +296,24 @@ impl Repository {
                 }
             }
         }
-        Ok(nodes.is_empty().then_some((hits, found)))
+        if nodes.is_empty() {
+            Ok(Walk::Listed((hits, found)))
+        } else {
+            Ok(Walk::Cycle(nodes.into_keys().collect()))
+        }
     }
 }
 
 /// The result of one walk: the matching commits in order, and the parts read from the store.
 type Walked = (Vec<CommitId>, Vec<(CommitId, Part)>);
+
+/// How a walk ended.
+enum Walk {
+    /// Every commit was listed.
+    Listed(Walked),
+    /// The parts form a cycle; these commits were never ready.
+    Cycle(Vec<CommitId>),
+}
 
 /// Encodes the part of the index for one commit for an entry of the cache.
 ///
