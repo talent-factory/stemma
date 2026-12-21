@@ -219,7 +219,8 @@ in einem Entwurf auf den neusten Stand.
   Berechnet wird erst bei einer Abfrage, aus den Werten der Eltern.
   Gespeichert wird der Wert jedes Commits ausser dem Working-Copy-Commit,
   unter der Sperre der Referenzen, und ein Purge entfernt den Cache.
-  Die erste Art ist Blame, abgelegt je Commit und Pfad;
+  Die erste Art ist Blame, abgelegt je Commit und Pfad
+  (\goto{ADR-032}[adr:032]);
   mit dem ersten Eintrag steigt das Repository auf Format 28.}
 
 \decision[number=018, file=ADR-018-machine-readable-output.md,
@@ -395,3 +396,16 @@ in einem Entwurf auf den neusten Stand.
   der Tree-Merge hält seine Objekte im Arbeitsspeicher.
   Die Vorschau ist keine Freigabe: Das Gate entscheidet bei der Bewegung von \type{main} neu.
   Das ADR ergänzt \goto{ADR-025}[adr:025].}
+
+\decision[number=032, file=ADR-032-sub-keys-of-derived-data.md,
+  title={Teilschlüssel abgeleiteter Daten},
+  status={Umgesetzt}]
+  {Eine Art abgeleiteter Daten darf einen Teilschlüssel haben, bei Blame den Pfad der Datei.
+  Ihr Wert für einen Commit besteht dann aus Teilen, und gespeichert werden nur die Teile,
+  nach denen eine Abfrage gefragt hat.
+  Der Eintrag des Commits ist ein Verzeichnis mit einer Datei je Teil,
+  benannt nach dem BLAKE3-Hash des Teilschlüssels;
+  die Kodierung eines Teils wiederholt den Teilschlüssel, und der Decoder prüft ihn.
+  Ein neuer Teil ändert keinen anderen, und wer den Eintrag eines Commits entfernt,
+  entfernt alle seine Teile.
+  Das ADR ergänzt \goto{ADR-017}[adr:017].}

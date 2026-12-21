@@ -60,6 +60,7 @@ ADR itself.
 | [ADR-029](ADR-029-zstd-stream-compression.md) | `zstd` for the compression of the object stream | Implemented |
 | [ADR-030](ADR-030-requests-above-the-repository.md) | Requests above the repository | Implemented |
 | [ADR-031](ADR-031-preview-of-the-verdict-about-main.md) | A preview of the verdict about `main` | Implemented |
+| [ADR-032](ADR-032-sub-keys-of-derived-data.md) | Sub-keys of derived data | Implemented |
 
 The decisions about the internals of the hub are the HUB-ADRs in `adr/` of the separate project
 stemma-hub; that repository is private.

@@ -6,7 +6,7 @@
 //! directory is complete. An entry is the file
 //! `derived/<kind>-v<n>/<algorithm>/<first 2 hex digits>/<remaining hex digits>` for the ID of
 //! the commit, the path form of ADR-007. A kind with a sub-key makes that path a directory and
-//! names the entry inside it by the 64 hex digits of the BLAKE3 hash of the sub-key.
+//! names the entry inside it by the 64 hex digits of the BLAKE3 hash of the sub-key (ADR-032).
 //!
 //! Commits do not change, so an entry needs no invalidation. A reader distrusts an entry: one
 //! that is not a regular file, is larger than the limit of its kind, or that the decoder of the

@@ -246,7 +246,8 @@ Beide Abfragen fragen keinen Authorizer, wie kein Lesen (\adr{002}), und laufen 
 \gl{bare-repository}. Einen Befehl dafür gibt es noch nicht.
 
 {\bf Invariante.} Ein Eintrag hängt nur von seinem Schlüssel ab: der Art mit ihrer Version, dem
-Commit und dem Pfad. Er liegt unter
+Commit und dem Pfad als Teilschlüssel (\adr{032}).
+Der Eintrag eines Commits ist ein Verzeichnis mit einer Datei je Pfad; diese liegt unter
 \type{derived/blame-v1/b3/<2 Hexziffern>/<62 Hexziffern>/<BLAKE3 des Pfads>}.
 Weil ein Commit sich nie ändert, braucht ein Eintrag keine Invalidierung; ein neuer Commit fügt
 Einträge hinzu und macht keinen ungültig. Ändert sich der Algorithmus oder die Kodierung, steigt

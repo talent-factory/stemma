@@ -9,7 +9,9 @@ reads both sides anew on every call and writes nothing under `.stemma/derived/`.
 needs derived data, such as blame or the history of a path, turns it into code. The ADR amends ADR-009 (the layout
 names `derived/`) and ADR-014 (step 8 of the purge deletes it). The open items below are questions
 for later slices; none of them changes a decision above. STEMMA-454 built the cache with its first
-kind, blame, and raised the format to 28 (see "As built").
+kind, blame, and raised the format to 28 (see "As built"). ADR-032 amends it: a kind may have
+a sub-key, such as the path of a blame, and the entry of a commit is then a directory with one
+file per sub-key.
 
 ## Context
 
@@ -161,9 +163,8 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
 - **The first kind: blame.** The value of the kind `blame` (version 1) for a commit is the blame
   of every file of the commit. Only the files that a query asked for are stored, so the entry
   of a commit, `derived/blame-v1/b3/<2>/<62>`, is a directory, and the value for one path is the
-  file in it that is named by the 64 hexadecimal digits of the BLAKE3 hash of the path. This is
-  the format of the value that the slice decides; the key stays the kind, its version, and the
-  commit. The path holds no `/` and no colon of an ID.
+  file in it that is named by the 64 hexadecimal digits of the BLAKE3 hash of the path: the
+  path is the sub-key of ADR-032. The name holds no `/` and no colon of an ID.
 - **The value of a blame.** For each line of the file, the commit that brought the line and its
   number there. A commit whose parent holds the same blob at the path has the value of the first
   such parent; otherwise a line that the edit script of the diff keeps from a parent takes the
