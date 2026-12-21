@@ -115,8 +115,8 @@ for number in sorted(set(decisions) - set(adr_files)):
 # Glossary: every key is declared once, is a term of GLOSSARY.md, and carries its German term.
 glossary_md = GLOSSARY_MD.read_text(encoding="utf-8")
 # A term of GLOSSARY.md: its bold name and its definition, up to the line _Avoid_, a blank line,
-# or a heading. The German term is the parenthesis that ends the definition.
-TERM = re.compile(r"^\*\*(.+?)\*\*:\n(.*?)(?=^_Avoid_|^\s*$|^#)", re.M | re.S)
+# a heading, or the end of the file. The German term is the parenthesis that ends the definition.
+TERM = re.compile(r"^\*\*(.+?)\*\*:(.*?)(?=^_Avoid_|^\s*$|^#|\Z)", re.M | re.S)
 GERMAN = re.compile(r"\(([^()]*)\)\s*$")
 terms = {}
 for m in TERM.finditer(glossary_md):
@@ -131,8 +131,12 @@ def german_terms(named):
 
 
 entries = set()
-ENTRY = re.compile(r"\\glossaryentry\{([^}]*)\}\s*\{([^}]*)\}")
+# Every entry is found by its key; one whose term does not follow as a braced argument is reported
+# rather than skipped.
+ENTRY = re.compile(r"\\glossaryentry\s*\{([^}]*)\}(?:\s*\{([^{}]*)\})?")
 for key, german in ENTRY.findall(GLOSSARY_TEX.read_text(encoding="utf-8")):
+    if not german:
+        findings.append(f"{GLOSSARY_TEX}: the entry {key} has no German term as its argument")
     german = " ".join(german.split())
     if key in entries:
         findings.append(f"{GLOSSARY_TEX}: a second entry for {key}")
@@ -140,7 +144,7 @@ for key, german in ENTRY.findall(GLOSSARY_TEX.read_text(encoding="utf-8")):
         findings.append(f"{GLOSSARY_TEX}: the key {key} is no term of GLOSSARY.md")
     elif terms[key] is None:
         findings.append(f"{GLOSSARY_MD}: the term of {key} names no German term in parentheses")
-    elif german.casefold() not in german_terms(terms[key]):
+    elif german and german.casefold() not in german_terms(terms[key]):
         findings.append(
             f"{GLOSSARY_TEX}: the entry {key} is {german}, GLOSSARY.md names ({terms[key]})"
         )
