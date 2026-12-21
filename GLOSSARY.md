@@ -13,11 +13,12 @@ What an entry says about a hub, a remote, a namespace, or "from phase 5 on" is d
 
 **Object**:
 An immutable piece of content in the store, addressed by the hash of its encoding. It is a blob,
-a tree, or a commit.
+a tree, or a commit. (Objekt)
 _Avoid_: Record, item
 
 **Object ID**:
 The hash of an object's encoding with the algorithm as prefix, such as `b3:` for BLAKE3.
+(Objekt-ID)
 _Avoid_: SHA, checksum
 
 **Content addressing**:

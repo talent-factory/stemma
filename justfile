@@ -150,6 +150,8 @@ stray-files:
 
 # Check the references of the book to its glossary and decisions: every ADR has an entry, every
 # entry is used, every \gl and \adr names an entry, and no chapter writes an ADR as plain text.
+# Every glossary entry is a term of GLOSSARY.md with its German term, and no source of the book
+# cites a decision of the hub (\hubadr, HUB-ADR).
 [group('Quality')]
 book-refs:
     python3 scripts/check-book-refs.py

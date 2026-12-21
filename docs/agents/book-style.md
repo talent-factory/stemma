@@ -154,6 +154,9 @@ The macros are defined in `docs/terms.tex`.
 - `just book-refs` (part of `just ci`) checks that every ADR has an entry, that every entry is
   used in a chapter and thus lists its pages, that every `\gl` and `\adr` names an entry, that
   the appendices use neither, and that no chapter writes an ADR as plain text.
+  It also checks that the term of every glossary entry is the German term that `GLOSSARY.md`
+  names in parentheses for its key, and that neither `docs/` nor `GLOSSARY.md` cites a decision
+  of the hub, by macro or by name: the book cites only the decisions in `adr/`.
   The command line reference is an appendix of the book but counts as text: it uses `\gl` and
   `\adr` like a chapter, and its pages appear in the lists of the entries.
 

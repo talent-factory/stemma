@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the references of the book to its glossary and decisions (STEMMA-462).
+"""Checks the references of the book to its glossary and decisions (STEMMA-462, STEMMA-459).
 
 Usage: check-book-refs.py [ROOT]
 
@@ -10,6 +10,9 @@ ROOT is the root of the repository (default: the current directory). The script 
 - every key of \\glossaryentry in docs/glossary.tex is declared once and is a term of
   GLOSSARY.md, mapped as the script's key_of maps it (lower case, every run of other
   characters a hyphen);
+- the German term of every entry is the one that GLOSSARY.md names in parentheses at the end of
+  the definition of its term, or one of its parts separated by a comma; the case and line breaks
+  do not count. A term of GLOSSARY.md that the book lists must name a German term;
 - every \\gl and every \\adr in the chapters and in docs/main.tex names an entry;
 - every entry is used at least once in the text, the chapters other than the two appendices,
   so that it lists pages of the text. The command line reference (12-cli-reference.tex) is an
@@ -20,7 +23,10 @@ ROOT is the root of the repository (default: the current directory). The script 
   `ADR~011`, `ADR--011`, `ADR\\,011`, or `ADR 11` (also across a line break), where \\adr{011}
   belongs. Comments, \\type{...}, verbatim blocks, and
   the file names of the decisions are exempt, and in an appendix the links between decisions
-  (\\goto{ADR-nnn}[adr:nnn], with the same number twice).
+  (\\goto{ADR-nnn}[adr:nnn], with the same number twice);
+- no source of the book under docs/ and not GLOSSARY.md names a decision of the hub, neither
+  with the macro \\hubadr nor as HUB-ADR: Stemma is public, and its book cites only the
+  decisions in adr/.
 
 It prints one line per finding and exits with 1 if there is one.
 """
@@ -106,16 +112,47 @@ for number, name in sorted(adr_files.items()):
 for number in sorted(set(decisions) - set(adr_files)):
     findings.append(f"{DECISIONS}: ADR-{number} has no file in adr/")
 
-# Glossary: every key is declared once and is a term of GLOSSARY.md.
+# Glossary: every key is declared once, is a term of GLOSSARY.md, and carries its German term.
 glossary_md = GLOSSARY_MD.read_text(encoding="utf-8")
-terms = {key_of(t) for t in re.findall(r"^\*\*(.+?)\*\*:", glossary_md, re.M)}
+# A term of GLOSSARY.md: its bold name and its definition, up to the line _Avoid_, a blank line,
+# or a heading. The German term is the parenthesis that ends the definition.
+TERM = re.compile(r"^\*\*(.+?)\*\*:\n(.*?)(?=^_Avoid_|^\s*$|^#)", re.M | re.S)
+GERMAN = re.compile(r"\(([^()]*)\)\s*$")
+terms = {}
+for m in TERM.finditer(glossary_md):
+    german = GERMAN.search(m.group(2))
+    terms[key_of(m.group(1))] = " ".join(german.group(1).split()) if german else None
+
+
+def german_terms(named):
+    """The spellings that an entry may use for a German term named in GLOSSARY.md."""
+    whole = named.casefold()
+    return {whole} | {part.strip() for part in whole.split(",")}
+
+
 entries = set()
-for key in re.findall(r"\\glossaryentry\{([^}]*)\}", GLOSSARY_TEX.read_text(encoding="utf-8")):
+ENTRY = re.compile(r"\\glossaryentry\{([^}]*)\}\s*\{([^}]*)\}")
+for key, german in ENTRY.findall(GLOSSARY_TEX.read_text(encoding="utf-8")):
+    german = " ".join(german.split())
     if key in entries:
         findings.append(f"{GLOSSARY_TEX}: a second entry for {key}")
     if key not in terms:
         findings.append(f"{GLOSSARY_TEX}: the key {key} is no term of GLOSSARY.md")
+    elif terms[key] is None:
+        findings.append(f"{GLOSSARY_MD}: the term of {key} names no German term in parentheses")
+    elif german.casefold() not in german_terms(terms[key]):
+        findings.append(
+            f"{GLOSSARY_TEX}: the entry {key} is {german}, GLOSSARY.md names ({terms[key]})"
+        )
     entries.add(key)
+
+# No decision of the hub: neither the macro nor the plain name, in any source of the book.
+HUB = re.compile(r"\\hubadr|HUB-ADR")
+SOURCES = [p for p in sorted(DOCS.rglob("*")) if p.suffix in {".tex", ".md", ".bib", ".svg"}]
+for source in SOURCES + [GLOSSARY_MD]:
+    text = source.read_text(encoding="utf-8")
+    for m in HUB.finditer(text):
+        findings.append(f"{source}:{line_of(text, m)}: {m.group(0)}, a decision of the hub")
 
 # The appendices: no use of a macro, no plain ADR.
 for appendix in APPENDICES:
