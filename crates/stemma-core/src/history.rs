@@ -36,10 +36,8 @@ pub enum Parents {
 /// With [`Parents::First`], the result is the chain from `start` down to a root, or to the commit
 /// where `limit` cuts it. The list of any `limit` is the beginning of the list without one.
 ///
-/// `limit` bounds the list, and it bounds the commits read only with [`Parents::First`]. With
-/// [`Parents::All`] the walk reads every reachable commit before it lists the first one, because
-/// the order needs the whole set. A caller that needs the merge base at a bounded number of reads
-/// uses [`merge_bases_within`](crate::merge_base::merge_bases_within), not this function.
+/// `limit` bounds the list, and it bounds the commits read only with [`Parents::First`]; with
+/// [`Parents::All`] the walk reads the whole reachable set first (see the module documentation).
 ///
 /// # Errors
 ///
@@ -136,7 +134,9 @@ fn topological(
     Ok(listed)
 }
 
-/// Why a walk over the history fails: [`ancestors`] and [`merge_bases`](crate::merge_base).
+/// Why a walk over the history fails: [`ancestors`],
+/// [`merge_bases`](crate::merge_base::merge_bases), and
+/// [`merge_bases_within`](crate::merge_base::merge_bases_within).
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum HistoryError {

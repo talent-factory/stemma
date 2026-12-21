@@ -364,8 +364,8 @@ und meldet, dass die Schranke nicht reicht.
 Das ist ein eigenes Ergebnis, verschieden von der leeren Liste ohne gemeinsamen Vorfahren.
 Reicht die Schranke, ist das Ergebnis genau das von \type{merge_bases}; eine neue Regel gibt es
 nicht.
-Die Kosten sind dann $O(k + E_k)$ mit den Elternkanten $E_k$ der gelesenen Commits,
-unabhängig von der Länge des Verlaufs.
+In jedem Fall kostet ein Aufruf $O(k + E_k)$ mit den Elternkanten $E_k$ der gelesenen Commits,
+dazu bei Erfolg die Sortierung in $O(c \log c)$, unabhängig von der Länge des Verlaufs.
 Die Schranke gilt für die Lesezugriffe, nicht für das Ergebnis:
 Auch zwei Commits mit einer nahen Basis brauchen eine Schranke, die ihren ganzen Verlauf fasst,
 solange die Suche ohne Generationsnummer bis zu den Wurzeln läuft.
@@ -393,9 +393,10 @@ endet die Funktion mit einem Fehler und liefert keine Teilmenge.
 \item Ist $a$ ein Vorfahr von $b$, ist $a$ selbst die einzige Merge-Basis.
 \item Haben die Verläufe keinen gemeinsamen Vorfahren, ist das Ergebnis leer.
 \item Nach einem Criss-Cross-Merge kann es mehrere geben, und keine ist besser als eine andere.
-\item Mit der Schranke 0 reicht keine Schranke, auch nicht für einen Commit und sich selbst,
-denn der Durchlauf liest mindestens eine Spitze.
-\item Fehlt ein Commit jenseits der Schranke, meldet die Funktion die Schranke und keinen Fehler,
+\item Mit der Schranke 0 liefert die Funktion nie ein Ergebnis, auch nicht für einen Commit und
+sich selbst, denn der Durchlauf liest mindestens eine Spitze.
+\item Fehlt ein Commit, den der Durchlauf erst nach $k$ Lesezugriffen erreichen würde,
+oder ist er beschädigt, meldet die Funktion die Schranke und keinen Fehler,
 weil sie diesen Commit nie liest.
 \stopitemize
 \stopinfobox

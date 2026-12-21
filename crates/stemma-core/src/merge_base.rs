@@ -10,7 +10,8 @@
 //!
 //! A caller that needs the merge base often, and must keep the cost of each call bounded, uses
 //! [`merge_bases_within`]: the same walk, which gives up once it would read more commits than the
-//! caller allows.
+//! caller allows. It still reads every commit that either tip reaches, so on a long history it
+//! gives up even for a near fork.
 //!
 //! A history with a criss-cross merge has more than one best common ancestor. The function returns
 //! all of them, and the caller combines them.
@@ -53,13 +54,17 @@ pub fn merge_bases(
 /// cost of a call is bounded by the bound and not by the length of the history. Within the bound
 /// the result is `Some` of exactly the result of [`merge_bases`]; `Some` of an empty list means,
 /// as there, that the two commits share no ancestor. A bound of 0 always gives `None`, because
-/// the walk reads at least one tip. A bound that one call exceeds says nothing about another
-/// pair: the number of commits read depends on the whole reachable history of both tips.
+/// the walk reads at least one tip.
+///
+/// The walk reads every commit that either tip reaches, so the result is `Some` only if the bound
+/// covers all of them, however near the fork of the two tips is. The bound caps the cost of a
+/// call by giving up; it does not find a near base more cheaply.
 ///
 /// # Errors
 ///
-/// The errors of [`merge_bases`], for a commit that the walk reaches within the bound. A commit
-/// beyond the bound is not read, so a damage there gives `Ok(None)` and no error.
+/// The errors of [`merge_bases`], for a commit that the walk reads within the bound. A commit that
+/// the walk would reach only after `max_commits` reads is not read, so a missing or damaged
+/// commit there, a missing tip included, gives `Ok(None)` and no error.
 pub fn merge_bases_within(
     store: &dyn ObjectStore,
     a: CommitId,
@@ -83,9 +88,9 @@ fn bases(walk: &mut Walk<'_>, a: CommitId, b: CommitId) -> Result<Vec<CommitId>,
 
     // A candidate that is an ancestor of another one is not a best ancestor. The proper ancestors
     // of all candidates are the ancestors of their parents, found in one walk. Every candidate and
-    // all of its ancestors are in `from_a`, so every lookup here is a hit in the memory of the walk:
-    // it cannot fail on a damaged history and reads nothing against the bound. The `?` stays, so
-    // that a later change that breaks this fails loudly.
+    // all of its ancestors are in `from_a`, so every lookup here is a hit in the memory of the
+    // walk: it cannot fail on a damaged history and reads nothing against the bound. The `?`
+    // stays, so that a later change that breaks this fails loudly.
     let mut parents = Vec::new();
     for candidate in &candidates {
         parents.extend_from_slice(&walk.parents(*candidate, None)?);
@@ -544,8 +549,8 @@ mod tests {
 
     #[test]
     fn a_walk_over_the_bound_stops_after_reading_that_many_commits() {
-        const LENGTH: i64 = 200;
-        const BOUND: usize = 30;
+        const LENGTH: i64 = 40;
+        const BOUND: usize = 10;
         let dir = TempDir::new();
         let store = dir.store();
         let root = commit(&store, &[], 0);
@@ -592,6 +597,25 @@ mod tests {
             ),
             "{error}"
         );
+    }
+
+    #[test]
+    fn an_absent_tip_is_an_error_within_the_bound_and_none_beyond_it() {
+        let dir = TempDir::new();
+        let store = dir.store();
+        let other = TempDir::new();
+        let absent = commit(&other.store(), &[], 0);
+        let root = commit(&store, &[], 1);
+        let tip = commit(&store, &[root], 2);
+        // The walk from `tip` reads two commits before it would read the absent tip.
+        assert_eq!(merge_bases_within(&store, tip, absent, 2).unwrap(), None);
+        for (a, b) in [(tip, absent), (absent, tip)] {
+            let error = merge_bases_within(&store, a, b, 3).unwrap_err();
+            assert!(
+                matches!(error, HistoryError::Missing { id, child: None } if id == absent),
+                "{error}"
+            );
+        }
     }
 
     /// Every ancestor of `id`, `id` included, computed without the store.
@@ -682,28 +706,24 @@ mod tests {
                 shadowed += usize::from(common > found.len());
                 // Symmetry.
                 assert_eq!(merge_bases(&store, ids[b], ids[a]).unwrap(), found);
-                // The bounded walk gives the same result with a bound of the commits that the
-                // full walk reads, and no result with one less.
-                let counting = CountingStore {
-                    inner: &store,
-                    reads: Cell::new(0),
-                };
-                merge_bases(&counting, ids[a], ids[b]).unwrap();
-                let read = counting.reads.get();
-                assert_eq!(
-                    merge_bases_within(&store, ids[a], ids[b], read).unwrap(),
-                    Some(found.clone())
-                );
-                assert_eq!(
-                    merge_bases_within(&store, ids[a], ids[b], read + 1).unwrap(),
-                    Some(found.clone())
-                );
-                assert_eq!(
-                    merge_bases_within(&store, ids[a], ids[b], read - 1).unwrap(),
-                    None,
-                    "seed {}, round {round}, {a} and {b}",
-                    seed()
-                );
+                // The bounded walk reads every commit that either tip reaches, counted without the
+                // store. With that many reads it gives the result in either order, and with one
+                // less it gives none.
+                let read = reference_ancestors(&shape, a)
+                    .union(&reference_ancestors(&shape, b))
+                    .count();
+                for (x, y) in [(a, b), (b, a)] {
+                    assert_eq!(
+                        merge_bases_within(&store, ids[x], ids[y], read).unwrap(),
+                        Some(found.clone())
+                    );
+                    assert_eq!(
+                        merge_bases_within(&store, ids[x], ids[y], read - 1).unwrap(),
+                        None,
+                        "seed {}, round {round}, {x} and {y}",
+                        seed()
+                    );
+                }
                 // The result is an antichain: no base is an ancestor of another one.
                 let bases: Vec<usize> = found
                     .iter()
