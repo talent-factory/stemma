@@ -389,6 +389,16 @@ impl Classify for crate::repository::BlameError {
     }
 }
 
+impl Classify for crate::repository::MessageSearchError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            // The caller named a start that is no commit of the store.
+            Self::UnknownCommit { .. } => FailureKind::Other,
+            Self::History(error) => error.kind(),
+        }
+    }
+}
+
 impl Classify for crate::receive::ConnectivityError {
     fn kind(&self) -> FailureKind {
         match self {

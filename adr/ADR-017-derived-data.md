@@ -9,7 +9,8 @@ reads both sides anew on every call and writes nothing under `.stemma/derived/`.
 needs derived data, such as blame or the history of a path, turns it into code. The ADR amends ADR-009 (the layout
 names `derived/`) and ADR-014 (step 8 of the purge deletes it). The open items below are questions
 for later slices; none of them changes a decision above. STEMMA-454 built the cache with its first
-kind, blame, and raised the format to 28 (see "As built"). ADR-032 amends it: a kind may have
+kind, blame, and raised the format to 28, and then the second kind, the index of commit messages
+(see "As built"). ADR-032 amends it: a kind may have
 a sub-key, such as the path of a blame, and the entry of a commit is then a directory with one
 file per sub-key.
 
@@ -197,6 +198,45 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
 - **The removal of unreachable objects** (ADR-007) on a bare repository removes the entries of
   every kind for the commits that it removed, best effort. This settles the first open item for
   a bare repository.
+- **The second kind: the index of commit messages.** The index of a commit is the index of its
+  parents with the words of its own message. The cache stores the part that each commit adds,
+  as the kind `messages` (version 1) without a sub-key: one file per commit,
+  `derived/messages-v1/b3/<2>/<62>`. A full index per commit would repeat the index of every
+  ancestor and grow with the square of the history; the parts grow with it linearly. A word is a
+  maximal run of alphanumeric characters (Unicode), each lowered on its own, so that a final
+  `Σ` is `σ` as elsewhere; what the lowering adds that is not alphanumeric, such as the dot of
+  `İ`, is dropped. A combining mark is not alphanumeric, so it ends a word and is dropped: a
+  decomposed `café` holds the word `cafe`.
+- **The encoding of a part.** Text: `stemma-messages 1`, `time <commit date>`, `parents <k>`,
+  the `k` parent IDs in their order, `words <n>`, and the `n` words, sorted by their bytes and
+  each once. The decoder accepts only that form: it refuses an empty word and one with a space
+  or a control character, checks the order, encodes the part again, and compares the bytes. A
+  reader reads at most 1 MiB; a part whose encoding is larger is not stored and is computed on
+  every search. An entry holds the words of a message and no content of a file; a purge removes it
+  with the rest of the cache.
+- **The search.** `Repository::search_messages(starts, query, limit)` lists the commits that the
+  starts reach whose message holds every word of the query, a word of the query matching a word
+  of the message that begins with it, in the order of `stemma log` with all parents, at most
+  `limit` of them. A query without a word matches every commit. It reads the starts from the
+  store, so that an unknown start is refused although the cache may hold its entry, and takes
+  their parts from their commits; an entry of a start that differs is replaced. The part of
+  every other commit comes from the cache, or from the commit in the store if the cache has
+  none. A warm search therefore reads no other commit: the date orders the list, and the parents
+  continue the walk. It also does not notice an ancestor whose object is lost, which a cold
+  search and `log` report as `Missing`. The order needs the whole reachable set, so the search
+  reads all of it before it lists the first commit. It stores the part of every commit that it
+  read from the store, except the working-copy commits of all worktrees. It takes no actor and
+  asks no authorizer, and it works on a bare repository. An unknown start is
+  `MessageSearchError::UnknownCommit`, a commit of the history that cannot be read
+  `MessageSearchError::History`.
+- **A damaged entry that is well formed.** Commits form no cycle and name no absent parent in
+  an intact store, as their IDs follow from their content. A damaged entry can do both: name a
+  descendant as a parent, so that the commits on the cycle are never listed, or a parent that
+  the store lacks. The search lists the whole set, also past the limit. If a commit is left
+  over, it removes the entries of the commits on the cycle, best effort, so that a write that
+  fails does not keep the cycle; if the walk fails, it walks again from the store alone, and
+  the parts of that walk replace the entries. Any other damaged but well-formed entry is
+  believed, as for blame.
 - No command of the command line reads the cache yet; the operations are for the API (ADR-015).
 
 ## Open items
@@ -209,5 +249,5 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
 - [x] The first kind to implement, and whether a cache is part of that slice. The format
       version it raises is the next one after the version of the log chain. Settled in
       STEMMA-454: blame, with the cache, at format 28.
-- [ ] The second kind, an index of the commit messages for a search over them (STEMMA-454, in a
-      pull request of its own).
+- [x] The second kind, an index of the commit messages for a search over them. Settled in
+      STEMMA-454: one part per commit, without a sub-key, at the same format 28.

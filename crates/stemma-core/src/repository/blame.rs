@@ -29,7 +29,6 @@ use crate::conflict::AnyCommit;
 use crate::diff::{diff_byte_lines, is_binary, is_too_large, Edit};
 use crate::history::{read_commit, HistoryError};
 use crate::object::{CommitId, EntryMode, Kind, ObjectId, TreeId};
-use crate::refs::{parse_working_copy, WORKTREES_DIR};
 use crate::store::{FsObjectStore, ObjectStore, ReadError, StoreError};
 
 /// The kind of the cache that holds a blame. The version rises when the algorithm or the encoding
@@ -314,7 +313,7 @@ impl<'a> Walk<'a> {
             stack.pop();
         }
         let value = Rc::clone(&values[&start]);
-        let working_copies = self.working_copies();
+        let working_copies = derived::working_copies(self.repository);
         let entries = found
             .into_iter()
             .filter(|commit| !working_copies.contains(commit))
@@ -482,30 +481,6 @@ impl<'a> Walk<'a> {
         };
         self.shapes.insert(id, shape);
         Ok(shape)
-    }
-
-    /// The working-copy commits of all worktrees, which are not stored (ADR-017): each is
-    /// replaced with the next snapshot. A bare repository has none. A file that cannot be read
-    /// names none; its commit is then stored, which costs space and nothing else.
-    fn working_copies(&self) -> HashSet<CommitId> {
-        if self.repository.is_bare() {
-            return HashSet::new();
-        }
-        let shared = self.repository.metadata_dir();
-        let mut files = vec![shared.join("working-copy")];
-        if let Ok(states) = std::fs::read_dir(shared.join(WORKTREES_DIR)) {
-            files.extend(
-                states
-                    .flatten()
-                    .map(|state| state.path().join("working-copy")),
-            );
-        }
-        files
-            .into_iter()
-            .filter_map(|file| std::fs::read(file).ok())
-            .filter_map(|bytes| parse_working_copy(&bytes).ok())
-            .map(|(commit, _)| commit)
-            .collect()
     }
 }
 

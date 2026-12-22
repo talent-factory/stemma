@@ -85,6 +85,8 @@ mod gate;
 mod hub_check;
 mod lease;
 mod merge_branch;
+// The index of commit messages on the cache of derived data (ADR-017, STEMMA-454).
+mod messages;
 // The namespace policy (ADR-027, STEMMA-311).
 mod namespace;
 mod pin;
@@ -143,6 +145,8 @@ pub use fetch::{
 };
 pub use follow::{Behind, Followed};
 pub use gate::{Dropped, DroppedReason, GateError, GateMerge, Retry, MAX_ATTEMPTS};
+// The index of commit messages on the cache of derived data (STEMMA-454).
+pub use messages::MessageSearchError;
 // The checks of a clone against the hub of a remote (STEMMA-313).
 pub use hub_check::{HubCheckError, RecordCheck, MAX_HUB_LIST};
 pub use lease::{Claimed, LeaseError};
@@ -1062,12 +1066,13 @@ impl Repository {
     /// connectivity check ([`check_connectivity`](Self::check_connectivity)), and the removal
     /// of unreachable objects
     /// ([`remove_unreachable_objects`](Self::remove_unreachable_objects)), blame on the cache of
-    /// derived data ([`blame`](Self::blame) and [`blame_before`](Self::blame_before)), besides
+    /// derived data ([`blame`](Self::blame) and [`blame_before`](Self::blame_before)), the search
+    /// over the index of commit messages ([`search_messages`](Self::search_messages)), besides
     /// the functions of the crate that take an object store, such as the tree merge
     /// ([`crate::merge`]), the register of a commit
     /// ([`Register::at_commit`](crate::register::Register::at_commit)), and the verification of
     /// trees and commits ([`crate::verify`]). None of them takes the lock but the removal, and
-    /// blame for the writes of the cache only. The
+    /// blame and the search for the writes of the cache only. The
     /// remotes and the remote references are read as well ([`remotes`](Self::remotes) and the
     /// references of [`refs`](Self::refs)); a bare repository has none. The accessors
     /// ([`path`](Self::path), [`metadata_dir`](Self::metadata_dir), and
