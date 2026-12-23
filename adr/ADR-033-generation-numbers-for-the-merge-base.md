@@ -18,7 +18,8 @@ pays for the whole history on every call.
 
 The measurement that ADR-017 waits for, taken in STEMMA-470 on a release build: a linear `main`
 of 10 000 commits and a branch of three commits that forks two commits below its tip. The full
-walk takes 0.27 to 0.39 s per call and reads all 10 005 commits; the bases are found after six.
+walk takes 0.25 to 0.39 s per call and reads all 10 005 commits, of which the walk by
+generation needs seven.
 
 A commit date cannot order the walk: it is self-reported (ADR-005) and may be wrong, and a walk
 by date that stops early can then miss a base or return one that is not the best. A generation
@@ -48,11 +49,14 @@ number is not reported by anyone: it follows from the graph.
    its parents, computed from the store down to the commits whose number is known, or to the
    roots: a cold cache costs one full walk, as `merge_bases` does, and stores the numbers for
    the next call. A store that fails, or a lock that is held, costs time and no correctness.
-5. **A number that does not fit is not believed.** The walk checks every commit it takes: its
-   number must be one more than the greatest number of its parents, which it reads anyway. An
-   entry that fails the check makes the call walk again without the cache, and the numbers of
-   that walk replace the entries. An entry that is wrong and passes every check of the walk is
-   believed, as for every kind of derived data (ADR-017).
+5. **A number that does not fit is not believed.** The walk checks every commit when it enters
+   the queue: its number must be one more than the greatest number of its parents, and that sum
+   must not overflow. An entry that fails the check makes the call walk again without the
+   cache, and the numbers of that walk replace the entries. The order of the walk needs only
+   that the numbers fall along every edge from a queued commit, and the check ensures that: an
+   entry that is wrong and passes every check changes what the walk costs, not its result.
+   This is stronger than ADR-017 asks of a kind, which believes such an entry; a merge base
+   chooses what a merge combines, so it must not depend on the cache.
 
 ## As built
 
@@ -64,11 +68,13 @@ encoding, and `Repository::merge_bases`.
   decoder encodes the number again and compares the bytes, so a sign, a leading zero, or a
   further line is refused. A reader reads at most 64 bytes.
 - **The parents come from the store.** The entry holds the number only. The walk reads each
-  commit that it takes from the store, so a damaged entry cannot invent an edge or a cycle; it
-  reads each commit at most once.
+  commit that enters its queue from the store, so a damaged entry cannot invent an edge or a
+  cycle; it reads each commit at most once. The check on entry, not on the take, was a finding
+  of the review: a number that is too low on a parent that is queued below a base and never
+  taken passed a check on the take and let the walk report a second, wrong base.
 - **The measurement.** The ignored test `measure_merge_bases_on_a_long_history` builds the
-  history above; on a release build the full walk takes 0.27 to 0.39 s, the first call of
-  `Repository::merge_bases` 1.9 s (it computes and writes 10 005 entries), and every later call
+  history above; on a release build the full walk takes 0.25 to 0.39 s, the first call of
+  `Repository::merge_bases` 2.0 s (it computes and writes 10 005 entries), and every later call
   0.3 ms.
 - **What a warm walk does not see.** It does not read the commits below the fork, so it does not
   notice an ancestor there whose object is lost; a cold walk and `merge_bases` report it as

@@ -243,11 +243,12 @@ const STALE: u8 = 4;
 /// The numbers computed so are returned for the caller to store. The parents of every commit
 /// come from the store, and each commit is read at most once.
 ///
-/// Every commit that the walk takes is checked: its number must be one more than the greatest
-/// number of its parents. A number from the cache that fails the check ends the walk with
-/// [`GenerationStop::Inconsistent`]; the caller then walks again without the cache. An entry
-/// that is wrong and passes every check of the walk is believed, as for every kind of derived
-/// data (ADR-017).
+/// Every commit that enters the queue is checked: its number must be one more than the greatest
+/// number of its parents. A number from the cache that fails the check, or that cannot grow by
+/// one, ends the walk with [`GenerationStop::Inconsistent`]; the caller then walks again without
+/// the cache. The check makes the numbers fall along every edge from a queued commit, and the
+/// order of the walk needs nothing more: a wrong entry that passes every check changes what the
+/// walk costs, not its result.
 ///
 /// # Errors
 ///
@@ -278,7 +279,7 @@ pub(crate) fn merge_bases_by_generation(
     let mut queue = BinaryHeap::new();
     for tip in [a, b] {
         if !queue.iter().any(|&(_, queued)| queued == tip) {
-            let generation = numbers.generation(tip, None)?;
+            let generation = numbers.checked(tip, None)?;
             queue.push((generation, tip));
         }
     }
@@ -286,28 +287,21 @@ pub(crate) fn merge_bases_by_generation(
     let mut active = queue.len();
     let mut found = Vec::new();
     while active > 0 {
-        let (generation, id) = queue.pop().expect("an active commit is in the queue");
+        let (_, id) = queue.pop().expect("an active commit is in the queue");
         let mut mark = flags[&id];
         if mark & STALE == 0 {
             active -= 1;
         }
+        // The check read the parents when the commit entered the queue.
         let child = reached_from.get(&id).copied();
         let parents = numbers.walk.parents(id, child).map_err(history)?;
-        let mut highest = None;
-        for &parent in parents.iter() {
-            let number = numbers.generation(parent, Some(id))?;
-            highest = highest.max(Some(number));
-        }
-        if generation != highest.map_or(0, |number| number + 1) {
-            return Err(GenerationStop::Inconsistent(id));
-        }
         if mark & (FROM_A | FROM_B) == FROM_A | FROM_B && mark & STALE == 0 {
             found.push(id);
             mark |= STALE;
         }
-        // Every child of a parent has a greater generation number than the parent, so it is
-        // taken from the queue before the parent: the marks of a commit are complete when it is
-        // taken, and a commit is queued once.
+        // The check of each queued commit gives it a greater number than each of its parents,
+        // so a commit is taken from the queue before its parents: the marks of a commit are
+        // complete when it is taken, and a commit is queued once.
         for &parent in parents.iter() {
             match flags.get_mut(&parent) {
                 Some(marks) => {
@@ -317,9 +311,10 @@ pub(crate) fn merge_bases_by_generation(
                     *marks |= mark;
                 }
                 None => {
+                    let number = numbers.checked(parent, Some(id))?;
                     flags.insert(parent, mark);
                     reached_from.insert(parent, id);
-                    queue.push((numbers.known[&parent], parent));
+                    queue.push((number, parent));
                     if mark & STALE == 0 {
                         active += 1;
                     }
@@ -352,6 +347,27 @@ struct Numbers<'a, 'c> {
 }
 
 impl Numbers<'_, '_> {
+    /// The generation number of `id`, reached from `child`, checked against its parents: it must
+    /// be one more than their greatest number, or 0 for a root. Returns
+    /// [`GenerationStop::Inconsistent`] for a number that fails the check.
+    fn checked(&mut self, id: CommitId, child: Option<CommitId>) -> Result<u64, GenerationStop> {
+        let number = self.generation(id, child)?;
+        let parents = self.walk.parents(id, child).map_err(history)?;
+        let mut highest = None;
+        for &parent in parents.iter() {
+            highest = highest.max(Some(self.generation(parent, Some(id))?));
+        }
+        let expected = match highest {
+            None => Some(0),
+            Some(highest) => highest.checked_add(1),
+        };
+        if expected == Some(number) {
+            Ok(number)
+        } else {
+            Err(GenerationStop::Inconsistent(id))
+        }
+    }
+
     /// The generation number of `id`, reached from `child`: known, from the cache, or computed
     /// from the numbers of its parents. The computation keeps its own stack, so that a long
     /// history does not grow the call stack.
@@ -364,11 +380,13 @@ impl Numbers<'_, '_> {
             if expanded {
                 // Every parent is known now: it was pushed above this commit.
                 let parents = self.walk.parents(next, child).map_err(history)?;
-                let number = parents
-                    .iter()
-                    .map(|parent| self.known[parent] + 1)
-                    .max()
-                    .unwrap_or(0);
+                let number = match parents.iter().map(|parent| self.known[parent]).max() {
+                    None => 0,
+                    // Only a number from the cache can be that large.
+                    Some(highest) => highest
+                        .checked_add(1)
+                        .ok_or(GenerationStop::Inconsistent(next))?,
+                };
                 self.known.insert(next, number);
                 self.computed.push((next, number));
                 continue;
@@ -1017,6 +1035,31 @@ mod tests {
                     );
                     assert!(warm.computed.is_empty());
                 }
+                // One damaged entry, too low, too high, or the greatest number, either stops the
+                // walk or changes nothing in its result.
+                let damaged = ids[rng.below(COMMITS)];
+                if let Some(&number) = warm_numbers.get(&damaged) {
+                    let wrong = match rng.below(4) {
+                        0 => number.saturating_sub(1 + rng.below(3) as u64),
+                        1 => number + 1 + rng.below(3) as u64,
+                        2 => 0,
+                        _ => u64::MAX,
+                    };
+                    let mut numbers = warm_numbers.clone();
+                    numbers.insert(damaged, wrong);
+                    match merge_bases_by_generation(&store, ids[a], ids[b], &mut |id| {
+                        numbers.get(&id).copied()
+                    }) {
+                        Ok(walked) => assert_eq!(
+                            walked.bases,
+                            found,
+                            "seed {}, round {round}, {a} and {b}, {wrong} for {number}",
+                            seed()
+                        ),
+                        Err(GenerationStop::Inconsistent(_)) => {}
+                        Err(GenerationStop::History(error)) => panic!("{error}"),
+                    }
+                }
                 // The result is an antichain: no base is an ancestor of another one.
                 let bases: Vec<usize> = found
                     .iter()
@@ -1091,8 +1134,9 @@ mod tests {
             merge_bases_by_generation(&counting, main, side, &mut |id| numbers.get(&id).copied())
                 .unwrap();
         assert_eq!(warm.bases, vec![fork]);
-        // The two commits of `main` above the fork, the three of the branch, and the fork.
-        assert_eq!(counting.reads.get(), 6);
+        // The two commits of `main` above the fork, the three of the branch, the fork, and the
+        // parent of the fork, which is checked when it enters the queue.
+        assert_eq!(counting.reads.get(), 7);
     }
 
     #[test]
@@ -1129,5 +1173,57 @@ mod tests {
             };
             assert_eq!(format!("{by_generation:?}"), format!("{full:?}"));
         }
+    }
+
+    #[test]
+    fn a_number_that_is_too_low_on_a_parent_that_is_never_taken_changes_no_result() {
+        // `z` merges `w` and `q`, and both tips have `z` and `p` as parents. The cache says 0 for
+        // `w`, whose number is 2: `z` still fits its parents (1 + max(0, 2) = 3), and `w` only
+        // enters the queue below the base `z`.
+        let dir = TempDir::new();
+        let store = dir.store();
+        let r = commit(&store, &[], 0);
+        let p = commit(&store, &[r], 1);
+        let w = commit(&store, &[p], 2);
+        let s = commit(&store, &[r], 3);
+        let q = commit(&store, &[s], 4);
+        let z = commit(&store, &[w, q], 5);
+        let a = commit(&store, &[z, p], 6);
+        let b = commit(&store, &[z, p], 7);
+        assert_eq!(merge_bases(&store, a, b).unwrap(), vec![z]);
+        let numbers = HashMap::from([
+            (r, 0),
+            (p, 1),
+            (w, 0),
+            (s, 1),
+            (q, 2),
+            (z, 3),
+            (a, 4),
+            (b, 4),
+        ]);
+        let stop = merge_bases_by_generation(&store, a, b, &mut |id| numbers.get(&id).copied())
+            .unwrap_err();
+        assert!(
+            matches!(stop, GenerationStop::Inconsistent(id) if id == w),
+            "{stop:?}"
+        );
+    }
+
+    #[test]
+    fn the_greatest_number_in_the_cache_stops_the_walk_and_overflows_nothing() {
+        let dir = TempDir::new();
+        let store = dir.store();
+        let root = commit(&store, &[], 0);
+        let child = commit(&store, &[root], 1);
+        let other = commit(&store, &[root], 2);
+        // The root has the greatest number, so its children have none.
+        let numbers = HashMap::from([(root, u64::MAX)]);
+        let stop =
+            merge_bases_by_generation(&store, child, other, &mut |id| numbers.get(&id).copied())
+                .unwrap_err();
+        assert!(
+            matches!(stop, GenerationStop::Inconsistent(id) if id == child || id == other),
+            "{stop:?}"
+        );
     }
 }

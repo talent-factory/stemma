@@ -530,22 +530,30 @@ Working-Copy-Commits eines Worktrees.
 Scheitert das Ablegen, etwa weil die Sperre der Referenzen gehalten ist, kostet das Zeit und
 ändert kein Ergebnis.
 Die Eltern liest die Suche immer aus dem Speicher, jeden Commit höchstens einmal.
-Dabei prüft sie jeden Commit, den sie nimmt: Seine Nummer muss eins mehr sein als die grösste
-Nummer seiner Eltern.
+Dabei prüft sie jeden Commit, sobald er in die Warteschlange kommt:
+Seine Nummer muss eins mehr sein als die grösste Nummer seiner Eltern,
+und diese Summe darf nicht überlaufen.
 Ein Eintrag, der die Prüfung nicht besteht, lässt die Operation ohne Cache neu suchen, und die
 Nummern dieser Suche ersetzen die Einträge.
-Ein falscher Eintrag, der jede Prüfung besteht, wird geglaubt, wie bei jeder Art des Caches.
+Die Ordnung der Suche braucht nur, dass die Nummern entlang jeder Kante eines Commits der
+Warteschlange fallen, und genau das sichert die Prüfung.
+Ein falscher Eintrag, der jede Prüfung besteht, ändert deshalb die Kosten, nicht das Ergebnis;
+das ist mehr, als \adr{017} von einer Art des Caches verlangt.
+Eine Prüfung erst beim Nehmen genügt nicht: Eine zu kleine Nummer eines Elternteils,
+der unter einer Basis in die Warteschlange kommt und nie genommen wird,
+liesse die Suche eine zweite, falsche Basis melden.
 
-{\bf Kosten mit Generationsnummern.} Seien $D$ die Commits, welche die Suche nimmt, also die
-Commits zwischen den Spitzen und ihren Basen und die Commits mit grösserer Nummer, die eine Spitze
-vor dem Ende erreicht, und $E_D$ ihre Elternkanten.
+{\bf Kosten mit Generationsnummern.} Seien $D$ die Commits, welche die Suche in die
+Warteschlange stellt, also die Commits zwischen den Spitzen und ihren Basen, die Commits mit
+grösserer Nummer, die eine Spitze vor dem Ende erreicht, und die Eltern der genommenen Commits,
+und $E_D$ ihre Elternkanten.
 Mit warmem Cache kostet ein Aufruf $O((D + E_D) \log D)$ für die Warteschlange und je Commit
 einen Lesezugriff auf den Speicher und einen auf den Cache, unabhängig von der Länge des
 Verlaufs.
 Eine Messung mit einem linearen \type{main} aus 10\,000 Commits und einem Branch aus drei Commits,
 der zwei Commits unter der Spitze abzweigt, ergab in einem Release-Build:
-der volle Durchlauf 0{,}27 bis 0{,}39\,s je Aufruf,
-der erste Aufruf der Operation 1{,}9\,s, weil er 10\,005 Nummern berechnet und ablegt,
+der volle Durchlauf 0{,}25 bis 0{,}39\,s je Aufruf,
+der erste Aufruf der Operation 2{,}0\,s, weil er 10\,005 Nummern berechnet und ablegt,
 und jeder weitere 0{,}3\,ms.
 Die Messung ist der ignorierte Test \type{measure_merge_bases_on_a_long_history}.
 Ein warmer Aufruf liest die Commits unter der Gabelung nicht und bemerkt deshalb nicht,

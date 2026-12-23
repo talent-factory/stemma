@@ -7,6 +7,7 @@ use crate::merge_base::merge_bases;
 use crate::object::{Commit, Tree};
 use crate::properties::{cases, seed, Rng};
 use crate::repository::derived::entry_path;
+use crate::repository::InitOptions;
 use crate::store::ObjectStore;
 use crate::testutil::TempDir;
 use crate::{Actor, AllowAll};
@@ -147,6 +148,61 @@ fn a_number_that_does_not_fit_its_parents_is_computed_again_and_replaced() {
     fs::write(path(&repository, side), b"garbage").unwrap();
     assert_eq!(repository.merge_bases(side, main).unwrap(), vec![fork]);
     assert_eq!(cached(&repository, side), Some(19));
+}
+
+#[test]
+fn a_wrong_number_below_a_tip_changes_no_result() {
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let (main, side, fork, root) = long_main_and_short_branch(&repository, 12, 2);
+    let full = merge_bases(repository.objects(), main, side).unwrap();
+    assert_eq!(full, vec![fork]);
+    // Every commit of `main` below its tip, in turn, holds a number that is too low or too high.
+    let mut below = Vec::new();
+    let mut at = repository.objects().get_commit(&main).unwrap().unwrap();
+    while let Some(&parent) = at.parents().first() {
+        below.push(parent);
+        at = repository.objects().get_commit(&parent).unwrap().unwrap();
+    }
+    assert_eq!(below.last(), Some(&root));
+    for (index, &commit) in below.iter().enumerate() {
+        repository.merge_bases(main, side).unwrap();
+        let right = cached(&repository, commit).unwrap();
+        for wrong in [0, right.saturating_sub(1), right + 1, u64::MAX] {
+            if wrong == right {
+                continue;
+            }
+            fs::write(path(&repository, commit), encode(wrong)).unwrap();
+            assert_eq!(
+                repository.merge_bases(main, side).unwrap(),
+                full,
+                "commit {index} below the tip, {wrong} for {right}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_working_copy_commit_is_not_stored() {
+    let dir = TempDir::new();
+    let repository =
+        Repository::init(dir.path(), &InitOptions::default(), &actor(), &AllowAll).unwrap();
+    fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    repository
+        .track(&["a.txt".to_owned()], &actor(), &AllowAll)
+        .unwrap();
+    let committed = repository
+        .commit("First change", &actor(), &AllowAll)
+        .unwrap()
+        .commit;
+    let working = repository.refs().working_copy().unwrap();
+    assert_ne!(working, committed);
+    assert_eq!(
+        repository.merge_bases(working, committed).unwrap(),
+        vec![committed]
+    );
+    assert!(cached(&repository, committed).is_some());
+    assert!(!path(&repository, working).exists());
 }
 
 #[test]
