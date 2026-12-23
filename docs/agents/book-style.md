@@ -174,6 +174,7 @@ this table and to `GLOSSARY.md` (the English domain glossary) in the same pull r
 | Worktree | Workspace, zweite Kopie | A further working directory of the repository with its own HEAD, working-copy commit, and owner; the working directory of the root is the main worktree (ADR-009). Not a Git worktree: say \quotation{Git-Worktree} for that |
 | Snapshot | Schnappschuss | Recording the working directory into the Working-Copy-Commit |
 | Merge-Basis | gemeinsamer Vorfahre (alone) | A best common ancestor of two commits (ADR-017) |
+| Generationsnummer | Tiefe, Höhe | The length of the longest path from a commit to a root; it orders the search for the merge base (ADR-033) |
 | Criss-Cross-Merge | | A history in which two merges each take in the other side, so that there are several merge bases |
 | Konflikt | Merge-Konflikt (alone) | An open conflict, kept as data in the commit (ADR-005) |
 | Summe von Trees | | The list of trees of a conflict: add, remove, add, ... (ADR-005) |

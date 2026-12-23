@@ -222,7 +222,8 @@ in einem Entwurf auf den neusten Stand.
   Die erste Art ist Blame, abgelegt je Commit und Pfad
   (\goto{ADR-032}[adr:032]);
   die zweite ist ein Index der Commit-Nachrichten, abgelegt je Commit
-  mit seinem Datum, seinen Eltern und den Wörtern seiner Nachricht.
+  mit seinem Datum, seinen Eltern und den Wörtern seiner Nachricht;
+  die dritte ist die Generationsnummer für die Merge-Basis (\goto{ADR-033}[adr:033]).
   Mit dem ersten Eintrag steigt das Repository auf Format 28.}
 
 \decision[number=018, file=ADR-018-machine-readable-output.md,
@@ -410,4 +411,15 @@ in einem Entwurf auf den neusten Stand.
   die Kodierung eines Teils wiederholt den Teilschlüssel, und der Decoder prüft ihn.
   Ein neuer Teil ändert keinen anderen, und wer den Eintrag eines Commits entfernt,
   entfernt alle seine Teile.
+  Das ADR ergänzt \goto{ADR-017}[adr:017].}
+
+\decision[number=033, file=ADR-033-generation-numbers-for-the-merge-base.md,
+  title={Generationsnummern für die Merge-Basis},
+  status={Umgesetzt}]
+  {Die Generationsnummer eines Commits, die Länge des längsten Pfads zu einer Wurzel,
+  ist eine Art abgeleiteter Daten ohne Teilschlüssel, eine kleine Datei je Commit.
+  Die Suche nach der Merge-Basis nimmt die Commits nach ihrer Nummer, die grösste zuerst,
+  und endet an der Gabelung statt an den Wurzeln; ihr Ergebnis bleibt das der vollen Suche.
+  Fehlt eine Nummer, wird sie aus dem Speicher berechnet und abgelegt.
+  Eine Nummer, die nicht zu den Eltern ihres Commits passt, lässt die Suche ohne Cache neu laufen.
   Das ADR ergänzt \goto{ADR-017}[adr:017].}
