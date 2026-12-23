@@ -450,6 +450,26 @@ Die Suche geht durch den ganzen Verlauf, nicht nur durch den Teil seit der Gabel
 Eine Generationsnummer würde sie früher beenden; sie kommt erst, wenn eine Messung sie verlangt
 (\adr{017}).
 
+{\bf Mit Obergrenze.} Wer die Merge-Basis oft braucht, etwa bei jeder Anfrage an einen Dienst,
+kann nicht mit jedem Aufruf durch den ganzen, wachsenden Verlauf gehen.
+Die Funktion \type{merge_bases_within} ist derselbe Durchlauf mit einer Obergrenze $k$
+für die Zahl der gelesenen Commits; die beiden Spitzen zählen mit.
+Bevor sie einen Commit über die Obergrenze hinaus lesen würde, bricht sie ab
+und meldet, dass die Obergrenze nicht reicht.
+Das ist ein eigenes Ergebnis, verschieden von der leeren Liste ohne gemeinsamen Vorfahren.
+Reicht die Obergrenze, ist das Ergebnis genau das von \type{merge_bases}; eine neue Regel gibt es
+nicht.
+Der Durchlauf beginnt bei der kleineren ID der beiden Spitzen.
+So lesen beide Reihenfolgen der Argumente dieselben Commits in derselben Folge
+und enden gleich: mit demselben Ergebnis, demselben Fehler oder an der Obergrenze.
+Beide Spitzen liest die Funktion zuerst,
+damit eine falsche Spitze ein Fehler ist und nicht wie eine zu kleine Obergrenze aussieht.
+In jedem Fall kostet ein Aufruf $O(k + E_k)$ mit den Elternkanten $E_k$ der gelesenen Commits,
+dazu bei Erfolg die Sortierung in $O(c \log c)$, unabhängig von der Länge des Verlaufs.
+Die Obergrenze gilt für die Lesezugriffe, nicht für das Ergebnis:
+Auch zwei Commits mit einer nahen Basis brauchen eine Obergrenze, die ihren ganzen Verlauf fasst,
+solange die Suche ohne Generationsnummer bis zu den Wurzeln läuft.
+
 {\bf Korrektheit.} Die Schnittmenge der beiden Durchläufe ist die Menge der gemeinsamen
 Vorfahren.
 Der dritte Durchlauf beginnt bei den Eltern der Kandidaten und enthält deshalb genau die echten
@@ -464,7 +484,8 @@ Jeder Kandidat liegt unter einem maximalen, und die maximalen sind das Ergebnis.
 Weil die Funktion nichts schreibt, gibt es keinen Absturzpunkt:
 Ein Abbruch an beliebiger Stelle ändert kein Repository.
 Fehlt dem Speicher ein Commit, den ein Durchlauf erreicht, oder ist einer beschädigt,
-endet die Funktion mit einem Fehler und liefert keine Teilmenge.
+endet \type{merge_bases} mit einem Fehler und liefert keine Teilmenge;
+mit Obergrenze gilt das für jeden Commit, den der Durchlauf liest.
 
 \startinfobox
 {\bf Grenzfälle der Merge-Basis.}
@@ -473,6 +494,13 @@ endet die Funktion mit einem Fehler und liefert keine Teilmenge.
 \item Ist $a$ ein Vorfahr von $b$, ist $a$ selbst die einzige Merge-Basis.
 \item Haben die Verläufe keinen gemeinsamen Vorfahren, ist das Ergebnis leer.
 \item Nach einem Criss-Cross-Merge kann es mehrere geben, und keine ist besser als eine andere.
+\item Mit der Obergrenze 0 liefert die Funktion nie ein Ergebnis, auch nicht für einen Commit und
+sich selbst, denn der Durchlauf liest mindestens eine Spitze.
+Mit der Obergrenze 1 gilt das für zwei verschiedene Commits.
+\item Fehlt ein Vorfahr, den der Durchlauf erst nach $k$ Lesezugriffen erreichen würde,
+oder ist er beschädigt, meldet die Funktion die Obergrenze und keinen Fehler,
+weil sie diesen Commit nie liest.
+Welche Vorfahren das sind, legt der Durchlauf fest, nicht die Reihenfolge der Argumente.
 \stopitemize
 \stopinfobox
 

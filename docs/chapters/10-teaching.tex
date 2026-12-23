@@ -312,8 +312,9 @@ Abschnitt 1.1 und 3.1, binäre Suche \stopxcell
 \startxcell Merge-Basis (\in{Abschnitt}[sec:merge-base]): die Vorfahrenmengen beider Commits,
 je mit einer Tiefensuche mit Stapel,
 dann die Schnittmenge, aus der alle Kandidaten fallen, die Vorfahr eines anderen sind;
-jeder Commit wird einmal gelesen \stopxcell
-\startxcell \type{merge_bases}, \type{Walk::ancestors} (\type{merge_base.rs}) \stopxcell
+jeder Commit wird einmal gelesen, auf Wunsch höchstens $k$ Commits \stopxcell
+\startxcell \type{merge_bases}, \type{merge_bases_within}, \type{Walk::ancestors}
+(\type{merge_base.rs}) \stopxcell
 \startxcell Abschnitt 4.2, Erreichbarkeit in gerichteten Graphen;
 Abschnitt 3.4, Hashtabellen; Vergleich mit Git und Jujutsu in
 \type{docs/research/merge-base-selection.md} \stopxcell
