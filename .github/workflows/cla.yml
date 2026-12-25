@@ -1,14 +1,19 @@
 name: "CLA Assistant"
 
 # Checks the contributor license agreement (CLA.md) on pull requests from other people.
-# The script runs with the rights of the base repository and only reads the event payload and the
-# API. It never checks out the code of the pull request, so the pull_request_target trigger is
-# safe here. It replaces the archived cla-assistant/github-action, which runs on Node 20.
+# GitHub blocks pull_request_target on public repositories by default (the run ends in a startup
+# failure), so a new or updated pull request reaches this workflow through workflow_run: the
+# workflow "CLA Trigger" (cla-trigger.yml) runs on pull_request without rights, and this
+# workflow runs after it from the default branch with the rights of the base repository.
+# The script only reads the event payload and the API. It never checks out the code of the pull
+# request and trusts nothing from the triggering run but its head commit, which it looks up among
+# the open pull requests. It replaces the archived cla-assistant/github-action (Node 20).
 on:
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [opened, synchronize]
+  workflow_run:
+    workflows: ["CLA Trigger"]
+    types: [completed]
 
 # Explicit, in case the default token permissions of the repository are read-only.
 permissions:
@@ -19,7 +24,7 @@ permissions:
 jobs:
   CLAAssistant:
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request_target' || github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'
+    if: github.event_name == 'workflow_run' || github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'
     steps:
       - name: "CLA Assistant"
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
@@ -174,5 +179,21 @@ jobs:
               });
               await evaluate(pr.number, pr.head.sha);
             } else {
-              await evaluate(event.pull_request.number, event.pull_request.head.sha);
+              // A run of "CLA Trigger" has completed. Its payload lists no pull request when the
+              // pull request comes from a fork, so look the pull request up by its head commit.
+              const headSha = event.workflow_run.head_sha;
+              const pulls = await github.paginate(github.rest.pulls.list, {
+                owner,
+                repo,
+                state: 'open',
+                per_page: 100,
+              });
+              const matches = pulls.filter((pr) => pr.head.sha === headSha);
+              if (matches.length === 0) {
+                // Pushed again or closed since: the newer run of "CLA Trigger" checks it.
+                core.notice(`No open pull request has the head commit ${headSha}.`);
+              }
+              for (const pr of matches) {
+                await evaluate(pr.number, headSha);
+              }
             }
