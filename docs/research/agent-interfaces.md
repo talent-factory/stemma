@@ -6,7 +6,7 @@ what the Model Context Protocol itself requires, along five lines: the granulari
 the transport, authentication and the lifetime of tokens, what a call log records, and rate
 limits. It feeds the open questions of chapter 9 (`docs/chapters/09-phase6-agent-interfaces.tex`).
 It records facts and decides nothing for Stemma; section 7 lists what the design tickets of
-STEMMA-419 may take over or must avoid, as questions for them.
+STEMMA-419 may take over or may want to avoid, as questions for them.
 
 ## Sources and method
 
@@ -88,26 +88,28 @@ address redirects.
 - **Granularity.** Neither host offers one tool per command or one coarse tool per task. GitHub
   bundles the reads of one object into one tool with a `method` argument (`issue_read`,
   `pull_request_read`) and keeps writes close to one endpoint (`create_pull_request`,
-  `merge_pull_request`). GitLab offers about 80 tools, one per domain operation, with `save_*`
+  `merge_pull_request`). GitLab lists 82 tools, one per domain operation, with `save_*`
   tools that create or update. Both group tools into toolsets that a client switches on, and
   both have a read-only mode. The reference Git server of MCP has one tool per Git command.
 - **Transport.** Both hosts run a hosted server over Streamable HTTP and document a local stdio
   process per client (GitHub its own binary, GitLab a proxy, `mcp-remote`). The MCP revision
   2026-07-28 removed sessions from the protocol; state that a server needs travels as an
   explicit handle in the arguments.
-- **Authentication.** For HTTP the specification requires OAuth 2.1 with tokens bound to the
-  server as audience and forbids passing a token through; stdio takes its credentials from the
-  environment. Lifetimes of tokens that agents use: one hour (GitHub App installation), two hours
-  (GitLab OAuth), eight hours (GitHub user token), up to 365 days or without limit (personal
-  tokens). GitLab binds an agent to the human who started it in one token, the composite
-  identity.
+- **Authentication.** Authorization is optional in the specification. If an HTTP server uses
+  it, it builds on OAuth 2.1 with tokens bound to the server as audience, and passing a token
+  through is forbidden; stdio takes its credentials from the environment. Lifetimes of tokens
+  that agents use: one hour (GitHub App installation), two hours (GitLab OAuth), eight hours
+  (GitHub user token), up to 365 days or without limit (personal tokens).
+  GitLab binds an agent to the human who started it in one token, the composite identity.
 - **Call logs.** No host has an audit event of its own for an MCP call: a call is an API request
   of the token. GitHub records a hash of the token and the kind of access; GitLab records the
-  method and path of every request made with the token scope of its agents. The local GitHub
-  server can log tool name, duration and outcome, never arguments. No log records a model
-  version. Jujutsu's operation log records user, host, time, and free attributes per operation.
-- **Rate limits.** Limits are per user, not per client or per token. GitLab has a separate,
-  lower limit for its MCP endpoint (60 or 600 requests per minute by plan). GitHub has no MCP
+  method and path of every REST request made with the token scope of its agents. The local
+  GitHub server can log tool name, duration and outcome, never arguments. No external log
+  records a model version. Jujutsu's operation log records user, host, time, and free
+  attributes per operation.
+- **Rate limits.** The hosts limit mostly per user, with further units per app installation and
+  per repository at GitHub. GitLab has a separate, lower limit for its MCP endpoint (60 or 600
+  requests per minute by plan), counted per user, not per client or token. GitHub has no MCP
   limit of its own. The MCP specification requires servers to rate-limit tool calls.
 
 ## 1. Granularity of the tools
@@ -200,15 +202,15 @@ non-normative passage) [mcp-tools]. A change of the list is announced with
   rebinding and, "when running locally, ... **SHOULD** bind only to localhost" [mcp-http]. The
   older HTTP with SSE is deprecated since 2025-03-26 [mcp-http]. The header `Mcp-Session-Id`
   of the revisions 2025-03-26 to 2025-11-25 is gone in 2026-07-28; servers ignore it
-  [mcp-http]. No sentence of the specification says "one server per client" for stdio; it
-  follows from the client starting the subprocess.
+  [mcp-http]. No sentence of the specification says "one server per client" for stdio; that it
+  follows from the client starting the subprocess is own reasoning.
 - The security page recommends that servers meant to run locally "use the `stdio` transport to
   limit access to just the MCP client" [mcp-sec].
 - GitHub runs a hosted server at `https://api.githubcopilot.com/mcp/`, configured per request by
   headers (`X-MCP-Toolsets`, `X-MCP-Readonly`, `X-MCP-Lockdown`) or by path (`/readonly`,
   `/x/{toolset}`) [gh-docs]. Locally it runs as a Docker image or binary with `stdio`, one
-  process per client, or as `github-mcp-server http` for a self-hosted HTTP service [gh-readme,
-  gh-docs]. Whether one self-hosted process serves several users is **unverified**.
+  process per client, or as `github-mcp-server http` for a self-hosted HTTP service
+  [gh-readme, gh-docs]. Whether one self-hosted process serves several users is **unverified**.
 - GitLab serves `https://<host>/api/v4/mcp` over HTTP, "recommended", and stdio only through the
   proxy `mcp-remote`, which needs Node.js [gl-mcp].
 - The reference Git server uses stdio by default; an option serves Streamable HTTP on
@@ -238,8 +240,8 @@ non-normative passage) [mcp-tools]. A change of the list is announced with
 
 - The MCP server accepts a personal access token from `GITHUB_PERSONAL_ACCESS_TOKEN`, which
   "takes precedence over OAuth", an OAuth login whose token "is kept in memory only", or a
-  GitHub App (`--app-id`, `--app-installation-id`, `--app-private-key-path`) [gh-readme,
-  gh-src]. The hosted server takes OAuth or a bearer token [gh-docs].
+  GitHub App (`--app-id`, `--app-installation-id`, `--app-private-key-path`)
+  [gh-readme, gh-src]. The hosted server takes OAuth or a bearer token [gh-docs].
 - With a classic token the server filters its tools at startup by the scopes in the header
   `X-OAuth-Scopes`. Fine-grained tokens return no such header, so filtering is skipped and the
   API enforces the permissions; the hosted server answers with OAuth scope challenges instead
@@ -361,59 +363,84 @@ on their common ancestor [jj-conc]. The same page warns that "repository corrupt
 because the backend is not entirely lock-free" when a repository is synchronised by tools such
 as rsync [jj-conc]. GitHub's `merge_pull_request` takes an optional `expectedHeadSha`, a
 compare-and-swap on the head of the pull request [gh-src]. GitHub confines its coding agent to
-one branch [gh-copilot]. No host documents what happens when two agents of one user write at
-once beyond these points.
+one branch [gh-copilot]. Beyond these points, no source read for this note documents what happens
+when two agents of one user write at once.
 
-## 7. What the design tickets may take over or must avoid
+## 7. What the design tickets may take over or may want to avoid
 
-This section maps the facts onto Stemma; the inferences are own reasoning and are marked so. It
-decides nothing.
+This section maps the facts onto Stemma. Every bullet is own reasoning, an inference from the
+sources and the ADRs of this repository; none of it is stated by a source, and it decides nothing.
 
-- **Granularity (own reasoning).** Both hosts arrive between the extremes: bundled reads per
-  object, one write per operation, toolsets to keep the list short, and a read-only switch. The
-  hint `readOnlyHint` lines up with the split of ADR-002 into commands that read and have no
-  actor and operations that change or plan and go through `authorize`. GitHub's
-  `expectedHeadSha` is the pattern that Stemma's ref updates already use with an expected old
-  value (ADR-008). Annotations are untrusted for the client [mcp-tools], so they can describe
-  the authorization of Stemma but cannot replace it.
-- **Results and errors (own reasoning).** `outputSchema` and `structuredContent` would carry the
-  JSON output of ADR-018; its exit codes have no field of their own in MCP and would map onto
-  `isError` and the content of the result. The protocol separates an error of the call from a
-  refusal of the operation, as ADR-018 separates exit codes.
-- **Transport (own reasoning).** A local stdio process per client takes its credentials from the
-  environment [mcp-auth], which matches the actor of ADR-002 from `--actor` or `STEMMA_ACTOR`.
-  Over HTTP the specification asks for OAuth 2.1 with audience-bound tokens; Stemma's hub issues
-  a short-lived token after a signed challenge (ADR-024), which is no OAuth flow. Whether an MCP
-  server over HTTP must speak OAuth or may stay with the challenge is a question for the ticket
-  on authentication; the specification makes authorization optional.
-- **Sessions (own reasoning).** MCP no longer has sessions, but Stemma's actor carries a
-  `session` (ADR-002). The session of the actor is the agent's own and comes with the actor, not
-  from the transport; nothing in the protocol supplies it.
-- **Identity (own reasoning).** GitLab's composite identity and ADR-004 solve the same problem:
-  an agent acts within the rights of its human. GitLab joins both in a token issued per run;
-  Stemma binds them once in the register through the sponsor's co-signature. GitHub has no such
-  binding in the token; its agent names the human as co-author in the commit only.
-- **Call log (own reasoning).** No host logs the model version or the session as fields, and
-  GitHub logs neither arguments nor results of a tool call. Stemma's operation log already holds
-  the actor with model, session and sponsor for every change (ADR-002, ADR-011), but not for
-  reads. The goal of chapter 9, "every call is logged", goes beyond what any source does;
-  whether reads are logged, where, and whether arguments are, is open. Jujutsu's free attributes
-  on an operation show one way to attach data without a schema change.
-- **Rate limits (own reasoning).** All sources limit per user, not per token or client; GitLab
-  adds a lower limit for MCP and states that it counts per user. Per actor, as chapter 9 asks,
-  would correspond to per register entry. A limit as a tool result (`rate_limited`) instead of a
-  transport error is the variant that the model sees and can react to.
-- **To avoid.** A token passed through to another service [mcp-sec]. A mode that looks like a
-  boundary but is none, as GitHub's lockdown mode states of itself [gh-readme]. A server that
+- **Granularity.** Both hosts arrive between the extremes: bundled reads per object, one write
+  per operation, toolsets to keep the list short, and a read-only switch. The hint
+  `readOnlyHint` comes close to the split of ADR-002 into commands that only read, which have no
+  actor, and operations that change, which go through `authorize`. The plans are the exception:
+  `purge` without `--apply` and `op restore --dry-run` change nothing, so they would be read-only
+  in MCP terms, yet they have an actor and ask the authorizer (ADR-002). Annotations are
+  untrusted for the client [mcp-tools], so they can describe the authorization of Stemma but
+  cannot replace it.
+- **Expected values.** GitHub's `expectedHeadSha` is a compare-and-swap on an expected commit,
+  as Stemma's local reference changes are (`update_branch(name, expected, new, ...)`, ADR-008).
+  A ref update on a hub names the previous record entry instead of a bare commit, so that a
+  value that returns (A, B, A) does not count twice (ADR-025); no source has an equivalent.
+- **Results and errors.** `outputSchema` and `structuredContent` would carry the JSON output of
+  ADR-018. The split of MCP does not match the exit codes of ADR-018: MCP counts invalid input
+  as an error of the execution (`isError`), while ADR-018 gives wrong arguments the code 2; and a
+  boolean `isError` cannot say "made, but not finished" (3), "damage, do not retry" (5), or "a
+  lock is held, retry later" (6). The code would have to travel in the structured content.
+- **Transport and credentials.** A local stdio process takes its credentials from the
+  environment [mcp-auth]. In Stemma two things would come from there: the actor text from
+  `--actor` or `STEMMA_ACTOR`, which is a claim and "proves nothing about who runs the command"
+  (ADR-002), and the key of the actor in a file or an `ssh-agent`, which is the credential
+  (ADR-024). Over HTTP the specification builds on OAuth 2.1 with audience-bound tokens if
+  authorization is used; Stemma's hub issues a short-lived token after a signed challenge
+  (ADR-024), which is no OAuth flow. Whether an MCP server over HTTP must speak OAuth or may keep
+  the challenge is a question for the ticket on authentication; the specification makes
+  authorization optional [mcp-auth].
+- **Sessions.** MCP no longer has sessions, but an agent actor carries a `session` (ADR-002; a
+  human actor has none). The session comes with the actor, not from the transport; nothing in
+  the protocol supplies it.
+- **Identity.** GitLab's composite identity and Stemma's sponsor address the same problem: an
+  agent acts within the rights of its human. GitLab joins both in a token per run (its lifetime
+  is unverified, section 3.3); Stemma binds them once in the register through the co-signature
+  of the sponsor (ADR-002, ADR-004, ADR-024), and ADR-024 deliberately builds no time-limited
+  delegation by the sponsor for a key of one run. GitHub has no such binding in the token; its
+  agent names the human as co-author in the commit only.
+- **Call log.** No external source logs the model version or the session as fields, and GitHub
+  logs neither arguments nor results of a tool call. Stemma's operation log records the actor,
+  with model, session and sponsor for an agent, for every change of a pointer (ADR-002,
+  ADR-011); reads and plans write no entry, and `Repository::apply_checkout` writes the working
+  directory without an actor (ADR-002). Chapter 9 sets the goal that every call is authorized
+  and logged (translated from the German). Both halves go beyond the current design, since a
+  local read calls no hook (ADR-002), and beyond what any source does. Whether reads are logged,
+  where, and whether arguments are, is open. Jujutsu's free attributes on an operation show one
+  way to attach data without a change of the schema.
+- **Concurrency.** Section 6 shows Jujutsu accepting concurrent operations and merging them
+  afterwards. Stemma already decided the other way locally: one write owner per branch with a
+  lease (ADR-004, rule 1), one lock of the references that fails at once with `Locked`
+  (ADR-008), and the exit code 6 for "retry later" (ADR-018). What an MCP tool reports for a held
+  lock, and whether it waits, is open.
+- **Rate limits.** The units of the sources differ: per user (GitHub, GitLab), per app
+  installation and per repository (GitHub), and per user for the MCP endpoint of GitLab, which
+  states that it counts "for each user, not for each client or token" [gl-mcp]. A limit per
+  actor, as chapter 9 asks, needs an identity that is proven: on a hub that is a register entry;
+  in a local repository the actor is only a claim (ADR-002). A limit as a tool result
+  (`rate_limited`) instead of a transport error is the variant that the model sees and can react
+  to [gl-mcp].
+- **To avoid.** Only the first item is a rule of a source: a token passed through to another
+  service [mcp-sec]. The others are cautions drawn from the sources: a mode that looks like a
+  boundary but is none, as GitHub's lockdown mode states of itself [gh-readme]; a server that
   reaches every repository of the process, as the reference Git server does without
-  `--repository` [mcp-git]. Tokens without expiry for agents, which GitHub and GitLab allow for
-  personal tokens and service accounts [gh-pat, gl-sa].
+  `--repository` [mcp-git]; and bearer tokens without expiry, which GitHub and GitLab allow for
+  personal tokens and service accounts [gh-pat, gl-sa]. This concerns bearer tokens only: the key
+  of an agent in the register is long-lived by design and protected by revocation and its role
+  (ADR-024).
 
 ## 8. Open points of this note
 
 - The quoted wording came through a summarising fetch and was not compared with the pages.
-- The tool counts (about 100 for GitHub, 82 for GitLab) are counts of lists, not stated numbers
-  for GitHub.
+- Neither tool reference states a number: both counts (about 100 for GitHub, 82 for GitLab) were
+  made from the lists, and GitHub's is approximate.
 - Not read: the removal of dynamic toolsets in the GitHub server, the definition of
   `actor_is_agent` and `token_id`, the lifetime of GitLab's composite token, the group token page
   of GitLab, `git for-each-ref --format`, the description of `core.logAllRefUpdates`, and the
