@@ -81,6 +81,8 @@ mod difference;
 mod fetch;
 mod follow;
 mod gate;
+// Generation numbers for the merge base on the cache of derived data (ADR-033, STEMMA-470).
+mod generation;
 // The checks of a clone against the hub of a remote (STEMMA-313).
 mod hub_check;
 mod lease;

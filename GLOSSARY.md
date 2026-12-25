@@ -63,6 +63,12 @@ own) and that is no ancestor of another such commit. There can be none, one, or 
 (Merge-Basis)
 _Avoid_: Common ancestor (alone), fork point
 
+**Generation number**:
+The length of the longest path from a commit to a root of the history: 0 for a root, otherwise
+one more than the greatest generation number of the parents. It is derived data and orders the
+search for the merge base. (Generationsnummer)
+_Avoid_: Depth, height
+
 **Criss-cross merge**:
 A history in which two merges each take in the other side, so that the two commits have several
 merge bases. (Criss-Cross-Merge)

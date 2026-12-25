@@ -5,18 +5,23 @@
 //! candidate that is an ancestor of another one. It uses no commit date, keeps no cache, and
 //! changes no format: a commit date is self-reported (see [`crate::object::Commit`]) and cannot
 //! order a walk, and the cost of the full walk is linear in the commits reachable from the two
-//! tips. A generation number would shorten the walk; ADR-017 names it as an optimisation for the
-//! day that a measurement asks for it.
+//! tips.
 //!
 //! A caller that needs the merge base often, and must keep the cost of each call bounded, uses
 //! [`merge_bases_within`]: the same walk, which gives up once it would read more commits than the
 //! caller allows. It still reads every commit that either tip reaches, so on a long history it
 //! gives up even for a near fork.
 //!
+//! A repository with a cache of derived data finds the same result with a walk that ends at the
+//! fork: [`Repository::merge_bases`](crate::repository::Repository::merge_bases) orders the walk
+//! by the generation number of each commit, the length of the longest path from it to a root
+//! (ADR-033). The walk of this module that it uses, `merge_bases_by_generation`, takes the
+//! generation numbers that the cache holds and computes the others from the store.
+//!
 //! A history with a criss-cross merge has more than one best common ancestor. The function returns
 //! all of them, and the caller combines them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::history::{read_commit, HistoryError};
@@ -191,6 +196,216 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(seen)
+    }
+}
+
+/// What [`merge_bases_by_generation`] found: the bases, and the generation numbers that it
+/// computed from the store because the cache did not have them.
+#[derive(Debug)]
+pub(crate) struct ByGeneration {
+    /// The bases, sorted by ID: the result of [`merge_bases`].
+    pub(crate) bases: Vec<CommitId>,
+    /// The generation number of every commit that the walk computed, in the order of computation.
+    pub(crate) computed: Vec<(CommitId, u64)>,
+}
+
+/// Why [`merge_bases_by_generation`] stops without a result.
+#[derive(Debug)]
+pub(crate) enum GenerationStop {
+    /// The history fails, as in [`merge_bases`].
+    History(HistoryError),
+    /// A generation number from the cache does not fit the parents of its commit: it is not one
+    /// more than the greatest generation number of the parents. Only a damaged entry does that.
+    Inconsistent(CommitId),
+}
+
+/// The flags of the walk ordered by generation: reached from the first tip, from the second, and
+/// below a base that the walk found.
+const FROM_A: u8 = 1;
+const FROM_B: u8 = 2;
+const STALE: u8 = 4;
+
+/// Returns the best common ancestors of two commits like [`merge_bases`], with a walk that ends
+/// at the fork instead of at the roots.
+///
+/// The generation number of a commit is the length of the longest path from it to a root: 0 for
+/// a root, otherwise one more than the greatest generation number of its parents. A commit has a
+/// greater generation number than each of its ancestors, so a walk that always takes the commit
+/// with the greatest generation number next has seen every child of a commit before the commit
+/// itself. The walk marks each commit with the tips that reach it; a commit that both reach is a
+/// base unless a base above it already reached it, and everything below a base is marked as
+/// such. The walk ends when every commit it still holds lies below a base. Its cost follows the
+/// commits between the tips and their bases, not the length of the history.
+///
+/// `cached` returns the generation number of a commit if the cache holds it. A commit without
+/// one gets its number from its parents, computed from the store down to the commits whose
+/// number is known, or to the roots: a cold cache costs one full walk, as [`merge_bases`] does.
+/// The numbers computed so are returned for the caller to store. The parents of every commit
+/// come from the store, and each commit is read at most once.
+///
+/// Every commit that enters the queue is checked: its number must be one more than the greatest
+/// number of its parents. A number from the cache that fails the check, or that cannot grow by
+/// one, ends the walk with [`GenerationStop::Inconsistent`]; the caller then walks again without
+/// the cache. The check sees one level below the queue, so one wrong entry in a cache that is
+/// otherwise right either fails it or changes nothing in the result. It cannot see an entry
+/// further below: a number computed from a wrong entry there fits its parents, and the walk
+/// believes it, as ADR-017 believes a damaged entry that is well formed. Such an entry can
+/// change the result; a walk that ends at the fork cannot tell it from a right one without
+/// reading the history below the fork.
+///
+/// # Errors
+///
+/// [`GenerationStop::History`] with the errors of [`merge_bases`] for every commit that the walk
+/// reads. A walk that ends at the fork does not read the commits below it, so it does not notice
+/// an ancestor there whose object is lost, if the cache holds the numbers that reach past it.
+pub(crate) fn merge_bases_by_generation(
+    store: &dyn ObjectStore,
+    a: CommitId,
+    b: CommitId,
+    cached: &mut dyn FnMut(CommitId) -> Option<u64>,
+) -> Result<ByGeneration, GenerationStop> {
+    // The same order of the tips as in `bases`, so that both orders of the arguments read the
+    // same commits and fail with the same error.
+    let (a, b) = if a <= b { (a, b) } else { (b, a) };
+    let mut numbers = Numbers {
+        walk: Walk::new(store, None),
+        known: HashMap::new(),
+        cached,
+        computed: Vec::new(),
+    };
+    numbers.walk.tips(a, b).map_err(history)?;
+
+    let mut flags: HashMap<CommitId, u8> = HashMap::from([(a, FROM_A)]);
+    *flags.entry(b).or_insert(0) |= FROM_B;
+    // The commit that each commit was reached from, for the error about a missing parent.
+    let mut reached_from: HashMap<CommitId, CommitId> = HashMap::new();
+    let mut queue = BinaryHeap::new();
+    for tip in [a, b] {
+        if !queue.iter().any(|&(_, queued)| queued == tip) {
+            let generation = numbers.checked(tip, None)?;
+            queue.push((generation, tip));
+        }
+    }
+    // How many commits in the queue are not below a base. The walk ends when none is left.
+    let mut active = queue.len();
+    let mut found = Vec::new();
+    while active > 0 {
+        let (_, id) = queue.pop().expect("an active commit is in the queue");
+        let mut mark = flags[&id];
+        if mark & STALE == 0 {
+            active -= 1;
+        }
+        // The check read the parents when the commit entered the queue.
+        let child = reached_from.get(&id).copied();
+        let parents = numbers.walk.parents(id, child).map_err(history)?;
+        if mark & (FROM_A | FROM_B) == FROM_A | FROM_B && mark & STALE == 0 {
+            found.push(id);
+            mark |= STALE;
+        }
+        // A right number is greater than the number of each ancestor, so a commit is taken from
+        // the queue after all its descendants that the tips reach: the marks of a commit are
+        // complete when it is taken, and a commit is queued once.
+        for &parent in parents.iter() {
+            match flags.get_mut(&parent) {
+                Some(marks) => {
+                    if *marks & STALE == 0 && mark & STALE != 0 {
+                        active -= 1;
+                    }
+                    *marks |= mark;
+                }
+                None => {
+                    let number = numbers.checked(parent, Some(id))?;
+                    flags.insert(parent, mark);
+                    reached_from.insert(parent, id);
+                    queue.push((number, parent));
+                    if mark & STALE == 0 {
+                        active += 1;
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    Ok(ByGeneration {
+        bases: found,
+        computed: numbers.computed,
+    })
+}
+
+/// The error of a walk without a limit.
+fn history(stop: Stop) -> GenerationStop {
+    match stop {
+        Stop::History(error) => GenerationStop::History(error),
+        Stop::Limit => unreachable!("a walk without a limit never reaches one"),
+    }
+}
+
+/// The generation numbers of a walk: those it knows, the source of the cached ones, and those it
+/// computed.
+struct Numbers<'a, 'c> {
+    walk: Walk<'a>,
+    known: HashMap<CommitId, u64>,
+    cached: &'c mut dyn FnMut(CommitId) -> Option<u64>,
+    computed: Vec<(CommitId, u64)>,
+}
+
+impl Numbers<'_, '_> {
+    /// The generation number of `id`, reached from `child`, checked against its parents: it must
+    /// be one more than their greatest number, or 0 for a root. Returns
+    /// [`GenerationStop::Inconsistent`] for a number that fails the check.
+    fn checked(&mut self, id: CommitId, child: Option<CommitId>) -> Result<u64, GenerationStop> {
+        let number = self.generation(id, child)?;
+        let parents = self.walk.parents(id, child).map_err(history)?;
+        let mut highest = None;
+        for &parent in parents.iter() {
+            highest = highest.max(Some(self.generation(parent, Some(id))?));
+        }
+        let expected = match highest {
+            None => Some(0),
+            Some(highest) => highest.checked_add(1),
+        };
+        if expected == Some(number) {
+            Ok(number)
+        } else {
+            Err(GenerationStop::Inconsistent(id))
+        }
+    }
+
+    /// The generation number of `id`, reached from `child`: known, from the cache, or computed
+    /// from the numbers of its parents. The computation keeps its own stack, so that a long
+    /// history does not grow the call stack.
+    fn generation(&mut self, id: CommitId, child: Option<CommitId>) -> Result<u64, GenerationStop> {
+        let mut pending = vec![(id, child, false)];
+        while let Some((next, child, expanded)) = pending.pop() {
+            if self.known.contains_key(&next) {
+                continue;
+            }
+            if expanded {
+                // Every parent is known now: it was pushed above this commit.
+                let parents = self.walk.parents(next, child).map_err(history)?;
+                let number = match parents.iter().map(|parent| self.known[parent]).max() {
+                    None => 0,
+                    // Only a number from the cache can be that large.
+                    Some(highest) => highest
+                        .checked_add(1)
+                        .ok_or(GenerationStop::Inconsistent(next))?,
+                };
+                self.known.insert(next, number);
+                self.computed.push((next, number));
+                continue;
+            }
+            if let Some(number) = (self.cached)(next) {
+                self.known.insert(next, number);
+                continue;
+            }
+            pending.push((next, child, true));
+            for &parent in self.walk.parents(next, child).map_err(history)?.iter() {
+                if !self.known.contains_key(&parent) {
+                    pending.push((parent, Some(next), false));
+                }
+            }
+        }
+        Ok(self.known[&id])
     }
 }
 
@@ -693,6 +908,15 @@ mod tests {
         seen
     }
 
+    /// The generation number of `id` by the definition: the length of the longest path to a root.
+    fn reference_generation(history: &[Vec<usize>], id: usize) -> u64 {
+        history[id]
+            .iter()
+            .map(|&parent| reference_generation(history, parent) + 1)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// The bases by the definition: common ancestors that are no proper ancestor of another one.
     fn reference_bases(history: &[Vec<usize>], a: usize, b: usize) -> Vec<usize> {
         let from_a = reference_ancestors(history, a);
@@ -785,6 +1009,60 @@ mod tests {
                         seed()
                     );
                 }
+                // The walk ordered by generation gives the same result, with a cold cache, which
+                // computes every number from the store, and with a warm one, which holds the
+                // numbers that the cold walk computed.
+                let cold = merge_bases_by_generation(&store, ids[a], ids[b], &mut |_| None)
+                    .unwrap_or_else(|_| panic!("seed {}, round {round}, {a} and {b}", seed()));
+                assert_eq!(
+                    cold.bases,
+                    found,
+                    "seed {}, round {round}, {a} and {b}",
+                    seed()
+                );
+                for &(id, number) in &cold.computed {
+                    let index = ids.iter().position(|other| *other == id).unwrap();
+                    assert_eq!(number, reference_generation(&shape, index));
+                }
+                let warm_numbers: HashMap<CommitId, u64> = cold.computed.into_iter().collect();
+                for (x, y) in [(a, b), (b, a)] {
+                    let warm = merge_bases_by_generation(&store, ids[x], ids[y], &mut |id| {
+                        warm_numbers.get(&id).copied()
+                    })
+                    .unwrap_or_else(|_| panic!("seed {}, round {round}, {x} and {y}", seed()));
+                    assert_eq!(
+                        warm.bases,
+                        found,
+                        "seed {}, round {round}, {x} and {y}",
+                        seed()
+                    );
+                    assert!(warm.computed.is_empty());
+                }
+                // One damaged entry, too low, too high, or the greatest number, in a cache that
+                // is otherwise right, either stops the walk or changes nothing in its result.
+                let damaged = ids[rng.below(COMMITS)];
+                if let Some(&number) = warm_numbers.get(&damaged) {
+                    let wrong = match rng.below(4) {
+                        0 => number.saturating_sub(1 + rng.below(3) as u64),
+                        1 => number + 1 + rng.below(3) as u64,
+                        2 => 0,
+                        _ => u64::MAX,
+                    };
+                    let mut numbers = warm_numbers.clone();
+                    numbers.insert(damaged, wrong);
+                    match merge_bases_by_generation(&store, ids[a], ids[b], &mut |id| {
+                        numbers.get(&id).copied()
+                    }) {
+                        Ok(walked) => assert_eq!(
+                            walked.bases,
+                            found,
+                            "seed {}, round {round}, {a} and {b}, {wrong} for {number}",
+                            seed()
+                        ),
+                        Err(GenerationStop::Inconsistent(_)) => {}
+                        Err(GenerationStop::History(error)) => panic!("{error}"),
+                    }
+                }
                 // The result is an antichain: no base is an ancestor of another one.
                 let bases: Vec<usize> = found
                     .iter()
@@ -813,5 +1091,142 @@ mod tests {
             assert!(several > 0, "no generated pair with several bases");
             assert!(shadowed > 0, "no generated pair with a shadowed candidate");
         }
+    }
+
+    /// A long `main` and a short branch from near its tip: the tip of `main`, the tip of the
+    /// branch, the fork, and the root.
+    fn long_main_and_short_branch(
+        store: &dyn ObjectStore,
+        length: i64,
+        branch: i64,
+    ) -> (CommitId, CommitId, CommitId, CommitId) {
+        let root = commit(store, &[], 0);
+        let mut main = root;
+        for n in 1..length {
+            main = commit(store, &[main], n);
+        }
+        let fork = main;
+        for n in length..length + 2 {
+            main = commit(store, &[main], n);
+        }
+        let mut side = fork;
+        for n in 0..branch {
+            side = commit(store, &[side], length + 2 + n);
+        }
+        (main, side, fork, root)
+    }
+
+    #[test]
+    fn a_warm_walk_by_generation_reads_the_divergence_and_not_the_history() {
+        const LENGTH: i64 = 2_000;
+        let dir = TempDir::new();
+        let store = dir.store();
+        let (main, side, fork, _) = long_main_and_short_branch(&store, LENGTH, 3);
+        let counting = CountingStore {
+            inner: &store,
+            reads: Cell::new(0),
+        };
+        let cold = merge_bases_by_generation(&counting, main, side, &mut |_| None).unwrap();
+        assert_eq!(cold.bases, vec![fork]);
+        // A cold walk reads each commit once, as the full walk does.
+        assert_eq!(counting.reads.get(), LENGTH as usize + 5);
+        assert_eq!(cold.computed.len(), LENGTH as usize + 5);
+        let numbers: HashMap<CommitId, u64> = cold.computed.into_iter().collect();
+        counting.reads.set(0);
+        let warm =
+            merge_bases_by_generation(&counting, main, side, &mut |id| numbers.get(&id).copied())
+                .unwrap();
+        assert_eq!(warm.bases, vec![fork]);
+        // The two commits of `main` above the fork, the three of the branch, the fork, and the
+        // parent of the fork, which is checked when it enters the queue.
+        assert_eq!(counting.reads.get(), 7);
+    }
+
+    #[test]
+    fn a_cached_number_that_does_not_fit_its_parents_stops_the_walk() {
+        let dir = TempDir::new();
+        let store = dir.store();
+        let root = commit(&store, &[], 0);
+        let left = commit(&store, &[root], 1);
+        let right = commit(&store, &[root], 2);
+        let numbers = HashMap::from([(root, 0), (left, 1), (right, 5)]);
+        let stop =
+            merge_bases_by_generation(&store, left, right, &mut |id| numbers.get(&id).copied())
+                .unwrap_err();
+        assert!(
+            matches!(stop, GenerationStop::Inconsistent(id) if id == right),
+            "{stop:?}"
+        );
+    }
+
+    #[test]
+    fn a_walk_by_generation_reports_an_absent_tip_or_parent_as_the_full_walk_does() {
+        let dir = TempDir::new();
+        let store = dir.store();
+        let other = TempDir::new();
+        let absent = commit(&other.store(), &[], 0);
+        let child = commit(&store, &[absent], 1);
+        let present = commit(&store, &[], 2);
+        for (a, b) in [(present, absent), (absent, present), (child, present)] {
+            let full = merge_bases(&store, a, b).unwrap_err();
+            let GenerationStop::History(by_generation) =
+                merge_bases_by_generation(&store, a, b, &mut |_| None).unwrap_err()
+            else {
+                panic!("a history error");
+            };
+            assert_eq!(format!("{by_generation:?}"), format!("{full:?}"));
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_too_low_on_a_parent_that_is_never_taken_changes_no_result() {
+        // `z` merges `w` and `q`, and both tips have `z` and `p` as parents. The cache says 0 for
+        // `w`, whose number is 2: `z` still fits its parents (1 + max(0, 2) = 3), and `w` only
+        // enters the queue below the base `z`.
+        let dir = TempDir::new();
+        let store = dir.store();
+        let r = commit(&store, &[], 0);
+        let p = commit(&store, &[r], 1);
+        let w = commit(&store, &[p], 2);
+        let s = commit(&store, &[r], 3);
+        let q = commit(&store, &[s], 4);
+        let z = commit(&store, &[w, q], 5);
+        let a = commit(&store, &[z, p], 6);
+        let b = commit(&store, &[z, p], 7);
+        assert_eq!(merge_bases(&store, a, b).unwrap(), vec![z]);
+        let numbers = HashMap::from([
+            (r, 0),
+            (p, 1),
+            (w, 0),
+            (s, 1),
+            (q, 2),
+            (z, 3),
+            (a, 4),
+            (b, 4),
+        ]);
+        let stop = merge_bases_by_generation(&store, a, b, &mut |id| numbers.get(&id).copied())
+            .unwrap_err();
+        assert!(
+            matches!(stop, GenerationStop::Inconsistent(id) if id == w),
+            "{stop:?}"
+        );
+    }
+
+    #[test]
+    fn the_greatest_number_in_the_cache_stops_the_walk_and_overflows_nothing() {
+        let dir = TempDir::new();
+        let store = dir.store();
+        let root = commit(&store, &[], 0);
+        let child = commit(&store, &[root], 1);
+        let other = commit(&store, &[root], 2);
+        // The root has the greatest number, so its children have none.
+        let numbers = HashMap::from([(root, u64::MAX)]);
+        let stop =
+            merge_bases_by_generation(&store, child, other, &mut |id| numbers.get(&id).copied())
+                .unwrap_err();
+        assert!(
+            matches!(stop, GenerationStop::Inconsistent(id) if id == child || id == other),
+            "{stop:?}"
+        );
     }
 }

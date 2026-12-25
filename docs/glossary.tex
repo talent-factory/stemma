@@ -160,6 +160,11 @@
   Signiert wird eine Erklärung, die den Pull Request über den Hash seiner Eröffnung nennt;
   der Eintrag \type{pr-approve} nennt den Hash dieser Erklärung.}
 
+\glossaryentry{generation-number}{Generationsnummer}
+  {Die Länge des längsten Pfads von einem Commit zu einer Wurzel des Verlaufs:
+  0 für eine Wurzel, sonst eins mehr als die grösste Generationsnummer der Eltern.
+  Sie ist ein abgeleiteter Wert und ordnet die Suche nach der Merge-Basis.}
+
 \glossaryentry{verified-tip}{Geprüfte Spitze}
   {Der neueste Commit von \type{main}, den eine abgeschlossene Prüfung abgedeckt hat.
   Die Commits danach bilden das Fenster ungeprüfter Commits.}

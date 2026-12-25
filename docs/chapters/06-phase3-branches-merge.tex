@@ -68,8 +68,9 @@ ein \gl{worktree} mit eigenem \gl{head}, eigenem Working-Copy-Commit und eigenem
 auf einem Branch, den sonst kein Worktree ausgecheckt hat.
 Umgesetzt; \in{Abschnitt}[sec:worktree] beschreibt ihn.
 \item \gl[derived-data]{Abgeleitete Daten} in einem Cache ausserhalb des Objektmodells
-(\adr{017}), mit Blame als erster Art (\in{Abschnitt}[sec:derived]) und einem Index der
-Commit-Nachrichten als zweiter (\in{Abschnitt}[sec:message-index]).
+(\adr{017}), mit Blame als erster Art (\in{Abschnitt}[sec:derived]), einem Index der
+Commit-Nachrichten als zweiter (\in{Abschnitt}[sec:message-index])
+und der Generationsnummer für die Merge-Basis als dritter (\in{Abschnitt}[sec:merge-base]).
 \item \type{switch}, \type{rebase} und \type{merge} lösen nur Branch-Namen auf, nie Tags.
 Dass ein Name auf einen Tag zeigen darf, ist ein offener Punkt von \adr{008}.
 \stopitemize
@@ -215,7 +216,9 @@ Sie lassen sich aus den Werten der Eltern berechnen und ändern sich nie, weil e
 ändert. Stemma hält sie deshalb in einem Cache unter \type{.stemma/derived/}, der nicht zum
 Objektmodell gehört: Kein Objekt, kein \gl{pointer} und kein \gl{entry} des Logs verweist auf
 ihn, und ein Repository ohne das Verzeichnis ist vollständig. Die erste Art im Cache ist Blame,
-die zweite ein Index der Commit-Nachrichten (\in{Abschnitt}[sec:message-index]).
+die zweite ein Index der Commit-Nachrichten (\in{Abschnitt}[sec:message-index]),
+die dritte die Generationsnummer, welche die Suche nach der Merge-Basis ordnet
+(\in{Abschnitt}[sec:merge-base]).
 
 {\bf Definition.} Der Blame einer Datei $p$ im Commit $c$ ordnet jeder Zeile den Commit zu, der
 sie gebracht hat, und ihre Nummer dort. Hält ein Elternteil an $p$ denselben Blob, hat $c$ dort
@@ -434,8 +437,10 @@ Das Ergebnis hängt nur vom Graphen ab, nicht von der Reihenfolge der Argumente:
 Ein Verfahren, das den Verlauf nur nach dem Datum durchläuft und beim ersten gemeinsamen Commit
 hält, besucht bei einem falschen Datum einen Commit vor seinem Kind.
 Es kann dann einen Vorfahren als Basis wählen, der nicht der beste ist, oder eine Basis übersehen.
-Die Funktion benutzt deshalb kein Datum und keine Generationsnummer;
+Die Funktion benutzt deshalb kein Datum;
 das Ergebnis ist bei jeder Uhr dasselbe.
+Eine Generationsnummer ist etwas anderes: Sie folgt aus dem Graphen, nicht aus der Angabe eines
+Autors, und ordnet die Suche, ohne das Ergebnis zu ändern (unten).
 Git ordnet seine Suche nach Generationsnummer und bei Gleichstand nach Datum,
 sortiert das Ergebnis nach Datum und wählt ohne \type{--all} eine unbestimmte Basis;
 \type{docs/research/merge-base-selection.md} vergleicht Git und Jujutsu mit diesem Weg.
@@ -447,8 +452,7 @@ und jeder Commit wird nur einmal gelesen.
 Mit Hashtabellen kostet das im Mittel $O(V+E)$, dazu kommt die Sortierung in $O(c \log c)$.
 Der Speicher wächst mit $O(V)$.
 Die Suche geht durch den ganzen Verlauf, nicht nur durch den Teil seit der Gabelung.
-Eine Generationsnummer würde sie früher beenden; sie kommt erst, wenn eine Messung sie verlangt
-(\adr{017}).
+Mit Generationsnummern endet sie an der Gabelung (unten).
 
 {\bf Mit Obergrenze.} Wer die Merge-Basis oft braucht, etwa bei jeder Anfrage an einen Dienst,
 kann nicht mit jedem Aufruf durch den ganzen, wachsenden Verlauf gehen.
@@ -468,7 +472,7 @@ In jedem Fall kostet ein Aufruf $O(k + E_k)$ mit den Elternkanten $E_k$ der gele
 dazu bei Erfolg die Sortierung in $O(c \log c)$, unabhängig von der Länge des Verlaufs.
 Die Obergrenze gilt für die Lesezugriffe, nicht für das Ergebnis:
 Auch zwei Commits mit einer nahen Basis brauchen eine Obergrenze, die ihren ganzen Verlauf fasst,
-solange die Suche ohne Generationsnummer bis zu den Wurzeln läuft.
+denn diese Suche läuft bis zu den Wurzeln.
 
 {\bf Korrektheit.} Die Schnittmenge der beiden Durchläufe ist die Menge der gemeinsamen
 Vorfahren.
@@ -486,6 +490,85 @@ Ein Abbruch an beliebiger Stelle ändert kein Repository.
 Fehlt dem Speicher ein Commit, den ein Durchlauf erreicht, oder ist einer beschädigt,
 endet \type{merge_bases} mit einem Fehler und liefert keine Teilmenge;
 mit Obergrenze gilt das für jeden Commit, den der Durchlauf liest.
+
+{\bf Mit Generationsnummern.} Die \gl{generation-number} eines Commits ist die Länge des längsten
+Pfads von ihm zu einer Wurzel: 0 für eine Wurzel, sonst eins mehr als die grösste Nummer seiner
+Eltern (\adr{033}).
+Ein Commit hat also eine grössere Nummer als jeder seiner Vorfahren.
+Die Nummer hängt nur vom Commit und seinen Vorfahren ab und ist deshalb ein abgeleiteter Wert;
+der Cache (\in{Abschnitt}[sec:derived]) hält sie als Art \type{generation} (Version 1) ohne
+Teilschlüssel, eine kleine Datei je Commit:
+\type{stemma-generation 1} und \type{generation <n>}, je auf einer Zeile.
+Die Operation \type{Repository::merge_bases} liefert das Ergebnis von \type{merge_bases}
+mit einer Suche, die an der Gabelung endet.
+
+Die Suche nimmt die Commits in einer Vorrangwarteschlange nach ihrer Nummer, die grösste zuerst
+(Abschnitt 2.4 bei \cite[sedgewick2011algorithms]), und markiert jeden mit den Spitzen,
+die ihn erreichen.
+Weil jedes Kind eine grössere Nummer hat als sein Elternteil, kommt jedes Kind eines Commits vor
+dem Commit an die Reihe; seine Markierung ist vollständig, wenn er an die Reihe kommt,
+und er steht nur einmal in der Warteschlange.
+Ein Commit, den beide Spitzen erreichen, ist eine Basis, wenn er nicht unter einer schon
+gefundenen Basis liegt; was unter einer Basis liegt, wird als solches markiert.
+Die Suche endet, sobald jeder Commit in der Warteschlange unter einer Basis liegt.
+
+{\bf Korrektheit der Suche nach Nummer.} Mit richtigen Nummern gilt:
+Jeder Commit, den beide Spitzen erreichen und der
+unter keiner Basis liegt, erhält beide Markierungen über Commits mit grösserer Nummer, die noch
+nicht unter einer Basis liegen.
+Die Suche hält deshalb nicht an, bevor er an der Reihe war, und nimmt ihn als Basis.
+Ein Commit, der unter einer gefundenen Basis liegt, ist kein bester gemeinsamer Vorfahr.
+Hält die Suche an, liegt jeder Commit, den sie noch nicht genommen hat und den eine Spitze
+erreicht, unter einem Commit der Warteschlange und damit unter einer Basis.
+Das Ergebnis ist also dasselbe wie oben, nach ID sortiert, in beiden Reihenfolgen der Argumente.
+
+{\bf Ohne Eintrag und mit falschem Eintrag.} Fehlt die Nummer eines Commits im Cache, berechnet
+die Operation sie aus den Nummern seiner Eltern, aus dem Speicher bis zu den Commits mit bekannter
+Nummer oder bis zu den Wurzeln, mit einem eigenen Stapel statt Rekursion.
+Ein kalter Cache kostet so einen vollen Durchlauf wie \type{merge_bases};
+die berechneten Nummern legt die Operation nach den Regeln von \adr{017} ab, nicht aber die des
+Working-Copy-Commits eines Worktrees.
+Scheitert das Ablegen, etwa weil die Sperre der Referenzen gehalten ist, kostet das Zeit und
+ändert kein Ergebnis.
+Die Eltern liest die Suche immer aus dem Speicher, jeden Commit höchstens einmal.
+Dabei prüft sie jeden Commit, sobald er in die Warteschlange kommt:
+Seine Nummer muss eins mehr sein als die grösste Nummer seiner Eltern,
+und diese Summe darf nicht überlaufen.
+Ein Eintrag, der die Prüfung nicht besteht, lässt die Operation ohne Cache neu suchen, und die
+Nummern dieser Suche ersetzen die Einträge.
+Die Prüfung sieht eine Ebene unter die Warteschlange.
+Ein einzelner falscher Eintrag in einem sonst richtigen Cache scheitert an ihr oder ändert das
+Ergebnis nicht.
+Eine Prüfung erst beim Nehmen genügte nicht einmal dafür: Eine zu kleine Nummer eines
+Elternteils, der unter einer Basis in die Warteschlange kommt und nie genommen wird,
+liesse die Suche eine zweite, falsche Basis melden.
+Einen falschen Eintrag weiter unten sieht keine Prüfung: Die Nummern, die aus ihm berechnet
+werden, passen zu ihren Eltern.
+Die Suche glaubt ihm, wie \adr{017} jedem beschädigten, aber wohlgeformten Eintrag glaubt,
+und er kann das Ergebnis ändern; die Nummern, die aus ihm folgen, legt sie mit ab.
+Erkennen liesse er sich nur, indem die Suche den Verlauf unter der Gabelung liest,
+und genau das spart sie.
+Das Löschen von \type{derived/} beseitigt ihn, ebenso ein \gl{purge}.
+
+{\bf Kosten mit Generationsnummern.} Seien $D$ die Commits, welche die Suche in die
+Warteschlange stellt, also die Commits zwischen den Spitzen und ihren Basen, die Commits mit
+grösserer Nummer, die eine Spitze vor dem Ende erreicht, und die Eltern der genommenen Commits,
+und $E_D$ ihre Elternkanten.
+Mit warmem Cache kostet ein Aufruf $O((D + E_D) \log D)$ für die Warteschlange und je Commit
+einen Lesezugriff auf den Speicher und einen auf den Cache, unabhängig von der Länge des
+Verlaufs.
+Eine Messung mit einem linearen \type{main} aus 10\,000 Commits und einem Branch aus drei Commits,
+der zwei Commits unter der Spitze abzweigt, ergab in einem Release-Build:
+der volle Durchlauf 0{,}25 bis 0{,}39\,s je Aufruf,
+der erste Aufruf der Operation 2{,}0\,s, weil er 10\,005 Nummern berechnet und ablegt,
+und jeder weitere 0{,}3\,ms.
+Die Messung ist der ignorierte Test \type{measure_merge_bases_on_a_long_history}.
+Ein warmer Aufruf liest die Commits unter der Gabelung nicht und bemerkt deshalb nicht,
+dass das Objekt eines Vorfahren dort verloren ist; ein kalter meldet es wie \type{merge_bases}.
+Die Befehle \type{merge}, \type{rebase} und die annehmende Operation rufen weiter
+\type{merge_bases} über dem Speicher auf;
+mehrere von ihnen halten dabei die Sperre der Referenzen, unter der kein Eintrag abgelegt werden
+kann.
 
 \startinfobox
 {\bf Grenzfälle der Merge-Basis.}
@@ -1897,8 +1980,8 @@ eines anderen Worktrees versteht; heute gilt er nur für den Worktree, in dem er
 \item Weitere Arten abgeleiteter Daten (\in{Abschnitt}[sec:derived]), etwa Indizes für
 \type{log}. Offen bleibt die Bereinigung
 alter Einträge in einem Repository mit Arbeitskopie.
-Ein Kandidat ist eine Generationsnummer, die die Suche nach der Merge-Basis früh beenden
-würde; sie kommt erst, wenn eine Messung sie verlangt.
+Die Generationsnummer beendet die Suche nach der Merge-Basis früh
+(\in{Abschnitt}[sec:merge-base]); offen ist, ob die Befehle, die mergen, sie auch nutzen.
 \item Ein \type{worktree repair} für einen Worktree, dessen Verzeichnis verschoben wurde.
 \item Wie ein Rebase die Change-ID eines Merge-Commits im Bereich behandelt.
 Heute lehnt der Befehl einen solchen Bereich ab.

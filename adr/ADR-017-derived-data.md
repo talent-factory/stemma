@@ -12,7 +12,9 @@ for later slices; none of them changes a decision above. STEMMA-454 built the ca
 kind, blame, and raised the format to 28, and then the second kind, the index of commit messages
 (see "As built"). ADR-032 amends it: a kind may have
 a sub-key, such as the path of a blame, and the entry of a commit is then a directory with one
-file per sub-key.
+file per sub-key. ADR-033 amends it as well: the generation number of the alternatives below is
+built as the third kind, `generation`, and orders the walk of `Repository::merge_bases`
+(STEMMA-470).
 
 ## Context
 
