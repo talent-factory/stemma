@@ -4,7 +4,10 @@ Research note for STEMMA-420, part of the map STEMMA-419 (plan phase 6, agent in
 collects what the MCP servers and agent interfaces of GitHub, GitLab, Git and Jujutsu offer, and
 what the Model Context Protocol itself requires, along five lines: the granularity of the tools,
 the transport, authentication and the lifetime of tokens, what a call log records, and rate
-limits. It feeds the open questions of chapter 9 (`docs/chapters/09-phase6-agent-interfaces.tex`).
+limits. It feeds the open questions of chapter 9 (`docs/chapters/09-phase6-agent-interfaces.tex`)
+on the selection of tools, authentication and tokens, and parallel agents. It does not cover
+the fourth question, commits and merges on the hub for agents without a clone (ADR-015), nor
+the API server on the core that the scope of the chapter names.
 It records facts and decides nothing for Stemma; section 7 lists what the design tickets of
 STEMMA-419 may take over or may want to avoid, as questions for them.
 
@@ -109,8 +112,8 @@ address redirects.
   attributes per operation.
 - **Rate limits.** The hosts limit mostly per user, with further units per app installation and
   per repository at GitHub. GitLab has a separate, lower limit for its MCP endpoint (60 or 600
-  requests per minute by plan), counted per user, not per client or token. GitHub has no MCP
-  limit of its own. The MCP specification requires servers to rate-limit tool calls.
+  requests per minute by plan), counted per user, not per client or token. GitHub documents no
+  MCP limit of its own. The MCP specification requires servers to rate-limit tool calls.
 
 ## 1. Granularity of the tools
 
@@ -263,9 +266,10 @@ non-normative passage) [mcp-tools]. A change of the list is announced with
   IP address [gl-mcp].
 - OAuth access tokens "expire after two hours (7200 seconds)" by default and are refreshed
   [gl-oauth]. A personal or project token expires at most 365 days ahead, at midnight UTC
-  [gl-pat, gl-prat]. A project token creates a bot user [gl-prat]. Service accounts "represent
-  non-human entities", take no seat, and authenticate with a personal token, which may have no
-  expiry if the instance allows it [gl-sa].
+  [gl-pat, gl-prat]; a feature flag that is off by default (`buffered_token_expiration_limit`)
+  raises the maximum to 400 days [gl-pat]. A project token creates a bot user [gl-prat]. Service
+  accounts "represent non-human entities", take no seat, and authenticate with a personal token,
+  which may have no expiry if the instance allows it [gl-sa].
 - The composite identity "combines two identities into a single token": the service account of
   the agent and the human who started the request [gl-ci]. "The agent can perform actions that
   only the service account and the triggering user have access to do", which "prevents privilege
@@ -287,15 +291,15 @@ for the operation log [jj-config].
   [mcp-tools]. The security page asks to log elevations of scope with correlation IDs and to log
   all use of stdio proxies [mcp-sec]. The protocol's own logging feature is deprecated in
   2026-07-28; the migration path is stderr for stdio and OpenTelemetry [mcp-sec].
-- **GitHub.** The audit log records for events made with a token a `hashed_token` ("SHA-256 hash
-  of the token used for authentication"), the `programmatic_access_type`, and the
-  `token_scopes`, and it can be searched by the hash [gh-audit-token]. An `api.request` event
+- **GitHub.** The audit log records for events made with a token a `hashed_token` ("SHA-256 hash of
+  the token used for authentication"), the `programmatic_access_type`, and the `token_scopes`, and
+  it can be searched by the hash [gh-audit-token]. The page of the enterprise lists `token_id` and
+  `user_agent` among the common fields without defining them [gh-audit-ent]. An `api.request` event
   with method, route, path, status and remaining rate limit exists only in the stream of an
-  enterprise, after it is switched on, and only for security-relevant endpoints [gh-audit-ent].
-  Many events carry a field `actor_is_agent`, which the page does not define [gh-audit-ent]. No
-  event names an MCP call; a call appears as an API request of its token. The local server logs,
-  with `--log-tool-calls`, "tool name, duration, and outcome (never arguments or results)"
-  [gh-src].
+  enterprise, after it is switched on, and only for security-relevant endpoints [gh-audit-ent]. Many
+  events carry a field `actor_is_agent`, which the page does not define [gh-audit-ent]. No event
+  names an MCP call; a call appears as an API request of its token. The local server logs, with
+  `--log-tool-calls`, "tool name, duration, and outcome (never arguments or results)" [gh-src].
 - **GitHub, coding agent.** "The cloud agent's commits are authored by Copilot, with the human
   who started the task marked as the co-author"; the commits are signed, and "each commit message
   includes a link to the agent session logs" [gh-copilot]. The agent pushes to one branch only,
@@ -313,12 +317,13 @@ for the operation log [jj-config].
   IP addresses [gl-pat].
 - **Git.** The reflog records per reference "oldsha1 SP newsha1 SP committer TAB message", the
   committer with name, email and date [git-update-ref]. It is a log of reference updates, not of
-  commands, and names no host. Attribution of agents to commits rests on trailers, a key and
-  value separated by a colon [git-trailers]; `Co-authored-by` is a convention of GitHub, not of
-  Git [gh-coauthor]. Claude Code adds `Co-Authored-By: <model name> <noreply@anthropic.com>` by
-  default, configurable through `attribution`, and the instructions of a project take precedence
-  [cc-attr]. The attribution of OpenAI Codex was found only in third-party blogs and is
-  **unverified**.
+  commands, and names no host. Attribution of agents to commits rests on trailers, a key and value
+  separated by a colon [git-trailers]; `Co-authored-by` is a convention of GitHub, not of Git
+  [gh-coauthor]. Claude Code adds `Co-Authored-By: <model name> <noreply@anthropic.com>` by default
+  and a line of plain text to pull request descriptions, both configurable through `attribution`;
+  the instructions of a project, such as a `CLAUDE.md`, take precedence unless the line is set in
+  managed settings [cc-attr]. The attribution of OpenAI Codex was found only in third-party blogs
+  and is **unverified**.
 - **Jujutsu.** The operation log records "metadata about the operation, such as timestamps,
   username, hostname, description" [jj-oplog]. The stored metadata holds start and end time,
   description, host name, user name, whether the operation is a snapshot, the name of the
@@ -337,7 +342,8 @@ link to session logs (GitHub) or not at all.
   timeouts [mcp-tools]. The specification names no unit or number.
 - **GitHub REST API** [gh-rate]. Primary limits: 60 requests per hour without authentication,
   5,000 per hour per user, at least 5,000 per app installation (plus 50 per repository beyond 20,
-  up to 12,500), 15,000 on Enterprise Cloud, and 1,000 per hour per repository for
+  up to 12,500; an increase per user for installations on an organization was not recorded when
+  the page was read), 15,000 on Enterprise Cloud, and 1,000 per hour per repository for
   `GITHUB_TOKEN`. Secondary limits: "no more than 100 concurrent requests", 900 points per
   minute for REST (a read costs 1, a write 5), 90 seconds of CPU per 60 seconds, and 80 requests
   that create content per minute and 500 per hour. The MCP server documents no limit of its own.
@@ -371,14 +377,17 @@ when two agents of one user write at once.
 This section maps the facts onto Stemma. Every bullet is own reasoning, an inference from the
 sources and the ADRs of this repository; none of it is stated by a source, and it decides nothing.
 
-- **Granularity.** Both hosts arrive between the extremes: bundled reads per object, one write
-  per operation, toolsets to keep the list short, and a read-only switch. The hint
-  `readOnlyHint` comes close to the split of ADR-002 into commands that only read, which have no
-  actor, and operations that change, which go through `authorize`. The plans are the exception:
-  `purge` without `--apply` and `op restore --dry-run` change nothing, so they would be read-only
-  in MCP terms, yet they have an actor and ask the authorizer (ADR-002). Annotations are
-  untrusted for the client [mcp-tools], so they can describe the authorization of Stemma but
-  cannot replace it.
+- **Granularity.** Both hosts arrive between the extremes: bundled reads per object, one write per
+  operation, toolsets to keep the list short, and a read-only switch. The hint `readOnlyHint` does
+  not follow the split of ADR-002 and the command line reference into commands with and without an
+  actor. The commands without an actor read, such as `log`, `op log` and the list forms of `branch`
+  and `tag`. But several commands that look like reads either write or need an actor: `status` and
+  `diff` against the working copy take a snapshot and write an entry of the operation log (ADR-011);
+  `diff` with two IDs, `pr show --remote` and `activity` need an actor although they write nothing;
+  and the plans `purge` without `--apply`, `op restore --dry-run` and `switch --dry-run` change no
+  reference, yet have an actor and ask the authorizer (ADR-002, chapter 12). Annotations are
+  untrusted for the client [mcp-tools], so they can describe the authorization of Stemma but cannot
+  replace it.
 - **Expected values.** GitHub's `expectedHeadSha` is a compare-and-swap on an expected commit,
   as Stemma's local reference changes are (`update_branch(name, expected, new, ...)`, ADR-008).
   A ref update on a hub names the previous record entry instead of a bare commit, so that a
@@ -409,7 +418,8 @@ sources and the ADRs of this repository; none of it is stated by a source, and i
 - **Call log.** No external source logs the model version or the session as fields, and GitHub
   logs neither arguments nor results of a tool call. Stemma's operation log records the actor,
   with model, session and sponsor for an agent, for every change of a pointer (ADR-002,
-  ADR-011); reads and plans write no entry, and `Repository::apply_checkout` writes the working
+  ADR-011), including the snapshot that `status` and `diff` against the working copy take;
+  the other reads and the plans write no entry, and `Repository::apply_checkout` writes the working
   directory without an actor (ADR-002). Chapter 9 sets the goal that every call is authorized
   and logged (translated from the German). Both halves go beyond the current design, since a
   local read calls no hook (ADR-002), and beyond what any source does. Whether reads are logged,
@@ -442,7 +452,7 @@ sources and the ADRs of this repository; none of it is stated by a source, and i
 - Neither tool reference states a number: both counts (about 100 for GitHub, 82 for GitLab) were
   made from the lists, and GitHub's is approximate.
 - Not read: the removal of dynamic toolsets in the GitHub server, the definition of
-  `actor_is_agent` and `token_id`, the lifetime of GitLab's composite token, the group token page
-  of GitLab, `git for-each-ref --format`, the description of `core.logAllRefUpdates`, and the
-  MCP pages of 2025-11-25 that still describe sessions.
+  `actor_is_agent`, `token_id` and `user_agent`, the lifetime of GitLab's composite token, the group
+  token page of GitLab, `git for-each-ref --format`, the description of `core.logAllRefUpdates`, and
+  the MCP pages of 2025-11-25 that still describe sessions.
 - The commit attribution of OpenAI Codex is documented only by third parties.
