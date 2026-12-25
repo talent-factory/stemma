@@ -190,7 +190,7 @@ jobs:
               });
               const matches = pulls.filter((pr) => pr.head.sha === headSha);
               if (matches.length === 0) {
-                // Pushed again or closed since: the newer run of "CLA Trigger" checks it.
+                // Pushed again since (the newer run of "CLA Trigger" checks it) or closed.
                 core.notice(`No open pull request has the head commit ${headSha}.`);
               }
               for (const pr of matches) {
