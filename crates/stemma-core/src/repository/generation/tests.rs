@@ -157,7 +157,8 @@ fn a_wrong_number_below_a_tip_changes_no_result() {
     let (main, side, fork, root) = long_main_and_short_branch(&repository, 12, 2);
     let full = merge_bases(repository.objects(), main, side).unwrap();
     assert_eq!(full, vec![fork]);
-    // Every commit of `main` below its tip, in turn, holds a number that is too low or too high.
+    // Every commit of `main` below its tip, in turn, holds a number that is too low or too high,
+    // in a cache that is otherwise right.
     let mut below = Vec::new();
     let mut at = repository.objects().get_commit(&main).unwrap().unwrap();
     while let Some(&parent) = at.parents().first() {
@@ -180,6 +181,35 @@ fn a_wrong_number_below_a_tip_changes_no_result() {
             );
         }
     }
+}
+
+#[test]
+fn a_damaged_entry_below_the_queue_is_believed_until_the_cache_is_removed() {
+    // `y` lies below `x`, and both tips have `x` and `y` as parents. The only entry says 0 for
+    // `z`, whose number is 6. The numbers of `p` and `x` are computed from it and fit their
+    // parents, and `z` never enters the queue: no check sees the damage.
+    let dir = TempDir::new();
+    let repository = bare(&dir);
+    let mut y = commit(&repository, &[], 0);
+    for n in 1..6 {
+        y = commit(&repository, &[y], n);
+    }
+    let z = commit(&repository, &[y], 6);
+    let p = commit(&repository, &[z], 7);
+    let x = commit(&repository, &[p], 8);
+    let a = commit(&repository, &[x, y], 9);
+    let b = commit(&repository, &[x, y], 10);
+    let full = merge_bases(repository.objects(), a, b).unwrap();
+    assert_eq!(full, vec![x]);
+    fs::create_dir_all(path(&repository, z).parent().unwrap()).unwrap();
+    fs::write(path(&repository, z), encode(0)).unwrap();
+    // The damage is believed: the result differs, and the numbers computed from it are stored.
+    assert_ne!(repository.merge_bases(a, b).unwrap(), full);
+    assert_eq!(cached(&repository, p), Some(1));
+    // Without the cache the numbers come from the store again.
+    derived::remove_all(&repository.metadata_dir()).unwrap();
+    assert_eq!(repository.merge_bases(a, b).unwrap(), full);
+    assert_eq!(cached(&repository, p), Some(7));
 }
 
 #[test]

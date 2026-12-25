@@ -11,7 +11,8 @@
 //! from the cache, computes the missing ones from the store, and stores those, best effort, unless
 //! a commit is the working-copy commit of a worktree. A number from the cache that does not fit
 //! the parents of its commit makes it walk again without the cache, and the numbers of that walk
-//! replace the entries. A wrong entry can change what a call costs, not its result.
+//! replace the entries. Any other damaged but well-formed entry is believed, as ADR-017 believes
+//! one for every kind, and can change the result; removing `derived/` repairs it.
 
 use super::derived::{self, DerivedKind, NewEntry};
 use super::Repository;
@@ -40,8 +41,11 @@ impl Repository {
     /// number is known, or to the roots, and are stored best effort (ADR-017). A failure to
     /// store changes nothing in the result. A number from the cache that does not fit the
     /// parents of its commit makes the call walk again without the cache, and the numbers of
-    /// that walk replace the entries. The walk checks every commit that enters its queue, so a
-    /// wrong entry that passes every check changes what the call costs, not its result.
+    /// that walk replace the entries. The walk checks every commit that enters its queue against
+    /// its parents, so one wrong entry in a cache that is otherwise right changes no result. A
+    /// wrong entry further below the queue, and the numbers computed from it, fit their parents
+    /// and are believed, as ADR-017 believes a damaged entry that is well formed; they can
+    /// change the result until `derived/` is removed.
     ///
     /// It takes no actor and asks no authorizer, as no read does (ADR-002), and works on a bare
     /// repository.

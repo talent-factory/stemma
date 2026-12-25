@@ -512,7 +512,8 @@ Ein Commit, den beide Spitzen erreichen, ist eine Basis, wenn er nicht unter ein
 gefundenen Basis liegt; was unter einer Basis liegt, wird als solches markiert.
 Die Suche endet, sobald jeder Commit in der Warteschlange unter einer Basis liegt.
 
-{\bf Korrektheit der Suche nach Nummer.} Jeder Commit, den beide Spitzen erreichen und der
+{\bf Korrektheit der Suche nach Nummer.} Mit richtigen Nummern gilt:
+Jeder Commit, den beide Spitzen erreichen und der
 unter keiner Basis liegt, erhält beide Markierungen über Commits mit grösserer Nummer, die noch
 nicht unter einer Basis liegen.
 Die Suche hält deshalb nicht an, bevor er an der Reihe war, und nimmt ihn als Basis.
@@ -535,13 +536,19 @@ Seine Nummer muss eins mehr sein als die grösste Nummer seiner Eltern,
 und diese Summe darf nicht überlaufen.
 Ein Eintrag, der die Prüfung nicht besteht, lässt die Operation ohne Cache neu suchen, und die
 Nummern dieser Suche ersetzen die Einträge.
-Die Ordnung der Suche braucht nur, dass die Nummern entlang jeder Kante eines Commits der
-Warteschlange fallen, und genau das sichert die Prüfung.
-Ein falscher Eintrag, der jede Prüfung besteht, ändert deshalb die Kosten, nicht das Ergebnis;
-das ist mehr, als \adr{017} von einer Art des Caches verlangt.
-Eine Prüfung erst beim Nehmen genügt nicht: Eine zu kleine Nummer eines Elternteils,
-der unter einer Basis in die Warteschlange kommt und nie genommen wird,
+Die Prüfung sieht eine Ebene unter die Warteschlange.
+Ein einzelner falscher Eintrag in einem sonst richtigen Cache scheitert an ihr oder ändert das
+Ergebnis nicht.
+Eine Prüfung erst beim Nehmen genügte nicht einmal dafür: Eine zu kleine Nummer eines
+Elternteils, der unter einer Basis in die Warteschlange kommt und nie genommen wird,
 liesse die Suche eine zweite, falsche Basis melden.
+Einen falschen Eintrag weiter unten sieht keine Prüfung: Die Nummern, die aus ihm berechnet
+werden, passen zu ihren Eltern.
+Die Suche glaubt ihm, wie \adr{017} jedem beschädigten, aber wohlgeformten Eintrag glaubt,
+und er kann das Ergebnis ändern; die Nummern, die aus ihm folgen, legt sie mit ab.
+Erkennen liesse er sich nur, indem die Suche den Verlauf unter der Gabelung liest,
+und genau das spart sie.
+Das Löschen von \type{derived/} beseitigt ihn, ebenso ein \gl{purge}.
 
 {\bf Kosten mit Generationsnummern.} Seien $D$ die Commits, welche die Suche in die
 Warteschlange stellt, also die Commits zwischen den Spitzen und ihren Basen, die Commits mit

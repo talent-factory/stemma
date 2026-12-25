@@ -49,14 +49,17 @@ number is not reported by anyone: it follows from the graph.
    its parents, computed from the store down to the commits whose number is known, or to the
    roots: a cold cache costs one full walk, as `merge_bases` does, and stores the numbers for
    the next call. A store that fails, or a lock that is held, costs time and no correctness.
-5. **A number that does not fit is not believed.** The walk checks every commit when it enters
-   the queue: its number must be one more than the greatest number of its parents, and that sum
-   must not overflow. An entry that fails the check makes the call walk again without the
-   cache, and the numbers of that walk replace the entries. The order of the walk needs only
-   that the numbers fall along every edge from a queued commit, and the check ensures that: an
-   entry that is wrong and passes every check changes what the walk costs, not its result.
-   This is stronger than ADR-017 asks of a kind, which believes such an entry; a merge base
-   chooses what a merge combines, so it must not depend on the cache.
+5. **A number that does not fit is not believed; any other is.** The walk checks every commit
+   when it enters the queue: its number must be one more than the greatest number of its
+   parents, and that sum must not overflow. An entry that fails the check makes the call walk
+   again without the cache, and the numbers of that walk replace the entries. The check sees
+   one level below the queue, so one wrong entry in a cache that is otherwise right either
+   fails it or changes nothing in the result. A wrong entry further below is believed, as
+   ADR-017 believes every damaged entry that is well formed: the numbers computed from it fit
+   their parents, so no check sees it, and it can change the result and is stored with them.
+   A walk that ends at the fork cannot tell such an entry from a right one without reading the
+   history below the fork, which is the cost it saves. Removing `derived/`, or a purge,
+   repairs it.
 
 ## As built
 
@@ -71,7 +74,10 @@ encoding, and `Repository::merge_bases`.
   commit that enters its queue from the store, so a damaged entry cannot invent an edge or a
   cycle; it reads each commit at most once. The check on entry, not on the take, was a finding
   of the review: a number that is too low on a parent that is queued below a base and never
-  taken passed a check on the take and let the walk report a second, wrong base.
+  taken passed a check on the take and let the walk report a second, wrong base. A second
+  review found the limit of any such check: an entry two levels below the queue, and the
+  numbers computed from it, pass it. The test
+  `a_damaged_entry_below_the_queue_is_believed_until_the_cache_is_removed` holds that case.
 - **The measurement.** The ignored test `measure_merge_bases_on_a_long_history` builds the
   history above; on a release build the full walk takes 0.25 to 0.39 s, the first call of
   `Repository::merge_bases` 2.0 s (it computes and writes 10 005 entries), and every later call
@@ -90,8 +96,9 @@ encoding, and `Repository::merge_bases`.
 - A merge base on a warm cache costs the commits between the tips and their bases, not the
   history. The first call on a long history costs a full walk and one write per commit.
 - The cache holds one more small file per commit that a merge base reached.
-- The result of a merge base still depends on the graph alone; neither a date nor the state of
-  the cache changes it.
+- The result of a merge base depends on the graph and, through a damaged entry that is well
+  formed, on the cache, as every query on the cache of ADR-017 does; a date never changes it.
+  The full walk `merge_bases` over the store does not read the cache.
 
 ## Alternatives
 

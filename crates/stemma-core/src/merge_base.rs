@@ -246,9 +246,12 @@ const STALE: u8 = 4;
 /// Every commit that enters the queue is checked: its number must be one more than the greatest
 /// number of its parents. A number from the cache that fails the check, or that cannot grow by
 /// one, ends the walk with [`GenerationStop::Inconsistent`]; the caller then walks again without
-/// the cache. The check makes the numbers fall along every edge from a queued commit, and the
-/// order of the walk needs nothing more: a wrong entry that passes every check changes what the
-/// walk costs, not its result.
+/// the cache. The check sees one level below the queue, so one wrong entry in a cache that is
+/// otherwise right either fails it or changes nothing in the result. It cannot see an entry
+/// further below: a number computed from a wrong entry there fits its parents, and the walk
+/// believes it, as ADR-017 believes a damaged entry that is well formed. Such an entry can
+/// change the result; a walk that ends at the fork cannot tell it from a right one without
+/// reading the history below the fork.
 ///
 /// # Errors
 ///
@@ -299,8 +302,8 @@ pub(crate) fn merge_bases_by_generation(
             found.push(id);
             mark |= STALE;
         }
-        // The check of each queued commit gives it a greater number than each of its parents,
-        // so a commit is taken from the queue before its parents: the marks of a commit are
+        // A right number is greater than the number of each ancestor, so a commit is taken from
+        // the queue after all its descendants that the tips reach: the marks of a commit are
         // complete when it is taken, and a commit is queued once.
         for &parent in parents.iter() {
             match flags.get_mut(&parent) {
@@ -1035,8 +1038,8 @@ mod tests {
                     );
                     assert!(warm.computed.is_empty());
                 }
-                // One damaged entry, too low, too high, or the greatest number, either stops the
-                // walk or changes nothing in its result.
+                // One damaged entry, too low, too high, or the greatest number, in a cache that
+                // is otherwise right, either stops the walk or changes nothing in its result.
                 let damaged = ids[rng.below(COMMITS)];
                 if let Some(&number) = warm_numbers.get(&damaged) {
                     let wrong = match rng.below(4) {
