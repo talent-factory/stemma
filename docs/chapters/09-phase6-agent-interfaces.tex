@@ -9,8 +9,13 @@ Jeder Aufruf ist autorisiert und protokolliert.
 
 \startitemize
 \item API-Server auf dem Kern, mit denselben Operationen wie die CLI.
+Vorgeschlagen ist eine Schicht, die CLI und MCP-Server als Bibliothek aufrufen,
+jeweils in ihrem eigenen Prozess, mit dem JSON von \type{--json} als Format.
+Der Server läuft lokal neben einer \gl{working-copy},
+vom Client als Unterprozess gestartet und über stdio angesprochen,
+ein Prozess je Client, gebunden an einen \gl[actor]{Akteur} (\adr{034}).
 \item MCP-Server als Adapter, der die API als Werkzeuge bereitstellt.
-\item Protokollierung jedes Aufrufs mit \gl{actor}, Modellversion und Session.
+\item Protokollierung jedes Aufrufs mit Akteur, Modellversion und Session.
 \item Begrenzung der Aufrufe pro Akteur.
 \stopitemize
 
