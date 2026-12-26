@@ -478,3 +478,20 @@ in einem Entwurf auf den neusten Stand.
   \goto{ADR-014}[adr:014] und \goto{ADR-024}[adr:024] auf den Server von
   \goto{ADR-034}[adr:034] und \goto{ADR-035}[adr:035] an.
   Das ADR ergänzt \goto{ADR-034}[adr:034].}
+
+\decision[number=037, file=ADR-037-the-call-log.md,
+  title={Das Aufrufprotokoll},
+  status={Vorgeschlagen}]
+  {Jeder Aufruf über die Agenten-Schnittstelle, lesend oder schreibend,
+  schreibt einen Eintrag in ein lokales Log neben dem Operation Log,
+  das nie gepusht wird und das kein Hub erhält.
+  Der Eintrag nennt den Akteur mit Modell und Session, die beim Start des Prozesses feststehen,
+  eine Prozesskennung, die Operation, den Exit-Code nach \goto{ADR-018}[adr:018]
+  und die Einträge des Operation Logs, die der Aufruf geschrieben hat.
+  Den Wert eines Arguments hält es nur fest, wo seine Klasse es erlaubt,
+  etwa bei IDs von Commits und Namen von Referenzen;
+  bei Pfaden, Nachrichten und Inhalten steht nur, dass sie angegeben wurden.
+  Eine Session, die wie ein Link aussieht, weist der Server beim Start ab.
+  Ein beschädigtes Log weist jeden Aufruf ab, bevor seine Operation läuft.
+  Die Einträge sind zu einer Hash-Kette verbunden, ein eigenes Lock ordnet die Schreiber,
+  und nur ein Mensch kürzt das Log von vorn.}

@@ -223,6 +223,7 @@ this table and to `GLOSSARY.md` (the English domain glossary) in the same pull r
 | Hash-Kette | Hashkette | The link from each entry to the hash of the one before (ADR-011) |
 | Anker | | Number and hash of an entry of a chain, kept by someone who does not write that chain; a hub confirms the anchor of an operation log, and a receipt is an anchor of the record of the hub (ADR-011, ADR-026) |
 | Aufbewahrung | | How many snapshot entries the log keeps (ADR-011) |
+| Aufrufprotokoll | Audit-Log, Operation Log (for this record) | The local record of every call through the agent interface (ADR-037) |
 | Restore | Wiederherstellung | `op restore` and its entry (ADR-013) |
 | Purge | Bereinigung | Removing a blob from history and log (ADR-014) |
 | Stub | | An entry whose operation and IDs a purge removed (ADR-014) |

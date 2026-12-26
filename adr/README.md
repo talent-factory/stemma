@@ -65,6 +65,7 @@ ADR itself.
 | [ADR-034](ADR-034-the-api-layer-and-where-it-runs.md) | The API layer and where it runs | Proposed |
 | [ADR-035](ADR-035-mcp-tools-and-how-the-server-is-shipped.md) | The tools of the MCP server and how it is shipped | Proposed |
 | [ADR-036](ADR-036-authentication-of-agents-at-the-api.md) | Authentication of agents at the API | Proposed |
+| [ADR-037](ADR-037-the-call-log.md) | The call log | Proposed |
 
 The decisions about the internals of the hub are the HUB-ADRs in `adr/` of the separate project
 stemma-hub; that repository is private.

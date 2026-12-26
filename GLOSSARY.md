@@ -345,6 +345,12 @@ _Avoid_: Commit (for this record)
 **Retention**:
 The rule for how many snapshot entries the operation log keeps. (Aufbewahrung)
 
+**Call log**:
+The local, hash-chained record of every call through the agent interface, reads included: the
+actor, the operation, the exit code, and the entries of the operation log that the call wrote,
+kept next to the operation log and never exchanged (ADR-037). (Aufrufprotokoll)
+_Avoid_: Audit log, operation log (for this record)
+
 ## Actors and permissions
 
 **Actor**:
