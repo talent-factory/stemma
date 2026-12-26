@@ -11,9 +11,11 @@ answers the open item of ADR-034 on where the session of an agent comes from (de
 and the open item of ADR-011 on a view of what one session did, for the calls of the agent
 interface. It amends ADR-002 in one point, a second role fixed in the core (only a human
 prunes the call log, decision 9), and ADR-018 in one point, a further case of code 3 (decision
-5); both note the amendment in their history when this ADR is accepted. The tokens of agents
-(STEMMA-423, ADR-036) are still open; this ADR names the place
-where a proof of the actor would go and does not depend on its form.
+5); both note the amendment in their history when this ADR is accepted. It takes the tools from
+ADR-035 (one tool per operation, the key fixed at the start of the server) and the
+authentication from ADR-036 (no token of the local server, no signature per call, a check of
+the binding at the start), and answers the question that ADR-036 leaves to it: what an entry
+records of that check (decision 4).
 
 ## Context
 
@@ -63,10 +65,12 @@ coding agent puts a link to the session logs into every commit message. MCP of t
 2. **It records the calls of the agent interface, reads and writes alike.** Every tool call that
    reaches the MCP server writes one entry, also a call that fails, is refused by the authorizer,
    or has arguments that do not parse (code 2). One tool runs one operation of the layer
-   (STEMMA-422), so one call writes one entry. A call that fails before the layer, because its
-   tool is unknown or its arguments do not parse (ADR-034, decision 7), is written by the adapter
-   through the same writer, with the name of the tool as the operation, or `-` for a name that
-   is no tool, and no `argument` line. The CLI writes no entry:
+   (ADR-035, decision 1), so one call writes one entry. A call whose arguments do not match its
+   tool fails in the adapter before the layer, with code 2 (ADR-034, decision 7; ADR-035,
+   decision 7); the adapter writes its entry through the same writer, with the operation of the
+   tool and no `argument` line. An unknown tool and a malformed request are errors of the
+   protocol, not calls of a tool (ADR-035, decision 7), and write no entry. The CLI writes no
+   entry:
    its writes are in the operation log with their actor, and its reads have no actor (ADR-002)
    and must keep working on a repository that the caller cannot write. The writer of the log is
    part of the layer; the MCP adapter opens the layer with it, the CLI without it. The call log
@@ -91,13 +95,18 @@ coding agent puts a link to the session logs into every commit message. MCP of t
      which another writer may move in between. The order of the numbers is the order in which the
      calls ended, so the time of an entry grows with its number as far as the clock does, and the
      start of a call is its time less its duration.
-   - Declared by the agent: the actor line with model, session, and sponsor. Locally it is a
-     claim, as for the CLI (ADR-002); stdio adds no proof (ADR-034). If the tokens of agents
-     (STEMMA-423) give the server something to check, the entry gets a line that names what was
-     checked; until then it has none, and a reader treats the actor as a claim. The entry carries
-     no signature of the actor: no reader could check it against more than the claim that the
-     process started with, and a key that signs every call would have to stay open for the
-     lifetime of the process.
+   - Declared by the agent: the actor line with model, session, and sponsor. It is a claim, as
+     for the CLI (ADR-002); stdio adds no proof (ADR-034).
+   - Checked by the server at its start: the binding of the process (ADR-036, decision 8), in
+     the line `binding`. It is `binding key <fingerprint>` when the server checked, in an
+     enforcing repository, that the actor names a register entry whose sponsor matches and that
+     its key is an active key of that entry, with the SSH fingerprint of the key;
+     `binding entry` when it checked the entry and the sponsor without a key, as a read-only
+     server may start; and `binding claim` in open mode, where nothing is checked. The model and
+     the session stay claims in every case, since the register does not hold them. The line is
+     the same in every entry of a process; it stands in each so that an entry is read alone.
+   - Not checked per call, and not signed: the server checks nothing about the actor after its
+     start, and an entry carries no signature of the actor (ADR-036, decision 3).
    - The arguments, recorded by class (decision 6).
    - Not recorded: the result. A result can hold file content, messages, and paths, and it is
      large; the exit code and the entries of the operation log say what the call did.
@@ -138,8 +147,9 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    a content, and a short secret is found from it by trying (ADR-014 keeps it out of its audit for
    that reason); a tree ID is close to it. A commit ID depends on a content only through its trees
    and parents, as the hash of a body in the operation log does (ADR-011). A credential never
-   reaches a tool as an argument in the design of ADR-034, which fixes the key when the server
-   starts; the rule also covers a design of STEMMA-423 that passes a token.
+   reaches a tool as an argument: the key is an option of the server at its start (ADR-035,
+   decision 2), and the token of a hub stays in the server for one request (ADR-036, decision 6);
+   the rule keeps either out of the log should a later tool take one.
 7. **A session that looks like a link is refused when the server starts.** The session of an
    agent goes into every commit it makes and may become public. A link to the transcript of a
    session would publish where the transcript lives, and the transcript holds the whole
@@ -182,6 +192,7 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    actor agent claude-1 model=claude-opus-5-5 session=0d6f3c8e sponsor=daniel
    previous b3:7f0c…91aa
    process 9b2e41f07c5d4a8e3f61b0c2d7e9a154
+   binding key SHA256:Xq3…0Ff
    operation commit
    argument branch main
    argument message -
@@ -190,11 +201,11 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    oplog 418-419
    ```
 
-   - The lines come in this order. `worktree <name>` follows `process` for a call in a linked
+   - The lines come in this order. `worktree <name>` follows `binding` for a call in a linked
      worktree, which the operation log marks in the same way; `argument` lines are sorted by
-     name and appear for
-     every argument that was given; `oplog` lists ranges and is left out when the call wrote
-     no entry. A request whose arguments do not parse has no `argument` line and code 2.
+     name and appear for every argument that was given; `oplog` lists ranges and is left out
+     when the call wrote no entry. A call whose arguments do not match its tool has no
+     `argument` line and code 2.
    - A reader accepts exactly this form and refuses an unknown line, so a later line comes with
      a new version of the encoding.
 9. **Retention: nothing is removed automatically; a human prunes from the front.** The call log
@@ -266,9 +277,9 @@ coding agent puts a link to the session logs into every commit message. MCP of t
 
 ## Open items
 
-- What the entry records once the tokens of agents (STEMMA-423, ADR-036) give the server
-  something to check: the key, the register entry, or the token. A signature on the entry is
-  left out (decision 4); a hub that checks a proof per call would reopen it.
+- Whether a step that carries its own proof (ADR-036, decision 5) names it in the entry, beyond
+  the binding at the start. A signature on the entry is left out (decision 4, ADR-036); a hub
+  that checks a proof per call would reopen it.
 - Whether `op verify` checks the call log too, and whether its tip is ever anchored.
 - Whether the repository format rises with `calls/` (ADR-009); an older program that ignores
   the directory loses nothing, but one that refuses unknown names would refuse the repository.
