@@ -449,8 +449,10 @@ in einem Entwurf auf den neusten Stand.
   Der Eintrag nennt den Akteur mit Modell und Session, die beim Start des Prozesses feststehen,
   eine Prozesskennung, die Operation, den Exit-Code nach \goto{ADR-018}[adr:018]
   und die Einträge des Operation Logs, die der Aufruf geschrieben hat.
-  Argumente werden nur mit erlaubten Klassen festgehalten, etwa IDs und Namen von Referenzen;
-  Pfade, Nachrichten und Inhalte nie.
+  Den Wert eines Arguments hält es nur fest, wo seine Klasse es erlaubt,
+  etwa bei IDs von Commits und Namen von Referenzen;
+  bei Pfaden, Nachrichten und Inhalten steht nur, dass sie angegeben wurden.
   Eine Session, die wie ein Link aussieht, weist der Server beim Start ab.
-  Die Einträge sind zu einer Hash-Kette verbunden,
+  Ein beschädigtes Log weist jeden Aufruf ab, bevor seine Operation läuft.
+  Die Einträge sind zu einer Hash-Kette verbunden, ein eigenes Lock ordnet die Schreiber,
   und nur ein Mensch kürzt das Log von vorn.}

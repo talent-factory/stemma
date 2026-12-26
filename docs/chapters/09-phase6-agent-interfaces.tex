@@ -21,8 +21,9 @@ lokal und nie ausgetauscht (\adr{037}).
 Jeder Aufruf über den MCP-Server schreibt einen Eintrag, auch ein lesender.
 Akteur, Modell und Session stehen beim Start des Prozesses fest,
 und eine Prozesskennung hält die Aufrufe eines Prozesses zusammen.
-Argumente stehen nur dort, wo ihre Klasse es erlaubt, etwa IDs und Namen von Referenzen;
-Pfade, Nachrichten und Inhalte nie.
+Der Wert eines Arguments steht nur dort, wo seine Klasse es erlaubt,
+etwa bei IDs von Commits und Namen von Referenzen;
+bei Pfaden, Nachrichten und Inhalten steht nur, dass sie angegeben wurden.
 Eine Session, die wie ein Link aussieht, weist der Server ab,
 denn die Session wird Teil des Verlaufs, der öffentlich sein kann.
 \item Begrenzung der Aufrufe pro Akteur.

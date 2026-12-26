@@ -24,12 +24,15 @@ What exists today:
 - The operation log (ADR-011) records every change of a pointer: the actor (with model, session,
   and sponsor for an agent, ADR-002), the time, the operation, and the old and new values. It is
   local and never exchanged with the history (ADR-005), hash-chained, and its tip is anchored on
-  a hub (ADR-026). Its entries are the roots of the garbage collection. It holds no path and no
-  file content, so that a secret is not kept there beyond what the commits keep, and a purge
-  replaces the entries that name a purged commit by stubs (ADR-014).
+  a hub (ADR-026). Its entries are the roots of the garbage collection. It names no file of the
+  working tree and no file content, so that a secret is not kept there beyond what the commits
+  keep, and a purge replaces the entries that name a purged commit by stubs (ADR-014). It does
+  hold some local text: the directory of a worktree (`location`), the address of a remote, and
+  the reason of a lease override (ADR-011).
 - An entry is written under the lock of the references, before the pointer moves. A command
   that only reads writes nothing and takes no lock; the read commands have no actor and call no
-  hook (ADR-002). `status` and `diff` against the working copy write a snapshot entry.
+  hook (ADR-002). `status` and `diff` against the working copy write a snapshot entry when the
+  working copy changed.
 - The actor of the command line comes from `--actor` or `STEMMA_ACTOR` and is a claim
   (ADR-002). The fields of an actor are visible ASCII without spaces (ADR-005); the session is
   any such text. Every commit carries the actor line, so the session of an agent is part of a
@@ -54,8 +57,8 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    records calls and points to the entries of the operation log that a call wrote (decision 4).
 2. **It records the calls of the agent interface, reads and writes alike.** Every tool call that
    reaches the MCP server writes one entry, also a call that fails, is refused by the authorizer,
-   or has arguments that do not parse (code 2). If one tool call runs more than one operation of
-   the layer (STEMMA-422, ADR-035), each operation writes its own entry. The CLI writes no entry:
+   or has arguments that do not parse (code 2). One tool runs one operation of the layer
+   (STEMMA-422), so one call writes one entry. The CLI writes no entry:
    its writes are in the operation log with their actor, and its reads have no actor (ADR-002)
    and must keep working on a repository that the caller cannot write. The layer holds the
    writer of the log; the MCP adapter opens the layer with it, the CLI without it. The call log
@@ -81,33 +84,42 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    - Declared by the agent: the actor line with model, session, and sponsor. Locally it is a
      claim, as for the CLI (ADR-002); stdio adds no proof (ADR-034). If the tokens of agents
      (STEMMA-423) give the server something to check, the entry gets a line that names what was
-     checked; until then it has none, and a reader treats the actor as a claim.
+     checked; until then it has none, and a reader treats the actor as a claim. The entry carries
+     no signature of the actor: no reader could check it against more than the claim that the
+     process started with, and a key that signs every call would have to stay open for the
+     lifetime of the process.
    - The arguments, recorded by class (decision 6).
    - Not recorded: the result. A result can hold file content, messages, and paths, and it is
      large; the exit code and the entries of the operation log say what the call did.
-5. **The entry is written after the operation and before the answer.** The writer writes the
-   entry to a temporary file, flushes it, links it to the next free number, and flushes the
-   directory, as ADR-011 does for the operation log. If the entry cannot be written, a read is
-   answered with the failure of the log and without its result, and a write, which has already
-   happened, is answered with its object and code 3 (ADR-018). Damage of the call log (a broken
-   chain, a tip ahead of the log) is code 5, a writer that loses every race is code 6, any other
-   failure is code 1. A process that stops between the operation and the entry leaves no entry;
-   a write of such a call is still in the operation log with its actor. The call log thus never
-   names a call that did not run, and a call of the agent interface is answered only once it is
-   recorded.
+5. **The log is checked before the operation, and the entry is written after it.** Before an
+   operation runs, the server checks that the call log can take an entry: it reads the tip and
+   the last entry and checks their link (decision 8). A damaged call log (a broken link, a tip
+   ahead of the log) refuses the call with code 5, an I/O failure with code 1, and the operation
+   does not run, also for a write. After the operation, and before the answer, the writer writes
+   the entry (decision 8). If that write fails although the check passed, a read is answered with
+   the failure of the log and without its result, and a write, which has already happened, is
+   answered with its object and code 3 (ADR-018), because a result exists. A process that stops
+   between the operation and the entry leaves no entry; a write of such a call is still in the
+   operation log with its actor. The call log thus never names a call that did not run, a read
+   is answered only once it is recorded, and a write runs only on a call log that could take its
+   entry a moment before.
 6. **An argument is recorded only if its class is recordable.** Each field of a request type of
    `stemma-api` has a class, and the class decides:
-   - recorded with its value: an object ID, the name of a branch, a tag, a remote, or a
+   - recorded with its value: the ID of a commit, the name of a branch, a tag, a remote, or a
      worktree, a number, a flag, and a value of a fixed set (such as a format);
    - recorded as given but without its value (`-`): a path or a path filter, a message (of a
-     commit, a pull request, a purge statement), a URL, any other free text, file content, and
-     every credential.
+     commit, a pull request, a purge statement), a URL, any other free text, file content, the
+     ID of a blob or a tree, and every credential.
 
    A new field is of the second class until its slice names it recordable, so a forgotten
-   class keeps a value out of the log, not in it. The rule keeps the call log at the level of
-   the operation log, which names IDs and reference names and no path (ADR-011). A credential
-   never reaches a tool as an argument in the design of ADR-034, which takes the key from the
-   environment; the rule also covers a design of STEMMA-423 that passes a token.
+   class keeps a value out of the log, not in it. The rule stands on its own: the operation log
+   holds some local text (see "Context"), but the call log records the arguments of every read,
+   so it records no value that can carry a secret. A blob ID is the hash of a content, and a
+   short secret is found from it by trying (ADR-014 keeps it out of its audit for that reason);
+   a tree ID is close to it. A commit ID depends on a content only through its trees and parents,
+   as the hash of a body in the operation log does (ADR-011). A credential never reaches a tool
+   as an argument in the design of ADR-034, which fixes the key when the server starts; the rule
+   also covers a design of STEMMA-423 that passes a token.
 7. **A session that looks like a link is refused when the server starts.** The session of an
    agent goes into every commit it makes and may become public. A link to the transcript of a
    session would publish where the transcript lives, and the transcript holds the whole
@@ -117,14 +129,29 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    format of ADR-005: the core and the CLI still read every existing actor line, and an agent
    that runs the CLI is not stopped. The commit message is free text and not covered; a trailer
    with such a link is a rule of a project, as this repository makes for itself.
-8. **The format is strict text, hash-chained, in the manner of the operation log.** One file
-   per entry, `calls/<n>`, with *n* as twelve decimal digits from 1; a tip file `calls/tip`
-   with the number and the hash of the last entry; a size limit of 64 KiB per entry, which the
-   writer keeps. The hash of an entry is BLAKE3 over `stemma-call-hash 1` and the text of the
-   entry; there are no stubs, so no envelope is needed. The entry is published with a hard link
-   from `calls/tmp/`, not from `tmp/`: the writer takes no lock of the references, and the
-   holder of that lock empties `tmp/` (ADR-011). The writer reads the entry before its number
-   and the tip, and after a lost race builds the entry again for the next number. An entry:
+8. **The format is strict text and hash-chained, and a lock of its own orders the writers.** One
+   file per entry, `calls/<n>`, with *n* as twelve decimal digits from 1, and a size limit of
+   64 KiB per entry, which the writer keeps, as in the operation log (ADR-011). Next to the
+   directory, not in it, lie the tip `.stemma/calls-tip` (`stemma-calls-tip 1`, the number and
+   the hash of the last entry), the start `.stemma/calls-start` (decision 9), and the lock
+   `.stemma/calls-lock`; the reader of `calls/` reports any other name in it, as the reader of
+   `oplog/` does. The hash of an entry is BLAKE3 over `stemma-call-hash 1` and the text of the
+   entry; there are no stubs, so no envelope is needed.
+   - **The lock of the call log.** The writer takes `calls-lock`, a lock of its own, not the
+     lock of the references, and holds it for one entry: it reads the tip and the last entry,
+     writes the entry to a temporary file in `.stemma/calls-tmp/`, flushes it, links it to the
+     next number, flushes the directory, and replaces the tip. A writer that finds the lock held
+     tries again for up to one second before it answers code 6; the lock is held for a few
+     milliseconds, so a read rarely meets it. The check before the operation (decision 5) reads
+     without the lock. A lock that a stopped process left is taken over as the lock of the
+     references is (ADR-008).
+   - **Why a lock.** Without one, two processes would write the tip out of order, and a tip
+     behind the log is a finding of the operation log (ADR-011); a prune could also remove the
+     temporary file of a writer at work. Under the lock the tip only grows, and the holder
+     empties `calls-tmp/` of what a stopped writer left before it writes, as the holder of the
+     lock of the references empties `tmp/` (ADR-011). The scratch is not `tmp/` itself, which
+     that holder empties without this lock.
+   - An entry:
 
    ```text
    stemma-call 1
@@ -142,19 +169,21 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    ```
 
    - The lines come in this order. `worktree <name>` follows `process` for a call in a linked
-     worktree, as in the operation log; `argument` lines are sorted by name and appear for
+     worktree, which the operation log marks in the same way; `argument` lines are sorted by
+     name and appear for
      every argument that was given; `oplog` lists ranges and is left out when the call wrote
      no entry. A request whose arguments do not parse has no `argument` line and code 2.
    - A reader accepts exactly this form and refuses an unknown line, so a later line comes with
      a new version of the encoding.
 9. **Retention: nothing is removed automatically; a human prunes from the front.** The call log
-   keeps no object alive, so its size is its own: a few hundred bytes per call. A prune removes the
-   oldest entries up to a number and writes the file `calls/start` with the number and the hash
-   of the first kept entry, the actor of the prune, and its time, so that the chain is checked
-   from there. Only a human may prune, fixed in the core as for a purge (ADR-014): the call log
-   is the trace of the calls of agents, and an agent must not remove its own. A purge does not
-   touch the call log. It names IDs only, which keep nothing alive, and an ID in it reveals no
-   more than the ID that the purge names on its command line (ADR-014).
+   keeps no object alive, so its size is its own: a few hundred bytes per call. A prune takes the
+   lock of the call log, writes the file `calls-start` with the number and the hash of the
+   first kept entry, the actor of the prune, and its time, and then removes the older entries,
+   so that the chain is checked from there and a stop in between leaves entries that the start
+   already excludes. Only a human may prune, fixed in the core as for a purge (ADR-014): the
+   call log is the trace of the calls of agents, and an agent must not remove its own. A purge
+   does not touch the call log: it names no blob or tree ID (decision 6), and its commit IDs keep
+   nothing alive.
 10. **The command to read it is `stemma op calls`.** It has no actor, like `op log`: it lists
     the entries newest first, with `-n`, filters by `--session`, `--actor`, and `--process`, and
     writes one JSON object per line with `--json` (ADR-018). It checks the chain of the entries
@@ -165,15 +194,17 @@ coding agent puts a link to the session logs into every commit message. MCP of t
 
 - The goal of chapter 9, every call logged, holds for the agent interface. Reads are visible
   for the first time, which matters most for an agent that reads a file it should not.
-- A call of an agent costs one more file with two flushes, also for a read. Its writer takes no
-  lock, so reads of several processes do not wait on one another.
-- The MCP server fails closed: a damaged call log stops every call of the agent interface until
-  a human prunes it or repairs it. The CLI keeps working.
+- A call of an agent costs one more file, two flushes, and a new tip, also for a read. The
+  lock of the call log is held only for that, so reads of several processes wait on one another
+  for milliseconds and never on the lock of the references.
+- The MCP server fails closed: a damaged call log stops every call of the agent interface
+  before its operation runs, until a human prunes it or repairs it. A write whose entry fails
+  after the check is the one case of a change without its entry, and its answer says so with
+  code 3. The CLI keeps working.
 - The view "what did this session do" exists for the agent interface (`op calls --session`);
   its writes lead to the operation log through the line `oplog`.
 - The limit per actor (STEMMA-425) can count from the call log; locally the actor stays a
   claim, so a limit there is a brake, not a boundary.
-- A file `calls/tmp/<name>` left by a crash stays until a prune removes it.
 - The call log is not anchored on a hub. Whoever can write `.stemma` can rewrite it and compute
   its chain again; the chain finds damage and accidents, not an attack.
 
@@ -184,8 +215,9 @@ coding agent puts a link to the session logs into every commit message. MCP of t
   collection, and add read entries to the chain that a hub anchors. A link from the call to its
   entries (`oplog`) gives the same reading without these costs.
 - **The call log on the hub.** Rejected: the server runs locally and reaches a hub only through
-  `fetch`, `push`, and the requests of ADR-030 (ADR-034), and the log would carry local paths
-  and the work of a session to a machine of another party. The requests for agents without a
+  `fetch`, `push`, and the requests of ADR-030 (ADR-034), and the log would carry the names of
+  worktrees, the commit IDs that an agent read, and the work of a session to a machine of
+  another party. The requests for agents without a
   clone are requests of the hub (ADR-034), and what the hub records
   of them is a question of STEMMA-427.
 - **Writes only.** Rejected: the operation log records the writes already; what an agent read
@@ -198,6 +230,8 @@ coding agent puts a link to the session logs into every commit message. MCP of t
 - **Model and session per request.** Rejected: the entries of the operation log name the actor
   of the process, and a call log that named another model for the same write would contradict
   them. A host that changes the model during a conversation starts a new process.
+- **A lock-free writer, as the publication of the operation log allows.** Rejected: the hard
+  link orders the entries, but not the tip and not a prune (decision 8).
 - **One entry before the operation and one after.** Rejected: the second write can be lost, and
   a call without its outcome would need the same reading of outcomes as the operation log
   (ADR-011). Writing once, before the answer, costs only the calls of a process that stops.
@@ -205,7 +239,8 @@ coding agent puts a link to the session logs into every commit message. MCP of t
 ## Open items
 
 - What the entry records once the tokens of agents (STEMMA-423, ADR-036) give the server
-  something to check: the key, the register entry, or the token.
+  something to check: the key, the register entry, or the token. A signature on the entry is
+  left out (decision 4); a hub that checks a proof per call would reopen it.
 - Whether `op verify` checks the call log too, and whether its tip is ever anchored.
 - Whether the repository format rises with `calls/` (ADR-009); an older program that ignores
   the directory loses nothing, but one that refuses unknown names would refuse the repository.
