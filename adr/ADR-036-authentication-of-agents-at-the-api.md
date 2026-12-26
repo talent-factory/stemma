@@ -5,9 +5,9 @@
 Proposed in STEMMA-423, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
 on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). It waits for
 the author. It answers the second open question of chapter 9, the authentication and the expiry
-of access tokens for agents. The closing task of the map carries it into chapter 9 and creates
-the slices. It changes no earlier decision: it applies ADR-002, ADR-003, ADR-004 and ADR-024 to
-the server of ADR-034.
+of access tokens for agents. STEMMA-423 adds a short note to chapter 9; the closing task of the
+map carries the decision fully into chapter 9 and creates the slices. It changes no earlier
+decision: it applies ADR-002, ADR-003, ADR-004, ADR-014 and ADR-024 to the server of ADR-034.
 
 ## Context
 
@@ -70,44 +70,58 @@ and a mode that looks like a boundary but is none.
    carries a signature is a question of STEMMA-424; this ADR adds none.
 4. **Scope comes from the binding of the process and from the register, not from a credential.**
    - Repository: the process is bound to one working copy at its start (ADR-034, decision 5). A
-     request names no repository, and the server reaches no other one.
+     request names no repository, and the server reaches no other local repository; it reaches
+     a hub only through the operations of the CLI for that (ADR-034, decision 3).
+   - Actor: the process is bound to one actor at its start, by the human or the host that starts
+     it. A request names no actor (ADR-034, decision 5), so a model cannot change the actor line
+     through a tool, as it could with a shell that sets `STEMMA_ACTOR`.
    - Operations and risk level: the role of the agent's register entry, bounded by the role of
-     its sponsor, and the policy of the repository, which the authorizer applies before every
-     operation that changes a repository or plans a change (ADR-002, ADR-004). Only a human may
-     purge (ADR-014), whatever a tool offers.
+     its sponsor, and the policy of the repository (ADR-003, ADR-004). The core enforces them
+     where it enforces them for the CLI: in the steps that carry a proof, such as an approval,
+     the gate, a change of the register, or the override of a lease. The core refuses a purge
+     by an actor that is an agent before it asks the authorizer (ADR-014), whatever a tool
+     offers.
    - A narrower right for one task is a register entry of its own with a lesser role, co-signed
      by the sponsor like any other (ADR-004), not a narrowed token.
    - A list of tools that the MCP adapter offers, or a read-only switch (STEMMA-422), shapes what
      a model sees. It is no boundary: the client can be told to call anything the process can
-     do, and the authorizer decides.
-5. **Each request is judged against the register at that moment.** The server keeps no state
-   between two requests (ADR-034, decision 6) and caches no answer of the authorizer and no state
-   of a key. A request is judged as the same command of the CLI would be judged when it runs. A
-   key that is retired or revoked, or revoked with its sponsor, makes no new proof from the next
-   request on whose register shows it; the records that it signed before keep the meaning that
-   the register gives them (ADR-003, ADR-026). The process is not ended: it holds nothing that a
+     do, and the core decides.
+5. **No request is judged from a state that the server keeps.** The server keeps no state between
+   two requests (ADR-034, decision 6) and caches no answer of the authorizer and no state of a
+   key. A request is judged as the same command of the CLI would be judged when it runs: a step
+   that needs a proof is checked against the register that the core reads for it, the register
+   of the base commit locally (ADR-003) and the register at the tip of `main` on a hub
+   (ADR-024). A key that is retired or revoked, or revoked with its sponsor, makes no new proof
+   from the next request whose register shows the change; the records that it signed before
+   keep the meaning that the register gives them (ADR-003, ADR-026). A revocation that was made
+   elsewhere acts locally once it has been fetched and merged into the base commit, and on the
+   hub once it lies on the `main` of the hub; the block of a key by the operator bridges the
+   time until then (ADR-003, ADR-024). The process is not ended: it holds nothing that a
    revocation must void, and it does not watch the register. An operation that keeps the claim
-   locally (ADR-003) still runs for a revoked agent, as it does through the CLI, and the hub
-   refuses what such an agent pushes (ADR-024). Stopping the process is a matter of the human or
-   the host that started it.
-6. **Towards a hub the server signs in per request, and the token lives for that request
-   only.** A request that reaches a hub (`fetch`, `push`, and the requests of ADR-030) signs in as
-   the command of the CLI does: one challenge, one token, kept in memory and dropped when the
-   request ends (ADR-024). The process keeps no token between two requests, so its lifetime
-   decides nothing; the lifetime of the token stays a setting of the hub (minutes). The token
-   appears in no result and no message that the server returns, and the server passes it to
-   no other service. The hub sees the agent as it sees any key: through the register at the tip
-   of `main`, without an account (ADR-024).
+   locally (ADR-003) still runs for a revoked agent, as it does through the CLI. Stopping the
+   process is a matter of the human or the host that started it.
+6. **Towards a hub the server keeps a token for one request only.** A request that reaches a hub
+   (`fetch`, `push`, and the requests of ADR-030) signs in where the CLI signs in: for a remote
+   that asks for a sign-in, or for a request that needs a right (ADR-024; a public repository is
+   read without one). It makes one challenge and gets one token, keeps the token in memory, and
+   drops it when the request ends. The process keeps no token between two requests. The token
+   stays valid at the hub for its lifetime, a setting of the hub (minutes), whether the server
+   still holds it or not (ADR-024). The token appears in no result and no message that the
+   server returns, and the server passes it to no other service. The hub sees the agent as it
+   sees any key: through the register at the tip of `main`, without an account (ADR-024).
 7. **No OAuth for the local server.** MCP over stdio takes its credentials from the environment,
    and the local server follows that. The sign-in of a hub stays the signed challenge of ADR-024
    and is no OAuth flow. If a later decision gives the API a wire over HTTP (ADR-034, under
    "Alternatives"), that decision answers how a caller authenticates there.
-8. **The server checks its binding when it starts.** In an enforcing repository the server
-   refuses to start if the actor names no register entry with an active key, or if the key it
-   was given is no active key of that entry, with a message that names which of the two. It
-   names the case early, before a model has planned on it, and it grants nothing: decision 5
-   applies to every request after the start. In open mode the server starts with a claim, as the
-   CLI runs with one, and nothing is proven.
+8. **The server checks its binding when it starts, more strictly than the CLI.** In an enforcing
+   repository the server refuses to start without a key, if the actor names no register entry
+   with an active key, if the key is no active key of that entry, or if the `sponsor` of an
+   agent's actor line is not the sponsor of its entry, with a message that names the case. The
+   CLI asks for a key only on the commands that sign; the server asks at its start because a
+   model cannot supply a missing key in the middle of a session, and because a misconfigured
+   host should fail before a model has planned on it. The check grants nothing: decision 5
+   applies to every request after the start. In open mode the server starts with a claim, as
+   the CLI runs with one, and nothing is proven.
 
 ## Threat cases
 
@@ -116,17 +130,19 @@ earlier decision does and this one does not weaken it.
 
 | Case | Covered by | Result |
 |---|---|---|
-| Another operating system user, or a web page through DNS rebinding, calls the server | Decision 1, ADR-034 | No socket and no port; only the parent holds the pipes |
+| Another operating system user, or a web page through DNS rebinding, calls the server | ADR-034 (decision 4), decision 1 | No socket and no port; only the parent holds the pipes |
 | A token of the server leaks or is replayed | Decision 1 | There is none |
-| A token of a hub leaks through a result, a log or the model | Decision 6, ADR-024 | It shows in no output and lives for one request; it says only which key speaks |
+| A token of a hub leaks through a result, a log or the model | Decision 6, ADR-024 | It shows in no output and the server drops it after one request; it says only which key speaks and expires at the hub after minutes |
 | The client hands the server a token to use on a hub or elsewhere | Decisions 1 and 6 | The server accepts none and passes none on |
-| An agent claims a human, or another agent, as its actor | Decision 2, ADR-003 | An operation with a proof needs the key of that identity; in open mode nothing is proven, as for the CLI |
-| An agent names a sponsor other than the one of its entry | Decision 2, STEMMA-222 | The proof does not count |
-| A model is led by its input to exceed its role, or to purge | Decision 4, ADR-002, ADR-014 | The authorizer refuses whatever tool is called |
+| A model tries to act as another actor through a tool | Decision 4, ADR-034 | A request names no actor; the actor is fixed at the start of the process |
+| An agent's process is started with the actor line of a human or another agent | Decision 2, ADR-003 | A step with a proof needs the key of that identity; a step that takes a claim runs (see below) |
+| An agent names a sponsor other than the one of its entry | Decisions 2 and 8, STEMMA-222 | The proof does not count, and the server does not start in an enforcing repository |
+| A model is led by its input to exceed its role | Decision 4, ADR-003, ADR-004 | The steps with a proof refuse it, as for the CLI |
+| A model is led to purge, while the actor of the process is the agent | Decision 4, ADR-014 | The core refuses an agent before it asks the authorizer |
 | A tool list or a read-only switch is taken for a boundary | Decision 4 | It is none, and the design does not rely on it |
-| The key of the agent, or of its sponsor, is revoked while the process runs | Decision 5, ADR-024 | No new proof from the next request; the hub refuses at once |
+| The key of the agent, or of its sponsor, is revoked while the process runs | Decision 5, ADR-024 | No new proof from the next request whose register shows the revocation; the hub refuses once it lies on its `main` |
 | The process is pointed at another repository | Decision 4, ADR-034 | A request names none; the binding is fixed at the start |
-| A wrong actor or key is configured in the host | Decision 8 | The server refuses to start in an enforcing repository |
+| A wrong actor, key or sponsor is configured in the host | Decision 8 | The server refuses to start in an enforcing repository |
 
 Cases that stay open, as for the CLI:
 
@@ -134,23 +150,30 @@ Cases that stay open, as for the CLI:
   is that actor (ADR-003). Agents with keys under one user fall together at levels 0 and 1
   (ADR-004). The protection is a key that is kept apart: an operating system user of its own,
   or a secret of the CI.
-- A revoked agent keeps the operations that take a claim locally until its process is stopped;
-  only what needs a proof, and what reaches a hub, is refused.
+- A step that takes a claim runs as whoever the actor line of the process names. A process that
+  is started with the actor line of a human runs such steps as that human, a local purge
+  included, which ADR-014 calls advisory until actors are proved. Only the binding at the start,
+  which the human or the host sets, keeps a model from it.
+- A revoked agent keeps the steps that take a claim locally until its process is stopped, and a
+  revocation that is not yet in the base commit, or not yet on the `main` of the hub, does not
+  act there.
+- A token of a hub that leaks stays valid at the hub until it expires (ADR-024).
 - The fields `model` and `session` stay what the actor line claims.
 
 ## Consequences
 
 - An agent has one secret, its key, at the API as at the command line and at the hub. There is
   nothing to issue, to store, to expire or to revoke besides it.
-- The server needs no code for authentication of its own: it calls the authorizer and the
-  sign-in that the commands of the CLI call, through `stemma-api` (ADR-034).
-- An agent whose key lies on a hardware token touches it for every proof and for every request
-  that reaches a hub, because the token of a hub is not kept between requests. Agents use a key in
-  a file or an `ssh-agent`, kept apart as ADR-004 describes.
-- A request that reaches a hub costs one sign-in, as one command of the CLI does.
+- The server needs no code for authentication of its own apart from the check at its start
+  (decision 8): it calls the authorizer and the sign-in that the commands of the CLI call,
+  through `stemma-api` (ADR-034).
+- An agent whose key lies on a hardware token touches it for every proof and for every sign-in,
+  because the token of a hub is not kept between requests. A key in a file or an `ssh-agent`,
+  kept apart as ADR-004 describes, avoids that; the register accepts either type.
+- A request that signs in at a hub costs one sign-in, as one command of the CLI does.
 - The answer to "the authentication and expiry of access tokens" in chapter 9 is that the local
-  API has no token, and that the token of a hub keeps the lifetime of ADR-024 and lives for one
-  request.
+  API has no token, and that the server keeps the token of a hub, with the lifetime of ADR-024,
+  for one request.
 
 ## Alternatives
 
@@ -158,10 +181,10 @@ Cases that stay open, as for the CLI:
   is the parent of the process already, and the token would be a second secret within reach of
   the same user (ADR-003).
 - **A token per agent with a scope (repository, operations, highest risk level) and an expiry,
-  issued by the sponsor.** Rejected for phase 6: it is the time-limited delegation that ADR-024
-  deliberately does not build, with a clock in a proof and a chain behind the sponsor, and the
-  register already bounds an agent by its role. The trigger to revisit: an agent that must act
-  for a sponsor for a short time without a register entry of its own.
+  issued by the sponsor.** Rejected for phase 6: it amounts to the time-limited delegation that
+  ADR-024 deliberately does not build, with a clock in a proof and a chain behind the sponsor,
+  and the register already bounds an agent by its role. The trigger to revisit: an agent that
+  must act for a sponsor for a short time without a register entry of its own.
 - **A composite token of the agent and its human per run, as GitLab does.** Rejected: Stemma
   binds the two once in the register through the co-signature (ADR-004), which every reader can
   check without the hub.
