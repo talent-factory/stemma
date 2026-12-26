@@ -2,10 +2,14 @@
 
 **Status:** Proposed
 
+**Amends:** ADR-022
+
 Proposed in STEMMA-421, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
 on the research note `docs/research/agent-interfaces.md` (STEMMA-420). It waits for the author.
 The tickets STEMMA-422 to STEMMA-427 build on it; the closing task of the map carries it into
-chapter 9 and creates the slices.
+chapter 9 and creates the slices. It amends ADR-022 in one point: the wiring of `stemma-core`
+and `stemma-remote` moves from the CLI into `stemma-api` (decision 7). ADR-022 notes the
+amendment in its history when this ADR is accepted.
 
 ## Context
 
@@ -27,52 +31,61 @@ Four questions are open, and the later tickets of the map need their answers:
 
 The state of the code, read for this ADR:
 
-- The operations are methods of `Repository` in `stemma-core` (ADR-009, ADR-015, ADR-022). The
-  core has no JSON and no network dependency.
-- The glue between the parsed arguments and the core, the reading of the actor, the text output,
-  and every JSON encoder sit in `stemma-cli` (`cli.rs` and `op_log.rs`). The encoders are
-  written by hand; no crate of the workspace depends on `serde`. `serde` and `serde_json` are
-  in `Cargo.lock` through `tree-sitter`, a dependency of `stemma-tui`.
+- The operations live in `stemma-core`: those on a repository are methods of `Repository`
+  (ADR-009, ADR-015, ADR-022), and the requests above the repository are functions of
+  `stemma_core::transport` (ADR-030). The core has no JSON and no network dependency.
+  `stemma-core::failure` classifies every failure (ADR-018).
+- The glue between the parsed arguments and the core, the reading of the actor, the mapping of
+  a failure class to its exit code (`by_kind`, `CliError::exit_code`), the text output, and
+  every JSON encoder sit in `stemma-cli`: in `cli.rs`, its submodules under `cli/`, and
+  `op_log.rs`. The encoders are written by hand; no crate of the workspace depends on `serde`.
+  `serde` and `serde_json` are in `Cargo.lock` only because `tree-sitter`, which `stemma-tui`
+  reaches through `tree-sitter-highlight`, uses `serde_json` as a build dependency.
 - `stemma-remote` holds the HTTP client of `Transport` (ADR-022, ADR-028); the CLI wires it to
   the core for `fetch`, `push`, and the requests above the repository (ADR-030).
 
-The research note (sections 2 and 7) reports: the MCP specification defines stdio, where the
-client starts the server as a subprocess, and Streamable HTTP, which must validate the header
-`Origin` and should bind only to `localhost` when it runs locally; the security page recommends
-stdio for a server that runs locally, "to limit access to just the MCP client"; a stdio server
-takes its credentials from the environment; and the revision 2026-07-28 has no sessions, so
-state that a server needs travels as an explicit handle. Both large hosts run a hosted server
-for their own API and document a local stdio process per client.
+The research note (summary and sections 1.1, 2, and 3.1) reports: the MCP specification
+defines stdio, where the client starts the server as a subprocess, and Streamable HTTP, which
+must validate the header `Origin` and should bind only to `localhost` when it runs locally; the
+security page recommends stdio for a server that runs locally, "to limit access to just the MCP
+client"; a stdio server takes its credentials from the environment; and the revision 2026-07-28
+has no sessions, so state that a server needs travels as an explicit handle. Both large hosts
+run a hosted server for their own API; GitHub also ships a local stdio server, one process per
+client, and GitLab reaches stdio only through the proxy `mcp-remote`.
 
 ## Decision
 
 1. **The API is a layer in a crate of its own, `stemma-api`, called in process.** It holds, for
    every operation of the CLI, the request (the arguments after parsing, as a type), the result
    (a type), the call that runs the operation on the core, and the JSON encoding of the result.
-   It also holds the mapping of a failure to its code, through `stemma-core::failure`
-   (ADR-018). The CLI and the MCP adapter (STEMMA-422) both call this layer; neither calls the
-   core for an operation past it. The glue that `cli.rs` holds today between `clap` and the
-   core, and the JSON encoders of `cli.rs` and `op_log.rs`, move into it. The CLI keeps the
-   parsing of arguments, the text output, the pager, the editor, and the terminal interface of
+   It also holds the mapping of a failure to its code of ADR-018, on the classification of
+   `stemma-core::failure`. The CLI and the MCP adapter (STEMMA-422) each link this layer as a
+   library and call it in their own process; neither calls the core for an operation past it.
+   The glue that `cli.rs` and `cli/*.rs` hold today between `clap` and the core, the mapping to
+   exit codes, and the JSON encoders of `cli.rs`, `cli/*.rs`, and `op_log.rs` move into it. The
+   CLI keeps the parsing of arguments, the text output, the pager, and the terminal interface of
    `diff --tui`: they present an operation and are no operation.
 2. **The JSON of the API is the JSON of `--json`.** The result of an operation is the object
    (or, for a command that writes one line per item, the list of objects) that the command
    writes with `--json`, made by the same encoder, with the same field `schema` (ADR-018). A
    failure is answered with its code of ADR-018 and its message, where the CLI writes the message
-   to the standard error stream and ends with the code. A result that exists but is incomplete or
-   not durable (code 3) is answered with the object and the code together, as the CLI writes the
-   object first. A command that has no `--json` yet gets its object in the slice that adds it to
-   the API, and the CLI gets `--json` for it in the same slice: the contract grows on both sides
-   at once, and a caller can test an answer of the API with the command line.
+   to the standard error stream and ends with the code. A result that exists but could not be
+   made durable or written (code 3) is answered with the object and the code together, as the
+   CLI writes the object first; a code 3 without a result, such as a `commit` that moved only one
+   pointer, is answered with the code and the message only (ADR-018). A command that has no
+   `--json` yet gets its object in the slice that adds it to the API, and the CLI gets `--json`
+   for it in the same slice: the contract grows on both sides at once, and a caller can test an
+   answer of the API with the command line.
 3. **The server runs locally, next to a working copy; it is not a part of the hub.** It opens a
    repository on the disk of the machine that runs it, as the CLI does, and reaches a hub only
    through the operations that the CLI has for that (`fetch`, `push`, and the requests of
    ADR-030), over `stemma-remote`. The hub keeps its own requests over the transfer protocol and
    its sign-in (ADR-023, ADR-024). The requests for agents without a clone (STEMMA-427, ADR-015)
    are requests of the hub in that sense, not of this server; where such a request answers with
-   what a local operation answers, it uses the object of `stemma-api`, so that an agent reads one
-   format. stemma-hub may depend on `stemma-api` for that, as it depends on `stemma-core`
-   (ADR-022).
+   what a local operation answers, it uses the same object, so that an agent reads one format.
+   How the hub reaches the result types and encoders without the HTTP client of
+   `stemma-remote` (a feature of `stemma-api` that leaves it out, or a crate of the types alone)
+   is left to STEMMA-427.
 4. **The transport is stdio, and the wire is MCP.** The client starts the server as a
    subprocess and speaks to it over its standard input and output; the server opens no socket
    and no port. The protocol on that wire is the one of the MCP adapter (STEMMA-422); the API
@@ -90,12 +103,14 @@ for their own API and document a local stdio process per client.
    CLI between two requests is therefore seen by the next request. This also fits the revision
    of MCP without sessions.
 7. **`stemma-api` depends on `stemma-core`, `stemma-remote`, `serde`, and `serde_json`.**
-   `stemma-cli` depends on `stemma-api` in their place for its operations. `stemma-core` stays
-   without JSON and without a network dependency (ADR-022). `serde_json` parses the arguments
-   that arrive as JSON and writes the results; the objects of schema 1 do not change by the
-   move, which the existing tests of `--json` check. Both crates are in `Cargo.lock` already, so
-   the lockfile gains no package name, but they are new direct runtime dependencies, so the
-   slice that adds the crate is level 2 (ADR-004, rule 7) and runs `just deps`.
+   `stemma-cli` depends on `stemma-api` in their place for its operations; the wiring of the
+   core and `stemma-remote`, which ADR-022 gives to the CLI, moves with them. `stemma-core`
+   stays without JSON, and without a network dependency (ADR-022). The hand-written encoders
+   move unchanged, so the objects of schema 1 stay the same bytes, which the existing tests of
+   `--json` check; `serde_json` only parses the arguments of a request that arrive as JSON.
+   Both crates are in `Cargo.lock` already, so the lockfile gains no package name, but they are
+   new direct runtime dependencies, so the slice that adds the crate is level 2 (ADR-004,
+   rule 7) and runs `just deps`.
 
 ## Consequences
 
@@ -128,10 +143,10 @@ for their own API and document a local stdio process per client.
 - **A wire protocol of the API of its own (JSON-RPC over stdio) next to MCP.** Rejected for phase
   6: it would need its own framing, version, and errors next to those of MCP and of ADR-018, for a
   caller that the CLI with `--json` serves already.
-- **The layer in `stemma-core`.** Rejected: the core would gain JSON and, for `fetch` and `push`,
-  the HTTP client, which ADR-022 keeps out of it.
+- **The layer in `stemma-core`.** Rejected: the core would gain JSON, which nothing in it needs,
+  and, for `fetch` and `push`, the HTTP client, which ADR-022 keeps out of it.
 - **The layer in `stemma-cli`, with the MCP adapter as a module of the CLI.** Rejected: the
-  request and result types would then be reachable only through a binary crate, and stemma-hub
+  request and result types would then be reachable only through a binary crate, and the hub
   could not use the objects (decision 3).
 - **The MCP adapter calls the CLI as a subprocess per call.** Rejected: a process start and a
   parse of text per call, and the adapter would depend on the text of messages, which ADR-018
