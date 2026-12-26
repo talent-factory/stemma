@@ -455,3 +455,26 @@ in einem Entwurf auf den neusten Stand.
   Der Adapter ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
   und wird in Phase 6 nicht über Symposium angeboten.
   Das ADR ergänzt \goto{ADR-034}[adr:034].}
+
+\decision[number=036, file=ADR-036-authentication-of-agents-at-the-api.md,
+  title={Authentifizierung von Agenten an der API},
+  status={Vorgeschlagen}]
+  {Der lokale Server hat kein Token: Sein einziger Aufrufer ist der Client,
+  der ihn gestartet hat, und ein Token wäre ein zweites Geheimnis in Reichweite desselben
+  Benutzers des Betriebssystems.
+  Das Geheimnis eines Agenten bleibt sein Schlüssel im Register, wie an der Kommandozeile.
+  Der Agent signiert dort, wo die Kommandozeile einen Beweis verlangt,
+  aber weder jeden Aufruf noch eine Session.
+  Den Umfang begrenzen die Bindung des Prozesses an eine Arbeitskopie und einen Akteur
+  und die Rolle des Agenten im Register, nicht ein Berechtigungsnachweis.
+  Der Server hält keinen Zustand, der ein Urteil vorwegnimmt:
+  Ein widerrufener Schlüssel, auch über den Sponsor, erzeugt keinen neuen Beweis mehr
+  ab der nächsten Anfrage, deren Register den Widerruf zeigt.
+  Gegenüber einem Hub behält der Server das Token nur für eine Anfrage;
+  am Hub gilt es weiter bis zu seinem Ablauf nach Minuten (\goto{ADR-024}[adr:024]).
+  Beim Start prüft der Server in einem durchsetzenden Repository Akteur, Schlüssel und Sponsor;
+  ohne Schlüssel startet dort nur ein Server, der bloss liest.
+  Das ADR wendet \goto{ADR-002}[adr:002], \goto{ADR-003}[adr:003], \goto{ADR-004}[adr:004],
+  \goto{ADR-014}[adr:014] und \goto{ADR-024}[adr:024] auf den Server von
+  \goto{ADR-034}[adr:034] und \goto{ADR-035}[adr:035] an.
+  Das ADR ergänzt \goto{ADR-034}[adr:034].}
