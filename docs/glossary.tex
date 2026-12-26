@@ -57,6 +57,14 @@
 \glossaryentry{retention}{Aufbewahrung}
   {Die Regel, wie viele Snapshot-Einträge das Operation Log behält.}
 
+\glossaryentry{limit-per-actor}{Aufruflimit}
+  {Wie viele Aufrufe, und darunter Schreibvorgänge, ein Akteur über die Agenten-Schnittstelle
+  in einer Minute und in einer Stunde machen darf; die Policy kann zudem ein Limit für alle
+  Agenten eines Sponsors setzen.
+  Gezählt wird im Aufrufprotokoll, und die Policy ändert die Werte in einem Bereich,
+  den der Code festlegt.
+  Es bremst eine Schleife und ist keine Grenze.}
+
 \glossaryentry{call-log}{Aufrufprotokoll}
   {Die lokale Aufzeichnung jedes Aufrufs über die Agenten-Schnittstelle, auch der lesenden,
   als Hash-Kette neben dem Operation Log und nie ausgetauscht.

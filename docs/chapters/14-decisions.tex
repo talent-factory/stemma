@@ -495,3 +495,22 @@ in einem Entwurf auf den neusten Stand.
   Ein beschädigtes Log weist jeden Aufruf ab, bevor seine Operation läuft.
   Die Einträge sind zu einer Hash-Kette verbunden, ein eigenes Lock ordnet die Schreiber,
   und nur ein Mensch kürzt das Log von vorn.}
+
+\decision[number=038, file=ADR-038-the-limit-per-actor.md,
+  title={Das Aufruflimit},
+  status={Vorgeschlagen}]
+  {Jeder Akteur, der über den MCP-Server aufruft, hat ein Limit für Aufrufe
+  und darunter für schreibende Aufrufe, je in einer Minute und in einer Stunde.
+  Der Server zählt die Einträge des Aufrufprotokolls nach \goto{ADR-037}[adr:037]
+  und hält keinen Zähler im Prozess; ein neuer Prozess desselben Akteurs zählt weiter.
+  Gezählt wird nach Art und Name des Akteurs, nicht nach Modell oder Session;
+  ein Limit für alle Agenten eines Sponsors gibt es nur, wenn die Policy es setzt.
+  Die Policy des Repositorys kann die Werte in einem Bereich ändern, den der Code festlegt,
+  und ein Agent kann sein Limit nicht selbst erhöhen.
+  Ein Aufruf über dem Limit läuft nicht, endet mit Exit-Code 6
+  und nennt das Limit und die Sekunden bis zu einem neuen Versuch;
+  begrenzt ein Hub eine Anfrage, sieht die Antwort gleich aus.
+  Lokal ist der Akteur eine Behauptung, das Limit bremst also eine Schleife
+  und ist keine Grenze.
+  Das ADR ergänzt \goto{ADR-004}[adr:004], \goto{ADR-018}[adr:018], \goto{ADR-035}[adr:035]
+  und \goto{ADR-037}[adr:037].}
