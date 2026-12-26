@@ -439,3 +439,20 @@ in einem Entwurf auf den neusten Stand.
   Jeder Prozess ist bei seinem Start an eine Arbeitskopie und einen Akteur gebunden
   und hält zwischen zwei Anfragen keinen Zustand.
   Das ADR ergänzt \goto{ADR-022}[adr:022].}
+
+\decision[number=036, file=ADR-036-authentication-of-agents-at-the-api.md,
+  title={Authentifizierung von Agenten an der API},
+  status={Vorgeschlagen}]
+  {Der lokale Server hat kein Token: Sein einziger Aufrufer ist der Client,
+  der ihn gestartet hat, und ein Token wäre ein zweites Geheimnis in Reichweite desselben
+  Benutzers des Betriebssystems.
+  Das Geheimnis eines Agenten bleibt sein Schlüssel im Register, wie an der Kommandozeile.
+  Der Agent signiert Einträge, wo die Kommandozeile einen Beweis verlangt,
+  aber weder jeden Aufruf noch eine Session.
+  Den Umfang begrenzen die Bindung des Prozesses an eine Arbeitskopie
+  und die Rolle des Agenten im Register, nicht ein Berechtigungsnachweis.
+  Jede Anfrage wird gegen das Register geprüft, das in diesem Moment gilt,
+  sodass ein Widerruf, auch über den Sponsor, ab der nächsten Anfrage wirkt.
+  Gegenüber einem Hub meldet sich der Server je Anfrage an,
+  und das Token lebt nur für diese Anfrage (\goto{ADR-024}[adr:024]).
+  Das ADR wendet \goto{ADR-024}[adr:024] auf den Server von \goto{ADR-034}[adr:034] an.}
