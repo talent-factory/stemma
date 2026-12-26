@@ -1,0 +1,19 @@
+name: "CLA Trigger"
+
+# Marks a new or updated pull request for the workflow "CLA Assistant" (cla.yml), which runs on
+# workflow_run after this one. GitHub blocks pull_request_target on public repositories by
+# default, and on pull_request the token of a pull request from a fork cannot write a status. So
+# this workflow only exists to start cla.yml, which runs from the default branch with write
+# rights. It needs no rights, checks out nothing, and runs no code of the pull request.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  CLATrigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Request the CLA check"
+        run: echo "The workflow CLA Assistant checks this pull request next."
