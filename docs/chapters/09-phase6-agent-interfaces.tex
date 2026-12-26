@@ -27,6 +27,16 @@ bei Pfaden, Nachrichten und Inhalten steht nur, dass sie angegeben wurden.
 Eine Session, die wie ein Link aussieht, weist der Server ab,
 denn die Session wird Teil des Verlaufs, der öffentlich sein kann.
 \item Begrenzung der Aufrufe pro Akteur.
+Vorgeschlagen ist ein \gl{limit-per-actor}, das eine Schleife bremst,
+aber keine Grenze ist (\adr{038}).
+Der Server zählt die Einträge des Aufrufprotokolls eines Akteurs in einer Minute
+und in einer Stunde, alle Aufrufe und darunter die schreibenden,
+und hält dafür keinen Zähler im Prozess.
+Die Werte setzt die Policy in Schranken, die der Code festlegt;
+ohne eigene Zeile gelten 120 Aufrufe und 30 Schreibvorgänge in der Minute.
+Ein Aufruf über dem Limit läuft nicht und endet mit Exit-Code 6
+und der Angabe, nach wie vielen Sekunden ein neuer Versuch gelingen kann.
+Dieselbe Form hat die Antwort, wenn ein Hub eine Anfrage begrenzt.
 \stopitemize
 
 \section{Offene Fragen}

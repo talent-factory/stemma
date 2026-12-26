@@ -351,6 +351,12 @@ actor, the operation, the exit code, and the entries of the operation log that t
 kept next to the operation log and never exchanged (ADR-037). (Aufrufprotokoll)
 _Avoid_: Audit log, operation log (for this record)
 
+**Limit per actor**:
+The number of calls, and of writes among them, that one actor may make through the agent
+interface in a minute and in an hour, counted from the call log and set by the policy within
+bounds of the code; a brake on a loop, not a boundary (ADR-038). (Aufruflimit)
+_Avoid_: Rate limit, quota (for this limit)
+
 ## Actors and permissions
 
 **Actor**:
