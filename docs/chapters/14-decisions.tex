@@ -439,3 +439,18 @@ in einem Entwurf auf den neusten Stand.
   Jeder Prozess ist bei seinem Start an eine Arbeitskopie und einen Akteur gebunden
   und hält zwischen zwei Anfragen keinen Zustand.
   Das ADR ergänzt \goto{ADR-022}[adr:022].}
+
+\decision[number=037, file=ADR-037-the-call-log.md,
+  title={Das Aufrufprotokoll},
+  status={Vorgeschlagen}]
+  {Jeder Aufruf über die Agenten-Schnittstelle, lesend oder schreibend,
+  schreibt einen Eintrag in ein lokales Log neben dem Operation Log,
+  das nie gepusht wird und das kein Hub erhält.
+  Der Eintrag nennt den Akteur mit Modell und Session, die beim Start des Prozesses feststehen,
+  eine Prozesskennung, die Operation, den Exit-Code nach \goto{ADR-018}[adr:018]
+  und die Einträge des Operation Logs, die der Aufruf geschrieben hat.
+  Argumente werden nur mit erlaubten Klassen festgehalten, etwa IDs und Namen von Referenzen;
+  Pfade, Nachrichten und Inhalte nie.
+  Eine Session, die wie ein Link aussieht, weist der Server beim Start ab.
+  Die Einträge sind zu einer Hash-Kette verbunden,
+  und nur ein Mensch kürzt das Log von vorn.}

@@ -63,6 +63,7 @@ ADR itself.
 | [ADR-032](ADR-032-sub-keys-of-derived-data.md) | Sub-keys of derived data | Implemented |
 | [ADR-033](ADR-033-generation-numbers-for-the-merge-base.md) | Generation numbers for the merge base | Implemented |
 | [ADR-034](ADR-034-the-api-layer-and-where-it-runs.md) | The API layer and where it runs | Proposed |
+| [ADR-037](ADR-037-the-call-log.md) | The call log | Proposed |
 
 The decisions about the internals of the hub are the HUB-ADRs in `adr/` of the separate project
 stemma-hub; that repository is private.
