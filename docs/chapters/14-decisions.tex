@@ -426,3 +426,15 @@ in einem Entwurf auf den neusten Stand.
   Einem falschen Eintrag tiefer unten glaubt die Suche wie jedem wohlgeformten Eintrag
   (\goto{ADR-017}[adr:017]).
   Das ADR ergänzt \goto{ADR-017}[adr:017].}
+
+\decision[number=034, file=ADR-034-the-api-layer-and-where-it-runs.md,
+  title={Die API-Schicht und wo sie läuft},
+  status={Vorgeschlagen}]
+  {Die API ist eine Schicht in einer eigenen Crate, \type{stemma-api},
+  die die Kommandozeile und der MCP-Adapter im selben Prozess aufrufen.
+  Ihr Ergebnis ist das Objekt von \type{--json}, aus demselben Encoder,
+  und ein Fehler trägt seinen Code nach \goto{ADR-018}[adr:018].
+  Der Server läuft lokal neben einer Arbeitskopie und nicht im Hub.
+  Der Client startet ihn als Unterprozess über stdio, und auf der Leitung spricht er MCP.
+  Jeder Prozess ist bei seinem Start an eine Arbeitskopie und einen Akteur gebunden
+  und hält zwischen zwei Anfragen keinen Zustand.}

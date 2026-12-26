@@ -62,6 +62,7 @@ ADR itself.
 | [ADR-031](ADR-031-preview-of-the-verdict-about-main.md) | A preview of the verdict about `main` | Implemented |
 | [ADR-032](ADR-032-sub-keys-of-derived-data.md) | Sub-keys of derived data | Implemented |
 | [ADR-033](ADR-033-generation-numbers-for-the-merge-base.md) | Generation numbers for the merge base | Implemented |
+| [ADR-034](ADR-034-the-api-layer-and-where-it-runs.md) | The API layer and where it runs | Proposed |
 
 The decisions about the internals of the hub are the HUB-ADRs in `adr/` of the separate project
 stemma-hub; that repository is private.
