@@ -495,3 +495,18 @@ in einem Entwurf auf den neusten Stand.
   Ein beschädigtes Log weist jeden Aufruf ab, bevor seine Operation läuft.
   Die Einträge sind zu einer Hash-Kette verbunden, ein eigenes Lock ordnet die Schreiber,
   und nur ein Mensch kürzt das Log von vorn.}
+
+\decision[number=040, file=ADR-040-agents-without-a-clone.md,
+  title={Agenten ohne Klon},
+  status={Vorgeschlagen}]
+  {Phase 6 baut nur die lokale API; die Anfragen für Agenten ohne Klon kommen später,
+  sobald ein Auslöser erreicht ist, liegen aber schon fest.
+  Ein Commit ohne Klon braucht keine neue Anfrage: Upload und Ref Update genügen.
+  Das Lesen ist an eine Referenz gebunden und antwortet mit einem Objektstrom
+  vom Commit über die Trees des Pfads bis zum Objekt am Ende.
+  Die Vorschau nach \goto{ADR-031}[adr:031] wird eine Anfrage,
+  deren Antwort die Objekte des Merge-Trees mitbringt;
+  der Agent lädt sie mit seinem Merge-Commit hoch, und der Hub speichert nichts, was er berechnet.
+  Das Gate prüft den Merge erneut, eine veraltete Vorschau kostet also nur eine Abweisung.
+  Die Anfragen liegen unter \type{api/} und kommen mit einer neuen Protokollnummer;
+  die Aufzeichnung des Hubs hält weiterhin nur Schreibvorgänge fest.}
