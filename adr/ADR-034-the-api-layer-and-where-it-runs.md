@@ -58,16 +58,22 @@ client, and GitLab reaches stdio only through the proxy `mcp-remote`.
 1. **The API is a layer in a crate of its own, `stemma-api`, called in process.** It holds, for
    every operation of the CLI, the request (the arguments after parsing, as a type), the result
    (a type), the call that runs the operation on the core, and the JSON encoding of the result.
-   It also holds the mapping of a failure to its code of ADR-018, on the classification of
-   `stemma-core::failure`. The CLI and the MCP adapter (STEMMA-422) each link this layer as a
-   library and call it in their own process; neither calls the core for an operation past it.
-   The glue that `cli.rs` and `cli/*.rs` hold today between `clap` and the core, the mapping to
-   exit codes, and the JSON encoders of `cli.rs`, `cli/*.rs`, and `op_log.rs` move into it. The
-   CLI keeps the parsing of arguments, the text output, the pager, and the terminal interface of
-   `diff --tui`: they present an operation and are no operation.
+   It also holds the mapping of a failure of an operation to its code of ADR-018, on the
+   classification of `stemma-core::failure` (`by_kind` and the cases of code 3 that the core
+   reports). The CLI and the MCP adapter (STEMMA-422) each link this layer as a library and call
+   it in their own process; neither calls the core for an operation past it. The glue that
+   `cli.rs` and `cli/*.rs` hold today between `clap` and the core, and the JSON encoders of
+   `cli.rs`, `cli/*.rs`, and `op_log.rs`, move into it. The CLI keeps the parsing of arguments
+   (code 2), the text output, the writing of its own output and the code 3 of a write that
+   fails, the signal codes, the pager, and the terminal interface of `diff --tui`: they present
+   an operation and are no operation.
 2. **The JSON of the API is the JSON of `--json`.** The result of an operation is the object
-   (or, for a command that writes one line per item, the list of objects) that the command
-   writes with `--json`, made by the same encoder, with the same field `schema` (ADR-018). A
+   that the command writes with `--json`, made by the same encoder, with the same field `schema`
+   (ADR-018). A command that writes one line per item (`log`, `op log`) gets its items from the
+   layer one by one, through an iterator, so that the CLI keeps writing each line as it comes
+   and stops when the pipe closes; how the API bounds or pages such a list for a tool is left
+   to STEMMA-422. A result that comes with a code other than 0, such as code 4 of
+   `diff --exit-code` (a file differs), is answered with the object and the code together. A
    failure is answered with its code of ADR-018 and its message, where the CLI writes the message
    to the standard error stream and ends with the code. A result that exists but could not be
    made durable or written (code 3) is answered with the object and the code together, as the
@@ -96,21 +102,28 @@ client, and GitLab reaches stdio only through the proxy `mcp-remote`.
    `--actor` or `STEMMA_ACTOR`, with no default, as the CLI does (ADR-002); its key comes from
    the same places as for the CLI (ADR-024). A request names neither an actor nor a repository,
    so one process cannot act for two actors in one working copy (ADR-010). A second agent gets a
-   working copy of its own with `stemma worktree add` and a process of its own there.
+   working copy of its own with `stemma worktree add` and a process of its own there. The actor
+   of an agent names its session (ADR-002); a host that starts the server from a fixed entry of
+   its configuration would name the same session for every conversation. Where the session
+   comes from when a host starts the process, and whether a request may carry it, is left to
+   STEMMA-424, which decides what a call records.
 6. **The server keeps no state between two requests.** Each request opens the repository and runs
    as one command of the CLI would: it takes the lock of the references for as long as such a
    command takes it, and a held lock is answered with code 6 (ADR-008, ADR-018). A command of the
    CLI between two requests is therefore seen by the next request. This also fits the revision
    of MCP without sessions.
-7. **`stemma-api` depends on `stemma-core`, `stemma-remote`, `serde`, and `serde_json`.**
-   `stemma-cli` depends on `stemma-api` in their place for its operations; the wiring of the
-   core and `stemma-remote`, which ADR-022 gives to the CLI, moves with them. `stemma-core`
-   stays without JSON, and without a network dependency (ADR-022). The hand-written encoders
-   move unchanged, so the objects of schema 1 stay the same bytes, which the existing tests of
-   `--json` check; `serde_json` only parses the arguments of a request that arrive as JSON.
-   Both crates are in `Cargo.lock` already, so the lockfile gains no package name, but they are
-   new direct runtime dependencies, so the slice that adds the crate is level 2 (ADR-004,
-   rule 7) and runs `just deps`.
+7. **`stemma-api` depends on `stemma-core` and `stemma-remote` alone.** `stemma-cli` calls
+   its operations through `stemma-api`; the wiring of the core and `stemma-remote`, which
+   ADR-022 gives to the CLI, moves with them. The CLI keeps its dependency on `stemma-core` for
+   the types that its text output and `diff --tui` present, and for the fault injection of its
+   tests. `stemma-core` stays without JSON, and without a network dependency (ADR-022). The
+   hand-written encoders move unchanged, so the objects of schema 1 stay the same bytes, which
+   the existing tests of `--json` check. The layer parses no JSON: the arguments of a tool
+   arrive at the MCP adapter, which parses them and builds the request. The slice that adds
+   `stemma-api` therefore adds no dependency from outside the workspace; the dependencies of
+   MCP and of the parsing of JSON (`serde_json` is in `Cargo.lock` already, through
+   `tree-sitter`) come with the adapter, whose slice is level 2 (ADR-004, rule 7) and runs
+   `just deps`.
 
 ## Consequences
 
@@ -125,18 +138,21 @@ client, and GitLab reaches stdio only through the proxy `mcp-remote`.
   holds no lock between calls.
 - The actor of a local server is a claim, as for the CLI (ADR-002); stdio adds no proof. What a
   token adds for agents, and where, is the question of STEMMA-423.
-- Two processes on one working copy are not refused by this decision; ADR-010 does not support
-  them, and each request serializes on the lock of the references. Whether the server refuses a
-  second actor on a working copy is a question of STEMMA-426.
+- Two processes on one working copy are not refused by this decision, and ADR-010 does not
+  support them. The lock of the references does not make them safe: a request that finds it held
+  fails at once with code 6 and is retried by its client (ADR-008, ADR-018), and the lock does not
+  stop a snapshot of one actor from saving the changes of the other under its own name
+  (ADR-010). Whether the server refuses a second actor on a working copy is a question of
+  STEMMA-426.
 
 ## Alternatives
 
 - **A Unix socket or HTTP on a loopback address, one server for several clients.** Rejected for
   phase 6. A shared server has to tell its callers apart, which a local process cannot prove
   without a credential of its own, and it would hold several actors next to one working copy.
-  HTTP on a loopback address must also validate `Origin` against DNS rebinding; a socket has no
-  equivalent on every platform. The trigger to revisit: a measured cost of the start of a process
-  that matters to a client, or a caller that needs many calls a second and speaks no MCP.
+  HTTP on a loopback address must also validate `Origin` against DNS rebinding. The trigger to
+  revisit: a measured cost of the start of a process that matters to a client, or a caller that
+  needs many calls a second and speaks no MCP.
 - **The API on the hub, or on both sides.** Rejected: an operation on a working copy needs the
   working copy, and the hub has none (ADR-009, ADR-022). The hub computes and delivers for agents
   without a clone through its own requests (ADR-015, STEMMA-427).
@@ -158,5 +174,7 @@ client, and GitLab reaches stdio only through the proxy `mcp-remote`.
 - The tools, their granularity, and how the MCP adapter is shipped (STEMMA-422).
 - Tokens for agents (STEMMA-423), the call log (STEMMA-424), the limit per actor (STEMMA-425),
   parallel agents on one working copy (STEMMA-426), and agents without a clone (STEMMA-427).
-- How a list result is bounded or paged in the API when `log` or `op log` is long; the CLI
-  writes its lines one by one today (ADR-018).
+- How a tool bounds or pages a long list such as `log` or `op log` (STEMMA-422); the layer
+  hands out the items one by one (decision 2).
+- Where the session of an agent comes from when a host starts the server (STEMMA-424,
+  decision 5).
