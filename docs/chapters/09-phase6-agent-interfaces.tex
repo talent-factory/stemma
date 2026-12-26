@@ -24,11 +24,12 @@ ein Prozess je Client, gebunden an einen \gl[actor]{Akteur} (\adr{034}).
 \startitemize
 \item Auswahl der Werkzeuge: Wie grob oder fein sind die Operationen?
 \item Authentifizierung und Ablauf von Zugriffstoken für Agenten.
-Vorgeschlagen ist, dass der lokale Server kein eigenes \gl{token} hat:
+Vorgeschlagen ist, dass der lokale Server kein eigenes Token hat:
 Wo die Kommandozeile einen Beweis verlangt, weist sich ein Agent mit dem Schlüssel
 seines Eintrags im \gl[actor-register]{Akteursregister} aus,
 und der Server hält keinen Zustand, der ein Urteil über den Schlüssel vorwegnimmt.
-Das Token eines \gl[hub]{Hubs} behält der Server nur für die Anfrage, die es braucht (\adr{036}).
+Das \gl{token} eines \gl[hub]{Hubs} behält der Server nur für die Anfrage,
+die es braucht (\adr{036}).
 \item Verhalten bei Konflikten zwischen parallelen Agenten.
 \item \gl[commit]{Commits} und Merges auf dem Hub für Agenten ohne \gl{clone}.
 Phase 5 baut sie nicht, legt aber die Richtung fest, die Phase 6 beim Bauen bestätigen muss
