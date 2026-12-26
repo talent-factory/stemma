@@ -439,3 +439,19 @@ in einem Entwurf auf den neusten Stand.
   Jeder Prozess ist bei seinem Start an eine Arbeitskopie und einen Akteur gebunden
   und hält zwischen zwei Anfragen keinen Zustand.
   Das ADR ergänzt \goto{ADR-022}[adr:022].}
+
+\decision[number=035, file=ADR-035-mcp-tools-and-how-the-server-is-shipped.md,
+  title={Die Werkzeuge des MCP-Servers und wie er ausgeliefert wird},
+  status={Vorgeschlagen}]
+  {Jede Operation der API wird ein Werkzeug, getrennt nach Lesen und Schreiben;
+  ein Werkzeug fasst keine Aufgabe aus mehreren Operationen zusammen.
+  Akteur, Arbeitskopie und Schlüssel legt der Start des Servers fest, kein Argument.
+  Die erste Liste hat 24 Werkzeuge für den Arbeitsablauf eines Agenten,
+  vom Status über Commit und Merge bis zum Pull Request, Fetch und Push.
+  Was \goto{ADR-004}[adr:004] und \goto{ADR-014}[adr:014] Menschen vorbehalten,
+  etwa Owner-Override, Purge und Änderungen am Akteursregister, ist kein Werkzeug.
+  Jede Antwort trägt den Exit-Code nach \goto{ADR-018}[adr:018] zusammen mit dem Objekt
+  von \type{--json}; lange Listen sind begrenzt.
+  Der Adapter ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
+  und wird in Phase 6 nicht über Symposium angeboten.
+  Das ADR baut auf \goto{ADR-034}[adr:034] auf.}
