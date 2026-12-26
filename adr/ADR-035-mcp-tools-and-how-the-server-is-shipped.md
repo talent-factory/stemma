@@ -2,14 +2,17 @@
 
 **Status:** Proposed
 
+**Amends:** ADR-034
+
 Proposed in STEMMA-422, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
 on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). It waits for
 the author. The closing task of the map carries it into chapter 9 and creates the slices. It
 answers open question 1 of chapter 9 (how coarse or fine the tools are) and the items of ADR-034
 that name STEMMA-422: the tools, their granularity, the bounds of a long list, and how the MCP
 adapter is shipped. It decides against Symposium for phase 6; STEMMA-74 stays open
-(decision 11). It refines ADR-034, decision 5, in one point: the key comes from the start of the
-server, not from each call (decision 2).
+(decision 11). It amends ADR-034, decision 5, in one point: the key comes from the start of the
+server, not from each call (decision 2). ADR-034 notes the amendment in its history when this
+ADR is accepted.
 
 ## Context
 
@@ -59,7 +62,17 @@ What the sources and the repository say:
   would let the model choose which key signs. In the same way, `pr merge --level` sets the level
   that the merge gate checks for a pull request of a clone, with 3, the strictest, as default.
 - `push --delete` deletes a branch or a tag on the hub, and `pr open`, `pr approve`, and
-  `pr close` with `--offline` leave a statement that `pr submit` sends later (chapter 12).
+  `pr close` with `--offline` leave a statement that `pr submit` sends later (chapter 12). The
+  same happens without `--offline` when the hub cannot be reached: the entry is written, the
+  command ends with code 3, and its message names `pr submit`. A closed pull request cannot be
+  opened again; the next one needs a new head (ADR-004, rule 3).
+- `pr list` lists the pull requests in the order of their openings, the oldest first. Only `log`
+  and `op log` have an option `--limit`.
+- At the levels 2 and 3 the merge gate asks for check results (ADR-019), which `check record`
+  writes.
+- A key on a hardware token (`sk-ssh-ed25519`) needs a touch for every signature, and the CLI
+  announces the touch on its standard error stream (chapter 12). A server over stdio has no
+  such channel to the person: its standard error stream goes to the log of the host.
 - STEMMA-74 holds an assessment of Symposium (`cargo agents`, 2026-10-24): it reads the
   dependencies of a Rust workspace and installs the skills and MCP servers that those crates
   ship; for Stemma as a provider it becomes interesting once the crate of the MCP server exists
@@ -70,15 +83,15 @@ What the sources and the repository say:
 1. **One tool per operation of the API, split by what it does to the repository.** A tool is one
    form of a command of the CLI: a command whose forms read and write becomes several tools, so
    that each tool has one set of annotations (`tag` becomes `tag_list` and `tag_set`, `branch`
-   becomes `branch_list` and `branch_create`, `diff` becomes `diff` against the working copy
-   and `diff_commits` between two commits). Reads are not bundled into one tool with a `method`
+   becomes `branch_list` and `branch_create`, `diff` becomes `diff_working_copy` and
+   `diff_commits` between two commits). Reads are not bundled into one tool with a `method`
    argument, and no tool runs several operations as one task. An agent composes a task from
    tools, as a person composes it from commands: every step then has its own result, its own
    code, and its own entry in the operation log, and a failure in the middle of a task shows
    which step failed. A task tool would have to report a partial result of several operations,
    which the codes of ADR-018 do not express. The name of a tool is the command in snake case,
-   followed, for a command with several forms, by a word for the form (`list`, `set`, `create`,
-   `commits`), without a prefix: `status`, `op_log`, `pr_open`, `tag_list`. A client keeps the
+   followed, for a command with several forms, by a word for each form (`list`, `set`, `create`,
+   `working_copy`, `commits`), without a prefix: `status`, `op_log`, `pr_open`, `tag_list`. A client keeps the
    tools of two servers apart by the name of the server.
 2. **A tool takes neither an actor, nor a repository, nor a key.** The actor and the working copy
    are bound at the start of the process (ADR-034, decision 5). A key that signs or signs in
@@ -87,7 +100,11 @@ What the sources and the repository say:
    decision 5, which names the same places as for the CLI. How an agent proves itself towards a
    hub beyond the key is the question of STEMMA-423. A tool takes the other arguments of its
    command under the names of the long options, in snake case (`message`, `first_parent`,
-   `remote`), with these exceptions:
+   `remote`). A positional argument takes the name of its placeholder in the synopsis of
+   chapter 12, in English and snake case (`paths`, `branch`, `pull`, `references`), as a list
+   where the command takes several. `diff_working_copy` and `diff_commits` take `commits` and
+   `paths` as two fields, so that neither the separator `--` nor the prefix `b3:` tells them
+   apart. These options are left out:
    - The options that present a result and are no operation are left out: `--json` (a tool
      always answers with the object), `--tui`, and `diff --exit-code` (the object says whether a
      file differs, so the code 4 does not occur in a tool).
@@ -95,24 +112,31 @@ What the sources and the repository say:
      `switch --discard`, which drops changes of the working copy, `push --delete`, and
      `pr merge --level`, so that the default level 3 holds for a pull request of a clone and a
      lower level stays with a human at the command line.
-   - `--offline` of the pull request tools is left out, since `pr submit` is no tool yet: with a
-     remote, a statement goes to the hub at once. `switch --dry-run` is left out as well.
-3. **The first tools.** The slices offer these 25 tools, in groups, as their commands move into
+   - `--offline` of the pull request tools: with a remote, a statement goes to the hub at once,
+     and `pr_submit` sends the statements that a hub out of reach left behind (code 3).
+     `switch --dry-run` is left out as well.
+   - A key on a hardware token: the server refuses one at its start in phase 6, since the touch
+     that every signature needs could not be announced to the person, and a tool would block
+     without a sign of why. A later slice may add a way to announce it.
+3. **The first tools.** The slices offer these 28 tools, in groups, as their commands move into
    `stemma-api`:
 
    | Group | Tools | `readOnlyHint` | `openWorldHint` |
    |---|---|---|---|
-   | Reads without a snapshot | `log`, `op_log`, `op_verify`, `branch_list`, `tag_list`, `worktree_list`, `remote_list`, `lease_show`, `pr_list`, `pr_show`, `diff_commits` | true | false; true for `pr_show` |
-   | Reads with a snapshot | `status`, `diff` | false | false |
+   | Reads without a snapshot | `log`, `op_log`, `op_verify`, `branch_list`, `tag_list`, `worktree_list`, `remote_list`, `lease_show`, `pr_list`, `pr_show`, `check_list`, `diff_commits` | true | false; true for `pr_show` |
+   | Reads with a snapshot | `status`, `diff_working_copy` | false | false |
    | Writes to the working copy and the branches | `track`, `commit`, `switch`, `branch_create`, `merge`, `rebase` | false | false |
-   | Pull requests | `pr_open`, `pr_approve`, `pr_close`, `pr_merge` | false | true |
+   | Pull requests and checks | `pr_open`, `pr_approve`, `pr_close`, `pr_merge`, `pr_submit`, `check_record` | false | true |
    | Exchange with a hub | `fetch`, `push` | false | true |
 
    `op_verify` checks the chain locally; its form with `--hub` is not part of the first list.
-   Every tool that is not read-only sets `destructiveHint` to false, except `push`: the local
-   tools remove no object and no entry, and every earlier state stays in the store and the
-   operation log (ADR-011). `push` sets it to true, because a write owner may move a branch on
-   the hub to a commit that does not descend from the old one. The annotations describe the
+   `destructiveHint` is true for `push` and `pr_close`, and false for every other tool that is
+   not read-only. The local tools remove no object and no entry, and every earlier state stays
+   in the store and the operation log (ADR-011). `pr_approve`, `pr_merge`, `pr_submit`, and
+   `check_record` add a statement or move `main` forward, and take nothing back. `push` may move
+   a branch on the hub to a commit that does not descend from the old one, and `pr_close` ends a
+   pull request for good. `check_record` lets an agent that ran the tests record their result,
+   which the gate asks for at the levels 2 and 3; whose result counts is the rule of ADR-019. The annotations describe the
    tool to the client; the authorizer and the register decide (ADR-002), so an agent whose role
    may not merge gets the failure of `pr_merge`, as from the CLI.
 4. **What stays with humans is not a tool.** The server offers no tool for these operations, in
@@ -134,8 +158,7 @@ What the sources and the repository say:
    through this process.
 5. **Later, not never.** `op_restore`, `tag_set`, `tag_delete`, the rename and the deletion of a
    branch, `push` with `--delete`, `lease take` and `lease release`, `worktree remove`,
-   `pr submit` and `--offline`, `switch --dry-run`, `check record`, `check list`,
-   `remote verify`, `activity`, and the form of `op verify` with `--hub` are operations that an
+   `--offline`, `switch --dry-run`, `remote verify`, `activity`, a key on a hardware token, and the form of `op verify` with `--hub` are operations that an
    agent may be allowed, but that no task of the first list needs. Each comes as a tool, or as
    an argument of a tool, in a slice of its own, with its annotations, when a caller asks for
    it.
@@ -162,18 +185,23 @@ What the sources and the repository say:
    A limit per actor (STEMMA-425) answers as a result of the tool, not as an error of the
    transport, so that the model sees it; its code is left to STEMMA-425.
 8. **A long list is bounded, not paged.** The tools whose command writes one line per item
-   (`log`, `op_log`, `branch_list`, `tag_list`, `pr_list`, `worktree_list`, `remote_list`) take
-   an argument `limit`, which for `log` and `op_log` is their option `--limit`. In a tool it has
-   a default of 50 and a maximum of 500, where the CLI shows all commits (`log`) or 20 entries
-   (`op log`) and has no maximum. The adapter takes that many items from the iterator of the
-   layer (ADR-034, decision 2) and sets `truncated` to true if one more exists. The order is the
-   one of the CLI: each commit before its parents for `log`, the newest entry first for
-   `op_log`. Paging, that is a start after the last item shown, needs an option of the CLI as
+   (`log`, `op_log`, `branch_list`, `tag_list`, `pr_list`, `check_list`, `worktree_list`,
+   `remote_list`) take an argument `limit`, which is the option `--limit` of the command. `log`
+   and `op log` have it; the other commands get it in the slice that offers their tool, as the
+   contract grows on both sides at once (ADR-034, decision 2). In a tool it has a default of 50
+   and a maximum of 500, where the CLI shows all items, or 20 entries for `op log`, and has no
+   maximum. The adapter takes that many items, from the iterator of the layer for `log` and
+   `op log` (ADR-034, decision 2) and from the list of the layer for the others, and sets
+   `truncated` to true if one more exists. A bound keeps the newest items: `log` writes each
+   commit before its parents and `op log` the newest entry first, as the CLI does; `pr_list`
+   and `check_list` keep the order of the openings and of the records but take the last items,
+   so that a new pull request is never cut off; the lists by name (`branch_list`, `tag_list`,
+   `worktree_list`, `remote_list`) take the first items by name. Paging, that is a start after the last item shown, needs an option of the CLI as
    well (ADR-034, decision 2), and comes when a caller needs more than the maximum.
 9. **A read-only mode.** The option `--read-only` of the server lists only the tools whose
-   `readOnlyHint` is true. It offers neither `status` nor `diff`, which take a snapshot, but
-   offers `diff_commits`. The list is fixed at the start of the process and the same for every
-   request, which MCP allows. There are no toolsets: 25 tools are a short list.
+   `readOnlyHint` is true. It offers neither `status` nor `diff_working_copy`, which take a
+   snapshot, but offers `diff_commits`. The list is fixed at the start of the process and the
+   same for every request, which MCP allows. There are no toolsets: 28 tools are a short list.
 10. **The adapter is a crate and a binary of its own, `stemma-mcp`.** It depends on `stemma-api`
     (ADR-034, decision 7), on the parsing of JSON, and on a crate that speaks MCP over stdio or a
     framing of its own, which its first slice chooses at level 2 with `just deps` (ADR-004, rule
@@ -196,7 +224,8 @@ What the sources and the repository say:
 
 - Most commands of the first list have no `--json` yet (`track`, `switch`, `merge`, `rebase`,
   `branch`, `diff`, `lease show`, `worktree list`, `op verify`, `pr list`, `pr open`,
-  `pr approve`, `pr close`, `pr merge`). Each gets its object in the slice that offers its tool,
+  `pr approve`, `pr close`, `pr merge`, `check`). Each list command without `--limit` gets the
+  option in the same slice (decision 8). Each gets its object in the slice that offers its tool,
   and the CLI gets `--json` for it in the same slice (ADR-034, decision 2), with an entry in the
   command line reference.
 - The envelope is a format of its own next to the objects of `--json`; the CLI has no envelope,
@@ -242,4 +271,5 @@ What the sources and the repository say:
 - Tokens for agents (STEMMA-423), what a call records and where the session comes from
   (STEMMA-424), the limit per actor and its code (STEMMA-425), parallel agents on one working
   copy (STEMMA-426), and the tools of a hub for agents without a clone (STEMMA-427).
+- How a server announces the touch of a hardware token, so that such a key can be allowed.
 - Symposium, when `stemma-core` is published (STEMMA-74).
