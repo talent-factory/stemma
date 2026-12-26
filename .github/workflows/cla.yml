@@ -6,8 +6,9 @@ name: "CLA Assistant"
 # workflow "CLA Trigger" (cla-trigger.yml) runs on pull_request without rights, and this
 # workflow runs after it from the default branch with the rights of the base repository.
 # The script only reads the event payload and the API. It never checks out the code of the pull
-# request and trusts nothing from the triggering run but its head commit, which it looks up among
-# the open pull requests. It replaces the archived cla-assistant/github-action (Node 20).
+# request and trusts nothing from the triggering run but its head commit, branch, and repository,
+# which it matches against the open pull requests. It replaces the archived
+# cla-assistant/github-action (Node 20).
 on:
   issue_comment:
     types: [created]

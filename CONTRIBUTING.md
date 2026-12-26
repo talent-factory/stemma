@@ -24,7 +24,8 @@ The text of the agreement is in `CLA.md`.
 When you open your first pull request, the CLA assistant asks you to sign it with a comment
 on the pull request. The pull request cannot be merged before you have signed.
 For a first contribution, a maintainer may first have to approve the workflow runs of the
-pull request; the CLA check then runs after that approval.
+pull request; the automatic CLA check then runs after that approval.
+Signing with the comment, or the comment `recheck`, works at once.
 
 Apart from the CLA, every contribution is licensed under the terms of the project,
 `MIT OR Apache-2.0` (see `LICENSE-MIT` and `LICENSE-APACHE`).
