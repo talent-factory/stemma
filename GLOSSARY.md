@@ -351,6 +351,14 @@ actor, the operation, the exit code, and the entries of the operation log that t
 kept next to the operation log and never exchanged (ADR-037). (Aufrufprotokoll)
 _Avoid_: Audit log, operation log (for this record)
 
+**Cause**:
+The object that a failure of the agent interface, and of a command with `--json`, carries next
+to its exit code in the cases of ADR-039: a `kind`, such as `stale`, `lease-held` or `locked`,
+and the fields of that kind, so that a caller tells the cases of one code apart without reading
+the message. The cause of an error in the general sense, such as the source chain of an error,
+is not meant. (Ursachenangabe)
+_Avoid_: Error code, reason (for this object)
+
 ## Actors and permissions
 
 **Actor**:

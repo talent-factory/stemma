@@ -48,6 +48,23 @@ und der Server hält keinen Zustand, der ein Urteil über den Schlüssel vorwegn
 Das \gl{token} eines \gl[hub]{Hubs} behält der Server nur für die Anfrage,
 die es braucht (\adr{036}).
 \item Verhalten bei Konflikten zwischen parallelen Agenten.
+Vorgeschlagen ist, dass die Schnittstelle nichts im Rücken des Agenten zusammenführt
+und nichts von sich aus wiederholt (\adr{039}).
+Es bleibt bei der \gl{reference-lock},
+beim Vergleichen und Tauschen eines Zeigers, bei der \gl{lease}
+und beim \gl{merge-gate}, dessen Schleife als einzige für den Aufrufer sichtbar wiederholt.
+Ein Server startet nicht, wenn die Arbeitskopie einem anderen Akteur gehört,
+ausser mit \type{--read-only}.
+Ein Fehlschlag dieser Fälle trägt neben dem Exit-Code eine \gl{cause}:
+\type{locked} für die Sperre, \type{stale} für einen Zeiger, den ein anderer bewegt hat,
+\type{checked-out} für einen Branch in einem anderen Worktree,
+\type{lease-held} für die Lease eines anderen, \type{not-owner} für seine Arbeitskopie,
+und für das Merge-Gate \type{gate-conflict}, \type{not-checked}, \type{pull-moved}
+und \type{gate-contended}.
+Die CLI schreibt dieselbe Ursache mit \type{--json}.
+Den nächsten Schritt wählt der Agent: erneut aufrufen, \type{rebase},
+ein eigener Branch oder eine Meldung an seinen Menschen.
+Ein \gl{conflict} nach einem Rebase oder Merge ist ein Ergebnis mit Exit-Code 0, kein Fehlschlag.
 \item \gl[commit]{Commits} und Merges auf dem Hub für Agenten ohne \gl{clone}.
 Phase 5 baut sie nicht, legt aber die Richtung fest, die Phase 6 beim Bauen bestätigen muss
 (\adr{015}): Der Hub rechnet und liefert, der Akteur setzt den Commit zusammen und signiert.

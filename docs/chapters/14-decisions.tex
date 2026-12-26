@@ -495,3 +495,23 @@ in einem Entwurf auf den neusten Stand.
   Ein beschädigtes Log weist jeden Aufruf ab, bevor seine Operation läuft.
   Die Einträge sind zu einer Hash-Kette verbunden, ein eigenes Lock ordnet die Schreiber,
   und nur ein Mensch kürzt das Log von vorn.}
+
+\decision[number=039, file=ADR-039-parallel-agents-and-their-conflicts.md,
+  title={Parallele Agenten und ihre Konflikte},
+  status={Vorgeschlagen}]
+  {Die Agenten-Schnittstelle führt gleichzeitige Arbeit nicht im Rücken des Agenten zusammen.
+  Es gelten die Sperre der Referenzen, das Vergleichen und Tauschen nach
+  \goto{ADR-008}[adr:008], die Lease nach \goto{ADR-004}[adr:004]
+  und die Schleife des Merge-Gates nach \goto{ADR-019}[adr:019];
+  sonst wiederholen weder Adapter noch Schicht einen Aufruf, und keiner wartet auf eine Lease.
+  Den nächsten Schritt wählt der Agent.
+  Ein Server, dessen Arbeitskopie einem anderen Akteur gehört, startet nicht,
+  ausser mit \type{--read-only}.
+  Ein Fehlschlag der beschriebenen Fälle trägt neben dem Exit-Code nach \goto{ADR-018}[adr:018]
+  eine Ursachenangabe mit einer Art und ihren Feldern,
+  etwa \type{stale}, \type{lease-held} oder \type{locked},
+  im Umschlag von \goto{ADR-035}[adr:035] und mit \type{--json} auch in der CLI.
+  Die Schnittstelle startet keinen Rebase von sich aus;
+  ein Konflikt nach Rebase oder Merge ist ein Ergebnis mit Exit-Code 0.
+  Das ADR ergänzt \goto{ADR-018}[adr:018], \goto{ADR-034}[adr:034]
+  und \goto{ADR-035}[adr:035].}
