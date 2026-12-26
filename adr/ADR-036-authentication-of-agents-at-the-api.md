@@ -9,19 +9,21 @@ on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420
 the author. It answers the second open question of chapter 9, the authentication and the expiry
 of access tokens for agents. STEMMA-423 adds a short note to chapter 9; the closing task of the
 map carries the decision fully into chapter 9 and creates the slices. It applies ADR-002,
-ADR-003, ADR-004, ADR-014 and ADR-024 to the server of ADR-034. It amends ADR-034 in one point:
-the server takes the key once at its start and, in an enforcing repository, does not start
-without one (decisions 2 and 8), where decision 5 of ADR-034 names the same places as for the
-CLI, which takes `--key` per command. ADR-034 notes the amendment in its history when this ADR is
-accepted. It also answers the questions that ADR-035 (decision 4) and ADR-037 (decision 4) hand
-to STEMMA-423 (decisions 3 and 4 below).
+ADR-003, ADR-004, ADR-014 and ADR-024 to the server of ADR-034 and ADR-035. ADR-035 (decision 2)
+already moved the key to the start of the server. This ADR amends ADR-034, decision 5, in one
+further point: in an enforcing repository a server that is not read-only does not start without
+a key (decision 8), where the CLI asks for `--key` only on the commands that sign. ADR-034 notes
+the amendment in its history when this ADR is accepted. It also answers the questions that
+ADR-035 (decision 4) and ADR-037 (decision 4) hand to STEMMA-423 (decisions 3 and 4 below).
 
 ## Context
 
 ADR-034 puts the server next to a working copy: the client starts it as a subprocess and speaks
 MCP to it over stdio, one process per client, bound at its start to one working copy and one
-actor, without state between two requests. The actor comes from `--actor` or `STEMMA_ACTOR` and
-the key from the same places as for the CLI. ADR-034 leaves open what a token adds for agents,
+actor, without state between two requests. The actor comes from `--actor` or `STEMMA_ACTOR`.
+ADR-035 (decision 2) takes the key from one option of the server at its start, refuses a key on a
+hardware token there in phase 6, and offers a read-only mode, `--read-only` (decision 9), with
+only the tools that change nothing. ADR-034 leaves open what a token adds for agents,
 and where (its consequences name this ticket).
 
 What already holds:
@@ -61,9 +63,9 @@ and a mode that looks like a boundary but is none.
    need a store, a lifetime and a revocation of its own. The server accepts no token from the
    client either, in the arguments of a tool or in its environment.
 2. **The credential of an agent is its register key, as for the CLI.** The server takes the key
-   at its start, from an option, as the commands of the CLI take `--key`, and signs with it as
-   they do, from a file or through the `ssh-agent` of the user (ADR-024: one secret per actor,
-   for the repository and the hub). The actor stays a
+   at its start, from its option (ADR-035, decision 2), and signs with it as the commands of the
+   CLI do with `--key`, from a file or through the `ssh-agent` of the user (ADR-024: one secret
+   per actor, for the repository and the hub). The actor stays a
    claim where the CLI takes a claim, and it is proven where the CLI proves it: an operation
    whose rule depends on who acts signs its record with the key, in the same way and with the
    same type of proof as the command (ADR-003, ADR-020). The proof binds the `sponsor` of the
@@ -88,9 +90,9 @@ and a mode that looks like a boundary but is none.
    - Operations and risk level: the role of the agent's register entry, bounded by the role of
      its sponsor, and the policy of the repository (ADR-003, ADR-004). The core enforces them
      where it enforces them for the CLI: in the steps that carry a proof, such as an approval,
-     the gate, a change of the register, or the override of a lease. The core refuses a purge
-     by an actor that is an agent before it asks the authorizer (ADR-014), whatever a tool
-     offers.
+     the gate, or a change of the register. Some operations the core refuses to every agent,
+     whatever a tool offers: the purge (ADR-014), the owner override, `--take-over`, `enforce`,
+     `remote pin`, and a change of the register entry of another identity (ADR-035, decision 4).
    - A narrower right for one task is a register entry of its own with a lesser role, co-signed
      by the sponsor like any other (ADR-004), not a narrowed token.
    - A list of tools that the MCP adapter offers, or a read-only switch (STEMMA-422), shapes what
@@ -103,9 +105,13 @@ and a mode that looks like a boundary but is none.
      lets it count: a change of the register is level 3 and needs a human owner (ADR-004), which
      an agent never is; a change of the visibility is a statement of a human owner (ADR-024);
      an agent has no account and manages no namespace (ADR-024); and a new working copy or
-     clone holds no right that the register does not give. A rule by kind would be advisory as
-     long as the actor is a claim, as the rule of the purge is (ADR-014), and would add a second
-     place where roles live (ADR-002).
+     clone holds no right that the register does not give. The operations that the core already
+     refuses to every agent either cannot be undone (the purge), override the rules of other
+     actors (the owner override, `--take-over`, a change of another entry), or switch the trust
+     of a repository on in one step (`enforce`, `remote pin`); for these the register would
+     come too late to count. The second group has a place where it counts, so a rule by kind
+     there would add nothing that the register does not already decide, and like every rule by
+     kind it would be advisory as long as the actor is a claim (ADR-014).
 5. **No request is judged from a state that the server keeps.** The server keeps no state between
    two requests (ADR-034, decision 6) and caches no answer of the authorizer and no state of a
    key. A request is judged as the same command of the CLI would be judged when it runs: a step
@@ -129,21 +135,26 @@ and a mode that looks like a boundary but is none.
    still holds it or not (ADR-024). The token appears in no result and no message that the
    server returns, and the server passes it to no other service. The hub sees the agent as it
    sees any key: through the register at the tip of `main`, without an account (ADR-024).
-7. **No OAuth for the local server.** MCP over stdio takes its credentials from the environment,
-   and the local server follows that. The sign-in of a hub stays the signed challenge of ADR-024
+7. **No OAuth for the local server.** MCP over stdio takes its credentials from the environment
+   of the process rather than from an authorization flow. The local server takes the key from
+   its start option, uses the `ssh-agent` socket of the user where the key lies there, and reads
+   no credential from any other variable. The sign-in of a hub stays the signed challenge of ADR-024
    and is no OAuth flow. If a later decision gives the API a wire over HTTP (ADR-034, under
    "Alternatives"), that decision answers how a caller authenticates there.
 8. **The server checks its binding when it starts, more strictly than the CLI.** In an enforcing
    repository the server reads the register of the base commit of the working copy that it is
-   bound to, the register that decision 5 reads for a local step, and refuses to start without
-   a key, if the actor names no register entry
-   with an active key, if the key is no active key of that entry, or if the `sponsor` of an
-   agent's actor line is not the sponsor of its entry, with a message that names the case. The
-   CLI asks for a key only on the commands that sign; the server asks at its start because a
-   model cannot supply a missing key in the middle of a session, and because a misconfigured
-   host should fail before a model has planned on it. The check grants nothing: decision 5
-   applies to every request after the start. In open mode the server starts with a claim, as
-   the CLI runs with one, and nothing is proven.
+   bound to, the register that decision 5 reads for a local step. It refuses to start if the
+   actor names no register entry with an active key, or if the `sponsor` of an agent's actor
+   line is not the sponsor of its entry. A server that is not read-only also refuses to start
+   without a key, or if the key is no active key of that entry; a key on a hardware token it
+   refuses in any case (ADR-035, decision 2). The message names the case. The CLI asks for a
+   key only on the commands that sign; the server asks at its start because a model cannot
+   supply a missing key in the middle of a session, and because a misconfigured host should
+   fail before a model has planned on it. A server with `--read-only` (ADR-035, decision 9)
+   offers no tool that signs, so it starts without a key, with the actor as a claim, as the
+   reading commands of the CLI run; if it is given a key, it checks it as above. The check
+   grants nothing: decision 5 applies to every request after the start. In open mode the server
+   starts with a claim, as the CLI runs with one, and nothing is proven.
 
 ## Threat cases
 
@@ -195,9 +206,11 @@ Cases that stay open, as for the CLI:
 - The server needs no code for authentication of its own apart from the check at its start
   (decision 8): it calls the authorizer and the sign-in that the commands of the CLI call,
   through `stemma-api` (ADR-034).
-- An agent whose key lies on a hardware token touches it for every proof and for every sign-in,
-  because the token of a hub is not kept between requests. A key in a file or an `ssh-agent`,
-  kept apart as ADR-004 describes, avoids that; the register accepts either type.
+- An agent's key for the server is a key in a file or an `ssh-agent`, kept apart as ADR-004
+  describes: the server refuses a key on a hardware token in phase 6 (ADR-035, decision 2). If
+  a later slice lets it announce the touch, every proof and every sign-in would need one,
+  because the token of a hub is not kept between requests.
+- A read-only server needs no key, so a host that only reads never holds a secret of the agent.
 - A request that signs in at a hub costs one sign-in, as one command of the CLI does.
 - The answer to "the authentication and expiry of access tokens" in chapter 9 is that the local
   API has no token, and that the server keeps the token of a hub, with the lifetime of ADR-024,
@@ -222,8 +235,8 @@ Cases that stay open, as for the CLI:
   and `session` and would bear rights for the lifetime of the process.
 - **Keeping the token of a hub for the lifetime of the process.** Rejected for now: it would be
   state between requests (ADR-034, decision 6), and a token that lives longer than one command is
-  more to lose. The trigger to revisit: a measured cost of the sign-in per request, or an agent
-  with a key on a hardware token.
+  more to lose. The trigger to revisit: a measured cost of the sign-in per request, or a slice
+  that admits a key on a hardware token to the server (ADR-035, decision 2).
 - **OAuth 2.1 for the local server.** Rejected: MCP leaves stdio out of its authorization, and the
   server has no audience to protect beyond its parent.
 
