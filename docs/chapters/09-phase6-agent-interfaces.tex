@@ -23,10 +23,17 @@ ein Prozess je Client, gebunden an einen \gl[actor]{Akteur} (\adr{034}).
 
 \startitemize
 \item Auswahl der Werkzeuge: Wie grob oder fein sind die Operationen?
+Vorgeschlagen ist ein Werkzeug je Operation, getrennt nach Lesen und Schreiben,
+ohne Werkzeuge für ganze Aufgaben (\adr{035}).
+Akteur, Arbeitskopie und Schlüssel legt der Start des Servers fest.
+Eine erste Liste von 28 Werkzeugen ist für den Arbeitsablauf eines Agenten gedacht;
+was Menschen vorbehalten bleiben soll, etwa \gl{owner-override}, \gl{purge}
+und Änderungen am \gl{actor-register}, bietet der Server nicht an.
+Jede Antwort trägt den Exit-Code und, wo es eines gibt, das Ergebnis von \type{--json}.
 \item Authentifizierung und Ablauf von Zugriffstoken für Agenten.
 Vorgeschlagen ist, dass der lokale Server kein eigenes Token hat:
 Wo die Kommandozeile einen Beweis verlangt, weist sich ein Agent mit dem Schlüssel
-seines Eintrags im \gl[actor-register]{Akteursregister} aus,
+seines Eintrags im Akteursregister aus,
 und der Server hält keinen Zustand, der ein Urteil über den Schlüssel vorwegnimmt.
 Das \gl{token} eines \gl[hub]{Hubs} behält der Server nur für die Anfrage,
 die es braucht (\adr{036}).
