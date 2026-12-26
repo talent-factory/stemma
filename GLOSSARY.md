@@ -351,6 +351,14 @@ actor, the operation, the exit code, and the entries of the operation log that t
 kept next to the operation log and never exchanged (ADR-037). (Aufrufprotokoll)
 _Avoid_: Audit log, operation log (for this record)
 
+**Cause**:
+The object that a failure of the agent interface, and of a command with `--json`, carries next
+to its exit code in the cases of ADR-039: a `kind`, such as `stale`, `lease-held` or `locked`,
+and the fields of that kind, so that a caller tells the cases of one code apart without reading
+the message. The cause of an error in the general sense, such as the source chain of an error,
+is not meant. (Ursachenangabe)
+_Avoid_: Error code, reason (for this object)
+
 ## Actors and permissions
 
 **Actor**:
@@ -408,13 +416,6 @@ The one actor that holds the lease of a branch and may write to it. On a hub it 
 the last record entry of that branch name, with a lease that runs from the time of the hub in
 that entry; a branch that was deleted has none (ADR-025). (Schreibinhaber)
 _Avoid_: Owner of a branch
-
-**Cause**:
-The object that a failure of the agent interface, and of a command with `--json`, carries next
-to its exit code: a `kind`, such as `stale`, `lease-held` or `locked`, and the fields of that
-kind, so that a caller tells the cases of one code apart without reading the message (ADR-039).
-(Ursache)
-_Avoid_: Error code, reason (for this object)
 
 **Owner override**:
 Taking a branch over before its lease expires. Only a human with the owner role may do it, signed

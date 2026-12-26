@@ -504,10 +504,12 @@ in einem Entwurf auf den neusten Stand.
   \goto{ADR-008}[adr:008], die Lease nach \goto{ADR-004}[adr:004]
   und die Schleife des Merge-Gates nach \goto{ADR-019}[adr:019];
   sonst wiederholen weder Adapter noch Schicht einen Aufruf, und keiner wartet auf eine Lease.
+  Den nächsten Schritt wählt der Agent.
   Ein Server, dessen Arbeitskopie einem anderen Akteur gehört, startet nicht,
   ausser mit \type{--read-only}.
-  Ein Fehlschlag trägt neben dem Exit-Code nach \goto{ADR-018}[adr:018] eine Ursache
-  mit einer Art und ihren Feldern, etwa \type{stale}, \type{lease-held} oder \type{locked},
+  Ein Fehlschlag der beschriebenen Fälle trägt neben dem Exit-Code nach \goto{ADR-018}[adr:018]
+  eine Ursachenangabe mit einer Art und ihren Feldern,
+  etwa \type{stale}, \type{lease-held} oder \type{locked},
   im Umschlag von \goto{ADR-035}[adr:035] und mit \type{--json} auch in der CLI.
   Die Schnittstelle startet keinen Rebase von sich aus;
   ein Konflikt nach Rebase oder Merge ist ein Ergebnis mit Exit-Code 0.

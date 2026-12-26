@@ -52,10 +52,12 @@ Vorgeschlagen ist, dass die Schnittstelle nichts im Rücken des Agenten zusammen
 und nichts von sich aus wiederholt (\adr{039}).
 Es bleibt bei der \gl{reference-lock},
 beim Vergleichen und Tauschen eines Zeigers, bei der \gl{lease}
-und beim \gl{merge-gate}, das als einzige Operation eine eigene Schleife hat.
-Ein Server startet nicht, wenn die Arbeitskopie einem anderen Akteur gehört.
-Ein Fehlschlag trägt neben dem Exit-Code eine \gl{cause}:
-\type{locked} für die Sperre, \type{stale} für einen Branch, den ein anderer bewegt hat,
+und beim \gl{merge-gate}, dessen Schleife als einzige für den Aufrufer sichtbar wiederholt.
+Ein Server startet nicht, wenn die Arbeitskopie einem anderen Akteur gehört,
+ausser mit \type{--read-only}.
+Ein Fehlschlag dieser Fälle trägt neben dem Exit-Code eine \gl{cause}:
+\type{locked} für die Sperre, \type{stale} für einen Zeiger, den ein anderer bewegt hat,
+\type{checked-out} für einen Branch in einem anderen Worktree,
 \type{lease-held} für die Lease eines anderen, \type{not-owner} für seine Arbeitskopie,
 und für das Merge-Gate \type{gate-conflict}, \type{not-checked}, \type{pull-moved}
 und \type{gate-contended}.
