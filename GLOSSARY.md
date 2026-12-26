@@ -409,6 +409,13 @@ the last record entry of that branch name, with a lease that runs from the time 
 that entry; a branch that was deleted has none (ADR-025). (Schreibinhaber)
 _Avoid_: Owner of a branch
 
+**Cause**:
+The object that a failure of the agent interface, and of a command with `--json`, carries next
+to its exit code: a `kind`, such as `stale`, `lease-held` or `locked`, and the fields of that
+kind, so that a caller tells the cases of one code apart without reading the message (ADR-039).
+(Ursache)
+_Avoid_: Error code, reason (for this object)
+
 **Owner override**:
 Taking a branch over before its lease expires. Only a human with the owner role may do it, signed
 and with a reason; it leaves an entry in the operation log that names no commit, so the purge never
