@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 
-**Amends:** ADR-018, ADR-037
+**Amends:** ADR-004, ADR-018, ADR-035, ADR-037
 
 Proposed in STEMMA-425, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
 on ADR-034 to ADR-037 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). It
@@ -10,9 +10,15 @@ waits for the author. It answers the last item of the scope of chapter 9, the li
 per actor, the open item of ADR-036 on how such a limit counts an agent whose actor is a claim,
 and the question of ADR-035 (decision 7) on the code of the answer. STEMMA-425 adds a short note
 to chapter 9; the closing task of the map carries the decision fully into chapter 9 and creates
-the slices. It amends ADR-018 in one point, a further case of code 6 (decision 6), and ADR-037 in
-one point, the line `limited` of an entry (decision 7); both note the amendment in their history
-when this ADR is accepted.
+the slices. It amends four decisions, each of which notes the amendment in its history when this
+ADR is accepted:
+
+- ADR-004, the format of the policy file: version 3 with the line `limit` (decision 6).
+- ADR-018: a limit that is reached is a further case of code 6 (decision 7).
+- ADR-035, decision 6: the envelope of a tool gains the field `limit` (decision 7).
+- ADR-037: the line `operation` names the operation of the layer, one per tool (decision 3); an
+  entry gains the line `limited` (decisions 7 and 8); and an entry with that line names an
+  operation that did not run (decision 7).
 
 ## Context
 
@@ -29,24 +35,25 @@ What already holds:
   for an agent, the sponsor of that entry; a server that is not read-only also holds that key
   (ADR-036, decision 8). Per call it checks nothing about the actor (ADR-036, decision 3).
 - The call log of ADR-037 records every call through the MCP server, reads included: the time,
-  the actor line, the process, the operation of the layer, and the exit code. It is one log for
-  all worktrees of a repository, written under a lock of its own, and the server checks before
-  every operation that it can take an entry (ADR-037, decisions 1, 2, 5 and 8). Its
-  consequences note that a limit per actor can count from it.
-- The tools are split by what they do to the repository, and the operation of the layer is one
-  per tool (ADR-035, decisions 1 and 3). The read-only mode offers only the tools that change
-  nothing (ADR-035, decision 9). A tool answers with an envelope that carries the exit code of
-  ADR-018, and a limit per actor answers as a result of the tool, not as an error of the
-  transport (ADR-035, decisions 6 and 7). The adapter does not retry.
+  the actor line, the process, the operation, and the exit code. It is one log for all
+  worktrees of a repository, written under a lock of its own, and the server checks before
+  every operation that it can take an entry; the entry is written after the operation (ADR-037,
+  decisions 1, 2, 5 and 8). Its consequences note that a limit per actor can count from it.
+- The tools are split by what they do to the repository, one tool per operation of the API
+  (ADR-035, decisions 1 and 3). The read-only mode offers only the tools that change nothing
+  (ADR-035, decision 9). A tool answers with an envelope that carries the exit code of ADR-018,
+  and a limit per actor answers as a result of the tool, not as an error of the transport
+  (ADR-035, decisions 6 and 7). The adapter does not retry.
 - Code 6 is "retry later": a held lock, or a writer that lost every race for a number; a later
   call can succeed (ADR-018).
 - The policy of a repository is the file `.stemma-policy` of the base commit, level 3, so only a
   human owner changes it (ADR-003, ADR-004). It already holds values that the code bounds, such
-  as the duration of a lease (ADR-004, rule 1). A namespace policy is combined with it, and the
-  smaller of two bounds such as `reservation` and `max-unverified` wins (ADR-027).
+  as the duration of a lease (ADR-004, rule 1). A namespace policy is combined with it for the
+  verdict about `main`, but the lease and the levels of the operations stay with the policy of
+  the repository (ADR-027).
 - A hub limits the requests without a valid token and answers them with 429 and `Retry-After`
   (ADR-023). The client keeps the seconds of `Retry-After` (ADR-028), and the commands that
-  reach a hub end with code 6 on a 429 (ADR-030).
+  reach a hub end with code 6 on a 429 (ADR-030 and chapter 12 for `fetch` and `push`).
 
 The research note reports (sections 5 and 7): the MCP specification requires a server to
 rate-limit tool calls and names no unit and no number. GitHub limits per user, per installation
@@ -60,8 +67,7 @@ What a local limit is for therefore follows from what it cannot be. It cannot st
 means harm: the agent runs as the operating system user, reaches the CLI with a shell, and can
 start the server again with another actor in open mode (ADR-003). It can stop a loop: a model that
 calls the same tool again and again, writes commit after commit, or polls a hub, and so fills the
-operation log and the call log, runs up the cost of its host, and sends a hub requests that no
-person asked for.
+operation log, runs up the cost of its host, and sends a hub requests that no person asked for.
 
 ## Decision
 
@@ -79,19 +85,25 @@ person asked for.
    process between two requests (ADR-034, decision 6), so a process that is stopped and started
    again keeps its count, and two processes of one actor in two worktrees count together, since
    they share one call log (ADR-037, decision 1). A clone has a call log of its own, so the calls
-   in two clones are counted apart. The count reads without the lock of the call log, as the
-   check does: two processes of one actor that call at the same moment may both pass, so the
-   limit can be exceeded by one call per process and window. A brake allows that.
+   in two clones are counted apart. A call is counted only once its entry is written, after its
+   operation (ADR-037, decision 5), so the calls of the actor that are in flight when another
+   call is checked are not yet counted: the limit can be exceeded by as many calls as the actor
+   has in flight at once, in all its processes. Taking the lock of the call log for the count
+   would not close that gap, and a brake allows it.
 3. **What is counted: calls, and among them writes.** Every entry of the call log counts as a
-   call, a failed call and a call refused by the authorizer included: a loop of failing calls is
-   the loop the limit is for. An entry with the line `limited` (decision 7) does not count, so
-   an agent that is refused and tries again too soon does not push its own window forward. A
-   call is a write if its operation belongs to a tool of the groups "Writes to the working copy
-   and the branches", "Pull requests and checks", or "Exchange with a hub" of ADR-035 (decision
-   3). The two reads that take a snapshot, `status` and `diff_working_copy`, count as reads: the
-   snapshot records the work of the agent rather than a change it asks for, and an agent that
-   checks its working copy after every edit must not spend its writes on it. The class belongs
-   to the operation of the layer, which ADR-035 (decision 1) makes one per tool, so an entry is
+   call, a failed call and a call refused by the authorizer or by a hub included: a loop of
+   failing calls is the loop the limit is for. An entry that the local limit refused (the line
+   `limited actor` or `limited sponsor`, decision 7) does not count, so an agent that is refused
+   and tries again too soon does not push its own window forward. A call is a write if its
+   operation belongs to a tool of the groups "Writes to the working copy and the branches",
+   "Pull requests and checks", or "Exchange with a hub" of ADR-035 (decision 3). The two reads
+   that take a snapshot, `status` and `diff_working_copy`, count as reads: the snapshot records
+   the work of the agent rather than a change it asks for, and an agent that checks its working
+   copy after every edit must not spend its writes on it. The class belongs to the operation of
+   the layer, which ADR-035 (decision 1) makes one per tool. This ADR therefore has the line
+   `operation` of ADR-037 name the operation of the layer rather than the command: a command
+   with one form keeps its name (`commit`, `op-log`), and a command with several forms names the
+   form, as its tool does (`branch-list`, `branch-create`, `diff-working-copy`). An entry is then
    classed by its line `operation` alone, and the classes of the operations are fixed in the
    layer. A tool added later names its class in its slice, and until then counts as a write.
    Bytes are not counted: the call log records no result (ADR-037, decision 4), and the sizes of
@@ -127,39 +139,47 @@ person asked for.
    the MCP endpoint of GitLab (60 to 600 a minute) and below the 80 writes a minute of GitHub.
    The numbers are a first guess to be measured with a real session of an agent, as the size of
    the operation log was (ADR-011).
-6. **The policy sets them, within bounds that the code fixes.** A line of `.stemma-policy`
-   replaces one default: `limit <scope> <class> <count> <window>`, for example
+6. **The policy of the repository sets them, within bounds that the code fixes.** A line of
+   `.stemma-policy` replaces one default: `limit <scope> <class> <count> <window>`, for example
    `limit actor writes 60 minute` or `limit sponsor calls 5000 hour`, with the scope `actor` or
-   `sponsor`, the class `calls` or `writes`, a count from 1 to 10,000 a minute or 100,000 an
-   hour, and the window `minute` or `hour`. A policy cannot switch a limit of an actor off, as
-   the MCP specification asks a server to limit; it can set a limit of a sponsor where the
-   default has none. The line is new, so it comes with version 3 of the format
-   (`stemma-policy 3`), as `demand-namespace-owners` came with version 2 (ADR-004). A namespace
-   policy may carry the same lines, and of two values the smaller wins, as for `reservation` and
-   `max-unverified` (ADR-027). The server reads the policy of the base commit for every request
-   (ADR-034, decision 6), as it reads the register (ADR-036, decision 5), so a changed limit acts
-   from the next request whose base commit holds it. The policy file is level 3 (ADR-004), so an
-   agent cannot raise its own limit, and the limit is visible to every reader of the history.
+   `sponsor`, the class `calls` or `writes`, and the window `minute` or `hour`. The count is at
+   least 1, and at most 10,000 for the window `minute` and 100,000 for `hour`. Each limit acts on
+   its own, so a value per hour below the one per minute is allowed, and the smaller one then
+   acts first. A policy cannot switch a limit of an actor off, since the MCP specification
+   requires a server to limit; it can set a limit of a sponsor where the default has none. The
+   line is new, so it comes with version 3 of the format (`stemma-policy 3`), as
+   `demand-namespace-owners` came with version 2 (ADR-004). The limits stay with the policy of
+   the repository, as the lease does (ADR-027): a namespace policy carries no `limit` line, and
+   the server never needs a namespace policy that a clone may have fetched long ago. Since the
+   server keeps no state between two requests (ADR-034, decision 6), it reads the policy of the
+   base commit for every request, as it reads the register (ADR-036, decision 5), so a changed
+   limit acts from the next request whose base commit holds it. The policy file is level 3
+   (ADR-004), so an agent cannot raise its own limit, and the limit is visible to every reader of
+   the history.
 7. **A call over the limit is answered with code 6 and a hint when to retry.** The operation does
    not run. The answer is a result of the tool with `isError` and code 6, as ADR-035 (decision 7)
    asks; code 6 already means "a later call can succeed" (ADR-018), and the commands of the CLI
-   end with code 6 on a 429 of a hub (ADR-030), so a caller that treats 6 as "wait and retry"
-   needs no new rule. This amends ADR-018: a limit that is reached is a further case of code 6.
-   The envelope of ADR-035 (decision 6) gains the field `limit`, present only in this answer:
+   end with code 6 on a 429 of a hub, so a caller that treats 6 as "wait and retry" needs no new
+   rule. This amends ADR-018: a limit that is reached is a further case of code 6. The envelope
+   of ADR-035 (decision 6) gains the field `limit`, present only in this answer:
 
    ```json
    {"schema": 1, "code": 6,
     "message": "stemma: limit reached: 30 writes per minute for agent claude-1; retry in 12 s",
-    "limit": {"scope": "actor", "class": "writes", "count": 30, "window": 60,
+    "limit": {"scope": "actor", "class": "writes", "allowed": 30, "window": 60,
               "retry_after": 12}}
    ```
 
+   `allowed` is the number that the limit allows in the window, not the number of calls made, and
    `window` is in seconds. `retry_after` is the number of whole seconds, at least 1, until the
-   oldest counted entry of the window that was reached leaves it; if several limits are reached,
-   the field names the one with the longest wait. A new field does not raise `schema` (ADR-018).
-   The field tells a client what the message tells a person, so that a program need not read
-   the text. The server does not wait and does not retry (ADR-035, decision 7); waiting is the
-   choice of the client, which knows whether the person is waiting too.
+   count of the window falls below the limit again, that is until the entry that stands at the
+   place *count − allowed + 1* from the oldest leaves the window; after an overshoot (decision 2)
+   that is a later entry than the oldest. If several limits are reached, the field names the one
+   with the longest wait. A new field does not raise `schema` (ADR-018). The field tells a client
+   what the message tells a person, so that a program need not read the text. The server does
+   not wait and does not retry (ADR-035, decision 7); waiting is the choice of the client, which
+   knows whether the person is waiting too.
+
    The refused call writes its entry in the call log like every call (ADR-037, decision 2), with
    code 6 and one more line after `code`, which this ADR adds to the entry of ADR-037 before its
    slice builds the format:
@@ -169,22 +189,28 @@ person asked for.
    ```
 
    The line names the limit as the policy line does; a limit of a hub is `limited hub`
-   (decision 8). It tells a refusal by the limit from a held
-   lock, which is code 6 as well, and it keeps the refusal out of the count (decision 3).
+   (decision 8). It tells a refusal by a limit from a held lock, which is code 6 as well, and it
+   keeps a refusal by the local limit out of the count (decision 3). Such an entry names an
+   operation that did not run, which ADR-037 (decision 5) says the call log never does; the line
+   says so, as the code of a call that the authorizer refused does. ADR-037 reads, once this ADR
+   is accepted, that the call log never names an operation as run that did not run.
 8. **A limit of the hub reaches the agent in the same form.** The local limit counts before a
    request leaves the machine, and it does not protect a hub: the hub limits what reaches it, by
-   its own rules, and answers 429 with `Retry-After` (ADR-023). A tool that reaches a hub
-   (those whose `openWorldHint` is true, ADR-035, decision 3) answers such a 429 with code 6, as
-   the command does (ADR-030), and with the field `limit` set to
-   `{"scope": "hub", "retry_after": N}`, with the seconds of `Retry-After` (ADR-028); the hub
-   says no more, so the other fields are absent.
-   Its entry in the call log carries the line `limited hub`, and it is not counted either. A 503
-   with `Retry-After` is a busy hub, not a limit, and keeps code 6 without the field. The two
-   limits are counted apart and neither knows the other: a call that passes the local limit may
-   meet the limit of the hub. Which requests a hub limits, by what unit, and whether it limits a
-   key with a valid token per actor of the register, is the hub's matter; ADR-023 names only the
-   limit on requests without a valid token. An agent without a clone has no local server and no
-   call log, so only the hub can limit it; its requests are the question of STEMMA-427.
+   its own rules, and answers 429 with `Retry-After` (ADR-023). A tool that reaches a hub (those
+   whose `openWorldHint` is true, ADR-035, decision 3) answers such a 429 with code 6, as the
+   command does, and with the field `limit` set to `{"scope": "hub", "retry_after": N}`, with the
+   seconds of `Retry-After` as the hub gives them (ADR-028); the hub says no more, so the other
+   fields are absent. Its entry in the call log carries the line `limited hub`. Unlike a refusal
+   by the local limit, that call ran: it reached the hub, and a tool of a pull request may have
+   written its statement and its entry of the operation log before it was sent. It therefore
+   counts, as a call and, for a write, as a write, so that a loop against a hub that refuses it
+   meets the local limit too. A 503 with `Retry-After` is a busy hub, not a limit, and keeps
+   code 6 without the field. The two limits are counted apart and neither knows the other: a
+   call that passes the local limit may meet the limit of the hub. Which requests a hub limits,
+   by what unit, and whether it limits a key with a valid token per actor of the register, is
+   the hub's matter; ADR-023 names only the limit on requests without a valid token. An agent
+   without a clone has no local server and no call log, so only the hub can limit it; its
+   requests are the question of STEMMA-427.
 
 ## Consequences
 
@@ -195,15 +221,21 @@ person asked for.
   where it writes a call log, so the limit and the log come in the same slice or the limit after
   it.
 - A call costs one more read of the call log, back to the start of the longest window. With the
-  defaults this is up to 2,400 entries of one actor, and the entries of all other actors of the
-  repository in the same hour, each a small file. The cost is to be measured with the slice; the
-  trigger to keep a summary of counts next to the log is a measured cost that a client notices.
+  defaults this is up to 2,400 counted entries of one actor and the entries of all other actors
+  of the repository in the same hour, each a small file, plus every refused entry of that hour.
+  The cost is to be measured with the slice.
+- The limit bounds the operations of a loop, not its entries. An agent that ignores
+  `retry_after` and calls at once again runs no operation, but each refused call still writes
+  an entry of a few hundred bytes and reads the window. Such a client is the trigger to keep a
+  summary of counts next to the log and to bound the entries of refusals (see "Open items").
 - A model sees the limit as a result with a code and a hint, the variant that the research note
   recommends, and the same form for a limit of the server and of a hub.
 - The limit stops a loop of a well-meaning agent. It does not stop an agent that runs the CLI in
   a shell, that starts its server under another name in open mode, or that writes the call log
   itself; the call log is no boundary either (ADR-037).
 - In a repository without a policy line the defaults hold, also in open mode.
+- The slice that brings version 3 of the policy format changes the tests that use
+  `stemma-policy 3` as an example of an unknown version today.
 
 ## Alternatives
 
@@ -225,6 +257,9 @@ person asked for.
   may act, not how often, and a change of it is a co-signed level 3 statement per agent. The
   policy sets one limit for all actors. The trigger to revisit: an agent that needs a limit of
   its own.
+- **The limit in a namespace policy as well, the smaller value winning.** Rejected: a limit is a
+  value of the run time, like the lease, which ADR-027 leaves with the policy of the repository,
+  and a local server would count by the namespace policy that its clone fetched last.
 - **The limit as an option of the server or in the configuration of the host.** Rejected as the
   source of the limit: whoever configures the host may be the process that the limit is meant
   to brake, and the policy is level 3. An option that can only lower a limit for one process is
@@ -235,9 +270,9 @@ person asked for.
 - **The server waits and retries by itself.** Rejected: the adapter does not retry (ADR-035,
   decision 7), and a tool that blocks without a sign of why is what ADR-035 (decision 2) avoids
   for a hardware token.
-- **A code of its own for a limit.** Rejected: code 6 means "retry later" already, the CLI uses it
-  for a 429 of a hub, and the field `limit` and the line `limited` tell a limit from a lock. The
-  open point of ADR-018 on a code for a lock that does not clear stays where it is.
+- **A code of its own for a limit.** Rejected: code 6 means "retry later" already, the CLI uses
+  it for a 429 of a hub, and the field `limit` and the line `limited` tell a limit from a lock.
+  The open point of ADR-018 on a code for a lock that does not clear stays where it is.
 - **A limit of the CLI as well.** Rejected: its reads have no actor, it writes no call log
   (ADR-037), and a person at the command line is not a loop. The trigger to revisit is the one
   of ADR-037: an agent host that runs the CLI as its tool.
@@ -245,8 +280,9 @@ person asked for.
 ## Open items
 
 - The numbers of the defaults, measured with a real session of an agent.
+- A bound on the entries that refused calls write, for a client that ignores `retry_after`, and
+  a summary of counts next to the call log, if the count costs too much.
 - An option of the server that lowers a limit for one process, never raises it.
 - Whether a hub limits requests with a valid token per actor of the register, and whether
   ADR-023 then names that 429 as well; for agents without a clone with STEMMA-427.
 - Whether `op calls` (ADR-037, decision 10) shows how much of each limit an actor has used.
-- A summary of counts next to the call log, if the count costs too much.

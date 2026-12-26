@@ -353,8 +353,9 @@ _Avoid_: Audit log, operation log (for this record)
 
 **Limit per actor**:
 The number of calls, and of writes among them, that one actor may make through the agent
-interface in a minute and in an hour, counted from the call log and set by the policy within
-bounds of the code; a brake on a loop, not a boundary (ADR-038). (Aufruflimit)
+interface in a minute and in an hour, counted from the call log and set by the policy of the
+repository within bounds of the code; the policy may also set one for all agents of a sponsor. A
+brake on a loop, not a boundary (ADR-038). (Aufruflimit)
 _Avoid_: Rate limit, quota (for this limit)
 
 ## Actors and permissions
