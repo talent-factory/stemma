@@ -74,16 +74,24 @@ agent that keeps its clone between tasks pays the clone once.
    stream of ADR-023: the commit, every tree on the path, and the object at its end, a tree or a
    blob; for an empty path, the commit and its root tree. The stream has the order, the framing,
    and the check of a fetch, so the client checks each object against the ID that its parent
-   names, and the commit against the list of references.
-   - `at` is the current tip of the reference, or an earlier value of that reference that the
-     record of the hub names, as long as the store holds it. An agent that reads many files of
-     one commit reads them all at one `at`, while `main` moves. The hub checks `at` against the
-     record, not by a walk, which keeps the rule of ADR-023 that no object is served by its ID
-     alone. A commit that the record does not name for the reference is refused as `unknown-at`;
-     a purged commit, or a path below it that a purge removed, is refused as `gone`, as a fetch
-     finds it missing.
-   - A path that does not exist in the tree is refused as `no-path`, with the last tree on the
-     path that does, so that the agent sees what is there.
+   names, and the commit against the ID that it named as `at`: the current tip from the list of
+   references, an earlier value from the record entries, which it reads with
+   `POST <repo>/record/range` (ADR-023).
+   - `at` is the current tip of the reference, or, for `main` alone, an earlier value of `main`
+     that the record of the hub names after the last rewind of `main`. An agent that reads many
+     files of one commit reads them all at one `at`, while `main` moves. After the first push
+     `main` moves only through the gate, onto an `M` with the single parent `T` (ADR-025), and
+     it rewinds only for a purge (ADR-014); so every value since the last rewind is an ancestor
+     of the tip, and the hub checks `at` against the record instead of by a walk while it keeps
+     the rule of ADR-023 that it serves only what a reference reaches. A branch can be moved
+     elsewhere by its write owner, so for a branch, and for a tag, `at` is the current tip.
+   - A commit that is not allowed as `at` is refused with the error `unknown-at`; a value of
+     `main` from before its last rewind, or an object that a purge removed below `at`, with the
+     error `gone`. Neither says whether the store holds the object unnamed, as the refusal of a
+     `want` does not (ADR-023).
+   - A path that does not exist in the tree is refused with the error `no-path`, which names the
+     path and the ID of the last tree on it that exists. The agent reads that tree with the
+     shorter path.
    - The read is a reading request as a fetch is: without a token for a public repository, with
      the sign-in of ADR-024 for a private one, and with `not-readable` for a requester who may
      not read (ADR-023). It writes nothing and takes no lock.
@@ -93,19 +101,22 @@ agent that keeps its clone between tasks pays the clone once.
    `POST <repo>/api/preview` names the pull request by the hash of its opening and answers with
    the answer of `Repository::preview_main`: `merge` with the tip `T` and the ID of the tree of
    `M`, `landed` with `T`, or `refused` with its reason and, where there is one, `T`. An answer
-   `merge` is followed by an object stream with the objects of the merge tree that the store of
-   the hub lacks, which are exactly the contents of the overlay of ADR-031. The agent checks that
-   they hash to the tree that the answer names, uploads them with `M`, and so the hub stores
-   nothing it computed. Property 4 of ADR-025 stays open for a later need; this request does not
-   use it. The preview is a reading request with the same access as decision 3: the objects are
-   computed from the head and from `T`, which the requester may read.
+   `merge` is followed by an object stream with every tree and blob of the merge tree that the
+   tree of `T` and the tree of the head do not hold at the same path, the comparison by path
+   that a fetch uses as well. The hub does not ask its store which of them it holds, so the
+   answer does not tell whether the store holds an object unnamed, such as one of a refused push
+   (ADR-023). The agent checks that they hash to the tree that the answer names, uploads them
+   with `M`, and so the hub stores nothing it computed. Property 4 of ADR-025 stays open for a
+   later need; this request does not use it. The preview is a reading request with the same
+   access as decision 3: the objects are computed from the head and from `T`, which the
+   requester may read.
 5. **A merge without a clone is the merge of a pull request into `main`, and the gate checks it
    again.** The agent opens and, where it may, approves with the statements of ADR-025, which it
    signs and submits with the existing request. It asks for the preview, builds `M` with the
-   parents `T` and the head, the tree of the answer, and its own actor line, uploads `M` with the
-   objects of decision 4, and signs the move of `main`. The gate on the hub runs the same verdict
-   on its own state and refuses an `M` whose tree is not the merge (`not-the-merge`) or whose
-   `T` moved (`Stale`). The trust that ADR-015 names is therefore bounded: a wrong or stale
+   single parent `T`, the tree of the answer, and its own actor line, as a clone does
+   (ADR-025), uploads `M` with the objects of decision 4, and signs the move of `main`. The gate
+   on the hub runs the same verdict on its own state and refuses an `M` whose tree is not the
+   merge (`not-the-merge`) or whose `T` moved (`Stale`). The trust that ADR-015 names is therefore bounded: a wrong or stale
    preview costs a refusal and a new attempt, never a wrong `main`. The preview is no approval
    (ADR-031, decision 4). A merge of one branch into another branch than `main` is not offered;
    the gate judges only `main`, and an agent that needs it works in a clone.
@@ -114,9 +125,12 @@ agent that keeps its clone between tasks pays the clone once.
    reserved name, and a tighter name rule breaks names that exist. The two requests and their
    answers form the next protocol number at the time of the slice (property 6 of ADR-025). The
    messages of number 1 keep their form and their number, so a client that does not use the new
-   requests is not affected, and a hub that does not know them answers `unsupported-version`
-   (ADR-023). The reasons `unknown-at`, `gone`, and `no-path` are reasons of an error of the
-   protocol with status 404, like `unknown-want`.
+   requests is not affected. A hub of number 1 has no route below `<repo>/api/` and answers 404
+   without a message of the protocol; the client reports that the hub does not offer the
+   request, and does not take it for a missing repository, which has the error `not-readable`.
+   A hub of the new number answers a request below `<repo>/api/` that it does not know with
+   `unsupported-version`. `unknown-at`, `gone`, and `no-path` are kinds of the error message,
+   each with its fact lines, and travel with status 404, like `unknown-want` (ADR-023).
 7. **The hub answers in protocol messages, not in the JSON of the API.** The requests are
    messages of `stemma_core::protocol`: lines and the object stream, read by the strict readers
    of ADR-023. The hub therefore needs neither `stemma-api` nor its encoders, which answers the
@@ -131,9 +145,9 @@ agent that keeps its clone between tasks pays the clone once.
    (ADR-002); its signature binds each of them to its key and its register entry. It has no
    operation log and so no anchor (ADR-026); the record is protected by the chain and the key of
    the hub, not by an anchor of the agent. Whether the hub logs reads for its operator is a
-   matter of the hub and outside the protocol. The requests count against the limits of the hub
-   like every other request (ADR-023, STEMMA-425); a preview costs a verdict, which the hub
-   bounds (ADR-031).
+   matter of the hub and outside the protocol. The requests count against the bounds of the hub
+   like every other request, with 429 and 503 (ADR-023); a preview costs a verdict, which the
+   hub bounds (ADR-031).
 9. **The triggers to build.** Any one of these opens the slice:
    - an agent host that offers no disk for a clone, used for this project or for a user of it;
    - a measured clone or fetch at the start of a task that an agent cannot avoid by keeping its
@@ -155,9 +169,9 @@ agent that keeps its clone between tasks pays the clone once.
 - An agent without a clone downloads the merge tree once and uploads it once. For a merge that
   changes few files that is a few objects; a merge that rewrites many files costs their bytes
   twice.
-- An agent without a clone cannot browse history beyond the values of a reference in the
-  record; it reads states, not a log.
-- The protocol gains two requests and three reasons under a new number, and the hub keeps no
+- An agent without a clone cannot browse history beyond the current tips and the values of
+  `main` in the record; it reads states, not a log.
+- The protocol gains two requests and three kinds of error under a new number, and the hub keeps no
   state between two requests (ADR-023).
 
 ## Alternatives
@@ -177,8 +191,11 @@ agent that keeps its clone between tasks pays the clone once.
 - **A shallow fetch (one commit and its trees).** Rejected: a fetch rests on the rule that who has
   a commit has everything below it (ADR-015, ADR-023), and a clone with a cut history would break
   the `have` of every later fetch.
-- **Reading only at the current tip.** Rejected: on a `main` that moves several times an hour an
-  agent that reads many files would restart its reads at every move.
+- **Reading only at the current tip.** Rejected for `main`: on a `main` that moves several times
+  an hour an agent that reads many files would restart its reads at every move.
+- **Any earlier value that the record names, of every reference.** Rejected: an earlier value of
+  a branch that was moved elsewhere, or of a deleted name, is reachable from no reference, and
+  serving it would widen the rule of ADR-023.
 - **The answers of the hub in the JSON of the API.** Rejected: the hub would need `stemma-api`
   and a second format next to the protocol, and the strict readers of ADR-023 would not cover it.
 

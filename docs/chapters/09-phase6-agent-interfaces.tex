@@ -54,7 +54,7 @@ Phase 5 baut sie nicht, legt aber die Richtung fest, die Phase 6 beim Bauen best
 Auf Anfrage würde der Hub dann den \gl{tree} des \gl[clean-merge]{sauberen Merges}
 und eine Vorschau des Urteils des \gl[merge-gate]{Merge-Gates} berechnen;
 der Agent baut den \gl{merge-commit} selbst, lädt ihn hoch
-und signiert ein gewöhnliches \gl{ref-update} (\in{Kapitel}[chap:phase5]).
+und signiert ein gewöhnliches Ref-Update (\in{Kapitel}[chap:phase5]).
 Der Hub erzeugt also keinen Commit und signiert nie für einen Akteur.
 Die Grenzen: Ein Akteur ohne Klon hat kein Operation Log und damit keinen \gl{anchor},
 die \gl[record-of-ref-updates]{Aufzeichnung} des Hubs ist die einzige Spur seiner Handlungen,
@@ -64,11 +64,12 @@ und die Anfragen für Agenten ohne Klon erst folgen, wenn ein Auslöser erreicht
 etwa ein Agent ohne Platz für einen Klon (\adr{040}).
 Die Anfragen liegen schon fest.
 Ein Commit ohne Klon braucht keine neue: Der Agent lädt seine neuen Objekte hoch
-und signiert ein Ref Update seines \gl[branch]{Branches}.
-Das Lesen nennt eine Referenz, einen ihrer Stände und einen Pfad
+und signiert ein \gl{ref-update} seines \gl[branch]{Branches}.
+Das Lesen nennt eine Referenz, ihren Stand und einen Pfad
 und erhält den Commit, die Trees des Pfads und das Objekt am Ende als \gl{object-stream}.
 Die Vorschau wird eine Anfrage, deren Antwort die Objekte des Merge-Trees mitbringt;
-der Agent lädt sie mit seinem Merge-Commit wieder hoch, der Hub speichert nichts davon.
+der Agent lädt sie mit dem Commit, den er daraus baut, wieder hoch;
+der Hub speichert nichts davon.
 Das Gate prüft den Merge erneut,
 eine falsche oder veraltete Vorschau kostet also eine Abweisung, nie ein falsches \type{main}.
 \stopitemize
