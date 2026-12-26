@@ -37,38 +37,50 @@ operations and merges them afterwards (research note, section 6). What holds:
   same swap (`StaleHead`, `StaleWorkingCopy`, ADR-008). `commit` fails with `BranchMoved` if the
   branch is not at the parent of the working-copy commit, and names `rebase` as the way to bring
   the two together (ADR-010). All of them are code 1.
-- **One write owner per branch.** In a repository whose register lists more than one actor, the
-  first writing operation on a branch takes its lease, and every later one renews it; another
-  actor whose role may write gets `Held`, with the holder and the end of the lease, until the
-  lease expires. Only a human with the role owner overrides a lease (ADR-004, rules 1 and 2). This
-  is code 1. There is no lease in open mode and none on a protected branch.
+- **A branch is checked out in one worktree at most.** A `switch` to a branch that another
+  worktree has checked out fails with `CheckedOut`, which names that worktree (ADR-009); code 1.
+  Two agents in two worktrees therefore never have the same branch checked out.
+- **One write owner per branch, as a target.** ADR-004 (rule 1) lets the first writing operation
+  on a branch take its lease and every later one renew it, in a repository whose register lists
+  more than one actor; there is no lease in open mode and none on a protected branch. Today only
+  `lease take` and `lease override` take a lease, and `commit`, `track`, and the commands that
+  move a pointer neither take nor check one (chapter 7). Locally an agent meets the lease of
+  another actor in two places: `lease take`, which fails with `Held` and names the holder and the
+  end of the lease, and `pr open`, which fails with `NotWriteOwner` and names only the branch.
+  Only a human with the role owner overrides a lease (ADR-004, rule 2). On a hub the write owner
+  of an unprotected branch is the identity of the last record entry of its name, and the hub
+  refuses another sender with `leased`, which names that identity of the register and the end of
+  the lease by the time of the hub (ADR-025). All of these are code 1.
 - **One actor per working copy.** A snapshot saves whatever is in the directory, so a command of
   another actor would save the changes of the owner under its own name. The file `working-copy`
   names its owner, and a command of another actor that would take a snapshot is refused with
-  `NotOwner` before it reads a file; an agent is told to ask a human and is never offered
-  `--take-over` (ADR-010). This is code 1.
+  `NotOwner` before it reads a file; an agent is told to stop and ask a human, and is never
+  offered `--take-over` (ADR-010). This is code 1.
 - **The merge gate is an optimistic loop.** It reads the tip of `main`, merges the change onto
-  it, applies the rule of the risk level, and moves `main` by compare and swap; on `Stale` or
-  `Locked` it starts again, and after 8 attempts it gives up with `Contended`, code 6. A merge
-  onto the tip that is not clean is refused with `Conflict` and goes back to its author, who
-  rebases; after a move of `main`, a check of level 2 or 3 counts no longer (`NotChecked`); a
-  head that differs from the opening is `BranchMoved` (ADR-019). With a hub, the gate repeats its
-  loop across the network, bounded, and signs again each time (ADR-025).
-- **A stale ref update is typed.** A hub answers an update whose `previous` does not match with
-  `stale`, which names every such reference with the hash of its last record entry and its
-  commit (ADR-025). The write owner of an unprotected branch on a hub is the actor of its last
-  record entry, with the lease running from the time of the hub (ADR-004, rule 1).
+  it, applies the rule of the risk level, and moves `main` by compare and swap; on `Stale`, on
+  `Locked`, or when a purge removed its commit, it starts again, and after 8 attempts it gives up
+  with `Contended`, code 6. A merge onto the tip that is not clean is refused with `Conflict` and
+  goes back to its author, who rebases; after a move of `main`, a check of level 2 or 3 counts no
+  longer (`NotChecked`); a head that differs from the opening is `BranchMoved` (ADR-019). These
+  leave the pull request open, and a branch has at most one open pull request (`AlreadyOpen`).
+  With a hub, the gate repeats its loop across the network, bounded, signs again each time, and
+  gives up with a `Contended` of its own (ADR-025). The codes of the gate and of the lease are
+  mapped in `stemma-cli` today, not in `stemma-core::failure`.
+- **A stale ref update is typed.** A hub answers an update whose `previous` or `old` does not
+  match with `stale`, which names every such reference with the hash of its last record entry and
+  the commit the hub has, either of which may be absent; the expected value is the one of the
+  sender's own update (ADR-025).
 - **A conflict is data.** A merge that does not decide a place returns a sum of trees, and a
-  commit can hold it; a conflict stops neither a merge nor a rebase nor a switch, and is resolved
-  by a later commit that keeps the change ID. `status` and `log` show it, and their `--json` has
-  the fields for it (ADR-005, ADR-010, chapter 6).
+  commit can hold it; a conflict stops neither a merge nor a rebase nor a switch. `status` and
+  `log` show it, and their `--json` has the fields for it (ADR-005, ADR-010, chapter 6).
 
-Two things are missing for an agent. First, every case above but the lock reaches the agent as
-code 1 and a message: ADR-018 tells a caller that needs to tell these cases apart to read
-`--json` or the message, and a failure has no object in `--json`. A model reads the message, which
-ADR-018 leaves free to change. Second, ADR-034 does not refuse a second process on a working copy,
-and the lock does not stop a snapshot of one actor from saving the changes of another (ADR-010,
-ADR-034).
+Two things are missing for an agent. First, every case above but the lock and the two
+`Contended` reaches the agent as code 1 and a message: ADR-018 tells a caller that needs to tell
+these cases apart to read `--json` or the message, and a failure writes no object in `--json`
+(only lines written before it, or the object of a code 3, ADR-018). A model reads the message,
+which ADR-018 leaves free to change. Second, ADR-034 does not refuse a second process on a working
+copy, and the lock does not stop a snapshot of one actor from saving the changes of another
+(ADR-010, ADR-034).
 
 ## Decision
 
@@ -79,51 +91,61 @@ ADR-034).
    operation log that may fork, against the one chain that a hub anchors (ADR-011, ADR-026).
 2. **The server refuses another actor on a working copy at its start.** Before it offers a tool,
    the server reads the owner from the file `working-copy`. If an owner is recorded and it is not
-   the actor of the process, the server does not start: it ends with code 1 and the message of
-   `NotOwner`, which names the owner and tells the agent to work in a working copy of its own
-   (`stemma worktree add`, run by the human who sets up agents; ADR-035, decision 4). A server
-   with `--read-only` starts, as it offers no tool that takes a snapshot (ADR-035, decision 9). A
-   working copy without an owner (format 4) starts the server, and its first snapshot records the
-   owner as today. The check is a courtesy: the owner can change while the server runs, through a
-   `--take-over` of a human, and every request that takes a snapshot is checked again by the
-   core. A second process of the same actor on the same
+   the actor of the process, the server does not start: it writes the message of `NotOwner`,
+   which names the owner and tells an agent to ask a human, adds that an agent works in a working
+   copy of its own (`stemma worktree add`, run by the human who sets up agents; ADR-035, decision
+   4), and ends with code 1. No tool call has happened, so there is no envelope and no cause. A
+   server with `--read-only` starts, as it offers no tool that takes a snapshot (ADR-035, decision
+   9). A working copy without an owner (format 4, or format 5 before its first change) starts the
+   server, and its first snapshot records the owner as today. The check is a courtesy: the owner
+   can change while the server runs, through a `--take-over` of a human, and every request that
+   takes a snapshot is checked again by the core. A second process of the same actor on the same
    working copy is not refused: the log names the right actor, and the server has no state that
    could see the first process (ADR-034, decision 6).
-3. **A failure carries its cause as data.** The layer `stemma-api` turns the failures of the
-   cases above into an object `cause` with a field `kind` and the fields of that kind, and the
-   envelope of ADR-035 gets the field `cause`, present only on a failure that has one. The
-   field `code` keeps its value of ADR-018; the cause tells the cases of one code apart, it does
-   not replace the code. The first kinds:
+3. **A failure of the cases above carries its cause as data.** The layer `stemma-api` turns these
+   failures into an object `cause` with a field `kind` and the fields of that kind, and the
+   envelope of ADR-035 gets the field `cause`, present only on a failure that has one. The field
+   `code` keeps its value of ADR-018; the cause tells the cases of one code apart, it does not
+   replace the code. The first kinds:
 
    | `kind` | From | Code | Fields |
    |---|---|---|---|
    | `locked` | `Locked` of the references, `Contended` of the log writer | 6 | `file` (the lock file), or none for the log writer |
-   | `stale` | `Stale`, `StaleHead`, `StaleWorkingCopy`, `BranchMoved` of `commit`, the `stale` answer of a hub | 1 | `refs`: one item per reference, with `ref`, `expected`, `found`; for a hub also `remote`, and `entry`, the hash of the last record entry of the reference |
-   | `lease-held` | `Held` of the local lease, and the refusal of a hub for a branch whose write owner is another actor | 1 | `branch`, `holder`, `expires` (seconds since the Unix epoch); and `remote` for a hub |
-   | `not-owner` | `NotOwner` of a snapshot, the check at the start (decision 2) | 1 | `owner` |
+   | `stale` | `Stale`, `StaleHead`, `StaleWorkingCopy`, `BranchMoved` of `commit`, the `stale` answer of a hub | 1 | `refs`: one item per reference with `ref`, `expected`, `found`; for a hub also `remote`, and `entry`, the hash of the last record entry |
+   | `checked-out` | `CheckedOut` | 1 | `branch`, `worktree` |
+   | `lease-held` | `Held` of the local lease, `NotWriteOwner` of `pr open`, the refusal `leased` of a hub | 1 | `branch`; `holder` (local) or `identity` (hub), and `expires`, when the source names them; `remote` for a hub |
+   | `not-owner` | `NotOwner` of a snapshot | 1 | `owner` |
    | `gate-conflict` | `Conflict` of the merge gate | 1 | `pull`, `tip` |
    | `not-checked` | `NotChecked` of the merge gate | 1 | `pull`, `level`, `tip` |
    | `pull-moved` | `BranchMoved` of the merge gate | 1 | `pull` |
-   | `gate-contended` | `Contended` of the merge gate | 6 | `pull`, `attempts` |
+   | `gate-contended` | `Contended` of the merge gate, local or through a hub | 6 | `pull`, `attempts` |
 
-   `holder` and `owner` are the actor in the form of ADR-002, as the operation log writes it; a
-   commit is its ID as `--json` writes it. The list is part of the contract: a new kind is added
-   without raising `schema`, as a new field is (ADR-018), and a caller that meets a kind it does
-   not know acts on the code. Renaming or removing a kind or one of its fields raises `schema`.
-   The other failures have no cause and stay as they are.
+   `ref` is the qualified name of a branch, or `HEAD`, or `working-copy`. `expected` and `found`
+   are a commit ID as `--json` writes it, a branch name for HEAD when it names one, or null when
+   there is none: a branch that does not exist, a first commit, or a value that the hub left
+   out. For a hub, `expected` is the value of the sender's own update. `holder` and `owner` are
+   the actor in the form of ADR-002, as the operation log writes it; `identity` is the identity
+   of the register that the hub names, as an object with its kind (human or agent) and its ID
+   (ADR-025). `expires` is in seconds since the Unix epoch. The list is part of the contract: a
+   new kind is added without raising `schema`, as a new field is (ADR-018), and a caller that
+   meets a kind it does not know acts on the code. Renaming or removing a kind or one of its
+   fields raises `schema`. The other failures have no cause and stay as they are.
 4. **The CLI writes the same cause with `--json`.** A command that ends with a failure that has a
-   cause writes the object `{"schema": 1, "cause": {...}}` as its one line on the standard output
-   when `--json` is given, and then ends with the code; the message stays on the standard error
-   stream. Without `--json` nothing changes. This keeps the contract on both sides (ADR-034,
-   decision 2): a test of a tool compares the cause of its envelope with the line of the command,
-   and a script tells the cases apart without parsing a message, as ADR-018 asks of it. It
-   amends ADR-018, after which a failure with `--json` wrote nothing on the standard output.
+   cause writes the object `{"schema": 1, "cause": {...}}` on the standard output when `--json`
+   is given, as its last line after any line that it wrote before the failure (ADR-018), and then
+   ends with the code; the message stays on the standard error stream. Without `--json` nothing
+   changes. This keeps the contract on both sides (ADR-034, decision 2): a test of a tool
+   compares the cause of its envelope with the line of the command, and a script tells the cases
+   apart without parsing a message, as ADR-018 asks of it. It amends ADR-018, after which a
+   failure with `--json` wrote no object of its own.
 5. **Nothing is retried that the agent did not ask for again.** The adapter and the layer retry
    no call (ADR-035, decision 7), also not on code 6, and wait for no lease: a lease runs up to
-   24 hours (ADR-004), and a process that waited would hold its client. The only loops are those
-   that an operation defines for itself and that recompute their input on each turn: the merge
-   gate, locally and across a hub (ADR-019, ADR-025). A move that names an expected value is
-   never repeated with a new one, because the agent made its change against the old one.
+   24 hours (ADR-004), and a process that waited would hold its client. The only loop that a
+   caller sees is the one that an operation defines for itself and that recomputes its input on
+   each turn: the merge gate, locally and across a hub (ADR-019, ADR-025). The short retries
+   inside one write, for a number of the log and for the guard of the lock (ADR-008, ADR-011),
+   stay as they are. A move that names an expected value is never repeated with a new one,
+   because the agent made its change against the old one.
 6. **The interface offers no rebase of its own.** A `stale` or `gate-conflict` is not answered by
    a rebase that the server starts: a rebase writes a new commit under the name of the agent, may
    hold a conflict, and voids the approvals of a pull request (ADR-004, rule 4). The agent calls
@@ -133,7 +155,8 @@ ADR-034).
    `--json`, which the slice that offers their tool adds (ADR-035, consequences), lists the paths
    in conflict with the number of sides of each, in the fields that `status --json` has already
    (ADR-010). The agent resolves a conflict by writing the files and calling `commit`, or
-   `status` to take the snapshot; the change ID stays (chapter 6).
+   `status` to take the snapshot. After a rebase or a switch the change ID stays; after a merge
+   the resolution is a new commit on top of the merge commit (chapter 6).
 8. **The descriptions name the next step.** The description of every tool that can fail with a
    cause, and the description of `cause` in its `outputSchema`, tell the model what each kind
    asks of it. These are recommendations, not rules of the core:
@@ -141,12 +164,13 @@ ADR-034).
    | Case | `kind` | What the agent does next |
    |---|---|---|
    | Another call holds the lock | `locked` | Calls again after a short wait, a few times; then reports. |
-   | Another agent moved the branch | `stale` | Reads the branch (`log`), and either rebases its work onto it (`rebase`) or starts a branch of its own. |
-   | Another agent holds the lease | `lease-held` | Does not wait and does not take over: creates a branch of its own from the tip (`branch_create`) and moves its work there (`switch`), or reports to its human. |
+   | A reference moved between the read and the swap | `stale` | Reads the branch (`log`), and either rebases its work onto it (`rebase`) or starts a branch of its own. |
+   | Another worktree has the branch checked out | `checked-out` | Creates a branch of its own (`branch_create`) and switches to it, or reports to its human. |
+   | Another actor holds the lease | `lease-held` | Does not wait and does not take over: creates a branch of its own from the tip (`branch_create`) and moves its work there (`switch`), or reports to its human. |
    | Another actor owns the working copy | `not-owner` | Stops and reports to its human; it never takes over. |
-   | Another change merged first and the merge onto `main` is not clean | `gate-conflict` | Rebases its branch onto `main`, resolves the conflict, and opens a new pull request for the new head. |
+   | Another change merged first and the merge onto `main` is not clean | `gate-conflict` | Rebases its branch onto `main`, resolves the conflict, closes the old pull request (`pr_close`), and opens a new one for the new head. |
    | Another change merged first and the checks no longer count | `not-checked` | Runs the checks on the new tip and records them (`check_record`), then merges again. |
-   | Its branch moved after the opening | `pull-moved` | Opens a new pull request for the new head. |
+   | Its branch moved after the opening | `pull-moved` | Closes the old pull request (`pr_close`) and opens a new one for the new head. |
    | Too many changes merged at once | `gate-contended` | Calls `pr_merge` again later. |
    | The hub has a newer state | `stale` with `remote` | Fetches (`fetch`), rebases onto the fetched branch, and pushes again. |
 
@@ -155,31 +179,36 @@ ADR-034).
 | Case | Where it is decided | What the agent sees |
 |---|---|---|
 | Two agents, one working copy, different actors | Start of the server (decision 2), snapshot (ADR-010) | No server, or code 1 with `not-owner` |
-| Two processes of one actor on one working copy | Not refused (decision 2) | Nothing; the lock orders the writes |
-| Two agents in two worktrees of one repository, an operation on a branch that the other writes, with a register | Lease (ADR-004) | Code 1 with `lease-held` |
-| The same, in open mode, or after the lease expired | Compare and swap (ADR-008), `commit` (ADR-010) | Code 1 with `stale` |
+| Two processes of one actor on one working copy | Not refused (decision 2) | Nothing, or code 1 with `stale` when both change HEAD or the working-copy commit at once |
+| Two agents in two worktrees of one repository want the same branch | One worktree per branch (ADR-009) | Code 1 with `checked-out` |
+| An agent opens a pull request for a branch whose lease another actor holds | Lease (ADR-004), `pr open` | Code 1 with `lease-held` |
+| An agent writes a branch whose lease another actor holds, once writes take the lease | Lease (ADR-004, rule 1, not yet built) | Code 1 with `lease-held` |
 | Two calls at the same moment | Lock of the references (ADR-008) | Code 6 with `locked` |
 | Another change merged first | Merge gate (ADR-019) | A merge that lands, or code 1 with `gate-conflict` or `not-checked` |
-| Many changes merge at once | Merge gate (ADR-019) | Code 6 with `gate-contended` |
+| Many changes merge at once | Merge gate (ADR-019, ADR-025) | Code 6 with `gate-contended` |
 | Another actor pushed first | Ref update on the hub (ADR-025) | Code 1 with `stale` and `remote` |
 | Another actor writes the branch on the hub | Write owner on the hub (ADR-004, ADR-025) | Code 1 with `lease-held` and `remote` |
 | A rebase or a merge meets the change of another | Conflict model (chapter 6) | Code 0, the conflicts in the result |
 
 ## Consequences
 
-- An agent tells every case of the cases covered apart by a field, and reads the message only to
+- An agent tells the cases of the table above apart by a field, and reads the message only to
   report it. The message stays free to change (ADR-018).
 - The CLI gains an object on a failure with `--json`. A script that took an empty standard output
   for a failure keeps working on the code; one that parsed every line of the standard output as a
-  result sees a line with `cause` and no result. The command line reference names the change.
-- The layer maps the error types of the core to the kinds. A new error variant of the core that
-  belongs to one of the cases needs its kind in the same slice; the mapping is tested, as the
-  classification of `stemma-core::failure` is.
+  result sees a last line with `cause` and no result. The command line reference names the
+  change.
+- The layer maps the error types of the core to the kinds. The mapping of the gate and the lease
+  to their codes, which `stemma-cli` holds today, moves into the layer with them (ADR-034,
+  decision 1). A new error variant of the core that belongs to one of the cases needs its kind in
+  the same slice; the mapping is tested, as the classification of `stemma-core::failure` is.
 - A host needs one working copy and one entry of its configuration per agent (ADR-034); with this
   decision a mistake in that set-up shows at the start of the server, not at the first write.
 - Two processes of one actor on one working copy stay possible and unsupported: a snapshot of one
   saves the changes of the other under the same actor, and the call log (ADR-037) tells the two
   apart only by their process identifiers.
+- Until the writing commands take the lease (ADR-004, chapter 7), an agent meets the lease of
+  another actor locally only when it opens a pull request; the kind is the same once they do.
 - An agent may give up a branch whose lease another agent holds and leave a branch of its own,
   which is cheap; a human merges or removes it.
 
@@ -210,6 +239,8 @@ ADR-034).
 ## Open items
 
 - The JSON schema of each kind, which the slices write with the tools that can return it.
+- The writing commands that take and renew the lease (ADR-004, rule 1); they make `lease-held`
+  the common local case and add no kind.
 - Whether a refusal of a hub other than those of decision 3 gets a kind of its own (a namespace,
   a purge of the hub that this clone has not followed); until then it has no cause.
 - Whether the gate's `Paused` (a red tip, the unverified window, a reservation; ADR-019) gets a
