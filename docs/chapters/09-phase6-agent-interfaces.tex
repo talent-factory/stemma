@@ -70,10 +70,11 @@ ausser mit \type{--read-only}.
 Ein Fehlschlag dieser Fälle trägt neben dem Exit-Code eine \gl{cause}:
 \type{locked} für die Sperre, \type{stale} für einen Zeiger, den ein anderer bewegt hat,
 \type{checked-out} für einen Branch in einem anderen Worktree,
-\type{lease-held} für die Lease eines anderen, \type{not-owner} für seine Arbeitskopie,
+\type{lease-held} für die Lease eines anderen,
+\type{no-lease} für einen Pull Request ohne eigene Lease, \type{not-owner} für seine Arbeitskopie,
 und für das Merge-Gate \type{gate-conflict}, \type{not-checked}, \type{pull-moved}
 und \type{gate-contended}.
-Die CLI schreibt dieselbe Ursache mit \type{--json}.
+Die CLI schreibt dieselbe Ursachenangabe mit \type{--json}.
 Den nächsten Schritt wählt der Agent: erneut aufrufen, \type{rebase},
 ein eigener Branch oder eine Meldung an seinen Menschen.
 Ein \gl{conflict} nach einem Rebase oder Merge ist ein Ergebnis mit Exit-Code 0, kein Fehlschlag.
