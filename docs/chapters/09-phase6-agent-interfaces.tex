@@ -8,99 +8,647 @@ Jeder Aufruf ist autorisiert und protokolliert.
 \section{Umfang}
 
 \startitemize
-\item API-Server auf dem Kern, mit denselben Operationen wie die CLI.
-Vorgeschlagen ist eine Schicht, die CLI und MCP-Server als Bibliothek aufrufen,
-jeweils in ihrem eigenen Prozess, mit dem JSON von \type{--json} als Format.
-Der Server läuft lokal neben einer \gl{working-copy},
-vom Client als Unterprozess gestartet und über stdio angesprochen,
-ein Prozess je Client, gebunden an einen \gl[actor]{Akteur} (\adr{034}).
-\item MCP-Server als Adapter, der die API als Werkzeuge bereitstellt.
-\item Protokollierung jedes Aufrufs mit Akteur, Modellversion und Session.
-Vorgeschlagen ist ein \gl{call-log} neben dem \gl{operation-log},
-lokal und nie ausgetauscht (\adr{037}).
-Jeder Aufruf über den MCP-Server schreibt einen Eintrag, auch ein lesender.
-Akteur, Modell und Session stehen beim Start des Prozesses fest,
-und eine Prozesskennung hält die Aufrufe eines Prozesses zusammen.
-Der Wert eines Arguments steht nur dort, wo seine Klasse es erlaubt,
-etwa bei IDs von Commits und Namen von Referenzen;
-bei Pfaden, Nachrichten und Inhalten steht nur, dass sie angegeben wurden.
-Eine Session, die wie ein Link aussieht, weist der Server ab,
-denn die Session wird Teil des Verlaufs, der öffentlich sein kann.
-\item Begrenzung der Aufrufe pro Akteur.
-Vorgeschlagen ist ein \gl{limit-per-actor}, das eine Schleife bremst,
-aber keine Grenze ist (\adr{038}).
-Der Server zählt die Einträge des Aufrufprotokolls eines Akteurs in einer Minute
-und in einer Stunde, alle Aufrufe und darunter die schreibenden,
-und hält dafür keinen Zähler im Prozess;
-Aufrufe, die das Limit selbst abgewiesen hat, zählen nicht mit.
-Die Policy des Repositorys kann die Werte in einem Bereich ändern, den der Code festlegt;
-ohne eigene Zeile in der Policy gelten 120 Aufrufe und 30 Schreibvorgänge in der Minute
-und 2400 Aufrufe und 300 Schreibvorgänge in der Stunde.
-Ein Aufruf über dem Limit läuft nicht und endet mit Exit-Code 6
-und der Angabe, nach wie vielen Sekunden ein neuer Versuch gelingen kann.
-Dieselbe Form hat die Antwort, wenn ein Hub eine Anfrage begrenzt.
+\item Eine \gl{api-layer} mit denselben Operationen wie die Kommandozeile,
+die Kommandozeile und MCP-Server als Bibliothek aufrufen (\adr{034}).
+\item Ein \gl{mcp-server}, der lokal neben einer \gl{working-copy} läuft
+und die Operationen als \gl[tool]{Werkzeuge} anbietet (\adr{034}, \adr{035}).
+\item Die Anmeldung eines Agenten mit dem Schlüssel seines Eintrags
+im \gl{actor-register}, ohne eigenes \gl{token} (\adr{036}).
+\item Ein \gl{call-log}, das jeden Aufruf über die \gl{agent-interface} festhält,
+mit \gl[actor]{Akteur}, Modell und Session (\adr{037}).
+\item Ein \gl{limit-per-actor}, das die Aufrufe eines Akteurs zählt (\adr{038}).
+\item Eine \gl{cause} für die Fehlschläge, die parallele Agenten einander bereiten (\adr{039}).
 \stopitemize
 
-\section{Offene Fragen}
+Die Phase ist entworfen, gebaut ist noch nichts.
+Die Entscheidungen stehen in \adr{034} bis \adr{040}, alle im Status \quotation{Vorgeschlagen};
+die Abschnitte dieses Kapitels beschreiben deshalb einen Vorschlag.
+Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
+und die Befehle kommen mit ihrer Umsetzung in \in{Anhang}[chap:cli].
+Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone} baut Phase 6 nicht
+(\in{Abschnitt}[sec:agents-without-clone]).
 
-\startitemize
-\item Auswahl der Werkzeuge: Wie grob oder fein sind die Operationen?
-Vorgeschlagen ist ein Werkzeug je Operation, getrennt nach Lesen und Schreiben,
-ohne Werkzeuge für ganze Aufgaben (\adr{035}).
-Akteur, Arbeitskopie und Schlüssel legt der Start des Servers fest.
-Eine erste Liste von 28 Werkzeugen ist für den Arbeitsablauf eines Agenten gedacht;
-was Menschen vorbehalten bleiben soll, etwa \gl{owner-override}, \gl{purge}
-und Änderungen am \gl{actor-register}, bietet der Server nicht an.
-Jede Antwort trägt den Exit-Code und, wo es eines gibt, das Ergebnis von \type{--json}.
-\item Authentifizierung und Ablauf von Zugriffstoken für Agenten.
-Vorgeschlagen ist, dass der lokale Server kein eigenes Token hat:
-Wo die Kommandozeile einen Beweis verlangt, weist sich ein Agent mit dem Schlüssel
-seines Eintrags im Akteursregister aus,
-und der Server hält keinen Zustand, der ein Urteil über den Schlüssel vorwegnimmt.
-Das \gl{token} eines \gl[hub]{Hubs} behält der Server nur für die Anfrage,
-die es braucht (\adr{036}).
-\item Verhalten bei Konflikten zwischen parallelen Agenten.
-Vorgeschlagen ist, dass die Schnittstelle nichts im Rücken des Agenten zusammenführt
-und nichts von sich aus wiederholt (\adr{039}).
-Es bleibt bei der \gl{reference-lock},
-beim Vergleichen und Tauschen eines Zeigers, bei der \gl{lease}
-und beim \gl{merge-gate}, dessen Schleife als einzige für den Aufrufer sichtbar wiederholt.
+\section[sec:api-layer]{Die API-Schicht und wo sie läuft}
+
+Dieser Abschnitt beschreibt einen Vorschlag (\adr{034}).
+Ein Agent soll dieselben Operationen haben wie ein Mensch an der Kommandozeile,
+mit denselben Prüfungen und denselben Ergebnissen.
+Gäbe es eine Funktion nur in der Kommandozeile oder nur in der API,
+dann würden die beiden Wege mit der Zeit verschieden entscheiden.
+Die Antwort ist eine Schicht, durch die beide gehen.
+
+Die Schicht ist eine eigene Crate, \type{stemma-api}.
+Sie hält für jede Operation der Kommandozeile die Anfrage als Typ, das Ergebnis als Typ,
+den Aufruf des Kerns und die JSON-Kodierung des Ergebnisses,
+dazu die Abbildung eines Fehlschlags auf seinen Exit-Code nach \adr{018}.
+Die Kommandozeile behält, was eine Operation nur darstellt:
+das Lesen der Argumente, die Textausgabe, den Pager und die \gl{terminal-interface}.
+Die Schicht hängt nur von \type{stemma-core} und \type{stemma-remote} ab;
+der Kern bleibt ohne JSON und ohne Netzwerk.
+
+Das JSON der API ist das JSON von \type{--json}, mit demselben Kodierer und demselben Feld
+\type{schema}.
+Ein Befehl, der noch kein \type{--json} hat, bekommt sein Objekt in dem Schritt,
+der ihn in die API bringt, und die Kommandozeile die Option im selben Schritt.
+So wächst der Vertrag auf beiden Seiten zugleich,
+und ein Aufrufer kann jede Antwort der API mit der Kommandozeile nachprüfen.
+
+Der Server läuft lokal neben einer Arbeitskopie, nicht auf dem Hub.
+
+\startitemize[n]
+\item Ein Client, etwa die Umgebung eines Sprachmodells, startet den Server als Unterprozess
+und spricht mit ihm über die Standardein- und -ausgabe;
+der Server öffnet keinen Socket und keinen Port.
+\item Beim Start legt der Prozess die Arbeitskopie fest,
+aus seinem Arbeitsverzeichnis oder einer Option,
+und den Akteur aus \type{--actor} oder \type{STEMMA_ACTOR}, ohne Vorgabe.
+\item Jede Anfrage öffnet das Repository und läuft wie ein Befehl der Kommandozeile:
+Sie nimmt die \gl{reference-lock} so lange wie der Befehl,
+und eine gehaltene Sperre endet sofort mit Exit-Code 6.
+\item Zwischen zwei Anfragen hält der Prozess keinen Zustand.
+\stopitemize
+
+Eine Anfrage nennt weder einen Akteur noch ein Repository.
+Ein Prozess kann deshalb nicht für zwei Akteure in einer Arbeitskopie handeln,
+was \adr{010} verbietet.
+Ein zweiter Agent bekommt mit \type{stemma worktree add} eine eigene Arbeitskopie
+und einen eigenen Prozess dort.
+Weil der Prozess nichts zwischen zwei Anfragen hält,
+sieht die nächste Anfrage auch, was ein Mensch dazwischen an der Kommandozeile getan hat.
+
+\startinfobox
+{\bf Warum kein gemeinsamer Server.}
+Ein Server für mehrere Clients über einen Unix-Socket oder HTTP auf einer Loopback-Adresse
+müsste seine Aufrufer unterscheiden, was ein lokaler Prozess ohne eigenes Geheimnis
+nicht beweisen kann.
+HTTP müsste zudem den Header \type{Origin} gegen DNS-Rebinding prüfen.
+Der Start eines Prozesses kostet einmal je Sitzung des Clients, nicht einmal je Aufruf.
+Ein Programm, das kein Agent ist, ruft die Kommandozeile mit \type{--json} auf
+und bekommt dieselben Objekte und Exit-Codes.
+\stopinfobox
+
+\section[sec:mcp-tools]{Die Werkzeuge des MCP-Servers}
+
+Dieser Abschnitt beschreibt einen Vorschlag (\adr{035}).
+Das Model Context Protocol (MCP) bietet einem Sprachmodell Werkzeuge an:
+Jedes hat einen Namen, ein Schema seiner Argumente und Hinweise,
+etwa ob es nur liest.
+Die Frage ist, wie grob ein Werkzeug ist.
+Ein Werkzeug für eine ganze Aufgabe, etwa \quotation{diese Änderung committen und einen
+\gl{pull-request} öffnen}, verbirgt mehrere Operationen, Einträge und Fehlschläge
+hinter einem Ergebnis.
+
+Der Vorschlag ist ein Werkzeug je Operation der Schicht, getrennt nach dem,
+was es mit dem Repository tut.
+Ein Befehl, dessen Formen lesen und schreiben, wird zu mehreren Werkzeugen:
+\type{branch} zu \type{branch_list} und \type{branch_create},
+\type{diff} zu \type{diff_working_copy} und \type{diff_commits}.
+So hat jedes Werkzeug einen Satz Hinweise, und ein Agent setzt eine Aufgabe
+aus Werkzeugen zusammen wie ein Mensch aus Befehlen.
+Jeder Schritt hat dann sein Ergebnis, seinen Exit-Code und seinen Eintrag
+im \gl{operation-log}, und ein Fehlschlag mitten in der Aufgabe zeigt, welcher Schritt scheiterte.
+
+Ein Werkzeug nimmt weder einen Akteur noch ein Repository noch einen Schlüssel.
+Akteur und Arbeitskopie legt der Start fest, den Schlüssel eine Option des Servers beim Start;
+sonst könnte das Modell wählen, welcher Schlüssel signiert.
+Weggelassen sind auch die Optionen, die erweitern, was ein Aufruf darf:
+\type{--take-over}, \type{switch --discard}, \type{push --delete}
+und \type{pr merge --level}, damit für den Pull Request eines Klons die Vorgabe gilt,
+die strengste Stufe 3, und eine niedrigere Stufe einem Menschen an der Kommandozeile bleibt.
+Einen Schlüssel auf einem Hardware-Token weist der Server ab:
+Er könnte die Berührung, die jede Signatur braucht, keinem Menschen ankündigen,
+und ein Werkzeug würde ohne erkennbaren Grund warten.
+
+Die erste Liste hat 28 Werkzeuge in fünf Gruppen
+(\in{Tabelle}[tab:first-tools]).
+Was Menschen vorbehalten bleibt, bietet der Server nicht an:
+die Operationen, die der Kern einem Agenten ohnehin verweigert
+(\gl{owner-override}, \gl{purge}, \type{--take-over}, \type{enforce}, \type{remote pin},
+eine Änderung am Eintrag einer anderen Identität),
+und jene, mit denen ein Mensch das Vertrauen eines Repositorys oder seine Agenten einrichtet,
+etwa \type{register}, \type{init}, \type{remote add}, \type{clone} und \type{worktree add}.
+Das Weglassen ist keine Grenze, denn ein Agent mit einer Shell erreicht die Kommandozeile;
+es hält das Modell davon ab, zu versuchen, was es über diesen Prozess nicht tun soll.
+
+\startplacetable[title={Die erste Liste der Werkzeuge},reference=tab:first-tools,
+  location=split]
+\startxtable[frame=off,split=yes,option=stretch]
+\startxtablehead
+\startxrow[bottomframe=on]
+  \startxcell[width=0.3\textwidth] {\bf Gruppe} \stopxcell
+  \startxcell[width=0.55\textwidth] {\bf Werkzeuge} \stopxcell
+  \startxcell {\bf liest nur} \stopxcell
+\stopxrow
+\stopxtablehead
+\startxtablenext
+\startxrow[bottomframe=on]
+  \startxcell[width=0.3\textwidth] {\bf Gruppe} \stopxcell
+  \startxcell[width=0.55\textwidth] {\bf Werkzeuge} \stopxcell
+  \startxcell {\bf liest nur} \stopxcell
+\stopxrow
+\stopxtablenext
+\startxrow
+  \startxcell Lesen ohne Snapshot \stopxcell
+  \startxcell \type{log}, \type{op_log}, \type{op_verify}, \type{branch_list}, \type{tag_list},
+    \type{worktree_list}, \type{remote_list}, \type{lease_show}, \type{pr_list},
+    \type{pr_show}, \type{check_list}, \type{diff_commits} \stopxcell
+  \startxcell ja \stopxcell
+\stopxrow
+\startxrow
+  \startxcell Lesen mit Snapshot \stopxcell
+  \startxcell \type{status}, \type{diff_working_copy} \stopxcell
+  \startxcell nein \stopxcell
+\stopxrow
+\startxrow
+  \startxcell Arbeitskopie und Branches \stopxcell
+  \startxcell \type{track}, \type{commit}, \type{switch}, \type{branch_create}, \type{merge},
+    \type{rebase} \stopxcell
+  \startxcell nein \stopxcell
+\stopxrow
+\startxrow
+  \startxcell Pull Requests und Prüfungen \stopxcell
+  \startxcell \type{pr_open}, \type{pr_approve}, \type{pr_close}, \type{pr_merge},
+    \type{pr_submit}, \type{check_record} \stopxcell
+  \startxcell nein \stopxcell
+\stopxrow
+\startxrow
+  \startxcell Austausch mit einem Hub \stopxcell
+  \startxcell \type{fetch}, \type{push} \stopxcell
+  \startxcell nein \stopxcell
+\stopxrow
+\stopxtable
+\stopplacetable
+
+Jede Antwort eines Werkzeugs ist ein \gl{envelope}:
+
+\starttyping
+{"schema": 1, "code": 0, "result": {...}, "message": "...", "truncated": false}
+\stoptyping
+
+\type{code} ist der Exit-Code, mit dem die Kommandozeile enden würde,
+\type{result} das Objekt von \type{--json}, \type{message} der Text,
+den die Kommandozeile auf die Standardfehlerausgabe schreibt.
+\type{result} fehlt ohne Ergebnis, \type{message} bei leerem Text,
+und \type{truncated} steht nur bei einer Liste.
+Ein Wahrheitswert wie \type{isError} von MCP allein könnte \quotation{gemacht, aber nicht
+abgeschlossen} (3), \quotation{Schaden, nicht wiederholen} (5)
+und \quotation{später wiederholen} (6) nicht unterscheiden.
+Argumente, die nicht passen, beantwortet der Server mit Exit-Code 2 als Ergebnis des Werkzeugs,
+nicht als Fehler des Protokolls, damit das Modell sie sieht und den Aufruf berichtigen kann.
+Der Server wiederholt keinen Aufruf von sich aus.
+Eine lange Liste ist begrenzt: Das Argument \type{limit} hat in einem Werkzeug
+den Vorgabewert 50 und höchstens 500, und \type{truncated} sagt, ob es mehr gibt.
+
+Mit \type{--read-only} bietet der Server nur die Werkzeuge an, die nichts ändern;
+\type{status} und \type{diff_working_copy} fehlen dann, weil sie einen \gl{snapshot} nehmen.
+Der MCP-Server ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
+damit die Kommandozeile keine Abhängigkeit von MCP bekommt.
+Eine Umgebung startet ihn aus ihrer Konfiguration,
+etwa mit \type{stemma-mcp --actor "agent ..."} in der Arbeitskopie des Agenten,
+und braucht einen solchen Eintrag je Arbeitskopie und Akteur.
+
+\startinfobox
+{\bf Die Liste der Werkzeuge ist Teil des Vertrags.}
+Ein umbenanntes oder entferntes Werkzeug oder Argument bricht die Aufrufer des Servers,
+wie eine umbenannte Option ein Skript bricht.
+Weitere Werkzeuge kommen einzeln, wenn ein Aufrufer sie braucht,
+etwa \type{op_restore}, \type{lease_take} oder \type{push} mit \type{--delete}.
+Die Hinweise eines Werkzeugs beschreiben es dem Client;
+es entscheiden der \gl{authorizer} und das Register.
+\stopinfobox
+
+\section[sec:agent-auth]{Die Anmeldung eines Agenten}
+
+Dieser Abschnitt beschreibt einen Vorschlag (\adr{036}).
+Bei Diensten im Netz weist sich ein Agent oft mit einem Bearer-Token aus,
+das eine Stunde bis ein Jahr gilt, manchmal ohne Ablauf.
+Ein solches Token ist ein zweites Geheimnis, das man ausgeben, ablegen, ablaufen lassen
+und widerrufen muss.
+Für einen lokalen Server, den nur sein Elternprozess erreicht, beweist es nichts,
+was der Schlüssel des Agenten nicht schon beweist.
+
+Der lokale Server hat deshalb kein eigenes Token und nimmt keines an.
+Ein Agent weist sich mit dem Schlüssel seines Eintrags im Akteursregister aus,
+wie ein Befehl der Kommandozeile mit \type{--key}.
+Wo die Regel einer Operation davon abhängt, wer handelt, signiert der Server
+ihre Aufzeichnung mit diesem Schlüssel, in derselben Art wie der Befehl (\adr{003}).
+Wo die Kommandozeile die Angabe des Akteurs ohne \gl{proof} nimmt, tut es der Server auch.
+Er signiert weder jeden Aufruf noch den Beginn einer Session:
+Eine Signatur je Aufruf könnte jeder Prozess des Benutzers machen und prüft danach niemand,
+und eine signierte Session würde die beschreibenden Felder Modell und Session
+bewiesen aussehen lassen.
+
+Beim Start prüft der Server seine Bindung strenger als die Kommandozeile.
+
+\startitemize[n]
+\item In einem durchsetzenden Repository liest er das Register des Basis-Commits
+der Arbeitskopie.
+\item Er startet nicht, wenn der Akteur keinen Eintrag mit aktivem Schlüssel nennt
+oder wenn der \gl{sponsor} der Akteurszeile nicht der Sponsor des Eintrags ist.
+\item Ein Server, der nicht nur liest, startet zudem nicht ohne Schlüssel
+oder mit einem Schlüssel, der kein aktiver Schlüssel des Eintrags ist.
+\item Ein Server mit \type{--read-only} startet ohne Schlüssel, mit dem Akteur als Angabe.
+\stopitemize
+
+Die Kommandozeile fragt nur bei den Befehlen, die signieren, nach einem Schlüssel.
+Der Server fragt beim Start, weil ein Modell einen fehlenden Schlüssel mitten in der Sitzung
+nicht nachreichen kann und weil eine falsch eingerichtete Umgebung scheitern soll,
+bevor ein Modell auf sie plant.
+Die Prüfung gewährt nichts: Jede spätere Anfrage wird so beurteilt,
+wie derselbe Befehl der Kommandozeile beurteilt würde, gegen das Register, das der Kern dafür
+liest, ohne Zwischenspeicher.
+Ein widerrufener Schlüssel macht daher ab der nächsten Anfrage keinen neuen Beweis,
+deren Register den Widerruf zeigt.
+Im offenen Modus startet der Server mit einer Angabe, wie die Kommandozeile läuft.
+
+Gegenüber einem Hub meldet sich der Server dort an, wo die Kommandozeile sich anmeldet,
+mit der signierten \gl{challenge} von \adr{024}.
+Das Token des Hubs hält er nur für die eine Anfrage im Speicher;
+es erscheint in keinem Ergebnis und keiner Meldung, und er gibt es keinem anderen Dienst weiter.
+Ein engeres Recht für eine Aufgabe ist ein eigener Registereintrag mit geringerer Rolle,
+vom Sponsor mitunterschrieben, kein eingeschränktes Token.
+
+\startinfobox
+{\bf Was offen bleibt wie bei der Kommandozeile.}
+Ein Prozess desselben Betriebssystembenutzers kann den Schlüssel des Agenten nutzen
+und ist dann dieser Agent (\adr{003}).
+Schutz bietet ein Schlüssel, der getrennt liegt,
+etwa bei einem eigenen Betriebssystembenutzer.
+Ein Schritt, der eine Angabe nimmt, läuft als der Akteur, den die Umgebung beim Start setzt.
+Die Gefahr in einem durchsetzenden Repository ist daher der Schlüssel eines Menschen
+in den Händen der Umgebung eines Agenten.
+\stopinfobox
+
+\section[sec:call-log]{Das Aufrufprotokoll}
+
+Dieser Abschnitt beschreibt einen Vorschlag (\adr{037}).
+Das Operation Log hält jede Zeigerbewegung fest, aber nichts, was nur gelesen wurde.
+Für einen Agenten ist gerade das Lesen die neue Information,
+etwa wenn er eine Datei liest, die er nicht lesen soll.
+Das Aufrufprotokoll hält deshalb jeden Aufruf eines Werkzeugs über den MCP-Server fest,
+lesend oder schreibend, auch einen, der scheitert oder den der Autorisierer abweist.
+
+Das Aufrufprotokoll ist ein eigenes Log neben dem Operation Log,
+das Verzeichnis \type{.stemma/calls/}, eines für alle \gl[worktree]{Worktrees} eines Repositorys.
+Im Operation Log würde ein Lesen einen Eintrag unter der Sperre der Referenzen schreiben,
+eine gehaltene Sperre würde ein Lesen mit Exit-Code 6 scheitern lassen,
+und die Argumente eines Aufrufs würden neben den Wurzeln der Speicherbereinigung stehen.
+Das Aufrufprotokoll ist kein Objekt des Repositorys und wird nie ausgetauscht.
+Die Kommandozeile schreibt keine Einträge:
+Ihre Schreibvorgänge stehen mit ihrem Akteur im Operation Log,
+und ihre lesenden Befehle haben keinen Akteur.
+
+\startitemize[n]
+\item Vor der Operation prüft der Server, dass das Protokoll einen Eintrag aufnehmen kann.
+Eine Spitze vor dem Log oder ein gebrochenes Glied ist ein Schaden:
+Der Aufruf endet mit Exit-Code 5, und die Operation läuft nicht.
+\item Die Operation läuft.
+\item Danach, vor der Antwort, schreibt der Server den Eintrag unter einer eigenen Sperre,
+\type{calls.lock}, nicht unter der Sperre der Referenzen.
+\item Scheitert dieser Schreibvorgang, beantwortet er ein Lesen mit dem Fehlschlag
+des Protokolls und ohne sein Ergebnis, eine gescheiterte Operation mit ihrem eigenen Code
+und eine Änderung mit Exit-Code 3.
+\stopitemize
+
+Das Protokoll nennt also nie eine Operation als gelaufen, die nicht lief,
+ein Lesen wird erst beantwortet, wenn es festgehalten ist,
+und ein Prozess, der zwischen Operation und Eintrag stoppt, hinterlässt keinen Eintrag;
+ein Schreibvorgang steht dann noch im Operation Log.
+
+Ein Eintrag ist strenger Text, eine Datei je Eintrag, mit dem BLAKE3-Hash des vorigen
+als \gl{hash-chain}:
+
+\starttyping
+stemma-call 1
+number 17
+time 1767000000
+actor agent claude-1 model=claude-opus-5-5 session=0d6f3c8e sponsor=daniel
+previous b3:7f0c…91aa
+process 9b2e41f07c5d4a8e3f61b0c2d7e9a154
+binding key SHA256:Xq3…0Ff
+operation commit
+argument branch main
+argument message -
+code 0
+duration-ms 42
+oplog 418-419
+\stoptyping
+
+Der Eintrag trennt, was der Server weiss, von dem, was der Agent angibt.
+Nummer, Zeit, Dauer, Operation, Exit-Code und die Nummern der Einträge des Operation Log,
+die der Aufruf schrieb, kennt der Server.
+Die Akteurszeile mit Modell, Session und Sponsor gibt der Agent an;
+sie steht beim Start des Prozesses fest, und eine Anfrage kann sie nicht ändern.
+Damit die Aufrufe eines Prozesses zusammenbleiben, auch wenn eine Umgebung jedem Gespräch
+dieselbe Session gibt, zieht der Server beim Start eine \gl{process-identifier}
+aus 128 Zufallsbits.
+Die Zeile \type{binding} sagt, was die Prüfung beim Start gefunden hat:
+den Schlüssel mit seinem Fingerabdruck, nur den Eintrag (\type{entry}) oder,
+im offenen Modus, eine blosse Angabe (\type{claim}).
+
+Ein Argument steht nur dann mit seinem Wert im Eintrag, wenn seine Klasse es erlaubt:
+die ID eines Commits,
+der Name eines \gl[branch]{Branches}, eines Tags, eines Remotes oder Worktrees,
+eine Zahl, ein Schalter, ein Wert aus einer festen Menge.
+Bei Pfaden, Nachrichten, URLs, Inhalten, den IDs von \gl[blob]{Blobs} und \gl[tree]{Trees}
+und bei jedem Geheimnis steht nur, dass sie angegeben wurden (\type{-}).
+Ein neues Feld gehört zur zweiten Klasse, bis sein Schritt es freigibt;
+eine vergessene Klasse hält also einen Wert aus dem Protokoll heraus, nicht in ihm.
+Das Ergebnis eines Aufrufs steht nie im Eintrag.
+
+Eine Session, die wie ein Link aussieht, weist der Server beim Start ab,
+also jede mit \type{:} oder \type{/}.
+Die Session steht in jedem \gl{commit} des Agenten und kann öffentlich werden;
+ein Link auf das Protokoll einer Sitzung würde verraten, wo das ganze Gespräch liegt.
+Gelesen wird das Aufrufprotokoll mit \type{stemma op calls},
+gefiltert nach Session, Akteur oder Prozess.
+Kürzen darf es nur ein Mensch, von vorne, und eine Datei \type{calls-start}
+hält fest, ab welchem Eintrag die Kette geprüft wird.
+
+\startinfobox
+{\bf Das Aufrufprotokoll ist eine Aufzeichnung, keine Kontrolle.}
+Ein Agent, der die Kommandozeile in einer Shell aufruft, hinterlässt nur seine Einträge
+im Operation Log.
+Wer \type{.stemma} schreiben kann, kann das Protokoll neu schreiben und seine Kette
+neu berechnen; die Kette findet Schäden und Versehen, keinen Angriff.
+Ein beschädigtes Protokoll hält jeden Aufruf des MCP-Servers an,
+bis ein Mensch es kürzt oder repariert; die Kommandozeile arbeitet weiter.
+\stopinfobox
+
+\section[sec:limit-per-actor]{Das Aufruflimit}
+
+Dieser Abschnitt beschreibt einen Vorschlag (\adr{038}).
+Ein lokales Limit kann einen Agenten nicht aufhalten, der Schaden will:
+Er läuft als der Betriebssystembenutzer, erreicht die Kommandozeile
+und kann den Server im offenen Modus unter einem anderen Namen starten.
+Es kann aber eine Schleife bremsen,
+ein Modell, das dasselbe Werkzeug immer wieder aufruft, Commit um Commit schreibt
+oder einen Hub abfragt und so das Operation Log füllt und Kosten verursacht.
+Das Aufruflimit ist deshalb eine Bremse, keine Grenze.
+
+Der Server zählt aus dem Aufrufprotokoll und hält keinen eigenen Zähler.
+Vor einer Operation liest er die Einträge von der Spitze rückwärts,
+bis ihre Zeit vor dem längsten Fenster liegt, und zählt die Einträge des Akteurs
+in jedem Fenster.
+Gezählt werden alle Aufrufe, auch gescheiterte, und darunter die schreibenden;
+\type{status} und \type{diff_working_copy} zählen als Lesen.
+Ein Aufruf, den das Limit selbst abgewiesen hat, zählt nicht,
+sonst würde ein Agent, der zu früh wiederholt, sein eigenes Fenster verschieben.
+Zwei Prozesse desselben Akteurs in zwei Worktrees zählen zusammen,
+weil sie ein Aufrufprotokoll teilen.
+
+\startplacetable[title={Die Vorgaben des Aufruflimits},reference=tab:limit-defaults]
+\startxtable[frame=off,option=stretch]
+\startxrow[bottomframe=on]
+  \startxcell {\bf Bereich} \stopxcell
+  \startxcell {\bf Klasse} \stopxcell
+  \startxcell {\bf je Minute} \stopxcell
+  \startxcell {\bf je Stunde} \stopxcell
+\stopxrow
+\startxrow
+  \startxcell Akteur \stopxcell \startxcell Aufrufe \stopxcell
+  \startxcell 120 \stopxcell \startxcell 2400 \stopxcell
+\stopxrow
+\startxrow
+  \startxcell Akteur \stopxcell \startxcell Schreibvorgänge \stopxcell
+  \startxcell 30 \stopxcell \startxcell 300 \stopxcell
+\stopxrow
+\startxrow
+  \startxcell Sponsor \stopxcell \startxcell beide \stopxcell
+  \startxcell keine \stopxcell \startxcell keine \stopxcell
+\stopxrow
+\stopxtable
+\stopplacetable
+
+Die Vorgaben (\in{Tabelle}[tab:limit-defaults]) sind eine erste Schätzung,
+die mit einer echten Sitzung eines Agenten zu messen ist.
+Die \gl{policy} des Repositorys ändert sie mit einer Zeile wie
+\type{limit actor writes 60 minute}, in Grenzen, die der Code festlegt;
+abschalten kann sie das Limit eines Akteurs nicht.
+Ein Limit des Sponsors zählt die Aufrufe aller Agenten, deren Akteurszeile ihn nennt,
+und gilt nur, wenn die Policy es setzt.
+Die Zeile verlangt Version 3 des Formats der Policy.
+Weil die Policy auf Stufe 3 liegt, kann ein Agent sein eigenes Limit nicht anheben.
+
+Ein Aufruf über dem Limit läuft nicht und endet mit Exit-Code 6,
+der schon \quotation{später wiederholen} bedeutet.
+Der Umschlag bekommt dafür ein Feld \type{limit}:
+
+\starttyping
+{"schema": 1, "code": 6,
+ "message": "stemma: limit reached: 30 writes per minute for agent claude-1; retry in 12 s",
+ "limit": {"scope": "actor", "class": "writes", "allowed": 30, "window": 60,
+           "retry_after": 12}}
+\stoptyping
+
+\type{retry_after} sind die Sekunden, bis die Zählung des Fensters wieder unter dem Limit liegt.
+Begrenzt ein Hub eine Anfrage mit dem HTTP-Status 429,
+antwortet ein Werkzeug in derselben Form, mit \type{"scope": "hub"}
+und den Sekunden aus \type{Retry-After}.
+Haben \type{pr_open}, \type{pr_approve}, \type{pr_close} oder \type{check_record}
+ihren Eintrag und ihre Erklärung vor dem Senden schon geschrieben,
+nennt \type{retry_tool} das Werkzeug \type{pr_submit},
+damit das Modell nicht einen zweiten Pull Request öffnet.
+
+\startinfobox
+{\bf Wie weit das Limit trägt.}
+Ein Aufruf zählt erst, wenn sein Eintrag geschrieben ist.
+Hat ein Akteur mehrere Aufrufe zugleich in Arbeit, kann er das Limit um so viele überschreiten;
+eine Bremse lässt das zu.
+Ein Eintrag mit einer Zeit nach der Prüfung, etwa nach einer zurückgestellten Uhr,
+zählt nicht.
+Die Kommandozeile hat kein Limit: Sie schreibt kein Aufrufprotokoll,
+und ein Mensch an der Kommandozeile ist nicht die Schleife, für die das Limit gedacht ist.
+\stopinfobox
+
+\section[sec:parallel-agents]{Parallele Agenten und ihre Konflikte}
+
+Dieser Abschnitt beschreibt einen Vorschlag (\adr{039}).
+Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
+an der Sperre der Referenzen, an einem \gl{pointer}, den ein anderer bewegt hat,
+an einem Branch, den ein anderer \gl{worktree} ausgecheckt hat, an der \gl{lease} eines anderen
+oder am \gl{merge-gate}.
+Jujutsu nimmt gleichzeitige Operationen an und führt sie danach zusammen;
+das bräuchte ein Operation Log, das sich verzweigen darf,
+gegen die eine Kette, die ein Hub verankert (\adr{011}, \adr{026}).
+
+Die Schnittstelle führt deshalb nichts im Rücken des Agenten zusammen
+und wiederholt nichts von sich aus.
+Es bleibt bei der Sperre der Referenzen, beim Vergleichen und Tauschen eines Zeigers,
+bei der Lease und beim Merge-Gate,
+dessen Schleife als einzige für den Aufrufer sichtbar wiederholt.
+Ein Agent erfährt vom anderen durch den Fehlschlag seines eigenen Aufrufs
+und wählt den nächsten Schritt selbst.
+
+Was ihm dafür fehlt, ist eine Angabe, die die Fälle eines Exit-Codes unterscheidet,
+ohne die Meldung zu lesen, die \adr{018} frei lässt.
+Ein Fehlschlag dieser Fälle trägt deshalb eine Ursachenangabe,
+ein Objekt mit einem Feld \type{kind} und den Feldern dieser Art.
+Sie steht im Umschlag im Feld \type{cause};
+die Kommandozeile schreibt sie mit \type{--json} als letzte Zeile
+\type{{"schema": 1, "cause": {...}}} auf die Standardausgabe.
+Der Exit-Code bleibt, wie er ist.
+\in{Tabelle}[tab:causes] nennt die Arten und den Schritt,
+den die Beschreibung des Werkzeugs dem Agenten empfiehlt;
+die Empfehlungen sind keine Regeln des Kerns.
+
+\startplacetable[title={Die Arten der Ursachenangabe},reference=tab:causes,location=split]
+\startxtable[frame=off,split=yes,option=stretch]
+\startxtablehead
+\startxrow[bottomframe=on]
+  \startxcell[width=0.24\textwidth] {\bf \type{kind}} \stopxcell
+  \startxcell[width=0.07\textwidth] {\bf Code} \stopxcell
+  \startxcell[width=0.3\textwidth] {\bf Fall} \stopxcell
+  \startxcell {\bf Nächster Schritt des Agenten} \stopxcell
+\stopxrow
+\stopxtablehead
+\startxtablenext
+\startxrow[bottomframe=on]
+  \startxcell[width=0.24\textwidth] {\bf \type{kind}} \stopxcell
+  \startxcell[width=0.07\textwidth] {\bf Code} \stopxcell
+  \startxcell[width=0.3\textwidth] {\bf Fall} \stopxcell
+  \startxcell {\bf Nächster Schritt des Agenten} \stopxcell
+\stopxrow
+\stopxtablenext
+\startxrow
+  \startxcell \type{locked} \stopxcell \startxcell 6 \stopxcell
+  \startxcell Ein anderer Aufruf hält die Sperre. \stopxcell
+  \startxcell Nach kurzer Pause einige Male erneut aufrufen, dann melden. \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{stale} \stopxcell \startxcell 1 \stopxcell
+  \startxcell Ein Zeiger hat sich zwischen Lesen und Tauschen bewegt,
+    lokal oder auf dem Hub. \stopxcell
+  \startxcell Den Branch lesen und die Arbeit neu aufspielen oder einen eigenen Branch
+    anlegen; beim Hub zuerst \type{fetch}. \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{checked-out} \stopxcell \startxcell 1 \stopxcell
+  \startxcell Ein anderer Worktree hat den Branch ausgecheckt. \stopxcell
+  \startxcell Einen eigenen Branch anlegen oder melden. \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{lease-held} \stopxcell \startxcell 1 \stopxcell
+  \startxcell Ein anderer Akteur hält die Lease, lokal oder auf dem Hub. \stopxcell
+  \startxcell Nicht warten und nicht übernehmen: einen eigenen Branch anlegen oder melden.
+    \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{no-lease} \stopxcell \startxcell 1 \stopxcell
+  \startxcell Der Agent hält keine gültige Lease des Branches. \stopxcell
+  \startxcell Seinem Menschen melden. \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{not-owner} \stopxcell \startxcell 1 \stopxcell
+  \startxcell Die Arbeitskopie gehört einem anderen Akteur. \stopxcell
+  \startxcell Anhalten und melden, nie übernehmen. \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{gate-conflict} \stopxcell \startxcell 1 \stopxcell
+  \startxcell Eine andere Änderung kam zuerst, der Merge auf \type{main} ist nicht sauber.
+    \stopxcell
+  \startxcell Neu aufspielen, den Konflikt lösen, den Pull Request schliessen
+    und neu öffnen, solange die Lease gilt. \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{not-checked} \stopxcell \startxcell 1 \stopxcell
+  \startxcell Nach einer Bewegung von \type{main} zählen die Prüfungen nicht mehr. \stopxcell
+  \startxcell Prüfungen auf der neuen Spitze von einem unabhängigen Akteur erbitten. \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{pull-moved} \stopxcell \startxcell 1 \stopxcell
+  \startxcell Der Branch hat sich nach dem Öffnen bewegt. \stopxcell
+  \startxcell Wie bei \type{gate-conflict}. \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{gate-contended} \stopxcell \startxcell 6 \stopxcell
+  \startxcell Zu viele Änderungen kamen zugleich. \stopxcell
+  \startxcell \type{pr_merge} später erneut aufrufen. \stopxcell
+\stopxrow
+\stopxtable
+\stopplacetable
+
 Ein Server startet nicht, wenn die Arbeitskopie einem anderen Akteur gehört,
 ausser mit \type{--read-only}.
-Ein Fehlschlag dieser Fälle trägt neben dem Exit-Code eine \gl{cause}:
-\type{locked} für die Sperre, \type{stale} für einen Zeiger, den ein anderer bewegt hat,
-\type{checked-out} für einen Branch in einem anderen Worktree,
-\type{lease-held} für die Lease eines anderen,
-\type{no-lease} für einen Pull Request ohne eigene Lease,
-\type{not-owner} für die Arbeitskopie eines anderen Akteurs,
-und für das Merge-Gate \type{gate-conflict}, \type{not-checked}, \type{pull-moved}
-und \type{gate-contended}.
-Die CLI schreibt dieselbe Ursachenangabe mit \type{--json}.
-Den nächsten Schritt wählt der Agent: erneut aufrufen, \type{rebase},
-ein eigener Branch oder eine Meldung an seinen Menschen.
-Ein \gl{conflict} nach einem Rebase oder Merge ist ein Ergebnis mit Exit-Code 0, kein Fehlschlag.
-\item \gl[commit]{Commits} und Merges auf dem Hub für Agenten ohne \gl{clone}.
-Phase 5 baut sie nicht, legt aber die Richtung fest, die Phase 6 beim Bauen bestätigen muss
-(\adr{015}): Der Hub rechnet und liefert, der Akteur setzt den Commit zusammen und signiert.
-Auf Anfrage würde der Hub dann den \gl{tree} des \gl[clean-merge]{sauberen Merges}
-und eine Vorschau des Urteils des \gl[merge-gate]{Merge-Gates} berechnen;
-der Agent baut den \gl{merge-commit} selbst, lädt ihn hoch
-und signiert ein gewöhnliches \gl{ref-update} (\in{Kapitel}[chap:phase5]).
-Der Hub erzeugt also keinen Commit und signiert nie für einen Akteur.
-Die Grenzen: Ein Akteur ohne Klon hat kein Operation Log und damit keinen \gl{anchor},
-die \gl[record-of-ref-updates]{Aufzeichnung} des Hubs ist die einzige Spur seiner Handlungen,
-und er vertraut der Vorschau.
-Vorgeschlagen ist, dass Phase 6 nur die lokale API baut
-und die Anfragen für Agenten ohne Klon erst folgen, wenn ein Auslöser erreicht ist,
-etwa ein Agent ohne Platz für einen Klon (\adr{040}).
-Die Anfragen liegen schon fest.
-Ein Commit ohne Klon braucht keine neue: Der Agent lädt seine neuen Objekte hoch
-und signiert ein Ref-Update seines \gl[branch]{Branches}.
-Das Lesen nennt eine Referenz, ihren Stand und einen Pfad
+Seine Meldung nennt den \gl{owner-of-the-working-copy} und sagt,
+dass ein Agent in einer eigenen Arbeitskopie arbeitet.
+Ein zweiter Prozess desselben Akteurs auf derselben Arbeitskopie wird nicht abgewiesen
+und bleibt ohne Unterstützung.
+Ein \gl{conflict} nach einem \gl{rebase}, einem Merge oder einem Wechsel ist ein Ergebnis
+mit Exit-Code 0, kein Fehlschlag:
+Das Objekt nennt die Pfade im Konflikt, und der Agent löst ihn,
+indem er die Dateien schreibt und \type{commit} aufruft.
+
+\startinfobox
+{\bf Limit und Ursachenangabe.}
+Ein Aufruf, den das Aufruflimit oder ein Status 429 des Hubs abweist,
+trägt das Feld \type{limit}, keine Ursachenangabe:
+Die Operation lief nicht, oder der Hub hat nichts beurteilt.
+Exit-Code 6 mit \type{limit} ist ein Limit,
+Exit-Code 6 mit \type{locked} oder \type{gate-contended} eine Sperre oder ein verlorenes Rennen;
+eine Antwort trägt nur eines der beiden Felder.
+\stopinfobox
+
+\section[sec:agents-without-clone]{Agenten ohne Klon}
+
+Dieser Abschnitt beschreibt einen Vorschlag (\adr{040}).
+Phase 5 hat die Richtung für Agenten ohne Klon festgelegt (\adr{015}):
+Der Hub rechnet und liefert, der Akteur setzt den Commit zusammen und signiert,
+und der Hub erzeugt nie einen Commit.
+Die Grenzen sind dort benannt: Ein solcher Akteur hat kein Operation Log und damit
+keinen \gl{anchor}, die \gl[record-of-ref-updates]{Aufzeichnung} des Hubs ist die einzige Spur
+seiner Handlungen, und er vertraut der \gl{preview-of-the-verdict}.
+
+Phase 6 baut nur die lokale API.
+Bei der Grösse, für die \adr{015} plant, ist ein Klon billig und wird einmal je Maschine bezahlt;
+eine Messung ergab für den \gl{history} dieses Repositorys rund 15 Sekunden.
+Die Anfragen für Agenten ohne Klon folgen erst, wenn ein Auslöser erreicht ist:
+eine Umgebung ohne Platz für einen Klon,
+ein gemessener Klon oder Fetch zu Beginn einer Aufgabe,
+den ein Agent nicht durch einen behaltenen Klon vermeiden kann,
+von mehr als 60 Sekunden oder mehr als 10 Prozent der Dauer der Aufgabe,
+oder ein Hub, der die Vorschau für Leser im Browser oder in einem Werkzeug braucht.
+Die Anfragen liegen schon fest, damit ihr Schritt keinen neuen Entwurf braucht.
+
+\startitemize[n]
+\item Ein Commit ohne Klon braucht keine neue Anfrage:
+Der Agent baut Blobs, Trees und Commit im Speicher, lädt die neuen Objekte mit dem \gl{upload}
+hoch und signiert ein \gl{ref-update} seines Branches.
+\item Das Lesen nennt eine Referenz, einen Stand \type{at} und einen Pfad
 und erhält den Commit, die Trees des Pfads und das Objekt am Ende als \gl{object-stream}.
-Die Vorschau wird eine Anfrage, deren Antwort die Objekte des Merge-Trees mitbringt;
-der Agent lädt sie mit dem Commit, den er daraus baut, wieder hoch;
-der Hub speichert davon nichts, bevor das Gate urteilt.
-Das Gate prüft den Merge erneut,
-eine falsche oder veraltete Vorschau kostet also eine Abweisung, nie ein falsches \type{main}.
+Für \type{main} darf \type{at} ein früherer Wert sein, den die Aufzeichnung nach dem letzten
+Zurücksetzen nennt, damit ein Agent viele Dateien eines Commits lesen kann,
+während \type{main} sich bewegt.
+\item Die Vorschau wird eine Anfrage, deren Antwort die Objekte des Merge-Trees
+mitbringt, die der Hub dafür berechnet.
+Der Agent baut daraus den \gl{merge-commit} mit dem einzigen Elternteil \type{T},
+lädt beides hoch und signiert die Bewegung von \type{main}.
+\item Das Gate auf dem Hub prüft den Merge erneut;
+eine falsche oder veraltete Vorschau kostet eine Abweisung, nie ein falsches \type{main}.
+\stopitemize
+
+Die neuen Anfragen liegen unter \type{<repo>/api/} und kommen mit einer neuen
+\gl{protocol-version}.
+Der Hub antwortet in Nachrichten des Protokolls, nicht im JSON der API;
+das JSON entsteht auf dem Client mit demselben Kodierer wie bei der lokalen Operation.
+Lesen und Vorschau schreiben nichts in die Aufzeichnung.
+
+\section[sec:phase6-open]{Offene Fragen}
+
+\startitemize
+\item Die Annahme von \adr{034} bis \adr{040}.
+Bis dahin ist jeder Abschnitt dieses Kapitels ein Vorschlag.
+\item Ob die API eine eigene Leitung bekommt, etwa HTTP für viele Aufrufe in der Sekunde,
+und wie sich ein Aufrufer dort anmeldet.
+\item Wie ein Server die Berührung eines Hardware-Tokens ankündigt,
+damit ein solcher Schlüssel zugelassen werden kann.
+\item Die Zahlen des Aufruflimits, gemessen mit einer echten Sitzung eines Agenten,
+und ob \type{op calls} zeigt, wie viel eines Limits ein Akteur verbraucht hat.
+\item Ob \type{op verify} das Aufrufprotokoll mitprüft, ob seine Spitze je verankert wird
+und ob das Format des Repositorys mit \type{calls/} steigt.
+\item Ob Werkzeuge wie \type{lease_take} früher kommen,
+damit ein Agent einen Pull Request nach einem Konflikt ohne seinen Menschen neu öffnen kann.
+\item Die Auslieferung über Symposium, sobald \type{stemma-core} auf crates.io liegt.
+\item Die Anfragen für Agenten ohne Klon, sobald einer ihrer Auslöser erreicht ist,
+und der Ort des Aufrufprotokolls eines Servers ohne Arbeitskopie.
 \stopitemize

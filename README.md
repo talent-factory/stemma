@@ -19,7 +19,8 @@ Versionskontrollsystem in Rust. API-first, mit Git-artiger CLI, ohne Git-Reposit
 - `docs/`: Buch (ConTeXt), Quellen folgen.
 - `adr/`: Architekturentscheidungen. Siehe `adr/README.md`.
 
-API-Server und MCP-Server folgen als eigene Crates, sobald der Kern steht.
+Für Phase 6 sind eine API-Schicht (`stemma-api`) und ein MCP-Server (`stemma-mcp`)
+als eigene Crates vorgeschlagen.
 
 ## Lizenz
 
