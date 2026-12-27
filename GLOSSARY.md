@@ -358,6 +358,14 @@ repository within bounds of the code; the policy may also set one for all agents
 brake on a loop, not a boundary (ADR-038). (Aufruflimit)
 _Avoid_: Rate limit, quota (for this limit)
 
+**Cause**:
+The object that a failure of the agent interface, and of a command with `--json`, carries next
+to its exit code in the cases of ADR-039: a `kind`, such as `stale`, `lease-held` or `locked`,
+and the fields of that kind, so that a caller tells the cases of one code apart without reading
+the message. The cause of an error in the general sense, such as the source chain of an error,
+is not meant. (Ursachenangabe)
+_Avoid_: Error code, reason (for this object)
+
 ## Actors and permissions
 
 **Actor**:

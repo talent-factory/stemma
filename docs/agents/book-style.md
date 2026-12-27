@@ -225,6 +225,7 @@ this table and to `GLOSSARY.md` (the English domain glossary) in the same pull r
 | Aufbewahrung | | How many snapshot entries the log keeps (ADR-011) |
 | Aufrufprotokoll | Audit-Log, Operation Log (for this record) | The local record of every call through the agent interface (ADR-037) |
 | Aufruflimit | Rate Limit, Quota (for this limit) | How many calls and writes an actor, or optionally all agents of a sponsor, may make through the agent interface per minute and per hour (ADR-038) |
+| Ursachenangabe | Ursache, Fehlercode (for this object) | The object with a `kind` that a failure of the agent interface carries next to its exit code (ADR-039); plain "Ursache" keeps its general sense |
 | Restore | Wiederherstellung | `op restore` and its entry (ADR-013) |
 | Purge | Bereinigung | Removing a blob from history and log (ADR-014) |
 | Stub | | An entry whose operation and IDs a purge removed (ADR-014) |
