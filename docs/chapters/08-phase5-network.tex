@@ -2164,6 +2164,8 @@ Damit urteilt der Klon strenger als der Hub: Ein offener Pull Request auf einem 
 kann im Klon ungültig sein, während der Hub ihn zählt.
 Der Fetch meldet darum jeden Purge, den er nicht beurteilen konnte, mit einer Warnung auf der
 Fehlerausgabe, die den Purge nennt und zu einem neuen Klon rät; der Exit-Code bleibt 0.
+Ein Purge, vor dem der Klon keine Erklärung über einen Commit hält, macht nichts ungültig; der
+Fetch prüft ihn nicht und warnt nicht.
 Die Warnung kommt bei jedem Fetch wieder, solange die Lücke bleibt, denn erst ein neuer Klon
 stellt das volle Urteil her.
 Ohne diese Regel scheiterte jeder weitere Fetch des Klons am selben Fehler, und nur ein neuer
