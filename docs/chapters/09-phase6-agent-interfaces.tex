@@ -101,7 +101,7 @@ hinter einem Ergebnis.
 Der Vorschlag ist ein Werkzeug je Operation der Schicht, getrennt nach dem,
 was es mit dem Repository tut.
 Ein Befehl, dessen Formen lesen und schreiben, wird zu mehreren Werkzeugen:
-\type{tag} zu \type{tag_list} und \type{tag_set},
+\type{branch} zu \type{branch_list} und \type{branch_create},
 \type{diff} zu \type{diff_working_copy} und \type{diff_commits}.
 So hat jedes Werkzeug einen Satz Hinweise, und ein Agent setzt eine Aufgabe
 aus Werkzeugen zusammen wie ein Mensch aus Befehlen.
@@ -113,7 +113,8 @@ Akteur und Arbeitskopie legt der Start fest, den Schlüssel eine Option des Serv
 sonst könnte das Modell wählen, welcher Schlüssel signiert.
 Weggelassen sind auch die Optionen, die erweitern, was ein Aufruf darf:
 \type{--take-over}, \type{switch --discard}, \type{push --delete}
-und \type{pr merge --level}, damit für einen Pull Request die strengste Stufe 3 gilt.
+und \type{pr merge --level}, damit für den Pull Request eines Klons die Vorgabe gilt,
+die strengste Stufe 3, und eine niedrigere Stufe einem Menschen an der Kommandozeile bleibt.
 Einen Schlüssel auf einem Hardware-Token weist der Server ab:
 Er könnte die Berührung, die jede Signatur braucht, keinem Menschen ankündigen,
 und ein Werkzeug würde ohne erkennbaren Grund warten.
@@ -187,6 +188,8 @@ Jede Antwort eines Werkzeugs ist ein \gl{envelope}:
 \type{code} ist der Exit-Code, mit dem die Kommandozeile enden würde,
 \type{result} das Objekt von \type{--json}, \type{message} der Text,
 den die Kommandozeile auf die Standardfehlerausgabe schreibt.
+\type{result} fehlt ohne Ergebnis, \type{message} bei leerem Text,
+und \type{truncated} steht nur bei einer Liste.
 Ein Wahrheitswert wie \type{isError} von MCP allein könnte \quotation{gemacht, aber nicht
 abgeschlossen} (3), \quotation{Schaden, nicht wiederholen} (5)
 und \quotation{später wiederholen} (6) nicht unterscheiden.
@@ -198,7 +201,7 @@ den Vorgabewert 50 und höchstens 500, und \type{truncated} sagt, ob es mehr gib
 
 Mit \type{--read-only} bietet der Server nur die Werkzeuge an, die nichts ändern;
 \type{status} und \type{diff_working_copy} fehlen dann, weil sie einen \gl{snapshot} nehmen.
-Der Adapter ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
+Der MCP-Server ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
 damit die Kommandozeile keine Abhängigkeit von MCP bekommt.
 Eine Umgebung startet ihn aus ihrer Konfiguration,
 etwa mit \type{stemma-mcp --actor "agent ..."} in der Arbeitskopie des Agenten,
@@ -259,7 +262,7 @@ deren Register den Widerruf zeigt.
 Im offenen Modus startet der Server mit einer Angabe, wie die Kommandozeile läuft.
 
 Gegenüber einem Hub meldet sich der Server dort an, wo die Kommandozeile sich anmeldet,
-mit der signierten Challenge von \adr{024}.
+mit der signierten \gl{challenge} von \adr{024}.
 Das Token des Hubs hält er nur für die eine Anfrage im Speicher;
 es erscheint in keinem Ergebnis und keiner Meldung, und er gibt es keinem anderen Dienst weiter.
 Ein engeres Recht für eine Aufgabe ist ein eigener Registereintrag mit geringerer Rolle,
@@ -282,7 +285,7 @@ Dieser Abschnitt beschreibt einen Vorschlag (\adr{037}).
 Das Operation Log hält jede Zeigerbewegung fest, aber nichts, was nur gelesen wurde.
 Für einen Agenten ist gerade das Lesen die neue Information,
 etwa wenn er eine Datei liest, die er nicht lesen soll.
-Das Aufrufprotokoll hält deshalb jeden Aufruf über den MCP-Server fest,
+Das Aufrufprotokoll hält deshalb jeden Aufruf eines Werkzeugs über den MCP-Server fest,
 lesend oder schreibend, auch einen, der scheitert oder den der Autorisierer abweist.
 
 Das Aufrufprotokoll ist ein eigenes Log neben dem Operation Log,
@@ -302,7 +305,8 @@ Der Aufruf endet mit Exit-Code 5, und die Operation läuft nicht.
 \item Die Operation läuft.
 \item Danach, vor der Antwort, schreibt der Server den Eintrag unter einer eigenen Sperre,
 \type{calls.lock}, nicht unter der Sperre der Referenzen.
-\item Scheitert dieser Schreibvorgang, beantwortet er ein Lesen ohne sein Ergebnis
+\item Scheitert dieser Schreibvorgang, beantwortet er ein Lesen mit dem Fehlschlag
+des Protokolls und ohne sein Ergebnis, eine gescheiterte Operation mit ihrem eigenen Code
 und eine Änderung mit Exit-Code 3.
 \stopitemize
 
@@ -343,9 +347,10 @@ den Schlüssel mit seinem Fingerabdruck, nur den Eintrag (\type{entry}) oder,
 im offenen Modus, eine blosse Angabe (\type{claim}).
 
 Ein Argument steht nur dann mit seinem Wert im Eintrag, wenn seine Klasse es erlaubt:
-die ID eines Commits, der Name eines Branches, eines Tags, eines Remotes oder Worktrees,
+die ID eines Commits,
+der Name eines \gl[branch]{Branches}, eines Tags, eines Remotes oder Worktrees,
 eine Zahl, ein Schalter, ein Wert aus einer festen Menge.
-Bei Pfaden, Nachrichten, URLs, Inhalten, den IDs von \gl[blob]{Blobs} und Trees
+Bei Pfaden, Nachrichten, URLs, Inhalten, den IDs von \gl[blob]{Blobs} und \gl[tree]{Trees}
 und bei jedem Geheimnis steht nur, dass sie angegeben wurden (\type{-}).
 Ein neues Feld gehört zur zweiten Klasse, bis sein Schritt es freigibt;
 eine vergessene Klasse hält also einen Wert aus dem Protokoll heraus, nicht in ihm.
@@ -353,7 +358,7 @@ Das Ergebnis eines Aufrufs steht nie im Eintrag.
 
 Eine Session, die wie ein Link aussieht, weist der Server beim Start ab,
 also jede mit \type{:} oder \type{/}.
-Die Session steht in jedem Commit des Agenten und kann öffentlich werden;
+Die Session steht in jedem \gl{commit} des Agenten und kann öffentlich werden;
 ein Link auf das Protokoll einer Sitzung würde verraten, wo das ganze Gespräch liegt.
 Gelesen wird das Aufrufprotokoll mit \type{stemma op calls},
 gefiltert nach Session, Akteur oder Prozess.
@@ -440,7 +445,8 @@ Der Umschlag bekommt dafür ein Feld \type{limit}:
 Begrenzt ein Hub eine Anfrage mit dem HTTP-Status 429,
 antwortet ein Werkzeug in derselben Form, mit \type{"scope": "hub"}
 und den Sekunden aus \type{Retry-After}.
-Hat ein Werkzeug eines Pull Requests seine Erklärung vor dem Senden schon geschrieben,
+Haben \type{pr_open}, \type{pr_approve}, \type{pr_close} oder \type{check_record}
+ihren Eintrag und ihre Erklärung vor dem Senden schon geschrieben,
 nennt \type{retry_tool} das Werkzeug \type{pr_submit},
 damit das Modell nicht einen zweiten Pull Request öffnet.
 
@@ -459,9 +465,9 @@ und ein Mensch an der Kommandozeile ist nicht die Schleife, für die das Limit g
 
 Dieser Abschnitt beschreibt einen Vorschlag (\adr{039}).
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
-an der Sperre der Referenzen, an einem Zeiger, den ein anderer bewegt hat,
-an einem Branch, den ein anderer \gl{worktree} ausgecheckt hat, an der Lease eines anderen
-oder am Merge-Gate.
+an der Sperre der Referenzen, an einem \gl{pointer}, den ein anderer bewegt hat,
+an einem Branch, den ein anderer \gl{worktree} ausgecheckt hat, an der \gl{lease} eines anderen
+oder am \gl{merge-gate}.
 Jujutsu nimmt gleichzeitige Operationen an und führt sie danach zusammen;
 das bräuchte ein Operation Log, das sich verzweigen darf,
 gegen die eine Kette, die ein Hub verankert (\adr{011}, \adr{026}).
@@ -469,7 +475,7 @@ gegen die eine Kette, die ein Hub verankert (\adr{011}, \adr{026}).
 Die Schnittstelle führt deshalb nichts im Rücken des Agenten zusammen
 und wiederholt nichts von sich aus.
 Es bleibt bei der Sperre der Referenzen, beim Vergleichen und Tauschen eines Zeigers,
-bei der \gl{lease} und beim \gl{merge-gate},
+bei der Lease und beim Merge-Gate,
 dessen Schleife als einzige für den Aufrufer sichtbar wiederholt.
 Ein Agent erfährt vom anderen durch den Fehlschlag seines eigenen Aufrufs
 und wählt den nächsten Schritt selbst.
@@ -595,24 +601,25 @@ seiner Handlungen, und er vertraut der \gl{preview-of-the-verdict}.
 
 Phase 6 baut nur die lokale API.
 Bei der Grösse, für die \adr{015} plant, ist ein Klon billig und wird einmal je Maschine bezahlt;
-eine Messung ergab für den Verlauf dieses Repositorys rund 15 Sekunden.
+eine Messung ergab für den \gl{history} dieses Repositorys rund 15 Sekunden.
 Die Anfragen für Agenten ohne Klon folgen erst, wenn ein Auslöser erreicht ist:
 eine Umgebung ohne Platz für einen Klon,
-ein Klon oder Fetch zu Beginn einer Aufgabe von mehr als 60 Sekunden
-oder mehr als 10 Prozent der Dauer der Aufgabe,
-oder ein Hub, der die Vorschau für Leser im Browser braucht.
+ein gemessener Klon oder Fetch zu Beginn einer Aufgabe,
+den ein Agent nicht durch einen behaltenen Klon vermeiden kann,
+von mehr als 60 Sekunden oder mehr als 10 Prozent der Dauer der Aufgabe,
+oder ein Hub, der die Vorschau für Leser im Browser oder in einem Werkzeug braucht.
 Die Anfragen liegen schon fest, damit ihr Schritt keinen neuen Entwurf braucht.
 
 \startitemize[n]
 \item Ein Commit ohne Klon braucht keine neue Anfrage:
 Der Agent baut Blobs, Trees und Commit im Speicher, lädt die neuen Objekte mit dem \gl{upload}
-hoch und signiert ein \gl{ref-update} seines \gl[branch]{Branches}.
+hoch und signiert ein \gl{ref-update} seines Branches.
 \item Das Lesen nennt eine Referenz, einen Stand \type{at} und einen Pfad
 und erhält den Commit, die Trees des Pfads und das Objekt am Ende als \gl{object-stream}.
 Für \type{main} darf \type{at} ein früherer Wert sein, den die Aufzeichnung nach dem letzten
 Zurücksetzen nennt, damit ein Agent viele Dateien eines Commits lesen kann,
 während \type{main} sich bewegt.
-\item Die Vorschau wird eine Anfrage, deren Antwort die Objekte des \gl[tree]{Merge-Trees}
+\item Die Vorschau wird eine Anfrage, deren Antwort die Objekte des Merge-Trees
 mitbringt, die der Hub dafür berechnet.
 Der Agent baut daraus den \gl{merge-commit} mit dem einzigen Elternteil \type{T},
 lädt beides hoch und signiert die Bewegung von \type{main}.
