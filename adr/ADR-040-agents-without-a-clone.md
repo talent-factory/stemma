@@ -66,15 +66,21 @@ agent that keeps its clone between tasks pays the clone once.
    changes (decision 3) builds its blobs, trees, and commit in memory with the functions of the
    core, uploads the new objects with the upload of ADR-023, and signs a ref update of its branch
    (ADR-025). The connectivity check finds the unchanged objects in the store of the hub, which
-   property 3 of ADR-025 allows. The `previous` of the ref update comes from the list of
-   references, which names the record entry of every reference. The write ownership, the lease,
+   property 3 of ADR-025 allows. The `previous` of the ref update is the hash of the last record
+   entry of the name (ADR-025): for a reference that exists, from the list of references, which
+   names it; for a name that was deleted, from the record, which the agent reads with
+   `POST <repo>/record/range`, since the chain of a name survives its deletion; `-` only for a
+   name that the hub never saw. The write ownership, the lease,
    and the authorizer judge the update as they judge every other (ADR-004, ADR-025).
 3. **Reading without a clone is a request bound to a reference.** `POST <repo>/api/read` names
    a reference, a commit `at`, and a path in the tree of that commit. It answers with an object
    stream of ADR-023: the commit, every tree on the path, and the object at its end, a tree or a
-   blob; for an empty path, the commit and its root tree. The stream has the order, the framing,
-   and the check of a fetch, so the client checks each object against the ID that its parent
-   names, and the commit against the ID that it named as `at`: the current tip from the list of
+   blob; for an empty path, the commit and its root tree. The stream has the first line and the
+   framing of ADR-023, but an order and a check of its own: the commit first, then the trees down
+   the path, then the object at its end, so that the client checks each object on arrival
+   against the ID that its parent names. There is no check of connectivity, which a stream of one
+   path would fail, and the reader of a fetch is not reused. The client checks the commit against
+   the ID that it named as `at`: the current tip from the list of
    references, an earlier value from the record entries, which it reads with
    `POST <repo>/record/range` (ADR-023).
    - `at` is the current tip of the reference, or, for `main` alone, an earlier value of `main`
@@ -105,19 +111,24 @@ agent that keeps its clone between tasks pays the clone once.
    tree of `T` and the tree of the head do not hold at the same path, the comparison by path
    that a fetch uses as well. The hub does not ask its store which of them it holds, so the
    answer does not tell whether the store holds an object unnamed, such as one of a refused push
-   (ADR-023). The agent checks that they hash to the tree that the answer names, uploads them
-   with `M`, and so the hub stores nothing it computed. Property 4 of ADR-025 stays open for a
-   later need; this request does not use it. The preview is a reading request with the same
+   (ADR-023). The agent checks that they hash to the tree that the answer names and uploads them
+   with `M`, since the connectivity check runs before the gate (ADR-025). The preview stores
+   nothing. The gate stores the merge tree when it judges the move of `main`, as it does for a
+   clone (ADR-031), so property 4 of ADR-025 is in use there already; this ADR adds no other
+   object that the hub computes and stores. The preview is a reading request with the same
    access as decision 3: the objects are computed from the head and from `T`, which the
    requester may read.
 5. **A merge without a clone is the merge of a pull request into `main`, and the gate checks it
    again.** The agent opens and, where it may, approves with the statements of ADR-025, which it
    signs and submits with the existing request. It asks for the preview, builds `M` with the
    single parent `T`, the tree of the answer, and its own actor line, as a clone does
-   (ADR-025), uploads `M` with the objects of decision 4, and signs the move of `main`. The gate
-   on the hub runs the same verdict on its own state and refuses an `M` whose tree is not the
-   merge (`not-the-merge`) or whose `T` moved (`Stale`). The trust that ADR-015 names is therefore bounded: a wrong or stale
-   preview costs a refusal and a new attempt, never a wrong `main`. The preview is no approval
+   (ADR-025), uploads `M` with the objects of decision 4, and signs the move of `main`: its
+   `previous` and `old` are those of the `T` that the preview named, and its `evidence` line
+   names the opening of the pull request, without which the gate refuses with `no-pull`
+   (ADR-025). The gate on the hub runs the same verdict on its own state and refuses an `M` whose
+   tree is not the merge (`not-the-merge`), and the compare-and-swap refuses a move whose `T` is
+   no longer the tip (`Stale`). The trust that ADR-015 names is therefore bounded: a wrong or
+   stale preview costs a refusal and a new attempt, never a wrong `main`. The preview is no approval
    (ADR-031, decision 4). A merge of one branch into another branch than `main` is not offered;
    the gate judges only `main`, and an agent that needs it works in a clone.
 6. **The new requests lie below `<repo>/api/` and come with a new protocol number.** The name
@@ -126,11 +137,12 @@ agent that keeps its clone between tasks pays the clone once.
    answers form the next protocol number at the time of the slice (property 6 of ADR-025). The
    messages of number 1 keep their form and their number, so a client that does not use the new
    requests is not affected. A hub of number 1 has no route below `<repo>/api/` and answers 404
-   without a message of the protocol; the client reports that the hub does not offer the
-   request, and does not take it for a missing repository, which has the error `not-readable`.
-   A hub of the new number answers a request below `<repo>/api/` that it does not know with
-   `unsupported-version`. `unknown-at`, `gone`, and `no-path` are kinds of the error message,
-   each with its fact lines, and travel with status 404, like `unknown-want` (ADR-023).
+   without a message of the protocol, which the client reports as a transport error with its
+   status, as rule 3 of ADR-023 asks of every response without a readable message; its message
+   adds that the hub may not offer the request. A hub of the new number answers a request below
+   `<repo>/api/` that it does not know with `unsupported-version`. `unknown-at`, `gone`, and
+   `no-path` are kinds of the error message, each with its fact lines, and travel with status
+   404, like `unknown-want` (ADR-023).
 7. **The hub answers in protocol messages, not in the JSON of the API.** The requests are
    messages of `stemma_core::protocol`: lines and the object stream, read by the strict readers
    of ADR-023. The hub therefore needs neither `stemma-api` nor its encoders, which answers the
@@ -139,8 +151,8 @@ agent that keeps its clone between tasks pays the clone once.
    object, with the same encoder as the local operation that answers the same thing, so an agent
    reads one format (ADR-034, decision 2).
 8. **The record stays the only trace of the hub, and it records writes only.** A read and a
-   preview append no record entry and no held statement, as a fetch does not (ADR-025,
-   property 5). The acts of an agent without a clone are its ref updates in the record, its
+   preview append no record entry and no held statement, as a fetch does not (ADR-023,
+   ADR-031, decision 3). The acts of an agent without a clone are its ref updates in the record, its
    statements that the hub holds, and the actor lines of its commits, with model and session
    (ADR-002); its signature binds each of them to its key and its register entry. It has no
    operation log and so no anchor (ADR-026); the record is protected by the chain and the key of
@@ -165,14 +177,15 @@ agent that keeps its clone between tasks pays the clone once.
 - Phase 6 stays local: every agent of phase 6 works in a clone, and its acts are in its
   operation log and its call log as well as in the record of the hub.
 - The direction of ADR-015 is confirmed in each point: the hub computes and delivers, the agent
-  composes and signs, the hub creates no commit, and it stores nothing it computed.
+  composes and signs, and the hub creates no commit. It stores what it computes only where the
+  gate does already.
 - An agent without a clone downloads the merge tree once and uploads it once. For a merge that
   changes few files that is a few objects; a merge that rewrites many files costs their bytes
   twice.
 - An agent without a clone cannot browse history beyond the current tips and the values of
   `main` in the record; it reads states, not a log.
-- The protocol gains two requests and three kinds of error under a new number, and the hub keeps no
-  state between two requests (ADR-023).
+- The protocol gains two requests and three kinds of error under a new number, and the hub
+  keeps no state between two requests (ADR-023).
 
 ## Alternatives
 
@@ -180,10 +193,11 @@ agent that keeps its clone between tasks pays the clone once.
   the client without a working copy changes the binding of ADR-034 (decision 5), the place of the
   call log (ADR-037), and the key of the server (ADR-035, ADR-036), which phase 6 builds first for
   a working copy.
-- **A merge request that stores the merge tree on the hub (property 4 of ADR-025).** Rejected:
-  it makes a preview a write that needs a right, a quota, and a removal of what nobody named, for
-  objects that the agent can upload itself. The cost of the bytes twice is the trigger to
-  revisit.
+- **A merge request that stores the merge tree on the hub at the preview (property 4 of
+  ADR-025).** Rejected: it makes a preview a write that needs a right and a quota, and it stores
+  objects for every preview, also for a merge that never comes, where the gate stores them only
+  for a move of `main` that arrives. The agent can upload the objects itself. The cost of the
+  bytes twice is the trigger to revisit.
 - **A signed merge order with a queue, from which the hub creates the commit.** Rejected by
   ADR-015 with its own trigger, which STEMMA-323 measured and found not reached; unchanged.
 - **Reading by object ID.** Rejected by ADR-023: the hub cannot check cheaply that the object is
