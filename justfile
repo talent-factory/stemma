@@ -70,6 +70,7 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
     # Without the dev-dependency that turns on `fault-injection`, as `cargo install` builds them.
     cargo clippy -p stemma-core --all-targets -- -D warnings
+    cargo clippy -p stemma-api --all-targets -- -D warnings
     cargo clippy -p stemma-cli -- -D warnings
 
 # Format code (rustfmt).

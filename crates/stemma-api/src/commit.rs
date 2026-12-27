@@ -1,0 +1,53 @@
+//! `commit`: names the working-copy commit and starts a new one.
+
+use std::path::PathBuf;
+
+use stemma_core::repository::Committed;
+use stemma_core::{Actor, AllowAll};
+
+use crate::json::{quote, JSON_SCHEMA};
+use crate::{open, taking_over, Error, TakeOverNote};
+
+/// The arguments of `commit`.
+#[derive(Debug, Clone)]
+pub struct CommitRequest {
+    /// A directory of the repository: the one that contains `.stemma`, or one below it.
+    pub repository: PathBuf,
+    /// Who runs it.
+    pub actor: Actor,
+    /// The message of the commit.
+    pub message: String,
+    /// Take the working copy over from its owner first.
+    pub take_over: bool,
+}
+
+/// Names the working-copy commit and starts a new one. The core saves the tracked files first, so
+/// a change since the last command is part of the commit. A commit whose directory could not be
+/// flushed is a result (`Committed::late`), which the caller reports with code 3 after the
+/// object (ADR-018). `Committed::resumed` says that the call finished a commit that had stopped,
+/// and that its message was not used.
+///
+/// # Errors
+///
+/// [`Error::Open`] and [`Error::Commit`]; the code of the latter is 3 if a pointer moved
+/// ([`crate::error::pointer_moved`]).
+pub fn commit(request: &CommitRequest) -> Result<Committed, Error> {
+    let repository = open(&request.repository)?;
+    let repository = taking_over(repository, request.take_over);
+    let _note = TakeOverNote(&repository);
+    repository
+        .commit(&request.message, &request.actor, &AllowAll)
+        .map_err(Error::Commit)
+}
+
+/// The commit as one JSON object and a newline (`schema`, ADR-018): `commit`, `branch`, and
+/// `resumed`.
+#[must_use]
+pub fn json(result: &Committed) -> String {
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"commit\":{},\"branch\":{},\"resumed\":{}}}\n",
+        quote(&result.commit.to_string()),
+        quote(&result.branch.to_string()),
+        result.resumed
+    )
+}

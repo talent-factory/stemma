@@ -1,0 +1,474 @@
+//! The failure of an operation and its exit code (ADR-018).
+//!
+//! The codes: 1 for an operation that fails, 3 for an operation that has done its work but could
+//! not finish (a result exists, but it is incomplete or not durable), 5 for damage, and 6 for a
+//! held lock or a log whose writer lost every number race. Code 2 (the arguments) and code 4
+//! (`diff --exit-code`) are not failures of an operation, and the codes of a failed write of the
+//! output belong to the caller that writes it. See the module documentation of the CLI for which
+//! failure of which command ends with which code.
+
+use std::error;
+use std::fmt;
+
+use stemma_core::failure::{Classify, FailureKind};
+use stemma_core::history::HistoryError;
+use stemma_core::oplog::{EntryHash, OpLogError};
+use stemma_core::refs::{BranchName, RefError};
+use stemma_core::repository::{
+    ApplyPurgeError, CommitError, DiffError, FollowPurgeError, InitError, LogAnchorError,
+    MergeBranchError, OpenError, PurgeError, RebaseError, ReservedPrefix, RestoreError,
+    RevisionError, SnapshotError, StatusError, SwitchError, TrackError, UpdateError, WorktreeError,
+};
+use stemma_core::ActorParseError;
+
+use crate::anchor::Anchor;
+use crate::network::NetworkError;
+use crate::review::ReviewError;
+use crate::{escape_path, ACTOR_ENV};
+
+/// Why an operation fails.
+#[derive(Debug)]
+pub enum Error {
+    /// A command of the review path (`pr`, `check`, `lease`) failed; the error holds the message
+    /// and the exit code.
+    Review(ReviewError),
+    /// A command of the network (`remote`, `clone`, `fetch`) failed; the error holds the message
+    /// and the exit code.
+    Network(NetworkError),
+    /// There is no actor, neither as a flag nor in the environment.
+    MissingActor,
+    /// The flag or the variable is set, but empty. An empty flag does not fall back to the
+    /// variable.
+    EmptyActor,
+    /// The text of the actor is not a valid actor line.
+    Actor(ActorParseError),
+    /// The flag or the variable holds bytes that are not UTF-8.
+    ActorNotUtf8,
+    /// The core refused or could not create the repository, or created it and could not make it
+    /// durable ([`InitError::NotDurable`]).
+    Init(InitError),
+    /// The repository cannot be opened.
+    Open(OpenError),
+    /// The core refused the paths or could not track them. Nothing is tracked, except for
+    /// [`TrackError::NotDurable`]; a failed move leaves an entry in the log that names a move that
+    /// did not happen (`UpdateError::MoveFailed`).
+    Track(TrackError),
+    /// A path that `track` refused because it is not spelled as on disk, in a command that runs
+    /// below the root: the hint of the core is relative to the root, and the paths of the call are
+    /// relative to the directory, so the message names both. The second hint is added only if the
+    /// path of the core lies below the directory; the CLI makes it for a `track` below the root.
+    TrackSpelling {
+        /// The refusal of the core, a [`TrackError::Spelling`] with a hint.
+        error: Box<TrackError>,
+        /// The directory of the call, relative to the root.
+        subdirectory: String,
+    },
+    /// The core refused the commit or could not make it. Nothing is committed, except for what
+    /// [`CommitError::pointer_moved`] says; the snapshot before it may have made an entry.
+    Commit(CommitError),
+    /// The core could not report the status. If it saved the tracked files before it failed, the
+    /// message names the entry of that snapshot ([`StatusError::saved`]), and a failure of
+    /// flushing it is part of the message and of the exit code.
+    Status(StatusError),
+    /// The diff could not be read. The message says which operand failed, or what the snapshot
+    /// of the working copy or the store did.
+    Diff(DiffError),
+    /// The restore was refused or stopped. [`RestoreError::pointer_moved`] says whether a pointer
+    /// moved; the error says what is in the log and what state the files are in.
+    Restore(RestoreError),
+    /// The switch was refused or stopped. [`SwitchError::pointer_moved`] says whether a pointer
+    /// moved; the error says what is in the log and what state the files are in.
+    Switch(SwitchError),
+    /// The merge was refused or stopped. [`MergeBranchError::pointer_moved`] says whether a pointer
+    /// moved; the error says what is in the log and what state the files are in.
+    Merge(MergeBranchError),
+    /// The rebase was refused or stopped. [`RebaseError::pointer_moved`] says whether a pointer
+    /// moved; the error says what is in the log and what state the files are in.
+    Rebase(RebaseError),
+    /// The purge was refused, or it could not be planned. Nothing was written.
+    Purge(PurgeError),
+    /// The purge, its resume, or its abort was refused or stopped.
+    /// [`ApplyPurgeError::pending`] says whether its journal stays.
+    ApplyPurge(ApplyPurgeError),
+    /// `purge --follow` was refused, or it stopped; [`FollowPurgeError::made`] says whether
+    /// something was written: a purge, a journal, or a moved pointer.
+    FollowPurge(FollowPurgeError),
+    /// The core refused the tag or could not make or delete it. An entry of the log can name a
+    /// tag that was not made or not deleted ([`UpdateError::MoveFailed`]).
+    Tag(UpdateError),
+    /// `tag` could not read the references.
+    TagRefs(RefError),
+    /// `tag` has no commit to tag: no commit is given and the branch of HEAD has none yet.
+    NoCommitToTag,
+    /// `tag --delete` names a tag that does not exist, or a name that is only a directory of tags.
+    NoSuchTag(BranchName),
+    /// The core refused the branch or could not create, rename, or delete it. An entry of the log
+    /// can name a move that was not made ([`UpdateError::MoveFailed`]) or made in part
+    /// ([`UpdateError::PartlyMoved`]).
+    Branch(UpdateError),
+    /// `branch` could not read the references.
+    BranchRefs(RefError),
+    /// The START of `branch NAME START` leads to no commit: no such branch, tag, remote
+    /// reference, or commit, or a name that is a branch and a tag.
+    BranchStart(RevisionError),
+    /// `branch` has no commit to start from: no start is given and the branch of HEAD has none yet.
+    NoCommitToBranch,
+    /// `branch -d` or `branch -m` names a branch that does not exist, or a name that is only a
+    /// directory of branches.
+    NoSuchBranch(BranchName),
+    /// `switch -c` got a qualified form (`heads/NAME`, `tags/NAME`, `remotes/...`) as the name of
+    /// a new branch (ADR-008). The core refuses a plain name with such a prefix as
+    /// [`UpdateError::ReservedName`].
+    ReservedName(ReservedPrefix),
+    /// The core refused the worktree or could not add or list it. An entry of the log can name a
+    /// worktree that was not added ([`WorktreeError::pointer_moved`] says whether a pointer moved).
+    Worktree(WorktreeError),
+    /// The history cannot be read: a commit is absent, damaged, or the store failed.
+    History(HistoryError),
+    /// `log` could not read the working-copy pointer.
+    LogRefs(RefError),
+    /// The operation log cannot be read.
+    OpLog(OpLogError),
+    /// `op log` found damage in the entry before the oldest shown one, so the link of the shown
+    /// entry to it cannot be checked. Other reasons only give a warning.
+    OpLogUnchecked {
+        /// The number of the entry that cannot be read.
+        number: u64,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// `op log` found damage in the references that decide the outcome of the entries. Other
+    /// reasons only give a warning.
+    OpLogRefs(RefError),
+    /// The entry that an anchor names is not in the log.
+    AnchorMissing {
+        /// The number of the entry.
+        number: u64,
+    },
+    /// The entry that an anchor names was written before the chain, so it has no hash.
+    AnchorUnchained {
+        /// The number of the entry.
+        number: u64,
+    },
+    /// The entry that an anchor names has another hash now.
+    AnchorMismatch {
+        /// The anchor.
+        anchor: Anchor,
+        /// The hash that the entry has now.
+        found: EntryHash,
+    },
+    /// The arguments or files of a register command are wrong, or the register refuses the
+    /// change. Nothing is changed.
+    Register(String),
+    /// The register, a proof, or a signed statement is not valid or not accepted: damage
+    /// (code 5).
+    RegisterDamaged(String),
+    /// The ID of the log, or the register as it counts for the log, could not be read: the code
+    /// follows the kind of the failure (ADR-026).
+    LogId(LogAnchorError),
+    /// The repository or the register file was made or changed, but the register could not be
+    /// written completely or the result could not be written (code 3): a script must not run
+    /// `init` again.
+    RegisterNotWritten(String),
+    /// The operation log has no entry at all. `init` writes entry 1, so entries were lost or the
+    /// repository was tampered with.
+    EmptyLog,
+}
+
+/// The exit code of a failure of the given kind (ADR-018): 6 if a lock is held, 5 if the repository
+/// is damaged, 1 otherwise. Code 4 is taken by `diff --exit-code`.
+#[must_use]
+pub fn by_kind(kind: FailureKind) -> u8 {
+    match kind {
+        FailureKind::Locked => 6,
+        FailureKind::Damaged => 5,
+        FailureKind::Other => 1,
+    }
+}
+
+/// Whether the failed `commit` moved a pointer: the error says so itself, or it is the snapshot
+/// before the commit that moved the working-copy commit and could not flush it.
+#[must_use]
+pub fn pointer_moved(error: &CommitError) -> bool {
+    error.pointer_moved()
+        || matches!(
+            error,
+            CommitError::Snapshot(SnapshotError::Update(update)) if update.pointer_moved()
+        )
+}
+
+impl Error {
+    /// The snapshot error that the error of an operation carries, if it carries one.
+    #[must_use]
+    pub fn snapshot(&self) -> Option<&SnapshotError> {
+        match self {
+            Self::Track(TrackError::Snapshot(error))
+            | Self::Commit(CommitError::Snapshot(error))
+            | Self::Status(StatusError::Snapshot(error))
+            | Self::Diff(DiffError::Snapshot(error))
+            | Self::Restore(RestoreError::Snapshot(error))
+            | Self::Switch(SwitchError::Snapshot(error))
+            | Self::Rebase(RebaseError::Snapshot(error))
+            | Self::Merge(MergeBranchError::Snapshot(error))
+            | Self::ApplyPurge(ApplyPurgeError::Snapshot(error)) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// The exit code of the failure (ADR-018).
+    #[must_use]
+    pub fn code(&self) -> u8 {
+        // The order of the arms matters: the arms for code 3 come first, so that a result that is
+        // incomplete or not durable ends with 3 whatever the cause was, and the arms that call
+        // `by_kind` come after them.
+        match self {
+            Self::Init(InitError::NotDurable { .. })
+            | Self::Track(TrackError::NotDurable { .. })
+            | Self::RegisterNotWritten(_) => 3,
+            // The take-over is made, but not flushed; the command stopped there.
+            error
+                if matches!(
+                    error.snapshot(),
+                    Some(SnapshotError::TakeOver(update))
+                        if matches!(**update, UpdateError::NotDurable { .. })
+                ) =>
+            {
+                3
+            }
+            Self::Restore(error) if error.pointer_moved() => 3,
+            Self::Switch(error) if error.pointer_moved() => 3,
+            Self::Rebase(error) if error.pointer_moved() => 3,
+            Self::Merge(error) if error.pointer_moved() => 3,
+            Self::Tag(error) if error.pointer_moved() => 3,
+            Self::Branch(error) if error.pointer_moved() => 3,
+            // The entry of the snapshot that came first does not make the code 3: the failure after
+            // it keeps its own code, as for `commit` and `op restore`, unless the flush of the
+            // snapshot failed.
+            Self::Worktree(error) if error.pointer_moved() || error.wrote_its_entry() => 3,
+            Self::Commit(error) if pointer_moved(error) => 3,
+            Self::Status(error) if error.not_durable() => 3,
+            Self::Diff(error) if error.not_durable() => 3,
+            Self::ApplyPurge(error) if error.made() => 3,
+            Self::FollowPurge(error) if error.made() => 3,
+            Self::ApplyPurge(ApplyPurgeError::Snapshot(SnapshotError::Update(error)))
+                if error.pointer_moved() =>
+            {
+                3
+            }
+            Self::Review(error) => error.code(),
+            Self::Network(error) => error.code(),
+            Self::Init(error) => by_kind(error.kind()),
+            Self::Open(error) => by_kind(error.kind()),
+            Self::Track(error) => by_kind(error.kind()),
+            Self::TrackSpelling { error, .. } => by_kind(error.kind()),
+            Self::Commit(error) => by_kind(error.kind()),
+            Self::Status(error) => by_kind(error.kind()),
+            Self::Diff(error) => by_kind(error.kind()),
+            Self::Restore(error) => by_kind(error.kind()),
+            Self::Switch(error) => by_kind(error.kind()),
+            Self::Rebase(error) => by_kind(error.kind()),
+            Self::Merge(error) => by_kind(error.kind()),
+            Self::History(error) => by_kind(error.kind()),
+            Self::Tag(error) => by_kind(error.kind()),
+            Self::TagRefs(error) => by_kind(error.kind()),
+            Self::Branch(error) => by_kind(error.kind()),
+            Self::BranchRefs(error) => by_kind(error.kind()),
+            Self::BranchStart(error) => by_kind(error.kind()),
+            Self::Worktree(error) => by_kind(error.kind()),
+            // `init` writes the file, so a repository without it lost it: damage, as for `op log`.
+            Self::LogRefs(RefError::NoWorkingCopy { .. }) => 5,
+            Self::LogRefs(error) => by_kind(error.kind()),
+            Self::OpLog(error) => by_kind(error.kind()),
+            Self::OpLogUnchecked { .. } => by_kind(FailureKind::Damaged),
+            Self::OpLogRefs(error) => by_kind(error.kind()),
+            Self::Purge(error) => by_kind(error.kind()),
+            Self::ApplyPurge(error) => by_kind(error.kind()),
+            Self::FollowPurge(error) => by_kind(error.kind()),
+            Self::LogId(error) => by_kind(error.kind()),
+            Self::AnchorMissing { .. }
+            | Self::AnchorUnchained { .. }
+            | Self::AnchorMismatch { .. }
+            | Self::RegisterDamaged(_)
+            | Self::EmptyLog => 5,
+            Self::MissingActor
+            | Self::EmptyActor
+            | Self::ActorNotUtf8
+            | Self::Actor(_)
+            | Self::Register(_)
+            | Self::NoCommitToTag
+            | Self::NoSuchTag(_)
+            | Self::NoCommitToBranch
+            | Self::NoSuchBranch(_)
+            | Self::ReservedName(_) => 1,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Review(error) => error.fmt(f),
+            Self::Network(error) => error.fmt(f),
+            Self::MissingActor => write!(
+                f,
+                "no actor: pass `--actor \"human <id>\"` or set {ACTOR_ENV}; an agent is \
+                 `agent <id> model=<model> session=<session> sponsor=<sponsor>`"
+            ),
+            Self::EmptyActor => write!(
+                f,
+                "the actor is empty: `--actor` or {ACTOR_ENV} is set to an empty value; pass \
+                 `human <id>` or `agent <id> model=<model> session=<session> sponsor=<sponsor>`"
+            ),
+            Self::Actor(error) => write!(f, "invalid actor: {error}"),
+            Self::ActorNotUtf8 => write!(
+                f,
+                "the actor is not valid UTF-8: `--actor` or {ACTOR_ENV} holds bytes that are not \
+                 UTF-8"
+            ),
+            Self::Init(error) => error.fmt(f),
+            Self::Open(error @ OpenError::NoRepositoryAbove { .. }) => write!(
+                f,
+                "{error}; run the command in a repository or below it, name a directory of one \
+                 with `-C`, or make one with `stemma init`"
+            ),
+            Self::Open(error) => error.fmt(f),
+            Self::Track(error) => error.fmt(f),
+            Self::TrackSpelling {
+                error,
+                subdirectory,
+            } => {
+                error.fmt(f)?;
+                match &**error {
+                    TrackError::Spelling {
+                        on_disk: Some(on_disk),
+                        ..
+                    } => match on_disk.strip_prefix(&format!("{subdirectory}/")) {
+                        Some(here) => write!(
+                            f,
+                            "; from `{}`, write `{}`",
+                            escape_path(subdirectory),
+                            escape_path(here)
+                        ),
+                        None => Ok(()),
+                    },
+                    _ => Ok(()),
+                }
+            }
+            Self::Commit(CommitError::Snapshot(SnapshotError::Update(
+                UpdateError::NotDurable { entry, source },
+            ))) => write!(
+                f,
+                "saved the working copy as entry {} of the operation log, but flushing failed: \
+                 {source}; the commit was not made, and `stemma commit` can be run again",
+                entry.number()
+            ),
+            Self::Commit(error)
+                if matches!(
+                    error.failure(),
+                    CommitError::Update(UpdateError::PartlyMoved { .. })
+                ) =>
+            {
+                write!(
+                    f,
+                    "{error}; `stemma commit` run again finishes the commit, and the message of \
+                     that call is not used"
+                )
+            }
+            Self::Commit(error) => error.fmt(f),
+            Self::Status(error) => error.fmt(f),
+            Self::Diff(error) => error.fmt(f),
+            Self::Restore(error) => error.fmt(f),
+            Self::Switch(error) => error.fmt(f),
+            Self::Rebase(error) => error.fmt(f),
+            Self::Merge(error) => error.fmt(f),
+            Self::Worktree(error) => error.fmt(f),
+            Self::Purge(error) => error.fmt(f),
+            Self::ApplyPurge(error) => error.fmt(f),
+            Self::FollowPurge(error) => error.fmt(f),
+            Self::OpLog(error) => error.fmt(f),
+            Self::OpLogUnchecked { number, reason } => write!(
+                f,
+                "the link of the oldest shown entry to entry {number} cannot be checked, as the \
+                 entry is damaged: {reason}; `stemma op verify` checks the whole log"
+            ),
+            Self::History(error) => {
+                write!(f, "could not read the history: {error}")?;
+                if error.kind() == FailureKind::Damaged {
+                    write!(
+                        f,
+                        "; the object store lost a commit or holds a damaged one, so a person \
+                         restores it from a copy of the repository"
+                    )?;
+                }
+                Ok(())
+            }
+            Self::LogRefs(error) => {
+                write!(f, "could not read the working-copy commit: {error}")?;
+                if matches!(error, RefError::NoWorkingCopy { .. }) {
+                    write!(f, "; `init` writes the file, so it was removed or lost")?;
+                }
+                Ok(())
+            }
+            Self::Tag(error) => error.fmt(f),
+            Self::TagRefs(error) => write!(f, "could not read the references: {error}"),
+            Self::NoCommitToTag => f.write_str(
+                "there is no commit to tag: the branch of HEAD has none yet; name a commit",
+            ),
+            Self::NoSuchTag(name) => write!(f, "there is no tag `{name}` to delete"),
+            Self::Branch(error) => error.fmt(f),
+            Self::BranchRefs(error) => write!(f, "could not read the references: {error}"),
+            Self::BranchStart(error) => write!(f, "the start of the branch: {error}"),
+            Self::NoCommitToBranch => f.write_str(
+                "there is no commit to start the branch from: the branch of HEAD has none yet; \
+                 name a start (a branch, a tag, a remote reference, or a commit)",
+            ),
+            Self::NoSuchBranch(name) => write!(f, "there is no branch `{name}`"),
+            Self::ReservedName(error) => error.fmt(f),
+            Self::OpLogRefs(error) => write!(
+                f,
+                "could not read the references, so the outcome of the newest entries is not \
+                 known: {error}"
+            ),
+            Self::AnchorMissing { number } => write!(
+                f,
+                "the anchor names entry {number}, but the log has no such entry: the entry was \
+                 lost, or the anchor belongs to another repository"
+            ),
+            Self::AnchorUnchained { number } => write!(
+                f,
+                "the anchor names entry {number}, but that entry was written before the hash \
+                 chain and has no hash: the entry was replaced, or the anchor belongs to another \
+                 repository"
+            ),
+            Self::AnchorMismatch { anchor, found } => write!(
+                f,
+                "entry {} has the hash {found}, not the hash {} of the anchor: the log was \
+                 changed and its chain computed again since the anchor was taken",
+                anchor.number, anchor.hash
+            ),
+            Self::Register(message)
+            | Self::RegisterDamaged(message)
+            | Self::RegisterNotWritten(message) => f.write_str(message),
+            Self::LogId(error) => error.fmt(f),
+            Self::EmptyLog => write!(
+                f,
+                "the operation log is empty: `init` always writes entry 1, so entries were lost \
+                 or the repository was tampered with"
+            ),
+        }
+    }
+}
+
+impl error::Error for Error {}
+
+impl From<NetworkError> for Error {
+    fn from(error: NetworkError) -> Self {
+        Self::Network(error)
+    }
+}
+
+impl From<ReviewError> for Error {
+    fn from(error: ReviewError) -> Self {
+        Self::Review(error)
+    }
+}

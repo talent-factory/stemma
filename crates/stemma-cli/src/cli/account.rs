@@ -2,9 +2,9 @@
 //! from it, through the device flow of the identity provider of the hub (ADR-024, ADR-030,
 //! STEMMA-341).
 //!
-//! Each command wires the HTTP client of `stemma-remote` to the procedure of the core
-//! (`transport::bind_key`, `transport::remove_key`): it sends the start, prints the address and
-//! the code that the human confirms at the identity provider on standard error, polls at the
+//! The operations are [`api::account::bind`] and [`api::account::remove`], which wire the HTTP
+//! client of `stemma-remote` to the procedure of the core. This module prints the address and the
+//! code that the human confirms at the identity provider on standard error, waits at the
 //! interval of the hub, and prints the account on standard output. It needs no repository, takes
 //! no actor, and writes nothing: no configuration, no file, and no entry of a log. An interrupt
 //! (Ctrl-C) ends it with 130; before the human confirms it has no effect, and the open request on
@@ -18,27 +18,21 @@
 //! the hub refused: a later call can succeed.
 
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
 
-use stemma_core::failure::FailureKind;
-use stemma_core::protocol::account::{BindStart, Refused, RemovalStart, Started};
+use stemma_api as api;
+use stemma_core::protocol::account::Started;
 use stemma_core::protocol::namespace::Name;
 use stemma_core::protocol::record::HubAddress;
-use stemma_core::protocol::ErrorMessage;
 use stemma_core::remote::CaFile;
-use stemma_core::signature::{PublicKey, SshKeygen};
-use stemma_core::transport::{
-    bind_key, remove_key, sign_in, AccountError, DeviceFlow, SignInError,
-};
-use stemma_remote::{HttpTransport, Status, Timeouts};
+use stemma_core::transport::DeviceFlow;
 
-use super::network::{parse_ca_file, read_public_key, NetworkError};
+use super::network::parse_ca_file;
 use super::statements::write_out;
 use super::CliError;
-use crate::op_log::{quote, JSON_SCHEMA};
 
 #[derive(Debug, Subcommand)]
 pub(super) enum AccountCommand {
@@ -139,74 +133,51 @@ impl DeviceFlow for Terminal {
     }
 }
 
-fn open(hub: &HubArgs) -> Result<HttpTransport, NetworkError> {
-    HttpTransport::hub(&hub.hub, hub.ca_file.as_ref(), Timeouts::DEFAULT)
-        .map_err(|error| NetworkError::refused(format!("{error}; nothing was sent")))
-}
-
-/// `account bind`: signs in with the key, starts the binding, and waits for it.
-fn bind(args: BindArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let key = read_public_key(&args.key)?;
-    let mut transport = open(&args.hub)?;
-    sign_in(
-        &mut transport,
-        &args.hub.hub,
-        &key,
-        &SshKeygen::new(&args.key),
-    )
-    .map_err(|error| sign_in_failure(&error, &transport))?;
-    let start = BindStart::new(args.name);
-    let mut flow = Terminal { action: "bind" };
-    let account =
-        bind_key(&mut transport, &start, &mut flow).map_err(|error| failure(&error, &transport))?;
-    let text = result(&args.hub, "bound", &key, &account);
-    write_out(out, &text)
-}
-
-/// `account remove-key`: starts the removal of the key without a sign-in, and waits for it.
-fn remove(args: RemoveKeyArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let key = read_key(&args.key)?;
-    let mut transport = open(&args.hub)?;
-    let start = RemovalStart::new(key.clone());
-    let mut flow = Terminal { action: "remove" };
-    let account = remove_key(&mut transport, &start, &mut flow)
-        .map_err(|error| failure(&error, &transport))?;
-    let text = result(&args.hub, "removed", &key, &account);
-    write_out(out, &text)
-}
-
-/// The key of `remove-key`: a file that exists is read as a key file, whatever its name. Every
-/// other text that holds a space is read as an OpenSSH line, `<type> <base64>`, so that a key of
-/// another type or a damaged line is reported as such and not as a file that is missing; a text
-/// without a space names a file.
-fn read_key(text: &str) -> Result<PublicKey, NetworkError> {
-    let path = Path::new(text);
-    let line = text.trim();
-    if path.exists() || !line.contains(char::is_whitespace) {
-        return read_public_key(path);
+impl HubArgs {
+    /// The hub of the request.
+    fn hub(&self) -> api::account::Hub {
+        api::account::Hub {
+            hub: self.hub.clone(),
+            ca_file: self.ca_file.clone(),
+        }
     }
-    PublicKey::from_openssh(line).map_err(|error| {
-        NetworkError::refused(format!(
-            "the key `{}` is no file and cannot be read as a key line: {error}; nothing was sent",
-            line.escape_debug()
-        ))
-    })
+}
+
+/// `account bind`: the operation is [`api::account::bind`].
+fn bind(args: BindArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let mut flow = Terminal { action: "bind" };
+    let bound = api::account::bind(
+        &api::account::BindRequest {
+            hub: args.hub.hub(),
+            key: args.key,
+            name: args.name,
+        },
+        &mut flow,
+    )?;
+    write_out(out, &result(&args.hub, &bound))
+}
+
+/// `account remove-key`: the operation is [`api::account::remove`].
+fn remove(args: RemoveKeyArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let mut flow = Terminal { action: "remove" };
+    let removed = api::account::remove(
+        &api::account::RemoveKeyRequest {
+            hub: args.hub.hub(),
+            key: args.key,
+        },
+        &mut flow,
+    )?;
+    write_out(out, &result(&args.hub, &removed))
 }
 
 /// The result, as people read it or as one JSON object.
-fn result(hub: &HubArgs, state: &str, key: &PublicKey, account: &Name) -> String {
-    let fingerprint = key.fingerprint().to_string();
+fn result(hub: &HubArgs, done: &api::account::AccountResult) -> String {
     if hub.json {
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"state\":{},\"account\":{},\"key\":{},\
-             \"fingerprint\":{}}}\n",
-            quote(hub.hub.as_str()),
-            quote(state),
-            quote(account.as_str()),
-            quote(&key.to_openssh()),
-            quote(&fingerprint)
-        )
-    } else if state == "bound" {
+        return done.json();
+    }
+    let fingerprint = done.key.fingerprint();
+    let account = &done.account;
+    if done.state == "bound" {
         format!(
             "Bound the key {fingerprint} to the account {account} on {}\n",
             hub.hub
@@ -216,63 +187,5 @@ fn result(hub: &HubArgs, state: &str, key: &PublicKey, account: &Name) -> String
             "Removed the key {fingerprint} from the account {account} on {}\n",
             hub.hub
         )
-    }
-}
-
-/// A failure that a later call can mend: code 6.
-fn later(message: String) -> NetworkError {
-    NetworkError::of_kind(
-        format!("{message}; a later call can succeed"),
-        FailureKind::Locked,
-    )
-}
-
-/// The failure of the sign-in that a binding begins with.
-fn sign_in_failure(error: &SignInError, transport: &HttpTransport) -> NetworkError {
-    let message = format!("the sign-in failed: {error}; nothing was bound");
-    match (error, transport.last_status()) {
-        // A 401 to the signed challenge is a refused sign-in (ADR-024), and a new one can succeed.
-        (SignInError::Token(_), Some(Status::SignInNeeded)) => later(message),
-        _ => by_status(message, transport),
-    }
-}
-
-/// The failure of a binding or a removal. A refusal for a provider that the hub could not reach
-/// is code 6, as its status 502 is; every other refusal of an account is code 1.
-///
-/// A refusal of the hub and a code that could not be shown leave nothing changed. Every other
-/// failure may come after the human confirmed, when the hub may have finished at a poll whose
-/// answer was lost; the message says so.
-fn failure(error: &AccountError, transport: &HttpTransport) -> NetworkError {
-    let note = match error {
-        AccountError::Refused(_) | AccountError::Show(_) => "nothing was changed",
-        _ => {
-            "if the code was confirmed, the hub may have finished the request; a new call says \
-             the state"
-        }
-    };
-    let message = format!("{error}; {note}");
-    match error {
-        AccountError::Refused(ErrorMessage::AccountRefused(Refused::Provider)) => later(message),
-        _ => by_status(message, transport),
-    }
-}
-
-/// The failure with what the status of the last answer adds (ADR-023): a hub that is busy,
-/// limits the requests, could not reach its provider, or no longer accepts the token is code 6,
-/// a redirect and a hub that serves no accounts are said as such, and everything else is code 1.
-fn by_status(message: String, transport: &HttpTransport) -> NetworkError {
-    match transport.last_status() {
-        Some(Status::Busy(_) | Status::RateLimited(_) | Status::BadGateway) => later(message),
-        Some(Status::SignInNeeded) if transport.holds_token() => later(format!(
-            "{message}; the hub no longer accepts the token of the sign-in"
-        )),
-        Some(Status::Redirect(..)) => {
-            NetworkError::refused(format!("{message}; check the address of the hub"))
-        }
-        Some(Status::NotFound) => NetworkError::refused(format!(
-            "{message}; the hub serves no accounts at this address"
-        )),
-        _ => NetworkError::refused(message),
     }
 }

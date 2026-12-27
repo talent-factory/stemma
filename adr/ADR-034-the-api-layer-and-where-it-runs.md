@@ -1,15 +1,18 @@
 # ADR-034: The API layer and where it runs
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Amends:** ADR-022
 
 Proposed in STEMMA-421, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
-on the research note `docs/research/agent-interfaces.md` (STEMMA-420). It waits for the author.
-The tickets STEMMA-422 to STEMMA-427 build on it; the closing task of the map carries it into
-chapter 9 and creates the slices. It amends ADR-022 in one point: the wiring of `stemma-core`
-and `stemma-remote` moves from the CLI into `stemma-api` (decision 7). ADR-022 notes the
-amendment in its history when this ADR is accepted.
+on the research note `docs/research/agent-interfaces.md` (STEMMA-420). The tickets STEMMA-422 to
+STEMMA-427 build on it; the closing task of the map carries it into chapter 9 and creates the
+slices. It amends ADR-022 in one point: the wiring of `stemma-core` and `stemma-remote` moves
+from the CLI into `stemma-api` (decision 7). ADR-022 notes the amendment in its history.
+Accepted by the author on 2026-12-27, with the first slice, STEMMA-475: it adds the crate
+`stemma-api` and moves into it every command that has `--json`, with the mapping of a failure to
+its code and the wiring of `stemma-remote`. The commands without `--json` and the MCP adapter
+(STEMMA-422) are not built yet.
 
 ## Context
 

@@ -20,9 +20,10 @@ mit \gl[actor]{Akteur}, Modell und Session (\adr{037}).
 \item Eine \gl{cause} für die Fehlschläge, die parallele Agenten einander bereiten (\adr{039}).
 \stopitemize
 
-Die Phase ist entworfen, gebaut ist noch nichts.
-Die Entscheidungen stehen in \adr{034} bis \adr{040}, alle im Status \quotation{Vorgeschlagen};
-die Abschnitte dieses Kapitels beschreiben deshalb einen Vorschlag.
+Gebaut ist die API-Schicht für die Befehle, die \type{--json} haben (\adr{034}).
+Die übrigen Entscheidungen stehen in \adr{035} bis \adr{040} im Status
+\quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
+und der Server, der die Schicht einem Agenten anbietet, ist noch nicht gebaut.
 Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
 und die Befehle kommen mit ihrer Umsetzung in \in{Anhang}[chap:cli].
 Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone} baut Phase 6 nicht
@@ -30,7 +31,9 @@ Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone} baut Phase 6 nicht
 
 \section[sec:api-layer]{Die API-Schicht und wo sie läuft}
 
-Dieser Abschnitt beschreibt einen Vorschlag (\adr{034}).
+Die Entscheidung ist angenommen (\adr{034}).
+Gebaut ist die Schicht für die Befehle mit \type{--json};
+wie der Server läuft, der sie anbietet, beschreibt der zweite Teil des Abschnitts als Plan.
 Ein Agent soll dieselben Operationen haben wie ein Mensch an der Kommandozeile,
 mit denselben Prüfungen und denselben Ergebnissen.
 Gäbe es eine Funktion nur in der Kommandozeile oder nur in der API,
@@ -45,6 +48,36 @@ Die Kommandozeile behält, was eine Operation nur darstellt:
 das Lesen der Argumente, die Textausgabe, den Pager und die \gl{terminal-interface}.
 Die Schicht hängt nur von \type{stemma-core} und \type{stemma-remote} ab;
 der Kern bleibt ohne JSON und ohne Netzwerk.
+Sie verbindet den HTTP-Client mit dem Kern, was \adr{022} zuerst der Kommandozeile gab.
+
+Ein Befehl mit \type{--json} läuft so durch die Schicht:
+
+\startitemize[n]
+\item Die Kommandozeile liest die Argumente und den Akteur
+und baut daraus die Anfrage.
+Ein Fehler der Argumente endet hier mit Exit-Code 2.
+\item Die Schicht öffnet das Repository, ruft die Operation des Kerns auf
+und gibt das Ergebnis zurück oder einen Fehlschlag mit seinem Exit-Code.
+\item Die Kommandozeile schreibt das Ergebnis als Text oder, mit \type{--json},
+als das JSON der Schicht.
+\stopitemize
+
+Ein Ergebnis, das besteht, aber nicht dauerhaft ist, gibt die Schicht als Ergebnis zurück,
+etwa einen Commit, dessen Verzeichnis nicht geschrieben werden konnte.
+Die Kommandozeile schreibt dann erst das Objekt und endet danach mit Exit-Code 3.
+Ein Befehl mit einer Zeile je Eintrag, \type{log} und \type{op log},
+bekommt seine Einträge einzeln aus der Schicht.
+So schreibt die Kommandozeile jede Zeile, sobald sie vorliegt,
+und hört auf, wenn das Ziel einer Pipe schliesst.
+
+\startinfobox
+{\bf Was bei der Kommandozeile bleibt.}
+Scheitert das Schreiben der Ausgabe, entscheidet die Kommandozeile über den Exit-Code:
+3, wenn ein Eintrag schon geschrieben ist, sonst 1.
+Eine geschlossene Pipe ist kein Fehlschlag.
+Warnungen, die eine Operation unterwegs gibt, schreibt die Schicht
+auf die Standardfehlerausgabe, dorthin, wo die Kommandozeile ihre Meldungen schreibt.
+\stopinfobox
 
 Das JSON der API ist das JSON von \type{--json}, mit demselben Kodierer und demselben Feld
 \type{schema}.

@@ -29,7 +29,7 @@
 //! code 3. An `op restore` writes its result before an error that follows a restore that was made,
 //! as `commit` does.
 //!
-//! Two more codes split code 1 (ADR-018, [`FailureKind`]). Code 5 is damage: the log, a
+//! Two more codes split code 1 (ADR-018, [`stemma_core::failure::FailureKind`]). Code 5 is damage: the log, a
 //! reference file, or an object is not as it must be, or the chain does not match an anchor; a
 //! retry does not help. Code 6 is a held lock, or a log whose writer lost every number race; a
 //! later call can succeed. Code 4 is not among them: `diff --exit-code` ends with it when a file
@@ -67,17 +67,15 @@
 //! A failing command prints `stemma: <message>`, a complete message (see the crate documentation
 //! of `stemma-core`). The argument parser prints its own errors.
 
-use std::collections::BTreeSet;
 use std::env;
 use std::error::Error;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
 use std::path::{self, Path, PathBuf};
 use std::process::{self, ExitCode, Stdio};
-use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use clap::error::ErrorKind;
@@ -100,34 +98,35 @@ mod statements;
 // The visibility of a repository (STEMMA-364).
 mod visibility;
 
-use crate::op_log::{self, JSON_SCHEMA};
+use crate::op_log::{self};
+use stemma_api as api;
+use stemma_api::anchor::Anchor;
+use stemma_api::log::conflict_sides;
+use stemma_api::{
+    actor, discover, escape_path, mask_controls, open, short_id, taking_over, TakeOverNote,
+    ACTOR_ENV,
+};
 use stemma_core::conflict::AnyCommit;
 use stemma_core::diff::Edit;
-use stemma_core::failure::{Classify, FailureKind};
-use stemma_core::history::{self, HistoryError, Parents};
+use stemma_core::history::{self, Parents};
 use stemma_core::moved::{moved_lines, MovedLines};
 use stemma_core::object::{CommitId, ObjectId, METADATA_DIR};
-use stemma_core::oplog::{self, EntryHash, OpLogError};
+use stemma_core::oplog::{self};
 use stemma_core::refs::{BranchName, Head, RefError};
 use stemma_core::register::{self, Bound, Identity, IdentityKind, Mode, Register, Role};
 use stemma_core::repository::{
-    normalize_path_in, ApplyPurgeError, Changes, CommitError, Committed, Comparison, Content, Diff,
-    DiffError, Discovered, FollowPurgeError, FollowPurgePlan, Handled, InitError, InitOptions,
-    MergeBranchError, MergeKind, Merged, MovedAway, OpenError, Planned, PurgeError, PurgePlan,
-    Purged, RebaseError, Rebased, Repository, ReservedPrefix, RestoreError, RestorePlan, Revision,
-    RevisionError, SnapshotError, StatementsVerified, Status, StatusError, SwitchError, SwitchPlan,
-    SwitchTarget, Switched, TagPolicy, TrackError, Tracking, UpdateError, WorktreeBranch,
-    WorktreeError, BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
+    normalize_path_in, Changes, Committed, Comparison, Content, Diff, Discovered, FollowPurgePlan,
+    Handled, InitError, InitOptions, MergeKind, Merged, MovedAway, Planned, PurgePlan, Purged,
+    Rebased, Repository, ReservedPrefix, RestoreError, RestorePlan, Revision, StatementsVerified,
+    Status, SwitchPlan, SwitchTarget, Switched, TagPolicy, TrackError, Tracking, UpdateError,
+    WorktreeBranch, BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
 };
 use stemma_core::signature::{self, PayloadKind, PublicKey, Signature, SshKeygen};
-use stemma_core::{Actor, ActorParseError, AllowAll};
+use stemma_core::{Actor, AllowAll};
 
 /// How many of the files that `worktree remove --force` deleted with the directory the output
 /// lists; it names the number of the others.
 const DISCARDED_LISTED: usize = 20;
-
-/// The name of the environment variable that holds the actor.
-const ACTOR_ENV: &str = "STEMMA_ACTOR";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -671,39 +670,6 @@ struct OpVerifyArgs {
     key: Option<PathBuf>,
 }
 
-/// An entry and the hash that it had when `op verify` printed it (ADR-011). Its text is
-/// `<number>:<hash>`, which `op verify` prints and `--anchor` reads.
-#[derive(Debug, Clone, Copy)]
-struct Anchor {
-    number: u64,
-    hash: EntryHash,
-}
-
-impl fmt::Display for Anchor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.number, self.hash)
-    }
-}
-
-impl FromStr for Anchor {
-    type Err = String;
-
-    /// Reads the canonical form only, as `Display` writes it.
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let (number, hash) = text
-            .split_once(':')
-            .ok_or_else(|| "expected `<number>:<hash>`, such as `12:b3:…`".to_owned())?;
-        let number = number
-            .parse::<u64>()
-            .ok()
-            // The canonical form only: no sign, no leading zero, and not 0.
-            .filter(|parsed| *parsed >= 1 && parsed.to_string() == number)
-            .ok_or_else(|| format!("`{number}` is not the number of an entry"))?;
-        let hash = EntryHash::from_str(hash).map_err(|error| format!("invalid hash: {error}"))?;
-        Ok(Self { number, hash })
-    }
-}
-
 #[derive(Debug, Args)]
 struct OpRestoreArgs {
     /// The number of the entry whose old values are put back; `op log` lists the numbers
@@ -1099,43 +1065,13 @@ struct EnforceArgs {
     owner_key: PathBuf,
 }
 
-/// Why a command fails.
+/// Why a command fails: an operation failed (the layer maps it to its code), or the command could
+/// not present its result.
 #[derive(Debug)]
 enum CliError {
-    /// A command of the review path (`pr`, `check`, `lease`) failed; the error holds the message
-    /// and the exit code.
-    Review(review::ReviewError),
-    /// A command of the network (`remote`, `clone`, `fetch`) failed; the error holds the message
-    /// and the exit code.
-    Network(network::NetworkError),
-    /// There is no actor, neither as a flag nor in the environment.
-    MissingActor,
-    /// The flag or the variable is set, but empty. An empty flag does not fall back to the
-    /// variable.
-    EmptyActor,
-    /// The text of the actor is not a valid actor line.
-    Actor(ActorParseError),
-    /// The flag or the variable holds bytes that are not UTF-8.
-    ActorNotUtf8,
-    /// The core refused or could not create the repository, or created it and could not make it
-    /// durable ([`InitError::NotDurable`]).
-    Init(InitError),
-    /// The repository cannot be opened.
-    Open(OpenError),
-    /// The core refused the paths or could not track them. Nothing is tracked, except for
-    /// [`TrackError::NotDurable`]; a failed move leaves an entry in the log that names a move that
-    /// did not happen (`UpdateError::MoveFailed`).
-    Track(TrackError),
-    /// A path that `track` refused because it is not spelled as on disk, in a command that runs
-    /// below the root: the hint of the core is relative to the root, and the paths of the call are
-    /// relative to the directory, so the message names both. The second hint is added only if the
-    /// path of the core lies below the directory; made by [`below_the_root`].
-    TrackSpelling {
-        /// The refusal of the core, a [`TrackError::Spelling`] with a hint.
-        error: Box<TrackError>,
-        /// The directory of the call, relative to the root.
-        subdirectory: String,
-    },
+    /// The operation failed; [`api::Error::code`] is the exit code. Boxed, as the failures of
+    /// the core that it holds are as large as an error may be.
+    Api(Box<api::Error>),
     /// The files are tracked, but the result could not be written to the output.
     TrackOutput {
         /// The files that are tracked now and were not before, as in [`Tracking::added`].
@@ -1145,9 +1081,6 @@ enum CliError {
         /// The error of the flush, if the pointer was not flushed either.
         not_durable: Option<Box<UpdateError>>,
     },
-    /// The core refused the commit or could not make it. Nothing is committed, except for what
-    /// [`CommitError::pointer_moved`] says; the snapshot before it may have made an entry.
-    Commit(CommitError),
     /// The commit is made, but a directory could not be flushed (`Committed::late`).
     CommitNotDurable {
         /// The commit and the branch, as the output would have named them.
@@ -1164,10 +1097,6 @@ enum CliError {
         /// The error of the output.
         source: io::Error,
     },
-    /// The core could not report the status. If it saved the tracked files before it failed, the
-    /// message names the entry of that snapshot ([`StatusError::saved`]), and a failure of
-    /// flushing it is part of the message and of the exit code.
-    Status(StatusError),
     /// The status was reported, but the snapshot that came first could not be flushed to disk.
     StatusNotDurable {
         /// The number of the entry of the snapshot.
@@ -1185,9 +1114,6 @@ enum CliError {
         /// The number of the entry of the snapshot that the call made, if one.
         entry: Option<u64>,
     },
-    /// The diff could not be read. The message says which operand failed, or what the snapshot
-    /// of the working copy or the store did.
-    Diff(DiffError),
     /// `diff --tui` was asked for, but the standard output is not a terminal, or the platform has
     /// no interface yet. Nothing was read or saved; the exit code is 1.
     TuiUnavailable,
@@ -1206,15 +1132,6 @@ enum CliError {
         /// The number of the entry of the snapshot that the call made, if one.
         entry: Option<u64>,
     },
-    /// The restore was refused or stopped. [`RestoreError::pointer_moved`] says whether a pointer
-    /// moved; the error says what is in the log and what state the files are in.
-    Restore(RestoreError),
-    /// The switch was refused or stopped. [`SwitchError::pointer_moved`] says whether a pointer
-    /// moved; the error says what is in the log and what state the files are in.
-    Switch(SwitchError),
-    /// The merge was refused or stopped. [`MergeBranchError::pointer_moved`] says whether a pointer
-    /// moved; the error says what is in the log and what state the files are in.
-    Merge(MergeBranchError),
     /// The merge was made or was not needed, but the result could not be written to the output.
     MergeOutput {
         /// The entry of the merge, if one was made.
@@ -1233,9 +1150,6 @@ enum CliError {
         /// The error of the output.
         source: io::Error,
     },
-    /// The rebase was refused or stopped. [`RebaseError::pointer_moved`] says whether a pointer
-    /// moved; the error says what is in the log and what state the files are in.
-    Rebase(RebaseError),
     /// The rebase was made or was not needed, but the result could not be written to the output.
     RebaseOutput {
         /// The entry of the rebase, if one was made.
@@ -1254,17 +1168,9 @@ enum CliError {
         /// The error of the output.
         source: io::Error,
     },
-    /// The purge was refused, or it could not be planned. Nothing was written.
-    Purge(PurgeError),
     /// The plan of a purge could not be written to the output. Nothing was written to the
     /// repository.
     PurgeOutput(io::Error),
-    /// The purge, its resume, or its abort was refused or stopped.
-    /// [`ApplyPurgeError::pending`] says whether its journal stays.
-    ApplyPurge(ApplyPurgeError),
-    /// `purge --follow` was refused, or it stopped; [`FollowPurgeError::made`] says whether
-    /// something was written: a purge, a journal, or a moved pointer.
-    FollowPurge(FollowPurgeError),
     /// The purge, its resume, or its abort was made, but the result could not be written.
     PurgedOutput {
         /// What was made, as the first line of the output says it.
@@ -1272,15 +1178,6 @@ enum CliError {
         /// The error of the output.
         source: io::Error,
     },
-    /// The core refused the tag or could not make or delete it. An entry of the log can name a
-    /// tag that was not made or not deleted ([`UpdateError::MoveFailed`]).
-    Tag(UpdateError),
-    /// `tag` could not read the references.
-    TagRefs(RefError),
-    /// `tag` has no commit to tag: no commit is given and the branch of HEAD has none yet.
-    NoCommitToTag,
-    /// `tag --delete` names a tag that does not exist, or a name that is only a directory of tags.
-    NoSuchTag(BranchName),
     /// The tags were read, but the output could not be written.
     TagWrite {
         /// The tag that was being written.
@@ -1304,24 +1201,6 @@ enum CliError {
         /// The error of the output.
         source: io::Error,
     },
-    /// The core refused the branch or could not create, rename, or delete it. An entry of the log
-    /// can name a move that was not made ([`UpdateError::MoveFailed`]) or made in part
-    /// ([`UpdateError::PartlyMoved`]).
-    Branch(UpdateError),
-    /// `branch` could not read the references.
-    BranchRefs(RefError),
-    /// The START of `branch NAME START` leads to no commit: no such branch, tag, remote
-    /// reference, or commit, or a name that is a branch and a tag.
-    BranchStart(RevisionError),
-    /// `branch` has no commit to start from: no start is given and the branch of HEAD has none yet.
-    NoCommitToBranch,
-    /// `branch -d` or `branch -m` names a branch that does not exist, or a name that is only a
-    /// directory of branches.
-    NoSuchBranch(BranchName),
-    /// `switch -c` got a qualified form (`heads/NAME`, `tags/NAME`, `remotes/...`) as the name of
-    /// a new branch (ADR-008). The core refuses a plain name with such a prefix as
-    /// [`UpdateError::ReservedName`].
-    ReservedName(ReservedPrefix),
     /// The branches were read, but the output could not be written.
     BranchWrite {
         /// The branch that was being written.
@@ -1337,9 +1216,6 @@ enum CliError {
         /// The error of the output.
         source: io::Error,
     },
-    /// The core refused the worktree or could not add or list it. An entry of the log can name a
-    /// worktree that was not added ([`WorktreeError::pointer_moved`] says whether a pointer moved).
-    Worktree(WorktreeError),
     /// The worktree is added and recorded in the log, but the result could not be written to the
     /// output. A script must not repeat the command: the worktree exists.
     WorktreeOutput {
@@ -1350,10 +1226,6 @@ enum CliError {
     },
     /// The worktrees were read, but the output could not be written.
     WorktreeWrite(io::Error),
-    /// The history cannot be read: a commit is absent, damaged, or the store failed.
-    History(HistoryError),
-    /// `log` could not read the working-copy pointer.
-    LogRefs(RefError),
     /// The commits were read, but the output could not be written.
     LogWrite {
         /// The commit that was being written.
@@ -1361,54 +1233,8 @@ enum CliError {
         /// The error of the output.
         source: io::Error,
     },
-    /// The operation log cannot be read.
-    OpLog(OpLogError),
-    /// `op log` found damage in the entry before the oldest shown one, so the link of the shown
-    /// entry to it cannot be checked. Other reasons only give a warning.
-    OpLogUnchecked {
-        /// The number of the entry that cannot be read.
-        number: u64,
-        /// What is wrong with it.
-        reason: String,
-    },
-    /// `op log` found damage in the references that decide the outcome of the entries. Other
-    /// reasons only give a warning.
-    OpLogRefs(RefError),
-    /// The entry that an anchor names is not in the log.
-    AnchorMissing {
-        /// The number of the entry.
-        number: u64,
-    },
-    /// The entry that an anchor names was written before the chain, so it has no hash.
-    AnchorUnchained {
-        /// The number of the entry.
-        number: u64,
-    },
-    /// The entry that an anchor names has another hash now.
-    AnchorMismatch {
-        /// The anchor.
-        anchor: Anchor,
-        /// The hash that the entry has now.
-        found: EntryHash,
-    },
     /// The log was checked, but the result could not be written.
     VerifyOutput(io::Error),
-    /// The arguments or files of a register command are wrong, or the register refuses the
-    /// change. Nothing is changed.
-    Register(String),
-    /// The register, a proof, or a signed statement is not valid or not accepted: damage
-    /// (code 5).
-    RegisterDamaged(String),
-    /// The ID of the log, or the register as it counts for the log, could not be read: the code
-    /// follows the kind of the failure (ADR-026).
-    LogId(stemma_core::repository::LogAnchorError),
-    /// The repository or the register file was made or changed, but the register could not be
-    /// written completely or the result could not be written (code 3): a script must not run
-    /// `init` again.
-    RegisterNotWritten(String),
-    /// The operation log has no entry at all. `init` writes entry 1, so entries were lost or the
-    /// repository was tampered with.
-    EmptyLog,
     /// The entries were read, but the output could not be written.
     Write {
         /// The number of the entry that was being written.
@@ -1427,42 +1253,39 @@ enum CliError {
     },
 }
 
-/// The exit code of a failure of the given kind (ADR-018): 6 if a lock is held, 5 if the repository
-/// is damaged, 1 otherwise. Code 4 is taken by `diff --exit-code`.
-fn by_kind(kind: FailureKind) -> ExitCode {
-    match kind {
-        FailureKind::Locked => ExitCode::from(6),
-        FailureKind::Damaged => ExitCode::from(5),
-        FailureKind::Other => ExitCode::FAILURE,
+impl From<api::Error> for CliError {
+    fn from(error: api::Error) -> Self {
+        Self::Api(Box::new(error))
+    }
+}
+
+impl From<api::network::NetworkError> for CliError {
+    fn from(error: api::network::NetworkError) -> Self {
+        Self::Api(Box::new(error.into()))
+    }
+}
+
+impl From<api::review::ReviewError> for CliError {
+    fn from(error: api::review::ReviewError) -> Self {
+        Self::Api(Box::new(error.into()))
     }
 }
 
 impl CliError {
-    /// The snapshot error that the error of a command carries, if it carries one.
-    fn snapshot(&self) -> Option<&SnapshotError> {
+    /// The failure of the operation, if the error is one.
+    #[cfg(test)]
+    fn api(&self) -> Option<&api::Error> {
         match self {
-            Self::Track(TrackError::Snapshot(error))
-            | Self::Commit(CommitError::Snapshot(error))
-            | Self::Status(StatusError::Snapshot(error))
-            | Self::Diff(DiffError::Snapshot(error))
-            | Self::Restore(RestoreError::Snapshot(error))
-            | Self::Switch(SwitchError::Snapshot(error))
-            | Self::Rebase(RebaseError::Snapshot(error))
-            | Self::Merge(MergeBranchError::Snapshot(error))
-            | Self::ApplyPurge(ApplyPurgeError::Snapshot(error)) => Some(error),
+            Self::Api(error) => Some(error),
             _ => None,
         }
     }
 
     /// The exit code of the error (see the module documentation).
     fn exit_code(&self) -> ExitCode {
-        // The order of the arms matters: the arms for code 3 come first, so that a result that is
-        // incomplete or not durable ends with 3 whatever the cause was, and the arms that call
-        // `by_kind` come after them.
         match self {
-            Self::Init(InitError::NotDurable { .. })
-            | Self::Track(TrackError::NotDurable { .. })
-            | Self::Output { .. }
+            Self::Api(error) => ExitCode::from(error.code()),
+            Self::Output { .. }
             | Self::TrackOutput { .. }
             | Self::CommitNotDurable { .. }
             | Self::CommitOutput { .. }
@@ -1472,7 +1295,6 @@ impl CliError {
             | Self::WorktreeOutput { .. }
             | Self::StatusNotDurable { .. }
             | Self::PurgedOutput { .. }
-            | Self::RegisterNotWritten(_)
             | Self::RestoreOutput {
                 restored: Some(_), ..
             }
@@ -1497,78 +1319,7 @@ impl CliError {
             | Self::MergeOutput {
                 snapshot: Some(_), ..
             } => ExitCode::from(3),
-            // The take-over is made, but not flushed; the command stopped there.
-            error
-                if matches!(
-                    error.snapshot(),
-                    Some(SnapshotError::TakeOver(update))
-                        if matches!(**update, UpdateError::NotDurable { .. })
-                ) =>
-            {
-                ExitCode::from(3)
-            }
-            Self::Restore(error) if error.pointer_moved() => ExitCode::from(3),
-            Self::Switch(error) if error.pointer_moved() => ExitCode::from(3),
-            Self::Rebase(error) if error.pointer_moved() => ExitCode::from(3),
-            Self::Merge(error) if error.pointer_moved() => ExitCode::from(3),
-            Self::Tag(error) if error.pointer_moved() => ExitCode::from(3),
-            Self::Branch(error) if error.pointer_moved() => ExitCode::from(3),
-            // The entry of the snapshot that came first does not make the code 3: the failure after
-            // it keeps its own code, as for `commit` and `op restore`, unless the flush of the
-            // snapshot failed.
-            Self::Worktree(error) if error.pointer_moved() || error.wrote_its_entry() => {
-                ExitCode::from(3)
-            }
-            Self::Commit(error) if pointer_moved(error) => ExitCode::from(3),
-            Self::Status(error) if error.not_durable() => ExitCode::from(3),
-            Self::Diff(error) if error.not_durable() => ExitCode::from(3),
-            Self::ApplyPurge(error) if error.made() => ExitCode::from(3),
-            Self::FollowPurge(error) if error.made() => ExitCode::from(3),
-            Self::ApplyPurge(ApplyPurgeError::Snapshot(SnapshotError::Update(error)))
-                if error.pointer_moved() =>
-            {
-                ExitCode::from(3)
-            }
-            Self::Review(error) => error.exit_code(),
-            Self::Network(error) => error.exit_code(),
-            Self::Init(error) => by_kind(error.kind()),
-            Self::Open(error) => by_kind(error.kind()),
-            Self::Track(error) => by_kind(error.kind()),
-            Self::TrackSpelling { error, .. } => by_kind(error.kind()),
-            Self::Commit(error) => by_kind(error.kind()),
-            Self::Status(error) => by_kind(error.kind()),
-            Self::Diff(error) => by_kind(error.kind()),
-            Self::Restore(error) => by_kind(error.kind()),
-            Self::Switch(error) => by_kind(error.kind()),
-            Self::Rebase(error) => by_kind(error.kind()),
-            Self::Merge(error) => by_kind(error.kind()),
-            Self::History(error) => by_kind(error.kind()),
-            Self::Tag(error) => by_kind(error.kind()),
-            Self::TagRefs(error) => by_kind(error.kind()),
-            Self::Branch(error) => by_kind(error.kind()),
-            Self::BranchRefs(error) => by_kind(error.kind()),
-            Self::BranchStart(error) => by_kind(error.kind()),
-            Self::Worktree(error) => by_kind(error.kind()),
-            // `init` writes the file, so a repository without it lost it: damage, as for `op log`.
-            Self::LogRefs(RefError::NoWorkingCopy { .. }) => ExitCode::from(5),
-            Self::LogRefs(error) => by_kind(error.kind()),
-            Self::OpLog(error) => by_kind(error.kind()),
-            Self::OpLogUnchecked { .. } => by_kind(FailureKind::Damaged),
-            Self::OpLogRefs(error) => by_kind(error.kind()),
-            Self::Purge(error) => by_kind(error.kind()),
-            Self::ApplyPurge(error) => by_kind(error.kind()),
-            Self::FollowPurge(error) => by_kind(error.kind()),
-            Self::LogId(error) => by_kind(error.kind()),
-            Self::AnchorMissing { .. }
-            | Self::AnchorUnchained { .. }
-            | Self::AnchorMismatch { .. }
-            | Self::RegisterDamaged(_)
-            | Self::EmptyLog => ExitCode::from(5),
-            Self::MissingActor
-            | Self::EmptyActor
-            | Self::ActorNotUtf8
-            | Self::Actor(_)
-            | Self::StatusOutput { .. }
+            Self::StatusOutput { .. }
             | Self::TuiUnavailable
             | Self::Tui { .. }
             | Self::DiffOutput { .. }
@@ -1578,14 +1329,8 @@ impl CliError {
             | Self::MergeOutput { .. }
             | Self::PurgeOutput(_)
             | Self::VerifyOutput(_)
-            | Self::Register(_)
             | Self::LogWrite { .. }
-            | Self::NoCommitToTag
-            | Self::NoSuchTag(_)
             | Self::TagWrite { .. }
-            | Self::NoCommitToBranch
-            | Self::NoSuchBranch(_)
-            | Self::ReservedName(_)
             | Self::BranchWrite { .. }
             | Self::WorktreeWrite(_)
             | Self::Write { .. } => ExitCode::FAILURE,
@@ -1596,53 +1341,7 @@ impl CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Review(error) => error.fmt(f),
-            Self::Network(error) => error.fmt(f),
-            Self::MissingActor => write!(
-                f,
-                "no actor: pass `--actor \"human <id>\"` or set {ACTOR_ENV}; an agent is \
-                 `agent <id> model=<model> session=<session> sponsor=<sponsor>`"
-            ),
-            Self::EmptyActor => write!(
-                f,
-                "the actor is empty: `--actor` or {ACTOR_ENV} is set to an empty value; pass \
-                 `human <id>` or `agent <id> model=<model> session=<session> sponsor=<sponsor>`"
-            ),
-            Self::Actor(error) => write!(f, "invalid actor: {error}"),
-            Self::ActorNotUtf8 => write!(
-                f,
-                "the actor is not valid UTF-8: `--actor` or {ACTOR_ENV} holds bytes that are not \
-                 UTF-8"
-            ),
-            Self::Init(error) => error.fmt(f),
-            Self::Open(error @ OpenError::NoRepositoryAbove { .. }) => write!(
-                f,
-                "{error}; run the command in a repository or below it, name a directory of one \
-                 with `-C`, or make one with `stemma init`"
-            ),
-            Self::Open(error) => error.fmt(f),
-            Self::Track(error) => error.fmt(f),
-            Self::TrackSpelling {
-                error,
-                subdirectory,
-            } => {
-                error.fmt(f)?;
-                match &**error {
-                    TrackError::Spelling {
-                        on_disk: Some(on_disk),
-                        ..
-                    } => match on_disk.strip_prefix(&format!("{subdirectory}/")) {
-                        Some(here) => write!(
-                            f,
-                            "; from `{}`, write `{}`",
-                            escape_path(subdirectory),
-                            escape_path(here)
-                        ),
-                        None => Ok(()),
-                    },
-                    _ => Ok(()),
-                }
-            }
+            Self::Api(error) => error.fmt(f),
             Self::TrackOutput {
                 added,
                 source,
@@ -1661,27 +1360,6 @@ impl fmt::Display for CliError {
                     None => Ok(()),
                 }
             }
-            Self::Commit(CommitError::Snapshot(SnapshotError::Update(
-                UpdateError::NotDurable { entry, source },
-            ))) => write!(
-                f,
-                "saved the working copy as entry {} of the operation log, but flushing failed: \
-                 {source}; the commit was not made, and `stemma commit` can be run again",
-                entry.number()
-            ),
-            Self::Commit(error)
-                if matches!(
-                    error.failure(),
-                    CommitError::Update(UpdateError::PartlyMoved { .. })
-                ) =>
-            {
-                write!(
-                    f,
-                    "{error}; `stemma commit` run again finishes the commit, and the message of \
-                     that call is not used"
-                )
-            }
-            Self::Commit(error) => error.fmt(f),
             Self::CommitNotDurable {
                 committed,
                 source,
@@ -1701,8 +1379,6 @@ impl fmt::Display for CliError {
                 f,
                 "committed {committed}, but could not write the result: {source}"
             ),
-            Self::Status(error) => error.fmt(f),
-            Self::Diff(error) => error.fmt(f),
             Self::TuiUnavailable if cfg!(unix) => f.write_str(
                 "`diff --tui` needs a terminal on standard output; use `diff` without `--tui` \
                  for scripts",
@@ -1757,9 +1433,6 @@ impl fmt::Display for CliError {
                     None => Ok(()),
                 }
             }
-            Self::Restore(error) => error.fmt(f),
-            Self::Switch(error) => error.fmt(f),
-            Self::Rebase(error) => error.fmt(f),
             Self::RebaseOutput {
                 rebased,
                 snapshot,
@@ -1778,7 +1451,6 @@ impl fmt::Display for CliError {
                     None => Ok(()),
                 }
             }
-            Self::Merge(error) => error.fmt(f),
             Self::MergeOutput {
                 merged,
                 snapshot,
@@ -1836,52 +1508,19 @@ impl fmt::Display for CliError {
                     None => Ok(()),
                 }
             }
-            Self::Worktree(error) => error.fmt(f),
             Self::WorktreeOutput { made, source } => {
                 write!(f, "{made}, but the result could not be written: {source}")
             }
             Self::WorktreeWrite(source) => {
                 write!(f, "could not write the list of the worktrees: {source}")
             }
-            Self::Purge(error) => error.fmt(f),
             Self::PurgeOutput(source) => write!(
                 f,
                 "could not write the plan of the purge, and nothing was written: {source}"
             ),
-            Self::ApplyPurge(error) => error.fmt(f),
-            Self::FollowPurge(error) => error.fmt(f),
             Self::PurgedOutput { made, source } => {
                 write!(f, "{made}, but the result could not be written: {source}")
             }
-            Self::OpLog(error) => error.fmt(f),
-            Self::OpLogUnchecked { number, reason } => write!(
-                f,
-                "the link of the oldest shown entry to entry {number} cannot be checked, as the \
-                 entry is damaged: {reason}; `stemma op verify` checks the whole log"
-            ),
-            Self::History(error) => {
-                write!(f, "could not read the history: {error}")?;
-                if error.kind() == FailureKind::Damaged {
-                    write!(
-                        f,
-                        "; the object store lost a commit or holds a damaged one, so a person \
-                         restores it from a copy of the repository"
-                    )?;
-                }
-                Ok(())
-            }
-            Self::LogRefs(error) => {
-                write!(f, "could not read the working-copy commit: {error}")?;
-                if matches!(error, RefError::NoWorkingCopy { .. }) {
-                    write!(f, "; `init` writes the file, so it was removed or lost")?;
-                }
-                Ok(())
-            }
-            Self::Tag(error) => error.fmt(f),
-            Self::TagRefs(error) => write!(f, "could not read the references: {error}"),
-            Self::NoCommitToTag => f.write_str(
-                "there is no commit to tag: the branch of HEAD has none yet; name a commit",
-            ),
             Self::TagOutput { made, source } => write!(
                 f,
                 "the tag {made} is made, but the result could not be written to standard output: \
@@ -1892,16 +1531,6 @@ impl fmt::Display for CliError {
                 "the tag {deleted} is deleted, but the result could not be written to standard \
                  output: {source}"
             ),
-            Self::NoSuchTag(name) => write!(f, "there is no tag `{name}` to delete"),
-            Self::Branch(error) => error.fmt(f),
-            Self::BranchRefs(error) => write!(f, "could not read the references: {error}"),
-            Self::BranchStart(error) => write!(f, "the start of the branch: {error}"),
-            Self::NoCommitToBranch => f.write_str(
-                "there is no commit to start the branch from: the branch of HEAD has none yet; \
-                 name a start (a branch, a tag, a remote reference, or a commit)",
-            ),
-            Self::NoSuchBranch(name) => write!(f, "there is no branch `{name}`"),
-            Self::ReservedName(error) => error.fmt(f),
             Self::BranchOutput { made, source } => write!(
                 f,
                 "the branch change is made ({made}), but the result could not be written to \
@@ -1923,40 +1552,9 @@ impl fmt::Display for CliError {
                     "could not write commit {commit} to standard output: {source}"
                 )
             }
-            Self::OpLogRefs(error) => write!(
-                f,
-                "could not read the references, so the outcome of the newest entries is not \
-                 known: {error}"
-            ),
-            Self::AnchorMissing { number } => write!(
-                f,
-                "the anchor names entry {number}, but the log has no such entry: the entry was \
-                 lost, or the anchor belongs to another repository"
-            ),
-            Self::AnchorUnchained { number } => write!(
-                f,
-                "the anchor names entry {number}, but that entry was written before the hash \
-                 chain and has no hash: the entry was replaced, or the anchor belongs to another \
-                 repository"
-            ),
-            Self::AnchorMismatch { anchor, found } => write!(
-                f,
-                "entry {} has the hash {found}, not the hash {} of the anchor: the log was \
-                 changed and its chain computed again since the anchor was taken",
-                anchor.number, anchor.hash
-            ),
             Self::VerifyOutput(source) => write!(
                 f,
                 "checked the operation log, but could not write the result: {source}"
-            ),
-            Self::Register(message)
-            | Self::RegisterDamaged(message)
-            | Self::RegisterNotWritten(message) => f.write_str(message),
-            Self::LogId(error) => error.fmt(f),
-            Self::EmptyLog => write!(
-                f,
-                "the operation log is empty: `init` always writes entry 1, so entries were lost \
-                 or the repository was tampered with"
             ),
             Self::Write { entry, source } => write!(
                 f,
@@ -2055,7 +1653,7 @@ fn worktree_add(args: WorktreeAddArgs, out: &mut dyn Write) -> Result<(), CliErr
     let repository = open(&args.repository)?;
     let added = repository
         .add_worktree(&args.path, &branch, owner.as_ref(), &actor, &AllowAll)
-        .map_err(CliError::Worktree)?;
+        .map_err(api::Error::Worktree)?;
     let text = format!(
         "Added the worktree {} in {} on {} branch {} as entry {}\nOwner: {}\n",
         added.name,
@@ -2094,7 +1692,7 @@ fn worktree_remove(args: WorktreeRemoveArgs, out: &mut dyn Write) -> Result<(), 
             &actor,
             &AllowAll,
         )
-        .map_err(CliError::Worktree)?;
+        .map_err(api::Error::Worktree)?;
     let mut text = format!(
         "Removed the worktree {} in {} as entry {}\n",
         removed.name,
@@ -2155,7 +1753,7 @@ fn worktree_list(args: WorktreeListArgs, out: &mut dyn Write) -> Result<(), CliE
     let repository = open(&args.repository)?;
     let rows: Vec<[String; 4]> = repository
         .worktrees()
-        .map_err(CliError::Worktree)?
+        .map_err(api::Error::Worktree)?
         .into_iter()
         .map(|info| {
             let branch = match &info.head {
@@ -2192,35 +1790,6 @@ fn worktree_list(args: WorktreeListArgs, out: &mut dyn Write) -> Result<(), CliE
     Ok(())
 }
 
-/// The repository of a command that takes a snapshot, which takes the working copy over if
-/// `--take-over` asks for it (ADR-010). The core makes the take-over after the checks of the
-/// command and after the files are read, just before the snapshot moves the working-copy commit.
-fn taking_over(repository: Repository, wanted: bool) -> Repository {
-    if wanted {
-        repository.taking_over()
-    } else {
-        repository
-    }
-}
-
-/// Names the entry of a take-over on standard error when the command ends, also when it fails
-/// after the take-over, so that the output of the command stays as it is. An actor that owns the
-/// working copy already writes no entry and gets no note.
-struct TakeOverNote<'a>(&'a Repository);
-
-impl Drop for TakeOverNote<'_> {
-    fn drop(&mut self) {
-        if let Some(entry) = self.0.taken_over() {
-            // A note that cannot be written is dropped on purpose, as in `main`.
-            let _ = writeln!(
-                io::stderr(),
-                "stemma: took the working copy over as entry {}",
-                entry.number()
-            );
-        }
-    }
-}
-
 /// Changes the branch that HEAD names, makes a branch and changes to it (`-c`), or detaches HEAD
 /// (`--detach`) (ADR-010). A switch to the branch that HEAD names brings the working copy to the
 /// tip of that branch if another command moved the branch (the merge gate moves `main`), and is
@@ -2252,10 +1821,11 @@ fn switch(args: SwitchArgs, out: &mut dyn Write) -> Result<(), CliError> {
         (false, true, Revision::Branch(name)) => return Err(reserved(BRANCH_PREFIX, &name)),
         (false, true, Revision::Tag(name)) => return Err(reserved(TAG_PREFIX, &name)),
         (false, true, Revision::Remote(name)) => {
-            return Err(CliError::ReservedName(ReservedPrefix {
+            return Err(api::Error::ReservedName(ReservedPrefix {
                 name: name.to_string(),
                 prefix: REMOTE_PREFIX,
-            }))
+            })
+            .into())
         }
         (false, false, Revision::Name(name) | Revision::Branch(name)) => {
             SwitchTarget::Existing(name)
@@ -2282,7 +1852,7 @@ fn switch(args: SwitchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     if args.dry_run {
         return match repository
             .plan_switch(&target, changes, &actor, &AllowAll)
-            .map_err(CliError::Switch)?
+            .map_err(api::Error::Switch)?
         {
             Planned::AlreadyOn(name) => {
                 write_switch(out, &format!("Already on {name}\n"), None, None)
@@ -2318,7 +1888,7 @@ fn switch(args: SwitchArgs, out: &mut dyn Write) -> Result<(), CliError> {
                     );
                 }
             }
-            Err(CliError::Switch(error))
+            Err(api::Error::Switch(error).into())
         }
     }
 }
@@ -2421,7 +1991,7 @@ fn rebase(args: RebaseArgs, out: &mut dyn Write) -> Result<(), CliError> {
                     let _ = out.write_all(text.as_bytes());
                 }
             }
-            Err(CliError::Rebase(error))
+            Err(api::Error::Rebase(error).into())
         }
     }
 }
@@ -2618,7 +2188,7 @@ fn merge(args: MergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
                     let _ = out.write_all(text.as_bytes());
                 }
             }
-            Err(CliError::Merge(error))
+            Err(api::Error::Merge(error).into())
         }
     }
 }
@@ -2744,13 +2314,13 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let (made, text) = if args.resume {
         let purged = repository
             .resume_purge(&actor, &AllowAll)
-            .map_err(CliError::ApplyPurge)?;
+            .map_err(api::Error::ApplyPurge)?;
         warn_scratch_left(&purged);
         purged_text("Finished the purge of", &purged)
     } else if args.abort {
         let aborted = repository
             .abort_purge(&actor, &AllowAll)
-            .map_err(CliError::ApplyPurge)?;
+            .map_err(api::Error::ApplyPurge)?;
         let made = format!(
             "Undid the purge of {}; removed {} new objects",
             blobs_named(aborted.plan()),
@@ -2772,7 +2342,7 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
         if !args.apply {
             let plan = repository
                 .plan_purge_with(blob, &actor, &AllowAll, tags)
-                .map_err(CliError::Purge)?;
+                .map_err(api::Error::Purge)?;
             return match out.write_all(purge_text(&plan, args.move_tags).as_bytes()) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
@@ -2781,7 +2351,7 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
         }
         let purged = repository
             .apply_purge_with(blob, &actor, &AllowAll, tags)
-            .map_err(CliError::ApplyPurge)?;
+            .map_err(api::Error::ApplyPurge)?;
         warn_scratch_left(&purged);
         purged_text("Purged", &purged)
     };
@@ -2807,7 +2377,7 @@ fn follow_purge(
     if !apply {
         let plan = repository
             .plan_follow(remote, actor, &AllowAll, tags)
-            .map_err(CliError::FollowPurge)?;
+            .map_err(api::Error::FollowPurge)?;
         if plan.blobs().is_empty() {
             warn_moved_away(&plan);
         }
@@ -2825,7 +2395,7 @@ fn follow_purge(
             // the journal keeps none, so they are named now, before the error. An output that
             // cannot be written leaves the error to report.
             let _ = out.write_all(secret_paths_text(STOPPED_AT, error.secret_paths()).as_bytes());
-            return Err(CliError::FollowPurge(error));
+            return Err(api::Error::FollowPurge(error).into());
         }
     };
     let plan = followed.plan();
@@ -3142,7 +2712,7 @@ fn restore(args: OpRestoreArgs, out: &mut dyn Write) -> Result<(), CliError> {
     if args.dry_run {
         let plan = repository
             .plan_restore(args.number, args.force, &actor, &AllowAll)
-            .map_err(CliError::Restore)?;
+            .map_err(api::Error::Restore)?;
         return write_restore(out, &plan_text(args.number, plan.as_ref()), None, None);
     }
     match repository.restore(args.number, args.force, &actor, &AllowAll) {
@@ -3158,7 +2728,7 @@ fn restore(args: OpRestoreArgs, out: &mut dyn Write) -> Result<(), CliError> {
                 // reported on top of it.
                 let _ = out.write_all(made_text(args.number, &error).as_bytes());
             }
-            Err(CliError::Restore(error))
+            Err(api::Error::Restore(error).into())
         }
     }
 }
@@ -3302,123 +2872,26 @@ fn made_text(number: u64, error: &RestoreError) -> String {
 /// before and after, and the log is listed again, and if anything shows a writer, a pointer that
 /// still has its old value is not called a failed move.
 fn show_op_log(args: OpLogArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(&args.repository)?;
-    let log = repository.oplog();
-    let numbers = log.numbers().map_err(CliError::OpLog)?;
-    if numbers.is_empty() {
-        return Err(CliError::EmptyLog);
-    }
-    // The shown entries are the newest ones, so every later entry of a pointer is among them, and
-    // only the last entry of a pointer needs its value now. The purge entry of a shown stub comes
-    // after it, so it is shown too, and `tail` checks the stubs.
-    let window = log.window(args.limit.get()).map_err(CliError::OpLog)?;
-    if let Some((number, error)) = window.unchecked() {
-        if error.kind() == FailureKind::Damaged {
-            return Err(CliError::OpLogUnchecked {
-                number,
-                reason: error.to_string(),
-            });
-        }
-        // A warning that cannot be written is dropped on purpose, as in `main`.
-        let _ = writeln!(
-            io::stderr(),
-            "stemma: warning: the link of the oldest shown entry to entry {number} was not \
-             checked, nor the tip file if it names that entry, as the entry cannot be read: \
-             {error}; `stemma op verify` checks the whole log"
-        );
-    }
-    let entries = window.into_entries();
-    let pending = oplog::pending_stubs(&entries);
-    let names: BTreeSet<&BranchName> = entries
-        .iter()
-        .filter_map(oplog::Entry::change)
-        .flat_map(|change| change.branches().iter().map(|(name, _)| name))
-        .collect();
-    let tag_names: BTreeSet<&BranchName> = entries
-        .iter()
-        .filter_map(oplog::Entry::change)
-        .flat_map(|change| change.tags().iter().map(|(name, _)| name))
-        .collect();
-    let read = || -> Result<_, RefError> {
-        let refs = repository.refs();
-        let locked_before = refs.is_locked()?;
-        let head = refs.head()?;
-        // A missing file is not a pointer that does not exist: `init` records one, so the log
-        // cannot say what the file held and the outcome of the working-copy entries stays unknown.
-        let (working_copy, owner) = match (refs.working_copy(), refs.working_copy_owner()) {
-            (Ok(commit), Ok(owner)) => (Some(commit), owner),
-            (Err(RefError::NoWorkingCopy { .. }), _) => (None, None),
-            (Err(error), _) | (_, Err(error)) => return Err(error),
-        };
-        let mut branches = Vec::new();
-        for name in &names {
-            if let Some(commit) = refs.branch(name)? {
-                branches.push(((*name).clone(), commit));
-            }
-        }
-        let mut tags = Vec::new();
-        for name in &tag_names {
-            if let Some(commit) = refs.tag(name)? {
-                tags.push(((*name).clone(), commit));
-            }
-        }
-        let remotes = refs.remote_refs()?;
-        let locked_after = refs.is_locked()?;
-        Ok((
-            head,
-            working_copy,
-            owner,
-            (branches, tags, remotes),
-            locked_before || locked_after,
-        ))
-    };
-    let current = match read() {
-        Ok((head, working_copy, owner, (branches, tags, remotes), locked)) => {
-            let unchanged = log.numbers().map_err(CliError::OpLog)? == numbers;
-            let current = oplog::Current::new(head, branches, !locked && unchanged)
-                .in_worktree(repository.worktree_name().unwrap_or("main"))
-                .with_tags(tags)
-                .with_remotes(remotes);
-            Some(match working_copy {
-                Some(commit) => current.with_working_copy(Some(commit)).with_owner(owner),
-                None => {
-                    // A warning that cannot be written is dropped on purpose, as in `main`.
-                    let _ = writeln!(
-                        io::stderr(),
-                        "stemma: warning: there is no working-copy commit, so the outcome of its \
-                         moves is not known"
-                    );
-                    current
-                }
-            })
-        }
-        Err(error) if error.kind() == FailureKind::Damaged => {
-            return Err(CliError::OpLogRefs(error));
-        }
-        Err(error) => {
-            // A warning that cannot be written is dropped on purpose, as in `main`.
-            let _ = writeln!(
-                io::stderr(),
-                "stemma: warning: could not read the references, so the outcome of the newest \
-                 entries is not known: {error}"
-            );
-            None
-        }
-    };
-    let outcomes = oplog::outcomes(&entries, current.as_ref());
-    for (entry, outcome) in entries.iter().zip(outcomes).rev() {
-        let pending = pending.contains(&entry.number());
+    let log = api::op_log::op_log(&api::op_log::OpLogRequest {
+        repository: args.repository,
+        limit: args.limit,
+    })?;
+    for item in log.items() {
         let written = if args.json {
-            writeln!(out, "{}", op_log::json(entry, outcome, pending))
+            writeln!(out, "{}", item.json())
         } else {
-            write!(out, "{}", op_log::text(entry, outcome, pending))
+            write!(
+                out,
+                "{}",
+                op_log::text(item.entry, item.outcome, item.pending)
+            )
         };
         match written {
             // The reader of a pipe, such as `head`, has had enough: that is not a failure.
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
             Err(source) => {
                 return Err(CliError::Write {
-                    entry: entry.number(),
+                    entry: item.entry.number(),
                     source,
                 });
             }
@@ -3433,35 +2906,23 @@ fn show_op_log(args: OpLogArgs, out: &mut dyn Write) -> Result<(), CliError> {
 /// (ADR-010), so the tip and all of its ancestors follow. It only reads and takes no snapshot, so
 /// it needs no actor. A closed pipe is not a failure.
 fn show_log(args: LogArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(&args.repository)?;
-    let working_copy = repository
-        .refs()
-        .working_copy()
-        .map_err(CliError::LogRefs)?;
-    let commits = history::ancestors(
-        repository.objects(),
-        working_copy,
-        if args.first_parent {
-            Parents::First
-        } else {
-            Parents::All
-        },
-        args.limit.map(NonZeroUsize::get),
-    )
-    .map_err(CliError::History)?;
-    for (id, commit) in &commits {
-        let current = *id == working_copy;
+    let log = api::log::log(&api::log::LogRequest {
+        repository: args.repository,
+        limit: args.limit,
+        first_parent: args.first_parent,
+    })?;
+    for item in log.items() {
         let text = if args.json {
-            log_json(*id, commit, current)
+            item.json()
         } else {
-            log_text(*id, commit, current)
+            log_text(item.id, item.commit, item.current)
         };
         match out.write_all(text.as_bytes()) {
             // The reader of a pipe, such as `head`, has had enough: that is not a failure.
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
             Err(source) => {
                 return Err(CliError::LogWrite {
-                    commit: *id,
+                    commit: item.id,
                     source,
                 })
             }
@@ -3507,68 +2968,6 @@ fn log_text(id: CommitId, commit: &AnyCommit, current: bool) -> String {
     text
 }
 
-/// The number of sides of the conflict that a commit records, or `None` if it records none. Terms
-/// that cancel are not counted.
-fn conflict_sides(commit: &AnyCommit) -> Option<usize> {
-    let sum = commit.tree_sum().simplify();
-    (!sum.is_resolved()).then(|| sum.sides())
-}
-
-/// Whether `mask_controls` writes the character as `\u{..}`: the controls of Unicode (C0, DEL, and
-/// C1) except the tab, and the characters that change how a terminal lays out or reads the text:
-/// the separators U+2028 and U+2029, the direction marks U+200E, U+200F, and U+061C, and the
-/// embeddings, overrides, and isolates of the bidirectional algorithm (U+202A to U+202E and
-/// U+2066 to U+2069), which can make a line read other than it is stored.
-fn is_masked(c: char) -> bool {
-    (c.is_control() && c != '\t')
-        || matches!(
-            c,
-            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}'
-                | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-        )
-}
-
-/// The text with every character that [`is_masked`] selects written as `\u{..}`. The author and
-/// the message come from the commit, so they must not steer the terminal of the reader. Other
-/// characters, such as umlauts and the tab, stay as they are.
-fn mask_controls(text: &str) -> String {
-    let mut masked = String::with_capacity(text.len());
-    for c in text.chars() {
-        if is_masked(c) {
-            masked.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
-        } else {
-            masked.push(c);
-        }
-    }
-    masked
-}
-
-/// One commit as one JSON object and a newline (`schema`, ADR-018): `commit`, `working_copy`
-/// (true for `@`), `parents` (a list of IDs), `change`, `author`, `time` (seconds since the Unix
-/// epoch, as the commit claims), `message` (verbatim), and `conflict`: `null`, or an object with
-/// `sides` for a commit that records an open conflict.
-fn log_json(id: CommitId, commit: &AnyCommit, current: bool) -> String {
-    let parents: Vec<String> = commit
-        .parents()
-        .iter()
-        .map(|parent| op_log::quote(&parent.to_string()))
-        .collect();
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"commit\":{},\"working_copy\":{current},\"parents\":[{}],\
-         \"change\":{},\"author\":{},\"time\":{},\"message\":{},\"conflict\":{}}}\n",
-        op_log::quote(&id.to_string()),
-        parents.join(","),
-        op_log::quote(&commit.change().to_string()),
-        op_log::quote(&commit.author().to_string()),
-        commit.timestamp(),
-        op_log::quote(commit.message()),
-        conflict_sides(commit).map_or_else(
-            || "null".to_owned(),
-            |sides| format!("{{\"sides\":{sides}}}")
-        )
-    )
-}
-
 /// Checks the hash chain of the whole log and the tip file (see `FsOpLog::verify`), and the
 /// anchor if one is given, the proofs of an enforcing repository, and the signed statements with
 /// the entries that name them (ADR-025, `Repository::verify_statements`), and prints the anchor
@@ -3578,20 +2977,20 @@ fn log_json(id: CommitId, commit: &AnyCommit, current: bool) -> String {
 /// a closed pipe is not a failure.
 fn verify_op_log(args: OpVerifyArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let repository = open(&args.repository)?;
-    let entries = repository.oplog().verify().map_err(CliError::OpLog)?;
-    let last = entries.last().ok_or(CliError::EmptyLog)?;
+    let entries = repository.oplog().verify().map_err(api::Error::OpLog)?;
+    let last = entries.last().ok_or(api::Error::EmptyLog)?;
     if let Some(anchor) = args.anchor {
         let entry = entries
             .iter()
             .find(|entry| entry.number() == anchor.number)
-            .ok_or(CliError::AnchorMissing {
+            .ok_or(api::Error::AnchorMissing {
                 number: anchor.number,
             })?;
-        let found = entry.hash().ok_or(CliError::AnchorUnchained {
+        let found = entry.hash().ok_or(api::Error::AnchorUnchained {
             number: anchor.number,
         })?;
         if found != anchor.hash {
-            return Err(CliError::AnchorMismatch { anchor, found });
+            return Err(api::Error::AnchorMismatch { anchor, found }.into());
         }
     }
     let start = oplog::chain_start(&entries);
@@ -3620,20 +3019,20 @@ fn verify_op_log(args: OpVerifyArgs, out: &mut dyn Write) -> Result<(), CliError
             // A bound of another log counts from the `fetch` entry that brought it (ADR-026).
             let register = repository
                 .register_for_log(&register, &entries)
-                .map_err(CliError::LogId)?;
+                .map_err(api::Error::LogId)?;
             let proofs = register::check_proofs(&repository.metadata_dir(), &register, &entries)
-                .map_err(|error| CliError::RegisterDamaged(error.to_string()))?;
+                .map_err(|error| CliError::from(api::Error::RegisterDamaged(error.to_string())))?;
             text.push_str(&format!(
                 "The actor register is valid, and {proofs} proofs of log entries hold against \
                  it.\n"
             ));
             Some(register)
         }
-        Err(error) => return Err(CliError::RegisterDamaged(error.to_string())),
+        Err(error) => return Err(api::Error::RegisterDamaged(error.to_string()).into()),
     };
     let verified = repository
         .verify_statements(&entries, register.as_ref())
-        .map_err(|error| CliError::RegisterDamaged(error.to_string()))?;
+        .map_err(|error| CliError::from(api::Error::RegisterDamaged(error.to_string())))?;
     if verified.statements > 0 {
         text.push_str(&statements_text(verified, register.is_some()));
     }
@@ -3695,43 +3094,6 @@ fn statements_text(verified: StatementsVerified, enforcing: bool) -> String {
     text
 }
 
-/// Opens the repository that the directory of `-C` lies in (ADR-009): the directory itself, or
-/// the nearest one above it that contains `.stemma`.
-fn open(dir: &Path) -> Result<Repository, CliError> {
-    discover(dir).map(|found| found.repository)
-}
-
-/// Finds the repository as [`open`] does, and warns if the search reached it through a link or
-/// from inside a Git checkout below the root: a command in a link to a directory of another
-/// repository works in that one, and a command in a Git worktree works in the repository above
-/// it.
-fn discover(dir: &Path) -> Result<Discovered, CliError> {
-    let found = Repository::discover(dir).map_err(CliError::Open)?;
-    if found.through_link {
-        // A warning that cannot be written is dropped on purpose, as in `main`.
-        let _ = writeln!(
-            io::stderr(),
-            "stemma: warning: `{}` leads through a link into the repository at `{}`",
-            dir.display(),
-            found.repository.path().display()
-        );
-    }
-    if let Some(checkout) = &found.nested_git {
-        // The files of the checkout are paths of the root, and a `track` or `commit` would write
-        // them into its history unless `.stemmaignore` excludes the directory. Dropped on
-        // purpose when it cannot be written, as above.
-        let _ = writeln!(
-            io::stderr(),
-            "stemma: warning: `{}` lies in the Git checkout `{}` inside the repository at `{}`; \
-             the command works in that repository",
-            dir.display(),
-            checkout.display(),
-            found.repository.path().display()
-        );
-    }
-    Ok(found)
-}
-
 /// Tracks the files and lists the ones that are new. `track` saves the tracked files as well, so
 /// it is the snapshot that ADR-010 asks for before a command that changes something; `op log`
 /// only reads and takes none.
@@ -3754,16 +3116,18 @@ fn track(args: TrackArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 /// The failure of a `track` that ran in `subdirectory` of the root: a refusal for the spelling of a
-/// path becomes [`CliError::TrackSpelling`], so that its message names the path from there too.
+/// path becomes [`api::Error::TrackSpelling`], so that its message names the path from there too.
 /// Any other failure, and every failure at the root, stays as it is.
 fn below_the_root(error: CliError, subdirectory: &str) -> CliError {
     match error {
-        CliError::Track(error @ TrackError::Spelling { .. }) if !subdirectory.is_empty() => {
-            CliError::TrackSpelling {
+        CliError::Api(failure) if !subdirectory.is_empty() => match *failure {
+            api::Error::Track(error @ TrackError::Spelling { .. }) => api::Error::TrackSpelling {
                 error: Box::new(error),
                 subdirectory: subdirectory.to_owned(),
             }
-        }
+            .into(),
+            other => other.into(),
+        },
         other => other,
     }
 }
@@ -3777,7 +3141,7 @@ fn finish_track(result: Result<Tracking, TrackError>, out: &mut dyn Write) -> Re
     let (added, late) = match result {
         Ok(tracking) => (tracking.added, None),
         Err(TrackError::NotDurable { added, error }) => (added, Some(error)),
-        Err(error) => return Err(CliError::Track(error)),
+        Err(error) => return Err(api::Error::Track(error).into()),
     };
     match out.write_all(track_text(&added).as_bytes()) {
         Ok(()) => {}
@@ -3791,7 +3155,7 @@ fn finish_track(result: Result<Tracking, TrackError>, out: &mut dyn Write) -> Re
         }
     }
     late.map_or(Ok(()), |error| {
-        Err(CliError::Track(TrackError::NotDurable { added, error }))
+        Err(api::Error::Track(TrackError::NotDurable { added, error }).into())
     })
 }
 
@@ -3807,26 +3171,15 @@ fn track_text(added: &[String]) -> String {
         .collect()
 }
 
-/// Whether the failed `commit` moved a pointer: the error says so itself, or it is the snapshot
-/// before the commit that moved the working-copy commit and could not flush it.
-fn pointer_moved(error: &CommitError) -> bool {
-    error.pointer_moved()
-        || matches!(
-            error,
-            CommitError::Snapshot(SnapshotError::Update(update)) if update.pointer_moved()
-        )
-}
-
 /// Names the working-copy commit and starts a new one. The core saves the tracked files first, so
 /// a change since the last command is part of the commit.
 fn commit(args: CommitArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let repository = taking_over(repository, args.take_over);
-    let _note = TakeOverNote(&repository);
-    let result = repository
-        .commit(&args.message, &actor, &AllowAll)
-        .map_err(CliError::Commit)?;
+    let result = api::commit::commit(&api::commit::CommitRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        message: args.message,
+        take_over: args.take_over,
+    })?;
     if result.resumed {
         // A warning that cannot be written is dropped on purpose, as in `main`.
         let _ = writeln!(
@@ -3849,7 +3202,7 @@ fn finish_commit(result: Committed, out: &mut dyn Write) -> Result<(), CliError>
 /// output before it sees the error. A closed pipe ends the output quietly.
 fn finish_commit_as(result: Committed, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
     let text = if json {
-        commit_json(&result)
+        api::commit::json(&result)
     } else {
         commit_text(&result)
     };
@@ -3890,10 +3243,11 @@ fn qualified(revision: &Revision) -> String {
 
 /// The error for a qualified form (`prefix` and `name`) given as the name of a new branch.
 fn reserved(prefix: &'static str, name: &BranchName) -> CliError {
-    CliError::ReservedName(ReservedPrefix {
+    api::Error::ReservedName(ReservedPrefix {
         name: format!("{prefix}{name}"),
         prefix,
     })
+    .into()
 }
 
 /// Creates the tag `NAME` at a commit, deletes it with `--delete`, or lists the tags if no name is
@@ -3906,102 +3260,65 @@ fn tag(args: TagArgs, out: &mut dyn Write) -> Result<(), CliError> {
         return list_tags(&args.repository, args.json, out);
     };
     let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
     if args.delete {
-        return delete_tag(&repository, &name, &actor, args.json, out);
+        let deleted = api::tag::untag(&api::tag::UntagRequest {
+            repository: args.repository,
+            actor,
+            name,
+        })?;
+        let text = if args.json {
+            deleted.deleted_json()
+        } else {
+            format!(
+                "Deleted {}, which was at {}\n",
+                deleted.name, deleted.commit
+            )
+        };
+        return match out.write_all(text.as_bytes()) {
+            // The reader of a pipe, such as `head`, has had enough: that is not a failure.
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            Err(source) => Err(CliError::TagDeleteOutput {
+                deleted: format!("{}, which was at {}", deleted.name, deleted.commit),
+                source,
+            }),
+            Ok(()) => Ok(()),
+        };
     }
-    let commit = match args.commit {
-        Some(id) => id,
-        None => repository
-            .refs()
-            .resolve_head()
-            .map_err(CliError::TagRefs)?
-            .ok_or(CliError::NoCommitToTag)?
-            .object_id(),
-    };
-    let operation = oplog::OperationName::try_new("tag").expect("`tag` is an operation name");
-    repository
-        .create_tag(&operation, &name, commit, &actor, &AllowAll)
-        .map_err(CliError::Tag)?;
+    let made = api::tag::tag(&api::tag::TagRequest {
+        repository: args.repository,
+        actor,
+        name,
+        commit: args.commit,
+    })?;
     let text = if args.json {
-        tag_json(&name, commit)
+        made.json()
     } else {
-        format!("Tagged {name} at {commit}\n")
+        format!("Tagged {} at {}\n", made.name, made.commit)
     };
     match out.write_all(text.as_bytes()) {
         // The reader of a pipe, such as `head`, has had enough: that is not a failure.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         Err(source) => Err(CliError::TagOutput {
-            made: format!("{name} at {commit}"),
+            made: format!("{} at {}", made.name, made.commit),
             source,
         }),
         Ok(()) => Ok(()),
     }
-}
-
-/// Deletes the tag `name` at the commit that it has now. The commit goes to the core as the value
-/// that the tag is expected to have, so a tag that was deleted and set again at another commit
-/// since is not deleted by mistake.
-fn delete_tag(
-    repository: &Repository,
-    name: &BranchName,
-    actor: &Actor,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<(), CliError> {
-    let commit = repository
-        .refs()
-        .tag(name)
-        .map_err(CliError::TagRefs)?
-        .ok_or_else(|| CliError::NoSuchTag(name.clone()))?;
-    let operation = oplog::OperationName::try_new("untag").expect("`untag` is an operation name");
-    repository
-        .delete_tag(&operation, name, commit.object_id(), actor, &AllowAll)
-        .map_err(CliError::Tag)?;
-    let text = if json {
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"tag\":{},\"commit\":{},\"deleted\":true}}\n",
-            op_log::quote(name.as_str()),
-            op_log::quote(&commit.to_string())
-        )
-    } else {
-        format!("Deleted {name}, which was at {commit}\n")
-    };
-    match out.write_all(text.as_bytes()) {
-        // The reader of a pipe, such as `head`, has had enough: that is not a failure.
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(source) => Err(CliError::TagDeleteOutput {
-            deleted: format!("{name}, which was at {commit}"),
-            source,
-        }),
-        Ok(()) => Ok(()),
-    }
-}
-
-/// The JSON object of a tag (ADR-018).
-fn tag_json(name: &BranchName, commit: impl fmt::Display) -> String {
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"tag\":{},\"commit\":{}}}\n",
-        op_log::quote(name.as_str()),
-        op_log::quote(&commit.to_string())
-    )
 }
 
 /// Lists the tags with their commits, sorted by name.
 fn list_tags(dir: &Path, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(dir)?;
-    let tags = repository.refs().tags().map_err(CliError::TagRefs)?;
-    for (name, commit) in tags {
+    for tag in api::tag::tags(dir)? {
         let text = if json {
-            tag_json(&name, commit)
+            tag.json()
         } else {
-            format!("{name} {commit}\n")
+            format!("{} {}\n", tag.name, tag.commit)
         };
         match out.write_all(text.as_bytes()) {
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
             Err(source) => {
                 return Err(CliError::TagWrite {
-                    name: name.to_string(),
+                    name: tag.name.to_string(),
                     source,
                 })
             }
@@ -4024,13 +3341,13 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
         let tip = repository
             .refs()
             .branch(name)
-            .map_err(CliError::BranchRefs)?
-            .ok_or_else(|| CliError::NoSuchBranch(name.clone()))?;
+            .map_err(api::Error::BranchRefs)?
+            .ok_or_else(|| CliError::from(api::Error::NoSuchBranch(name.clone())))?;
         // The tip goes to the core as the value that the branch is expected to have, so a branch
         // that moved since is not deleted by mistake.
         let entry = repository
             .delete_branch(&operation(), name, tip.object_id(), &actor, &AllowAll)
-            .map_err(CliError::Branch)?;
+            .map_err(api::Error::Branch)?;
         let text = format!(
             "Deleted branch {name}, which was at {tip}\nTo bring it back: stemma op restore {}\n",
             entry.number()
@@ -4046,11 +3363,11 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
         let tip = repository
             .refs()
             .branch(old)
-            .map_err(CliError::BranchRefs)?
-            .ok_or_else(|| CliError::NoSuchBranch(old.clone()))?;
+            .map_err(api::Error::BranchRefs)?
+            .ok_or_else(|| CliError::from(api::Error::NoSuchBranch(old.clone())))?;
         let entry = repository
             .rename_branch(&operation(), old, new, tip.object_id(), &actor, &AllowAll)
-            .map_err(CliError::Branch)?;
+            .map_err(api::Error::Branch)?;
         let text = format!(
             "Renamed branch {old} to {new}, at {tip}\nTo undo it: stemma op restore {}\n",
             entry.number()
@@ -4067,26 +3384,26 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     if let Some(found) = repository
         .refs()
         .branch(&name)
-        .map_err(CliError::BranchRefs)?
+        .map_err(api::Error::BranchRefs)?
     {
-        return Err(CliError::Branch(UpdateError::Refs(
-            RefError::BranchExists { name, found },
-        )));
+        return Err(
+            api::Error::Branch(UpdateError::Refs(RefError::BranchExists { name, found })).into(),
+        );
     }
     let start = match &args.start {
         Some(revision) => repository
             .revision_commit(revision)
-            .map_err(CliError::BranchStart)?,
+            .map_err(api::Error::BranchStart)?,
         None => repository
             .refs()
             .resolve_head()
-            .map_err(CliError::BranchRefs)?
-            .ok_or(CliError::NoCommitToBranch)?,
+            .map_err(api::Error::BranchRefs)?
+            .ok_or(api::Error::NoCommitToBranch)?,
     }
     .object_id();
     repository
         .create_branch(&operation(), &name, start, &actor, &AllowAll)
-        .map_err(CliError::Branch)?;
+        .map_err(api::Error::Branch)?;
     finish_branch(
         &format!("Created branch {name} at {start}\n"),
         &format!("{name} at {start}"),
@@ -4107,13 +3424,6 @@ fn finish_branch(text: &str, made: &str, out: &mut dyn Write) -> Result<(), CliE
     }
 }
 
-/// The first 12 hexadecimal digits of a commit ID, for a list that a person reads.
-fn short_id(id: CommitId) -> String {
-    let text = id.to_string();
-    let digits = text.split_once(':').map_or(text.as_str(), |(_, rest)| rest);
-    digits.chars().take(12).collect()
-}
-
 /// Lists the branches, sorted by name, one line each: `*` for the branch of HEAD and a space for
 /// the others, the name, the short ID of the commit, and the first line of its message. A detached
 /// HEAD is a first line `(detached <short id>)`, in the place of a name, for the commit that HEAD
@@ -4121,12 +3431,12 @@ fn short_id(id: CommitId) -> String {
 fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
     let repository = open(dir)?;
     let refs = repository.refs();
-    let head = refs.head().map_err(CliError::BranchRefs)?;
+    let head = refs.head().map_err(api::Error::BranchRefs)?;
     let mut rows: Vec<(bool, String, CommitId)> = Vec::new();
     if let Head::Detached(commit) = &head {
         rows.push((true, format!("(detached {})", short_id(*commit)), *commit));
     }
-    for (name, commit) in refs.branches().map_err(CliError::BranchRefs)? {
+    for (name, commit) in refs.branches().map_err(api::Error::BranchRefs)? {
         let current = head == Head::Branch(name.clone());
         rows.push((current, name.to_string(), commit));
     }
@@ -4137,7 +3447,7 @@ fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
         .unwrap_or(0);
     for (current, label, commit) in rows {
         let commits = history::ancestors(repository.objects(), commit, Parents::First, Some(1))
-            .map_err(CliError::History)?;
+            .map_err(api::Error::History)?;
         let message = commits.first().map_or("", |(_, found)| found.message());
         let subject = mask_controls(message.lines().next().unwrap_or(""));
         let text = format!(
@@ -4163,13 +3473,11 @@ fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
 /// Reports what the working copy changes and which files are not tracked. The core saves the
 /// tracked files first, so the status is of the working copy as it is now.
 fn status(args: StatusArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let repository = taking_over(repository, args.take_over);
-    let _note = TakeOverNote(&repository);
-    let result = repository
-        .status(&actor, &AllowAll)
-        .map_err(CliError::Status)?;
+    let result = api::status::status(&api::status::StatusRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        take_over: args.take_over,
+    })?;
     finish_status_as(result, args.json, out)
 }
 
@@ -4216,7 +3524,7 @@ fn diff(args: DiffArgs, out: &mut dyn Write) -> Result<ExitCode, CliError> {
         .collect();
     let result = repository
         .diff_paths(&actor, &AllowAll, comparison, &paths)
-        .map_err(CliError::Diff)?;
+        .map_err(api::Error::Diff)?;
     let differs = !result.files().is_empty();
     if args.tui {
         // Without a difference there is nothing to browse, so the interface does not start.
@@ -4566,7 +3874,7 @@ fn finish_status(status: Status, out: &mut dyn Write) -> Result<(), CliError> {
 /// output quietly, as for `op log`, and the error of flushing stays.
 fn finish_status_as(status: Status, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
     let text = if json {
-        status_json(&status)
+        api::status::json(&status)
     } else {
         status_text(&status)
     };
@@ -4646,84 +3954,6 @@ fn status_text(status: &Status) -> String {
     text
 }
 
-/// A path as it is written in the output, so that two different paths are never written alike:
-/// every character is escaped as `char::escape_debug` does it (a quote, a backslash, a control
-/// character, and a combining mark in every position, where `str::escape_debug` leaves one after
-/// the first character as it is), and a space at the start or the end of a name is `\u{20}`.
-fn escape_path(path: &str) -> String {
-    path.split('/')
-        .map(|name| {
-            let last = name.chars().count().saturating_sub(1);
-            name.chars()
-                .enumerate()
-                .map(|(index, c)| match c {
-                    ' ' if index == 0 || index == last => "\\u{20}".to_owned(),
-                    other => other.escape_debug().to_string(),
-                })
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// The status as one JSON object and a newline (`schema`, ADR-018): `clean`, `conflicts` (a list of
-/// `path` and `sides`), `changes` (a list of `kind` and `path`), `untracked`, and `leftovers`. A path is a plain JSON
-/// string, not escaped by [`escape_path`].
-fn status_json(status: &Status) -> String {
-    let paths = |paths: &[String]| {
-        paths
-            .iter()
-            .map(|path| op_log::quote(path))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let changes = status
-        .changes
-        .iter()
-        .map(|change| {
-            format!(
-                "{{\"kind\":\"{}\",\"path\":{}}}",
-                change.kind.letter(),
-                op_log::quote(&change.path)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let conflicts = status
-        .conflicts
-        .iter()
-        .map(|conflict| {
-            format!(
-                "{{\"path\":{},\"sides\":{}}}",
-                op_log::quote(&conflict.path),
-                conflict.sides
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let clean = status.conflicts.is_empty()
-        && status.changes.is_empty()
-        && status.untracked.is_empty()
-        && status.leftovers.is_empty();
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"clean\":{clean},\"conflicts\":[{conflicts}],\
-         \"changes\":[{changes}],\"untracked\":[{}],\"leftovers\":[{}]}}\n",
-        paths(&status.untracked),
-        paths(&status.leftovers)
-    )
-}
-
-/// The commit as one JSON object and a newline (`schema`, ADR-018): `commit`, `branch`, and
-/// `resumed`.
-fn commit_json(result: &Committed) -> String {
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"commit\":{},\"branch\":{},\"resumed\":{}}}\n",
-        op_log::quote(&result.commit.to_string()),
-        op_log::quote(&result.branch.to_string()),
-        result.resumed
-    )
-}
-
 /// The one line that reports the commit: `Committed` for a new commit, `Finished the commit` if
 /// the call finished an earlier commit that had stopped between its two moves.
 fn commit_text(result: &Committed) -> String {
@@ -4766,7 +3996,7 @@ fn init(args: InitArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let late = match Repository::init(&args.repository, &options, &actor, &AllowAll) {
         Ok(_) => None,
         Err(error @ InitError::NotDurable { .. }) => Some(error),
-        Err(error) => return Err(CliError::Init(error)),
+        Err(error) => return Err(api::Error::Init(error).into()),
     };
     if let Some(register) = owner {
         let written = Repository::open(&args.repository)
@@ -4775,11 +4005,12 @@ fn init(args: InitArgs, out: &mut dyn Write) -> Result<(), CliError> {
                 register::enter_enforcing(&repository, &register).map_err(|e| e.to_string())
             });
         if let Err(reason) = written {
-            return Err(CliError::RegisterNotWritten(format!(
+            return Err(api::Error::RegisterNotWritten(format!(
                 "the repository was created in {}, but its actor register could not be written \
                  ({reason}); do not run `init` again",
                 created.display()
-            )));
+            ))
+            .into());
         }
     }
     let enforcing = args.owner_key.is_some();
@@ -4814,12 +4045,13 @@ fn enforce(args: EnforceArgs, out: &mut dyn Write) -> Result<(), CliError> {
     match Mode::of(&repository) {
         Ok(Mode::Open) => {}
         Ok(Mode::Enforcing(_)) => {
-            return Err(CliError::Register(
+            return Err(api::Error::Register(
                 "the repository is enforcing already; `register` changes its actor register"
                     .to_owned(),
-            ))
+            )
+            .into())
         }
-        Err(error) => return Err(CliError::RegisterDamaged(error.to_string())),
+        Err(error) => return Err(api::Error::RegisterDamaged(error.to_string()).into()),
     }
     let path = repository.path().join(register::FILE);
     // The directory of the register must not be a link: the write would reach a file outside the
@@ -4827,22 +4059,24 @@ fn enforce(args: EnforceArgs, out: &mut dyn Write) -> Result<(), CliError> {
     if let Some(parent) = path.parent() {
         if let Ok(meta) = fs::symlink_metadata(parent) {
             if !meta.is_dir() {
-                return Err(CliError::Register(format!(
+                return Err(api::Error::Register(format!(
                     "{} exists in the working copy and is not a directory; move it away first",
                     parent.display()
-                )));
+                ))
+                .into());
             }
         }
     }
     if fs::symlink_metadata(&path).is_ok() {
-        return Err(CliError::Register(format!(
+        return Err(api::Error::Register(format!(
             "{} exists in the working copy already; the repository is open, so move it away \
              first",
             register::FILE
-        )));
+        ))
+        .into());
     }
     register::enter_enforcing(&repository, &register).map_err(|error| {
-        CliError::RegisterNotWritten(format!(
+        api::Error::RegisterNotWritten(format!(
             "the actor register could not be written completely ({error}); the marker {} in the \
              metadata directory may be set without a complete {}, which makes the repository \
              damaged and not open. Check both before any further step; do not run `enforce` \
@@ -4860,9 +4094,9 @@ fn enforce(args: EnforceArgs, out: &mut dyn Write) -> Result<(), CliError> {
     )
     .and_then(|()| out.flush())
     .map_err(|source| {
-        CliError::RegisterNotWritten(format!(
+        CliError::from(api::Error::RegisterNotWritten(format!(
             "the repository is enforcing, but the result could not be written: {source}"
-        ))
+        )))
     })
 }
 
@@ -4871,18 +4105,22 @@ fn enforce(args: EnforceArgs, out: &mut dyn Write) -> Result<(), CliError> {
 fn owner_register(actor: &Actor, path: &Path) -> Result<Register, CliError> {
     let key = read_public_key(path)?;
     Register::with_owner(Identity::of(actor), key)
-        .map_err(|error| CliError::Register(format!("--owner-key: {error}")))
+        .map_err(|error| CliError::from(api::Error::Register(format!("--owner-key: {error}"))))
 }
 
 fn read_public_key(path: &Path) -> Result<PublicKey, CliError> {
     let text = fs::read_to_string(path).map_err(|error| {
-        CliError::Register(format!(
+        api::Error::Register(format!(
             "cannot read the key file {}: {error}",
             path.display()
         ))
     })?;
-    PublicKey::from_openssh(&text)
-        .map_err(|error| CliError::Register(format!("the key file {}: {error}", path.display())))
+    PublicKey::from_openssh(&text).map_err(|error| {
+        CliError::from(api::Error::Register(format!(
+            "the key file {}: {error}",
+            path.display()
+        )))
+    })
 }
 
 /// `register add-key`, `retire`, and `revoke`: changes the register file of the working copy. The
@@ -4904,28 +4142,31 @@ fn register_command(command: RegisterCommand, out: &mut dyn Write) -> Result<(),
     let repository = open(&args.repository)?;
     let key = read_public_key(&args.key_file)?;
     let identity = match &args.identity {
-        Some(text) => text
-            .parse::<Identity>()
-            .map_err(|error| CliError::Register(format!("--identity {text:?}: {error}")))?,
+        Some(text) => text.parse::<Identity>().map_err(|error| {
+            CliError::from(api::Error::Register(format!(
+                "--identity {text:?}: {error}"
+            )))
+        })?,
         None => Identity::of(&actor),
     };
     let (repository, path, mut register) = load_register(repository)?;
     if identity != Identity::of(&actor) && !register.is_owner(&actor) {
-        return Err(CliError::Register(format!(
+        return Err(api::Error::Register(format!(
             "{actor} is not an owner, so it changes only its own entry, not the entry of {identity}"
-        )));
+        ))
+        .into());
     }
     let from = repository
         .oplog()
         .entries()
-        .map_err(CliError::OpLog)?
+        .map_err(api::Error::OpLog)?
         .last()
         .map_or(1, |entry| entry.number() + 1);
     // The number counts in this log only, so the bound names its ID (ADR-026); in every
     // other clone the bound is the `fetch` entry that brings the register commit.
     let bound = match action {
         "Added" => Bound::from(from),
-        _ => Bound::in_log(from, repository.log_id().map_err(CliError::LogId)?),
+        _ => Bound::in_log(from, repository.log_id().map_err(api::Error::LogId)?),
     };
     let mut cascaded = Vec::new();
     let changed = match action {
@@ -4935,7 +4176,7 @@ fn register_command(command: RegisterCommand, out: &mut dyn Write) -> Result<(),
             cascaded = agents;
         }),
     };
-    changed.map_err(|error| CliError::Register(error.to_string()))?;
+    changed.map_err(|error| CliError::from(api::Error::Register(error.to_string())))?;
     write_register(&path, &register)?;
     let mut text = match action {
         "Added" => format!(
@@ -4956,9 +4197,9 @@ fn register_command(command: RegisterCommand, out: &mut dyn Write) -> Result<(),
         .and_then(|()| out.flush())
         .map_err(|source| {
             // The file is changed: like `tag` and `branch`, this is code 3.
-            CliError::RegisterNotWritten(format!(
+            CliError::from(api::Error::RegisterNotWritten(format!(
                 "the register file was changed, but the result could not be written: {source}"
-            ))
+            )))
         })
 }
 
@@ -4968,14 +4209,15 @@ fn load_register(repository: Repository) -> Result<(Repository, PathBuf, Registe
     let path = repository.path().join(register::FILE);
     // The same rule as `op verify`: the marker or a register in the base commit makes the
     // repository enforcing.
-    let mode =
-        Mode::of(&repository).map_err(|error| CliError::RegisterDamaged(error.to_string()))?;
+    let mode = Mode::of(&repository)
+        .map_err(|error| CliError::from(api::Error::RegisterDamaged(error.to_string())))?;
     if mode == Mode::Open {
-        return Err(CliError::Register(
+        return Err(api::Error::Register(
             "the repository is open and has no actor register; `init --owner-key` starts an \
              enforcing repository, and `enforce --owner-key` takes an existing one there"
                 .to_owned(),
-        ));
+        )
+        .into());
     }
     // The file and its directory must be what they are: a link would let the write reach a file
     // outside the repository.
@@ -4984,18 +4226,19 @@ fn load_register(repository: Repository) -> Result<(Repository, PathBuf, Registe
             .map(|meta| !meta.file_type().is_symlink())
             .unwrap_or(false);
         if !regular {
-            return Err(CliError::RegisterDamaged(format!(
+            return Err(api::Error::RegisterDamaged(format!(
                 "{} is missing or is a link; the register is a regular file",
                 part.display()
-            )));
+            ))
+            .into());
         }
     }
     // The repository is enforcing, so a register file that cannot be read is damage.
     let bytes = fs::read(&path).map_err(|error| {
-        CliError::RegisterDamaged(format!("cannot read {}: {error}", path.display()))
+        api::Error::RegisterDamaged(format!("cannot read {}: {error}", path.display()))
     })?;
-    let register =
-        Register::parse(&bytes).map_err(|error| CliError::RegisterDamaged(error.to_string()))?;
+    let register = Register::parse(&bytes)
+        .map_err(|error| CliError::from(api::Error::RegisterDamaged(error.to_string())))?;
     Ok((repository, path, register))
 }
 
@@ -5003,9 +4246,10 @@ fn load_register(repository: Repository) -> Result<(Repository, PathBuf, Registe
 fn write_register(path: &Path, register: &Register) -> Result<(), CliError> {
     // A register that the reader would refuse is never written: the repository could not be used.
     if let Err(error) = Register::parse(register.encode().as_bytes()) {
-        return Err(CliError::Register(format!(
+        return Err(api::Error::Register(format!(
             "the change would make a register that cannot be read: {error}"
-        )));
+        ))
+        .into());
     }
     let temporary = path.with_extension("tmp");
     let written = fs::OpenOptions::new()
@@ -5019,10 +4263,9 @@ fn write_register(path: &Path, register: &Register) -> Result<(), CliError> {
         .and_then(|()| fs::rename(&temporary, path));
     if let Err(error) = written {
         let _ = fs::remove_file(&temporary);
-        return Err(CliError::Register(format!(
-            "cannot write {}: {error}",
-            path.display()
-        )));
+        return Err(
+            api::Error::Register(format!("cannot write {}: {error}", path.display())).into(),
+        );
     }
     Ok(())
 }
@@ -5038,19 +4281,17 @@ fn parse_human(id: &str, flag: &str) -> Result<Identity, CliError> {
 /// The identity of a flag that takes the bare identifier, without the kind in front of it.
 fn parse_identifier(kind: &str, id: &str, flag: &str) -> Result<Identity, CliError> {
     format!("{kind} {id}").parse::<Identity>().map_err(|_| {
-        CliError::Register(format!(
+        CliError::from(api::Error::Register(format!(
             "{flag} {id:?}: expected an identifier of visible ASCII without a space"
-        ))
+        )))
     })
 }
 
 fn parse_agent_role(text: &str) -> Result<Role, CliError> {
     match text {
         "member" => Ok(Role::Member),
-        "owner" => Err(CliError::Register("an agent cannot be an owner".to_owned())),
-        _ => Err(CliError::Register(format!(
-            "--role {text:?}: expected `member`"
-        ))),
+        "owner" => Err(api::Error::Register("an agent cannot be an owner".to_owned()).into()),
+        _ => Err(api::Error::Register(format!("--role {text:?}: expected `member`")).into()),
     }
 }
 
@@ -5060,9 +4301,10 @@ fn register_cosign(args: RegisterCosignArgs, out: &mut dyn Write) -> Result<(), 
     let actor = actor(args.actor)?;
     let sponsor = Identity::of(&actor);
     if sponsor.kind() != IdentityKind::Human {
-        return Err(CliError::Register(
+        return Err(api::Error::Register(
             "the sponsor of an agent is a human; an agent cannot co-sign".to_owned(),
-        ));
+        )
+        .into());
     }
     let agent = parse_agent(&args.agent, "--agent")?;
     let role = parse_agent_role(&args.role)?;
@@ -5071,10 +4313,14 @@ fn register_cosign(args: RegisterCosignArgs, out: &mut dyn Write) -> Result<(), 
         PayloadKind::Sponsorship,
         &register::sponsorship_payload(&agent, role, &sponsor),
     )
-    .map_err(|error| CliError::Register(format!("cannot sign: {error}")))?;
+    .map_err(|error| CliError::from(api::Error::Register(format!("cannot sign: {error}"))))?;
     out.write_all(signature.to_armored().as_bytes())
         .and_then(|()| out.flush())
-        .map_err(|source| CliError::Register(format!("cannot write the signature: {source}")))
+        .map_err(|source| {
+            CliError::from(api::Error::Register(format!(
+                "cannot write the signature: {source}"
+            )))
+        })
 }
 
 /// `register add-agent`: adds the entry of an agent to the register file of the working copy. Only
@@ -5089,26 +4335,27 @@ fn register_add_agent(args: RegisterAddAgentArgs, out: &mut dyn Write) -> Result
     let sponsor = parse_human(&args.sponsor, "--sponsor")?;
     let role = parse_agent_role(&args.role)?;
     let text = fs::read_to_string(&args.cosign).map_err(|error| {
-        CliError::Register(format!(
+        api::Error::Register(format!(
             "cannot read the signature file {}: {error}",
             args.cosign.display()
         ))
     })?;
     let cosign = Signature::from_armored(&text).map_err(|error| {
-        CliError::Register(format!(
+        api::Error::Register(format!(
             "the signature file {}: {error}",
             args.cosign.display()
         ))
     })?;
     let (_repository, path, mut register) = load_register(repository)?;
     if !register.is_owner(&actor) {
-        return Err(CliError::Register(format!(
+        return Err(api::Error::Register(format!(
             "{actor} is not an owner, so it does not add an agent"
-        )));
+        ))
+        .into());
     }
     register
         .add_agent(agent.clone(), role, sponsor.clone(), key, cosign)
-        .map_err(|error| CliError::Register(error.to_string()))?;
+        .map_err(|error| CliError::from(api::Error::Register(error.to_string())))?;
     write_register(&path, &register)?;
     let line = format!(
         "Added {agent} with sponsor {sponsor} to {}; commit the file.\n",
@@ -5117,9 +4364,9 @@ fn register_add_agent(args: RegisterAddAgentArgs, out: &mut dyn Write) -> Result
     out.write_all(line.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|source| {
-            CliError::RegisterNotWritten(format!(
+            CliError::from(api::Error::RegisterNotWritten(format!(
                 "the register file was changed, but the result could not be written: {source}"
-            ))
+            )))
         })
 }
 
@@ -5136,20 +4383,22 @@ fn register_add_human(args: RegisterAddHumanArgs, out: &mut dyn Write) -> Result
         "member" => Role::Member,
         "owner" => Role::Owner,
         text => {
-            return Err(CliError::Register(format!(
+            return Err(api::Error::Register(format!(
                 "--role {text:?}: expected `member` or `owner`"
-            )))
+            ))
+            .into())
         }
     };
     let (_repository, path, mut register) = load_register(repository)?;
     if !register.is_owner(&actor) {
-        return Err(CliError::Register(format!(
+        return Err(api::Error::Register(format!(
             "{actor} is not an owner, so it does not add a human"
-        )));
+        ))
+        .into());
     }
     register
         .add_human(human.clone(), role, key)
-        .map_err(|error| CliError::Register(error.to_string()))?;
+        .map_err(|error| CliError::from(api::Error::Register(error.to_string())))?;
     write_register(&path, &register)?;
     let line = format!(
         "Added {human} as {} to {}; commit the file.\n",
@@ -5159,9 +4408,9 @@ fn register_add_human(args: RegisterAddHumanArgs, out: &mut dyn Write) -> Result
     out.write_all(line.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|source| {
-            CliError::RegisterNotWritten(format!(
+            CliError::from(api::Error::RegisterNotWritten(format!(
                 "the register file was changed, but the result could not be written: {source}"
-            ))
+            )))
         })
 }
 
@@ -5178,7 +4427,7 @@ fn finish_init(
         "Initialized empty Stemma repository in {}",
         created.display()
     ) {
-        Ok(()) => late.map_or(Ok(()), |error| Err(CliError::Init(error))),
+        Ok(()) => late.map_or(Ok(()), |error| Err(api::Error::Init(error).into())),
         Err(source) => Err(CliError::Output {
             created,
             source,
@@ -5192,17 +4441,6 @@ fn finish_init(
 /// answer.
 fn absolute(path: &Path) -> PathBuf {
     path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-fn actor(text: Option<OsString>) -> Result<Actor, CliError> {
-    // The flag takes the raw text, so that a value that is not UTF-8 is an error of the actor
-    // (code 1) and not a usage error of the parser (code 2).
-    match text.as_deref().map(OsStr::to_str) {
-        None => Err(CliError::MissingActor),
-        Some(None) => Err(CliError::ActorNotUtf8),
-        Some(Some("")) => Err(CliError::EmptyActor),
-        Some(Some(line)) => line.parse().map_err(CliError::Actor),
-    }
 }
 
 pub fn main() -> ExitCode {
@@ -5373,8 +4611,31 @@ fn temp_left_message(path: &Path, error: &io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
     use stemma_core::object::Commit;
-    use stemma_core::repository::{ConflictedFile, SnapshotError, UpdateError};
+    use stemma_core::oplog::OpLogError;
+
+    fn status_json(status: &Status) -> String {
+        api::status::json(status)
+    }
+
+    fn commit_json(result: &Committed) -> String {
+        api::commit::json(result)
+    }
+
+    /// The JSON of one commit of `log`, as the layer makes it.
+    fn log_json(id: CommitId, commit: &AnyCommit, current: bool) -> String {
+        api::log::LogItem {
+            id,
+            commit,
+            current,
+        }
+        .json()
+    }
+    use stemma_core::repository::{
+        ApplyPurgeError, CommitError, ConflictedFile, DiffError, OpenError, PurgeError,
+        SnapshotError, StatusError, UpdateError, WorktreeError,
+    };
 
     #[test]
     fn the_warning_of_a_moved_away_reference_names_it_and_the_purge_by_blob() {
@@ -5461,7 +4722,7 @@ mod tests {
             source: lock(),
         };
         assert_eq!(
-            CliError::Branch(partly).exit_code(),
+            ExitCode::from(api::Error::Branch(partly).code()),
             ExitCode::from(3),
             "a rename that stopped between its moves is not repeated"
         );
@@ -5470,7 +4731,7 @@ mod tests {
             source: lock(),
         };
         assert_ne!(
-            CliError::Branch(failed).exit_code(),
+            ExitCode::from(api::Error::Branch(failed).code()),
             ExitCode::from(3),
             "no pointer moved"
         );
@@ -5488,12 +4749,12 @@ mod tests {
             },
         });
         assert_eq!(
-            CliError::Commit(partly).exit_code(),
+            ExitCode::from(api::Error::Commit(partly).code()),
             ExitCode::from(3),
             "one pointer moved: the commit is not repeated"
         );
         assert_eq!(
-            CliError::Commit(CommitError::NothingToCommit).exit_code(),
+            ExitCode::from(api::Error::Commit(CommitError::NothingToCommit).code()),
             ExitCode::FAILURE
         );
         assert_eq!(
@@ -5523,7 +4784,8 @@ mod tests {
     fn a_purge_that_leaves_its_journal_ends_with_code_3_and_one_that_did_not_start_by_its_kind() {
         use stemma_core::repository::{PurgeFailure, PurgeStep};
         let path = PathBuf::from(".stemma/purge-pending");
-        let code = |error: ApplyPurgeError| CliError::ApplyPurge(error).exit_code();
+        let code =
+            |error: ApplyPurgeError| CliError::from(api::Error::ApplyPurge(error)).exit_code();
         assert_eq!(
             code(ApplyPurgeError::Stopped {
                 step: PurgeStep::Entry,
@@ -5589,7 +4851,7 @@ mod tests {
             path: dir.clone(),
             holder: stemma_core::refs::LockHolder::Unknown,
         };
-        let code = |error: RestoreError| CliError::Restore(error).exit_code();
+        let code = |error: RestoreError| CliError::from(api::Error::Restore(error)).exit_code();
         assert_eq!(
             code(RestoreError::PartlyMoved {
                 entry: entry.clone(),
@@ -5834,7 +5096,10 @@ mod tests {
                 "Saved the working copy first as entry 1\n",
                 "no pointer of the restore moved: {error}"
             );
-            assert_eq!(CliError::Restore(error).exit_code(), ExitCode::from(3));
+            assert_eq!(
+                ExitCode::from(api::Error::Restore(error).code()),
+                ExitCode::from(3)
+            );
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -6242,9 +5507,9 @@ mod tests {
             .join(&hex[2..]);
         std::fs::remove_file(file).unwrap();
 
-        let error = CliError::Status(repository.status(&actor, &AllowAll).unwrap_err());
+        let error = api::Error::Status(repository.status(&actor, &AllowAll).unwrap_err());
 
-        assert_eq!(error.exit_code(), ExitCode::from(5));
+        assert_eq!(ExitCode::from(error.code()), ExitCode::from(5));
         assert!(
             error.to_string().contains("saved before as entry"),
             "{error}"
@@ -6282,9 +5547,9 @@ mod tests {
         let result = repository.status(&actor, &AllowAll);
         drop(denied);
 
-        let error = CliError::Status(result.unwrap_err());
+        let error = api::Error::Status(result.unwrap_err());
 
-        assert_eq!(error.exit_code(), ExitCode::from(3));
+        assert_eq!(ExitCode::from(error.code()), ExitCode::from(3));
         assert!(error.to_string().contains("flushing failed"), "{error}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -6300,18 +5565,18 @@ mod tests {
             StatusError::Ignore(stemma_core::ignore::IgnoreError::Changed { path: dir.clone() }),
             StatusError::Walk(TrackError::InvalidName { path: "x".into() }),
         ] {
-            let error = CliError::Status(error);
-            assert_eq!(error.exit_code(), ExitCode::FAILURE, "{error}");
+            let error = api::Error::Status(error);
+            assert_eq!(ExitCode::from(error.code()), ExitCode::FAILURE, "{error}");
         }
-        let locked = CliError::Status(StatusError::Refs {
+        let locked = api::Error::Status(StatusError::Refs {
             source: RefError::Locked {
                 path: dir.clone(),
                 holder: stemma_core::refs::LockHolder::Unknown,
             },
             saved: None,
         });
-        assert_eq!(locked.exit_code(), ExitCode::from(6), "{locked}");
-        let walk = CliError::Status(StatusError::Walk(TrackError::InvalidName {
+        assert_eq!(ExitCode::from(locked.code()), ExitCode::from(6), "{locked}");
+        let walk = api::Error::Status(StatusError::Walk(TrackError::InvalidName {
             path: "x".into(),
         }));
         assert!(
@@ -6332,18 +5597,18 @@ mod tests {
     fn a_diff_whose_snapshot_was_not_flushed_is_code_3_and_others_are_code_1() {
         let (_dir, entry) = repository_with_entry("diff-table");
         // The snapshot moved the working copy but could not flush it: nothing was written.
-        let late = CliError::Diff(DiffError::Snapshot(SnapshotError::Update(
+        let late = api::Error::Diff(DiffError::Snapshot(SnapshotError::Update(
             UpdateError::NotDurable {
                 entry: Box::new(entry),
                 source: not_durable(),
             },
         )));
-        assert_eq!(late.exit_code(), ExitCode::from(3));
+        assert_eq!(ExitCode::from(late.code()), ExitCode::from(3));
         // An operand that names no commit fails before anything is written: code 1.
-        let unknown = CliError::Diff(DiffError::UnknownCommit {
+        let unknown = api::Error::Diff(DiffError::UnknownCommit {
             operand: "b3:x".to_owned(),
         });
-        assert_eq!(unknown.exit_code(), ExitCode::from(1));
+        assert_eq!(ExitCode::from(unknown.code()), ExitCode::from(1));
     }
 
     /// Code 3 comes before the kinds: a snapshot that moved the working copy and could not flush it
@@ -6361,34 +5626,38 @@ mod tests {
         };
         let snapshot = || SnapshotError::Update(not_durable());
         for error in [
-            CliError::Diff(DiffError::Snapshot(snapshot())),
-            CliError::Track(TrackError::NotDurable {
+            api::Error::Diff(DiffError::Snapshot(snapshot())),
+            api::Error::Track(TrackError::NotDurable {
                 added: Vec::new(),
                 error: Box::new(not_durable()),
             }),
-            CliError::ApplyPurge(ApplyPurgeError::Snapshot(snapshot())),
+            api::Error::ApplyPurge(ApplyPurgeError::Snapshot(snapshot())),
         ] {
-            assert_eq!(error.exit_code(), ExitCode::from(3), "{error}");
+            assert_eq!(ExitCode::from(error.code()), ExitCode::from(3), "{error}");
         }
         // The same causes without the flush are only a lock: code 6.
-        let error = CliError::Diff(DiffError::Snapshot(SnapshotError::Update(
+        let error = api::Error::Diff(DiffError::Snapshot(SnapshotError::Update(
             UpdateError::Refs(locked()),
         )));
-        assert_eq!(error.exit_code(), ExitCode::from(6), "{error}");
+        assert_eq!(ExitCode::from(error.code()), ExitCode::from(6), "{error}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn the_failures_of_open_and_init_have_the_code_of_their_kind() {
         let path = PathBuf::from("/x");
-        let damaged = CliError::Open(OpenError::MalformedFormat { path: path.clone() });
-        assert_eq!(damaged.exit_code(), ExitCode::from(5), "{damaged}");
+        let damaged = api::Error::Open(OpenError::MalformedFormat { path: path.clone() });
+        assert_eq!(
+            ExitCode::from(damaged.code()),
+            ExitCode::from(5),
+            "{damaged}"
+        );
         for error in [
-            CliError::Open(OpenError::NotARepository { path: path.clone() }),
-            CliError::Open(OpenError::MissingFormat { path: path.clone() }),
-            CliError::Init(InitError::AlreadyExists { path }),
+            api::Error::Open(OpenError::NotARepository { path: path.clone() }),
+            api::Error::Open(OpenError::MissingFormat { path: path.clone() }),
+            api::Error::Init(InitError::AlreadyExists { path }),
         ] {
-            assert_eq!(error.exit_code(), ExitCode::FAILURE, "{error}");
+            assert_eq!(ExitCode::from(error.code()), ExitCode::FAILURE, "{error}");
         }
     }
 
@@ -6430,7 +5699,10 @@ mod tests {
                 tip: None,
             },
         ] {
-            assert_eq!(CliError::Commit(error).exit_code(), ExitCode::FAILURE);
+            assert_eq!(
+                ExitCode::from(api::Error::Commit(error).code()),
+                ExitCode::FAILURE
+            );
         }
         let locked = CommitError::Update(UpdateError::MoveFailed {
             entry: Box::new(entry.clone()),
@@ -6440,45 +5712,45 @@ mod tests {
             },
         });
         assert_eq!(
-            CliError::Commit(locked).exit_code(),
+            ExitCode::from(api::Error::Commit(locked).code()),
             ExitCode::from(6),
             "a held lock is retryable"
         );
         // A pointer moved: code 3, and the text says what to do.
-        let partly = CliError::Commit(CommitError::Update(UpdateError::PartlyMoved {
+        let partly = api::Error::Commit(CommitError::Update(UpdateError::PartlyMoved {
             entry: Box::new(entry.clone()),
             source: RefError::Locked {
                 path: dir.clone(),
                 holder: stemma_core::refs::LockHolder::Unknown,
             },
         }));
-        assert_eq!(partly.exit_code(), ExitCode::from(3));
+        assert_eq!(ExitCode::from(partly.code()), ExitCode::from(3));
         assert!(
             partly.to_string().contains("finishes the commit"),
             "{partly}"
         );
         // After a snapshot that wrote an entry: the same code and advice, and the entry is named.
-        let CliError::Commit(inner) = partly else {
+        let api::Error::Commit(inner) = partly else {
             unreachable!()
         };
-        let saved = CliError::Commit(CommitError::AfterSnapshot {
+        let saved = api::Error::Commit(CommitError::AfterSnapshot {
             snapshot: Box::new(entry.clone()),
             source: Box::new(inner),
         });
-        assert_eq!(saved.exit_code(), ExitCode::from(3));
+        assert_eq!(ExitCode::from(saved.code()), ExitCode::from(3));
         let text = saved.to_string();
         assert!(
             text.contains(&format!("saved first as entry {}", entry.number()))
                 && text.ends_with("the message of that call is not used"),
             "{text}"
         );
-        let durable = CliError::Commit(CommitError::Update(UpdateError::NotDurable {
+        let durable = api::Error::Commit(CommitError::Update(UpdateError::NotDurable {
             entry: Box::new(entry.clone()),
             source: not_durable(),
         }));
-        assert_eq!(durable.exit_code(), ExitCode::from(3));
-        let snapshot = CliError::Commit(snapshot_late());
-        assert_eq!(snapshot.exit_code(), ExitCode::from(3));
+        assert_eq!(ExitCode::from(durable.code()), ExitCode::from(3));
+        let snapshot = api::Error::Commit(snapshot_late());
+        assert_eq!(ExitCode::from(snapshot.code()), ExitCode::from(3));
         let text = snapshot.to_string();
         assert!(
             text.contains("the commit was not made") && text.contains("can be run again"),
@@ -6497,12 +5769,12 @@ mod tests {
         };
         // The snapshot wrote an entry, and the removal stopped before its own: the worktree is
         // as it was and the same call with `--force` is safe, so the code is the one of the stop.
-        let saved = CliError::Worktree(WorktreeError::AfterSnapshot {
+        let saved = api::Error::Worktree(WorktreeError::AfterSnapshot {
             snapshot: Box::new(entry.clone()),
             late: None,
             source: Box::new(dirty()),
         });
-        assert_eq!(saved.exit_code(), ExitCode::from(1));
+        assert_eq!(ExitCode::from(saved.code()), ExitCode::from(1));
         assert!(
             saved
                 .to_string()
@@ -6510,12 +5782,12 @@ mod tests {
             "{saved}"
         );
         // The flush of that snapshot failed: the entry may not survive a crash, so the code is 3.
-        let unflushed = CliError::Worktree(WorktreeError::AfterSnapshot {
+        let unflushed = api::Error::Worktree(WorktreeError::AfterSnapshot {
             snapshot: Box::new(entry.clone()),
             late: Some(not_durable()),
             source: Box::new(dirty()),
         });
-        assert_eq!(unflushed.exit_code(), ExitCode::from(3));
+        assert_eq!(ExitCode::from(unflushed.code()), ExitCode::from(3));
         let text = unflushed.to_string();
         assert!(
             text.contains("may not survive a crash")
@@ -6523,12 +5795,12 @@ mod tests {
             "{text}"
         );
         // The entry of the removal itself is code 3 as before.
-        let failed = CliError::Worktree(WorktreeError::RemoveFailed {
+        let failed = api::Error::Worktree(WorktreeError::RemoveFailed {
             entry: Box::new(entry.clone()),
             path: PathBuf::from("/w"),
             source: io::Error::other("busy"),
         });
-        assert_eq!(failed.exit_code(), ExitCode::from(3));
+        assert_eq!(ExitCode::from(failed.code()), ExitCode::from(3));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -6618,7 +5890,7 @@ mod tests {
 
     #[test]
     fn a_directory_that_is_not_in_a_repository_says_what_to_do() {
-        let error = CliError::Open(OpenError::NoRepositoryAbove {
+        let error = api::Error::Open(OpenError::NoRepositoryAbove {
             path: PathBuf::from("sub"),
         });
         let message = error.to_string();
@@ -6639,14 +5911,14 @@ mod tests {
 
     #[test]
     fn the_actor_is_missing_or_empty_or_parsed() {
-        assert!(matches!(actor(None), Err(CliError::MissingActor)));
+        assert!(matches!(actor(None), Err(api::Error::MissingActor)));
         assert!(matches!(
             actor(Some(OsString::new())),
-            Err(CliError::EmptyActor)
+            Err(api::Error::EmptyActor)
         ));
         assert!(matches!(
             actor(Some("human".into())),
-            Err(CliError::Actor(_))
+            Err(api::Error::Actor(_))
         ));
         assert_eq!(
             actor(Some("human daniel".into())).unwrap().to_string(),
@@ -6728,38 +6000,38 @@ mod tests {
     #[test]
     fn only_a_spelling_refusal_below_the_root_gets_the_second_hint() {
         let spelling = || {
-            CliError::Track(TrackError::Spelling {
+            api::Error::Track(TrackError::Spelling {
                 path: "src/foo.txt".to_owned(),
                 on_disk: Some("src/Foo.txt".to_owned()),
             })
         };
         assert!(matches!(
-            below_the_root(spelling(), "src"),
-            CliError::TrackSpelling { .. }
+            below_the_root(spelling().into(), "src").api(),
+            Some(api::Error::TrackSpelling { .. })
         ));
         // At the root there is nothing to translate, and another failure stays as it is.
         assert!(matches!(
-            below_the_root(spelling(), ""),
-            CliError::Track(TrackError::Spelling { .. })
+            below_the_root(spelling().into(), "").api(),
+            Some(api::Error::Track(TrackError::Spelling { .. }))
         ));
-        let other = CliError::Track(TrackError::NotFound {
+        let other = api::Error::Track(TrackError::NotFound {
             path: "src/x".to_owned(),
         });
         assert!(matches!(
-            below_the_root(other, "src"),
-            CliError::Track(TrackError::NotFound { .. })
+            below_the_root(other.into(), "src").api(),
+            Some(api::Error::Track(TrackError::NotFound { .. }))
         ));
         // A hint without a spelling (`on_disk` is `None`) adds nothing to the core message.
         let error = below_the_root(
-            CliError::Track(TrackError::Spelling {
+            CliError::from(api::Error::Track(TrackError::Spelling {
                 path: "src/foo.txt".to_owned(),
                 on_disk: None,
-            }),
+            })),
             "src",
         );
         assert!(!error.to_string().contains("write `"), "{error}");
         // Names are written escaped, as in the other output.
-        let error = CliError::TrackSpelling {
+        let error = api::Error::TrackSpelling {
             error: Box::new(TrackError::Spelling {
                 path: "s\nrc/foo".to_owned(),
                 on_disk: Some("s\nrc/Foo".to_owned()),
@@ -6771,7 +6043,7 @@ mod tests {
 
     #[test]
     fn a_spelling_hint_below_the_root_also_names_the_path_from_the_directory() {
-        let error = CliError::TrackSpelling {
+        let error = api::Error::TrackSpelling {
             error: Box::new(TrackError::Spelling {
                 path: "src/foo.txt".to_owned(),
                 on_disk: Some("src/Foo.txt".to_owned()),
@@ -6781,9 +6053,9 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("use `src/Foo.txt`"), "{message}");
         assert!(message.contains("from `src`, write `Foo.txt`"), "{message}");
-        assert_eq!(error.exit_code(), ExitCode::FAILURE);
+        assert_eq!(ExitCode::from(error.code()), ExitCode::FAILURE);
         // A hint outside the directory (reached with `..`) stays as the core says it.
-        let error = CliError::TrackSpelling {
+        let error = api::Error::TrackSpelling {
             error: Box::new(TrackError::Spelling {
                 path: "docs/x".to_owned(),
                 on_disk: Some("Docs/x".to_owned()),
@@ -6821,8 +6093,8 @@ mod tests {
         let error = finish_track(not_durable(), &mut Closed).unwrap_err();
         assert!(
             matches!(
-                &error,
-                CliError::Track(TrackError::NotDurable { added, .. }) if added == &["a.txt"]
+                error.api(),
+                Some(api::Error::Track(TrackError::NotDurable { added, .. })) if added == &["a.txt"]
             ),
             "{error}"
         );
@@ -6834,8 +6106,8 @@ mod tests {
     fn a_non_utf8_actor_is_an_error_of_the_actor() {
         use std::os::unix::ffi::OsStringExt;
         let bytes = OsString::from_vec(b"human \xff".to_vec());
-        assert!(matches!(actor(Some(bytes)), Err(CliError::ActorNotUtf8)));
-        assert_eq!(CliError::ActorNotUtf8.exit_code(), ExitCode::FAILURE);
+        assert!(matches!(actor(Some(bytes)), Err(api::Error::ActorNotUtf8)));
+        assert_eq!(api::Error::ActorNotUtf8.code(), 1);
     }
 
     #[test]
@@ -6864,7 +6136,7 @@ mod tests {
         assert!(matches!(error, CliError::Output { .. }), "{error}");
         let mut out = Vec::new();
         let error = finish_init(created(), not_durable(), &mut out).unwrap_err();
-        assert!(matches!(error, CliError::Init(_)), "{error}");
+        assert!(matches!(error.api(), Some(api::Error::Init(_))), "{error}");
         assert_eq!(error.exit_code(), ExitCode::from(3));
         assert!(String::from_utf8(out).unwrap().contains("/r/.stemma"));
         finish_init(created(), None, &mut Vec::new()).unwrap();
@@ -6894,40 +6166,44 @@ mod tests {
     fn the_exit_code_tells_a_script_whether_something_was_made() {
         let io_error = || io::Error::other("x");
         let failed = [
-            CliError::MissingActor,
-            CliError::EmptyActor,
-            CliError::Actor("human".parse::<Actor>().unwrap_err()),
-            CliError::Open(OpenError::NotARepository {
+            CliError::from(api::Error::MissingActor),
+            CliError::from(api::Error::EmptyActor),
+            CliError::from(api::Error::Actor("human".parse::<Actor>().unwrap_err())),
+            CliError::from(api::Error::Open(OpenError::NotARepository {
                 path: PathBuf::from("."),
-            }),
+            })),
             CliError::Write {
                 entry: 1,
                 source: io_error(),
             },
-            CliError::Init(InitError::AlreadyExists {
+            CliError::from(api::Error::Init(InitError::AlreadyExists {
                 path: PathBuf::from(".stemma"),
-            }),
-            CliError::Init(InitError::Io {
+            })),
+            CliError::from(api::Error::Init(InitError::Io {
                 operation: "write the file",
                 path: PathBuf::from(".stemma"),
                 source: io_error(),
-            }),
+            })),
         ];
         for error in failed {
             assert_eq!(error.exit_code(), ExitCode::FAILURE, "{error}");
         }
         for error in [
-            CliError::OpLog(OpLogError::Gap { missing: 2 }),
-            CliError::EmptyLog,
-            CliError::AnchorUnchained { number: 2 },
+            api::Error::OpLog(OpLogError::Gap { missing: 2 }),
+            api::Error::EmptyLog,
+            api::Error::AnchorUnchained { number: 2 },
         ] {
-            assert_eq!(error.exit_code(), ExitCode::from(5), "damage: {error}");
+            assert_eq!(
+                ExitCode::from(error.code()),
+                ExitCode::from(5),
+                "damage: {error}"
+            );
         }
         let made = [
-            CliError::Init(InitError::NotDurable {
+            CliError::from(api::Error::Init(InitError::NotDurable {
                 path: PathBuf::from("."),
                 source: io_error(),
-            }),
+            })),
             CliError::Output {
                 created: PathBuf::from(".stemma"),
                 source: io_error(),
@@ -7021,7 +6297,10 @@ mod tests {
             "sorted, `*` for the branch of HEAD, short ID, first line of the message"
         );
         let error = output(&call, &["branch", "topic"]).unwrap_err();
-        assert!(matches!(error, CliError::Branch(_)), "{error}");
+        assert!(
+            matches!(error.api(), Some(api::Error::Branch(_))),
+            "{error}"
+        );
         assert_eq!(error.exit_code(), ExitCode::FAILURE);
         assert!(error.to_string().contains("exists already"), "{error}");
 
@@ -7041,7 +6320,10 @@ mod tests {
         let error = output(&call, &["branch", "-m", "topic", "trunk"]).unwrap_err();
         assert!(error.to_string().contains("exists already"), "{error}");
         let error = output(&call, &["branch", "-m", "gone", "x"]).unwrap_err();
-        assert!(matches!(error, CliError::NoSuchBranch(_)), "{error}");
+        assert!(
+            matches!(error.api(), Some(api::Error::NoSuchBranch(_))),
+            "{error}"
+        );
         assert_eq!(error.exit_code(), ExitCode::FAILURE);
 
         // Deleted: never the branch of HEAD; the output names the tip and the entry that undoes it.
@@ -7060,7 +6342,10 @@ mod tests {
             .trim()
             .to_owned();
         let error = output(&call, &["branch", "-d", "topic"]).unwrap_err();
-        assert!(matches!(error, CliError::NoSuchBranch(_)), "{error}");
+        assert!(
+            matches!(error.api(), Some(api::Error::NoSuchBranch(_))),
+            "{error}"
+        );
         output(&call, &["op", "restore", &number]).unwrap();
         assert!(output(&call, &["branch"]).unwrap().contains("topic"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -7085,7 +6370,10 @@ mod tests {
         // An ID that is no commit is refused.
         let bogus = format!("b3:{}", "0".repeat(64));
         let error = output(&call, &["branch", "bogus", &bogus]).unwrap_err();
-        assert!(matches!(error, CliError::BranchStart(_)), "{error}");
+        assert!(
+            matches!(error.api(), Some(api::Error::BranchStart(_))),
+            "{error}"
+        );
         assert!(error.to_string().contains("no commit"), "{error}");
         assert!(!dir.join(".stemma/refs/heads/bogus").exists());
 
@@ -7132,7 +6420,10 @@ mod tests {
 
         // A remote reference that the clone does not hold is named, and nothing is made.
         let error = output(&call, &["branch", "gone", "remotes/origin/heads/gone"]).unwrap_err();
-        assert!(matches!(error, CliError::BranchStart(_)), "{error}");
+        assert!(
+            matches!(error.api(), Some(api::Error::BranchStart(_))),
+            "{error}"
+        );
         assert_eq!(error.exit_code(), ExitCode::FAILURE);
         assert!(
             error
@@ -7146,7 +6437,10 @@ mod tests {
             ("tags/nowhere", "there is no tag `nowhere`"),
         ] {
             let error = output(&call, &["branch", "gone", start]).unwrap_err();
-            assert!(matches!(error, CliError::BranchStart(_)), "{error}");
+            assert!(
+                matches!(error.api(), Some(api::Error::BranchStart(_))),
+                "{error}"
+            );
             assert!(error.to_string().contains(says), "{error}");
         }
         assert!(!dir.join(".stemma/refs/heads/gone").exists());
@@ -7156,7 +6450,10 @@ mod tests {
         // A name that is a branch and a tag is refused, as for `switch -c`, and nothing is made.
         output(&call, &["tag", "feat"]).unwrap();
         let error = output(&call, &["branch", "both", "feat"]).unwrap_err();
-        assert!(matches!(error, CliError::BranchStart(_)), "{error}");
+        assert!(
+            matches!(error.api(), Some(api::Error::BranchStart(_))),
+            "{error}"
+        );
         assert_eq!(error.exit_code(), ExitCode::FAILURE);
         assert!(
             error.to_string().contains("is a branch and a tag"),
@@ -7182,7 +6479,10 @@ mod tests {
             &mut Vec::new(),
         )
         .unwrap_err();
-        assert!(matches!(error, CliError::NoCommitToBranch), "{error}");
+        assert!(
+            matches!(error.api(), Some(api::Error::NoCommitToBranch)),
+            "{error}"
+        );
         assert_eq!(error.exit_code(), ExitCode::FAILURE);
         // Listing needs no actor, and an empty repository lists nothing.
         let mut listed = Vec::new();
@@ -7303,7 +6603,7 @@ mod tests {
 
     #[test]
     fn the_message_of_a_repository_that_is_not_durable_says_that_it_exists() {
-        let error = CliError::Init(InitError::NotDurable {
+        let error = api::Error::Init(InitError::NotDurable {
             path: PathBuf::from("/x"),
             source: io::Error::other("disk"),
         });
@@ -7434,7 +6734,10 @@ mod tests {
             paths: Vec::new(),
         };
         assert!(moved.made());
-        assert_eq!(CliError::FollowPurge(moved).exit_code(), ExitCode::from(3));
+        assert_eq!(
+            ExitCode::from(api::Error::FollowPurge(moved).code()),
+            ExitCode::from(3)
+        );
         let mismatch = FollowPurgeError::Mismatch(Box::new(FollowPurgeCheck {
             old,
             rewritten,
@@ -7445,7 +6748,7 @@ mod tests {
             "{mismatch}"
         );
         assert_eq!(
-            CliError::FollowPurge(mismatch).exit_code(),
+            ExitCode::from(api::Error::FollowPurge(mismatch).code()),
             ExitCode::FAILURE,
             "nothing was written"
         );
@@ -7481,7 +6784,10 @@ mod tests {
         );
         assert!(message.contains("make a new clone of the hub"), "{message}");
         // The store of the clone is damaged, as before this error had its own message.
-        assert_eq!(CliError::FollowPurge(gap).exit_code(), ExitCode::from(5));
+        assert_eq!(
+            ExitCode::from(api::Error::FollowPurge(gap).code()),
+            ExitCode::from(5)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
