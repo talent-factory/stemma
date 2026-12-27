@@ -518,12 +518,6 @@ impl Destination {
         self.offline
     }
 
-    /// The remote and its configuration, if one is known.
-    #[must_use]
-    pub fn known_remote(&self) -> Option<(&RemoteName, &RemoteConfig)> {
-        self.remote.as_ref().map(|(name, config)| (name, config))
-    }
-
     /// The remote and its configuration, for a submission now.
     ///
     /// # Errors
@@ -607,7 +601,9 @@ pub struct PrSubmitted {
     pub remote: RemoteName,
     /// The answers of the hub, one for each statement it answered.
     pub submitted: Vec<Submission>,
-    /// The failure that stopped the submission, if one did: the answers before it stand.
+    /// The failure that stopped the submission, if one did: the answers before it stand. A
+    /// refusal of a statement by the hub is an answer, not such a failure; the verdict of the
+    /// whole call, refusals included, is [`PrSubmitted::into_failure`].
     pub failure: Option<NetworkError>,
 }
 
@@ -618,9 +614,9 @@ pub struct PrSubmitted {
 ///
 /// # Errors
 ///
-/// [`Error::Open`], [`Error::Network`], and [`Error::Review`] before the submission: a pull
-/// request that is not found or counts in this clone only, and a remote or a register that
-/// cannot be read.
+/// All before the submission: [`Error::Open`]; [`Error::Network`] for a pull request that is not
+/// found or counts in this clone only, and for a remote that cannot be read; [`Error::Review`] for
+/// a register or a log that cannot be read.
 pub fn pr_submit(request: &PrSubmitRequest) -> Result<PrSubmitted, Error> {
     let repository = open(&request.repository)?;
     let pull = resolve_acted_on(&repository, &request.pull, request.remote.as_ref())?;
@@ -671,8 +667,9 @@ impl PrSubmitted {
     }
 
     /// One JSON object and a newline (ADR-018): `pull`, `id`, `remote`, `complete` (false if the
-    /// submission did not finish), and `statements`, the answers of the hub, each with `hash`,
-    /// `kind`, `held` (the lines of the hub, or `null`), `ended`, and `refused`.
+    /// submission did not finish; a refused statement shows in its `refused`), and `statements`,
+    /// the answers of the hub, each with `hash`, `kind`, `held` (the lines of the hub, or
+    /// `null`), `ended`, and `refused`.
     #[must_use]
     pub fn json(&self) -> String {
         let items: Vec<String> = self.submitted.iter().map(submission_json).collect();

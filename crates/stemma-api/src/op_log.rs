@@ -49,7 +49,17 @@ pub struct OpLogItem<'a> {
     pub pending: bool,
 }
 
-/// Reads the newest entries of the log and decides their outcomes from the references. Damage in
+/// Reads the newest entries of the log and decides their outcomes from the references. The names
+/// of all files are listed, which finds a gap or a foreign file; only the files of the entries
+/// that are shown are read, so damage in an older entry goes unnoticed. Everything is read before
+/// a caller writes anything, so an entry that is damaged gives an error and no partial list.
+///
+/// The values of HEAD and of the branches that the entries name are read after the entries. With
+/// the chain of the entries they decide whether each move took effect (see `oplog::outcomes`). A
+/// writer may be between its entry and its move while the references are read: the lock is
+/// looked at before and after, and the log is listed again, and if anything shows a writer, a
+/// pointer that still has its old value is not called a failed move.
+/// Damage in
 /// the entry before the oldest shown one or in the references fails; another reason only gives a
 /// warning on the standard error stream, and the outcomes of the newest entries stay unknown.
 ///
@@ -75,7 +85,7 @@ pub fn op_log(request: &OpLogRequest) -> Result<OpLog, Error> {
                 reason: error.to_string(),
             });
         }
-        // A warning that cannot be written is dropped on purpose, as in the `main` of the CLI.
+        // A warning that cannot be written is dropped on purpose, the result does not depend on it.
         let _ = writeln!(
             io::stderr(),
             "stemma: warning: the link of the oldest shown entry to entry {number} was not \

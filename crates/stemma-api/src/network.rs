@@ -18,7 +18,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use stemma_core::failure::{Classify, FailureKind};
-use stemma_core::oplog::{Entry, OpLogError};
+use stemma_core::oplog::Entry;
 use stemma_core::protocol::record::HubAddress;
 use stemma_core::protocol::ErrorMessage;
 use stemma_core::refs::{BranchName, RefKind};
@@ -35,6 +35,7 @@ use stemma_core::{Actor, AllowAll};
 use stemma_remote::{HttpTransport, Status, Timeouts};
 
 use crate::json::{json_or_null, quote, JSON_SCHEMA};
+use crate::review::not_flushed;
 use crate::{open, short_id, Error};
 
 /// Why an operation of the network fails: the message, and the exit code that it ends with.
@@ -378,14 +379,14 @@ pub fn count(number: usize, noun: &str) -> String {
     format!("{number} {noun}{plural}")
 }
 
-pub fn not_flushed(error: &OpLogError) -> bool {
-    matches!(error, OpLogError::NotFlushed { .. })
-}
-
+/// The fingerprint of the pinned key of the hub of a remote, if one is pinned.
+#[must_use]
 pub fn fingerprint_of(config: &RemoteConfig) -> Option<KeyFingerprint> {
     config.hub_key.as_ref().map(PublicKey::fingerprint)
 }
 
+/// The failure of a change of the configuration of a remote: code 3 once its entry or file is
+/// written, the hint to pin a changed key of the hub, and the kind of the failure otherwise.
 pub fn remote_config_error(error: RemoteConfigError, remote: &RemoteName) -> NetworkError {
     match &error {
         RemoteConfigError::Written { .. } => NetworkError::incomplete(format!(
@@ -406,6 +407,7 @@ pub fn remote_config_error(error: RemoteConfigError, remote: &RemoteName) -> Net
     }
 }
 
+/// The failure of `remote pin`: code 3 once its entry is in the log.
 pub fn pin_error(error: PinError) -> NetworkError {
     let kind = match &error {
         PinError::Refs(inner) => inner.kind(),
@@ -492,7 +494,7 @@ pub fn moved_refs(fetched: &Fetched) -> Vec<(RemoteRefName, Option<RemoteRef>, O
 /// judge (STEMMA-466). The fetch has happened, so the exit code stays 0.
 pub fn warn_unjudged(remote: &RemoteName, fetched: &Fetched) {
     for purge in &fetched.unjudged {
-        // A warning that cannot be written is dropped on purpose, as in `main`.
+        // A warning that cannot be written is dropped on purpose: the result does not depend on it.
         let _ = writeln!(io::stderr(), "{}", unjudged_warning(remote, purge));
     }
 }
@@ -969,12 +971,6 @@ pub fn fetch(request: &FetchRequest) -> Result<FetchedFrom, Error> {
 }
 
 impl FetchedFrom {
-    /// The remote references that the fetch moved, created, or deleted, from its entry.
-    #[must_use]
-    pub fn moved(&self) -> Vec<(RemoteRefName, Option<RemoteRef>, Option<RemoteRef>)> {
-        moved_refs(&self.fetched)
-    }
-
     /// One JSON object and a newline (ADR-018); see [`fetched_json`].
     #[must_use]
     pub fn json(&self) -> String {

@@ -7,7 +7,7 @@ use stemma_core::repository::Status;
 use stemma_core::{Actor, AllowAll};
 
 use crate::json::{quote, JSON_SCHEMA};
-use crate::{open, taking_over, Error, TakeOverNote};
+use crate::{open, taking_over, Error, TakenOver};
 
 /// The arguments of `status`.
 #[derive(Debug, Clone)]
@@ -16,7 +16,7 @@ pub struct StatusRequest {
     pub repository: PathBuf,
     /// Who runs it; the snapshot that it takes is made by this actor.
     pub actor: Actor,
-    /// Take the working copy over from its owner first.
+    /// Take the working copy over from its owner when the snapshot is made.
     pub take_over: bool,
 }
 
@@ -27,13 +27,14 @@ pub struct StatusRequest {
 /// # Errors
 ///
 /// [`Error::Open`] and [`Error::Status`].
-pub fn status(request: &StatusRequest) -> Result<Status, Error> {
+pub fn status(request: &StatusRequest) -> Result<TakenOver<Status>, Error> {
     let repository = open(&request.repository)?;
     let repository = taking_over(repository, request.take_over);
-    let _note = TakeOverNote(&repository);
-    repository
-        .status(&request.actor, &AllowAll)
-        .map_err(Error::Status)
+    TakenOver::of(&repository, |repository| {
+        repository
+            .status(&request.actor, &AllowAll)
+            .map_err(Error::Status)
+    })
 }
 
 /// The status as one JSON object and a newline (`schema`, ADR-018): `clean`, `conflicts` (a list

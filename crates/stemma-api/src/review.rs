@@ -1,4 +1,6 @@
-//! The operations of the review path: pull requests, checks, and leases (ADR-019, ADR-021).
+//! The failure of the review path ([`ReviewError`]), the functions that classify the errors of the
+//! core that wrap the storage layers (code 5 for damage, 6 for a held lock), and the register that
+//! HEAD or the hub of a remote judges a statement by (ADR-019, ADR-021, ADR-025).
 
 use std::fmt;
 
@@ -148,7 +150,6 @@ pub fn pull_error(error: PullError) -> ReviewError {
     ReviewError::of_kind(error.to_string(), pull_kind(&error))
 }
 
-/// The mode of the repository: the register of an enforcing one, `None` for an open one.
 /// The register of HEAD in an enforcing repository, or `None` in an open one.
 ///
 /// # Errors

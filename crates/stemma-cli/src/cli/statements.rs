@@ -153,10 +153,10 @@ pub(super) fn write_out(out: &mut dyn Write, text: &str) -> Result<(), CliError>
     }
 }
 
-/// Submits `hashes` to the remote of `destination` after `entry` was written, and returns the lines to print after the
-/// line of the command, and the error to end with if the submission did not finish or the
-/// hub refused `own`, the statement of the command; the refusal of an older statement is a
-/// line only. `later` names the call of `pr submit` that sends them later.
+/// Submits `hashes` to the remote of `destination` after `entry` was written, and returns the
+/// lines to print after the line of the command, and the error to end with if the submission
+/// did not finish or the hub refused `own`, the statement of the command; the refusal of an older
+/// statement is a line only. `later` names the call of `pr submit` that sends them later.
 ///
 /// A remote that asks for a sign-in needs one more touch of a token key. What is written is
 /// said before it, as who gives up there with Ctrl-C reads no message after it.

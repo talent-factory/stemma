@@ -1,8 +1,8 @@
 //! `remote visibility`: a human owner makes the repository of a remote public or private on its
 //! hub (ADR-030, decision 22, STEMMA-364).
 //!
-//! The command signs in to the repository of the remote with `--key`, whether or not the remote
-//! asks for a sign-in, reads the statements that the hub holds, takes the last visibility
+//! The operation signs in to the repository of the remote with the key of the request, whether
+//! or not the remote asks for a sign-in, reads the statements that the hub holds, takes the last visibility
 //! statement among them as the previous one, signs a visibility statement with the same key, and
 //! submits it. The held answer is checked against the pinned key of the hub and the repository ID
 //! of the remote, as for every submission. Nothing is written into the clone: the held statement
@@ -17,7 +17,7 @@
 //! statements of the hub went back), a renamed repository, a statement that cannot be signed, a
 //! hub that cannot be reached or gives no answer of the protocol with another status, and a
 //! gateway that fails (502) after the statement was sent, as it may have passed the statement
-//! on; 2 for a usage error; 5 for damage of the configuration of the remote; 6 for
+//! on; 5 for damage of the configuration of the remote; 6 for
 //! `previous <hash>`, when another owner changed the visibility first, for a hub that is busy
 //! (503), limits the requests (429), or fails as a gateway (502) before the statement was sent,
 //! and for a sign-in that the hub refused: a later call can succeed.

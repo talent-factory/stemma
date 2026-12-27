@@ -6,7 +6,7 @@ use stemma_core::repository::Committed;
 use stemma_core::{Actor, AllowAll};
 
 use crate::json::{quote, JSON_SCHEMA};
-use crate::{open, taking_over, Error, TakeOverNote};
+use crate::{open, taking_over, Error, TakenOver};
 
 /// The arguments of `commit`.
 #[derive(Debug, Clone)]
@@ -17,7 +17,7 @@ pub struct CommitRequest {
     pub actor: Actor,
     /// The message of the commit.
     pub message: String,
-    /// Take the working copy over from its owner first.
+    /// Take the working copy over from its owner when the snapshot is made.
     pub take_over: bool,
 }
 
@@ -31,13 +31,14 @@ pub struct CommitRequest {
 ///
 /// [`Error::Open`] and [`Error::Commit`]; the code of the latter is 3 if a pointer moved
 /// ([`crate::error::pointer_moved`]).
-pub fn commit(request: &CommitRequest) -> Result<Committed, Error> {
+pub fn commit(request: &CommitRequest) -> Result<TakenOver<Committed>, Error> {
     let repository = open(&request.repository)?;
     let repository = taking_over(repository, request.take_over);
-    let _note = TakeOverNote(&repository);
-    repository
-        .commit(&request.message, &request.actor, &AllowAll)
-        .map_err(Error::Commit)
+    TakenOver::of(&repository, |repository| {
+        repository
+            .commit(&request.message, &request.actor, &AllowAll)
+            .map_err(Error::Commit)
+    })
 }
 
 /// The commit as one JSON object and a newline (`schema`, ADR-018): `commit`, `branch`, and

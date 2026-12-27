@@ -88,7 +88,7 @@ pub fn open(dir: &Path) -> Result<Repository, Error> {
 pub fn discover(dir: &Path) -> Result<Discovered, Error> {
     let found = Repository::discover(dir).map_err(Error::Open)?;
     if found.through_link {
-        // A warning that cannot be written is dropped on purpose, as in the `main` of the CLI.
+        // A warning that cannot be written is dropped on purpose, the result does not depend on it.
         let _ = writeln!(
             io::stderr(),
             "stemma: warning: `{}` leads through a link into the repository at `{}`",
@@ -134,13 +134,62 @@ pub fn escape_path(path: &str) -> String {
         .join("/")
 }
 
-/// The repository, taking the working copy over from its owner first if `wanted` (ADR-010).
+/// The repository, whose snapshot takes the working copy over from its owner if `wanted`
+/// (ADR-010). The core takes it over after the checks of the operation, just before the snapshot
+/// moves the working-copy commit, so an operation that is refused first takes nothing over.
 #[must_use]
 pub fn taking_over(repository: Repository, wanted: bool) -> Repository {
     if wanted {
         repository.taking_over()
     } else {
         repository
+    }
+}
+
+/// The result of an operation that may take the working copy over (`--take-over`), and the number
+/// of the entry of the take-over, if one was written. The caller names that entry after it wrote
+/// the result ([`TakenOverNote`]), so that the standard output stays the result alone.
+#[derive(Debug)]
+pub struct TakenOver<T> {
+    /// The result of the operation.
+    pub result: T,
+    /// The number of the entry of the take-over, if the operation wrote one.
+    pub entry: Option<u64>,
+}
+
+impl<T> TakenOver<T> {
+    /// Runs `operation` on the repository and keeps the entry of a take-over with its result. A
+    /// failure names the entry at once, through [`TakeOverNote`], before the caller reports it.
+    fn of<E>(
+        repository: &Repository,
+        operation: impl FnOnce(&Repository) -> Result<T, E>,
+    ) -> Result<Self, E> {
+        match operation(repository) {
+            Ok(result) => Ok(Self {
+                result,
+                entry: repository.taken_over().map(|entry| entry.number()),
+            }),
+            Err(error) => {
+                let _note = TakeOverNote(repository);
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Names the entry of a take-over on standard error when it is dropped: the caller holds it until
+/// it has written the result of the operation.
+pub struct TakenOverNote(pub Option<u64>);
+
+impl Drop for TakenOverNote {
+    fn drop(&mut self) {
+        if let Some(entry) = self.0 {
+            // A note that cannot be written is dropped on purpose: the result does not depend on it.
+            let _ = writeln!(
+                io::stderr(),
+                "stemma: took the working copy over as entry {entry}"
+            );
+        }
     }
 }
 
@@ -152,7 +201,7 @@ pub struct TakeOverNote<'a>(pub &'a Repository);
 impl Drop for TakeOverNote<'_> {
     fn drop(&mut self) {
         if let Some(entry) = self.0.taken_over() {
-            // A note that cannot be written is dropped on purpose, as in the `main` of the CLI.
+            // A note that cannot be written is dropped on purpose, the result does not depend on it.
             let _ = writeln!(
                 io::stderr(),
                 "stemma: took the working copy over as entry {}",

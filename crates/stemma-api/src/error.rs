@@ -29,11 +29,11 @@ use crate::{escape_path, ACTOR_ENV};
 /// Why an operation fails.
 #[derive(Debug)]
 pub enum Error {
-    /// A command of the review path (`pr`, `check`, `lease`) failed; the error holds the message
-    /// and the exit code.
+    /// A step of the review path failed: a pull request, a check, a lease, or the register that
+    /// judges them; the error holds the message and the exit code.
     Review(ReviewError),
-    /// A command of the network (`remote`, `clone`, `fetch`) failed; the error holds the message
-    /// and the exit code.
+    /// An operation that speaks to a hub or reads the configuration of a remote failed; the error
+    /// holds the message and the exit code.
     Network(NetworkError),
     /// There is no actor, neither as a flag nor in the environment.
     MissingActor,

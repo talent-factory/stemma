@@ -1,10 +1,9 @@
 //! The commands of the network: `remote`, `clone`, and `fetch` (ADR-022, ADR-023, ADR-026,
 //! STEMMA-305).
 //!
-//! Each command wires the HTTP client of `stemma-remote` to one operation of the core. The core
-//! reads the list of references, pins and checks the key of the hub, writes the entries, and
-//! moves the remote references; this module reads the arguments, makes the transport from the
-//! configuration of the remote, signs in where the remote asks for it, and prints the result.
+//! The operations, their JSON, and their exit codes are in the layer (`stemma_api::network`),
+//! which wires the HTTP client of `stemma-remote` to the core; this module reads the arguments
+//! and prints the result for a person or as JSON (ADR-018).
 //!
 //! Exit codes follow the rest of the program (chapter 12, ADR-023): 1 for a refusal of the hub or
 //! of the core and for a hub that gives no answer of the protocol with another status, 3 if an
@@ -276,10 +275,6 @@ fn parse_address(text: &str) -> Result<RemoteAddress, String> {
     }
     Ok(address)
 }
-
-// The connection.
-
-// The visibility of a repository (STEMMA-364).
 
 /// Writes the result of a command. A closed pipe is no failure, also after an entry: `op log`
 /// names the entry of every one of these commands.

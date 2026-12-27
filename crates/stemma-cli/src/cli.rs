@@ -29,8 +29,8 @@
 //! code 3. An `op restore` writes its result before an error that follows a restore that was made,
 //! as `commit` does.
 //!
-//! Two more codes split code 1 (ADR-018, [`stemma_core::failure::FailureKind`]). Code 5 is damage: the log, a
-//! reference file, or an object is not as it must be, or the chain does not match an anchor; a
+//! Two more codes split code 1 (ADR-018,
+//! [`stemma_core::failure::FailureKind`]). Code 5 is damage: the log, a reference file, or an object is not as it must be, or the chain does not match an anchor; a
 //! retry does not help. Code 6 is a held lock, or a log whose writer lost every number race; a
 //! later call can succeed. Code 4 is not among them: `diff --exit-code` ends with it when a file
 //! differs. Code 3 takes precedence when a result exists but is incomplete or not durable (a
@@ -104,7 +104,7 @@ use stemma_api::anchor::Anchor;
 use stemma_api::log::conflict_sides;
 use stemma_api::{
     actor, discover, escape_path, mask_controls, open, short_id, taking_over, TakeOverNote,
-    ACTOR_ENV,
+    TakenOverNote, ACTOR_ENV,
 };
 use stemma_core::conflict::AnyCommit;
 use stemma_core::diff::Edit;
@@ -2860,17 +2860,8 @@ fn made_text(number: u64, error: &RestoreError) -> String {
     }
 }
 
-/// Lists the newest entries. The names of all files are listed, which finds a gap or a foreign
-/// file; only the files of the entries that are shown are read, so damage in an older entry goes
-/// unnoticed. Everything is read before anything is written, so an entry that is damaged gives an
-/// error and no partial list.
-///
-/// The values of HEAD and of the branches that the entries name are read after the entries. With
-/// the chain of the entries they decide whether each move took effect (see `oplog::outcomes`). If
-/// the references cannot be read, the command warns and shows what the chain decides. A writer
-/// may be between its entry and its move while the references are read: the lock is looked at
-/// before and after, and the log is listed again, and if anything shows a writer, a pointer that
-/// still has its old value is not called a failed move.
+/// Writes the entries of `op log`, the newest first, as text or one JSON line each; the operation
+/// is [`api::op_log::op_log`]. A closed pipe ends the output quietly.
 fn show_op_log(args: OpLogArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let log = api::op_log::op_log(&api::op_log::OpLogRequest {
         repository: args.repository,
@@ -3174,12 +3165,15 @@ fn track_text(added: &[String]) -> String {
 /// Names the working-copy commit and starts a new one. The core saves the tracked files first, so
 /// a change since the last command is part of the commit.
 fn commit(args: CommitArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let result = api::commit::commit(&api::commit::CommitRequest {
+    let committed = api::commit::commit(&api::commit::CommitRequest {
         actor: actor(args.actor)?,
         repository: args.repository,
         message: args.message,
         take_over: args.take_over,
     })?;
+    // The entry of a take-over is named after the result, as for the other commands.
+    let _note = TakenOverNote(committed.entry);
+    let result = committed.result;
     if result.resumed {
         // A warning that cannot be written is dropped on purpose, as in `main`.
         let _ = writeln!(
@@ -3473,12 +3467,14 @@ fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
 /// Reports what the working copy changes and which files are not tracked. The core saves the
 /// tracked files first, so the status is of the working copy as it is now.
 fn status(args: StatusArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let result = api::status::status(&api::status::StatusRequest {
+    let reported = api::status::status(&api::status::StatusRequest {
         actor: actor(args.actor)?,
         repository: args.repository,
         take_over: args.take_over,
     })?;
-    finish_status_as(result, args.json, out)
+    // The entry of a take-over is named after the status, as for the other commands.
+    let _note = TakenOverNote(reported.entry);
+    finish_status_as(reported.result, args.json, out)
 }
 
 /// Shows the changes between two sides, named as `op log` names them. The core saves the tracked
