@@ -5178,8 +5178,9 @@ Ein neuer Klon meldet keinen Purge.
 Fehlt dem Speicher des Klons ein Elternteil unter einer Spitze eines Purge, den keine Referenz
 der Liste erreicht, kann der Fetch den Purge nicht beurteilen (\in{Abschnitt}[sec:fetch-purge]).
 Er geht dann weiter, und liegt vor dem Purge eine Erklärung, die einen Commit nennt und die
-kein früherer Purge schon ungültig gemacht hat, warnt der Befehl auf der Fehlerausgabe je solchen Purge, bei jedem Fetch, solange die Lücke
-bleibt, ebenso \type{clone}; der Exit-Code bleibt 0.
+kein früherer Purge schon ungültig gemacht hat, warnt der Befehl auf der Fehlerausgabe je
+solchen Purge, bei jedem Fetch, solange die Lücke bleibt, ebenso \type{clone};
+der Exit-Code bleibt 0.
 Ohne eine solche Erklärung macht der Purge nichts ungültig, und es kommt keine Warnung;
 \type{purge --follow} lehnt dennoch ab.
 Die Warnung nennt den Purge mit alter und neuer Spitze und seiner Nummer in der Aufzeichnung, sagt,
