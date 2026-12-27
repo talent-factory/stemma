@@ -142,12 +142,12 @@ pub struct Fetched {
     pub purges: Vec<HubPurge>,
     /// The purges of `main` on the hub, in the order of the record, that the fetch could not
     /// judge because the store of the clone lacks a parent below their old or new tip
-    /// (STEMMA-413, STEMMA-466). A purge before which the clone holds no statement that names a
-    /// commit is not walked, as it voids nothing, so a gap below it is not named here;
-    /// `purge --follow` still refuses on it. Unlike [`purges`](Self::purges), every fetch names them again
-    /// while the gap stays: the clone voids every statement before such a purge that names a
-    /// commit outside the kept history, which can be more than the hub voids, and only a new
-    /// clone restores the full verdict.
+    /// (STEMMA-413, STEMMA-466). A purge before which the hub holds no statement that names a
+    /// commit and that an earlier purge has not voided already is not walked, as it voids
+    /// nothing, so a gap below it is not named here; `purge --follow` still refuses on it. Unlike
+    /// [`purges`](Self::purges), every fetch names them again while the gap stays: the clone
+    /// voids every statement before such a purge that names a commit outside the kept history,
+    /// which can be more than the hub voids, and only a new clone restores the full verdict.
     pub unjudged: Vec<UnjudgedPurge>,
 }
 

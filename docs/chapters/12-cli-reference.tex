@@ -4475,6 +4475,7 @@ stemma: could not follow the purge of `main` on `origin` from b3:e6d3b2... to
   b3:9a1c04..., a parent of b3:f5d52b... below a tip of the purge, so the history
   cannot be rewritten; make a new clone of the hub, which brings the new history whole
 \stoptyping
+
 Bleibt der Purge stehen, gilt für alle Blobs zusammen, was für einen Purge gilt:
 \type{stemma purge --resume} macht ihn für alle fertig, und vor seinem Eintrag macht
 \type{stemma purge --abort} ihn für alle rückgängig. Bei mehreren Blobs hat das Journal den Kopf
@@ -5176,8 +5177,8 @@ behält er, bis er sich selbst purgt.
 Ein neuer Klon meldet keinen Purge.
 Fehlt dem Speicher des Klons ein Elternteil unter einer Spitze eines Purge, den keine Referenz
 der Liste erreicht, kann der Fetch den Purge nicht beurteilen (\in{Abschnitt}[sec:fetch-purge]).
-Er geht dann weiter, und hält der Klon eine Erklärung vor dem Purge, die einen Commit nennt,
-warnt der Befehl auf der Fehlerausgabe je solchen Purge, bei jedem Fetch, solange die Lücke
+Er geht dann weiter, und liegt vor dem Purge eine Erklärung, die einen Commit nennt und die
+kein früherer Purge schon ungültig gemacht hat, warnt der Befehl auf der Fehlerausgabe je solchen Purge, bei jedem Fetch, solange die Lücke
 bleibt, ebenso \type{clone}; der Exit-Code bleibt 0.
 Ohne eine solche Erklärung macht der Purge nichts ungültig, und es kommt keine Warnung;
 \type{purge --follow} lehnt dennoch ab.

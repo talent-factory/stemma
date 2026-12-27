@@ -932,7 +932,9 @@ pub(super) fn fetch_error(
     }
     let kind = error.kind();
     match &error {
-        FetchError::JournalLeft { .. } => {
+        FetchError::JournalLeft { fetched, .. } => {
+            // The entry is written and the statements are judged, so the warning stands.
+            warn_unjudged(remote, fetched);
             NetworkError::incomplete(format!("{error}; the next fetch reads it"))
         }
         FetchError::Update(inner) if inner.entry().is_some() => {

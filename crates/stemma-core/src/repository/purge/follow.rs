@@ -180,8 +180,8 @@ pub struct UnjudgedFollow {
     pub remote: RemoteName,
     /// The purge as the entry `fetch` recorded it: its old and new tip and its owner.
     pub purge: ReceivedPurge,
-    /// The missing commit, the one with the smallest ID if several are missing, so that the
-    /// report is the same on every run.
+    /// The missing commit, the one with the smallest ID if several are missing below the tips of
+    /// the purge, so that the report is the same on every run.
     pub missing: CommitId,
     /// The commit that the store holds and that names `missing` as its parent.
     pub child: CommitId,
@@ -594,16 +594,15 @@ fn refuse_gaps(
 ) -> Result<(), FollowPurgeError> {
     let history = |error| FollowPurgeError::Plan(PurgeError::History(error));
     for cut in cuts {
-        for reach in [cut.old_reach(objects), cut.new_reach(objects)] {
-            let reach = reach.map_err(history)?;
-            if let Some((&missing, &child)) = reach.gaps.iter().min_by_key(|(id, _)| **id) {
-                return Err(FollowPurgeError::Unjudged(Box::new(UnjudgedFollow {
-                    remote: remote.clone(),
-                    purge: cut.purge.clone(),
-                    missing,
-                    child,
-                })));
-            }
+        let mut gaps = cut.old_reach(objects).map_err(history)?.gaps;
+        gaps.extend(cut.new_reach(objects).map_err(history)?.gaps);
+        if let Some((&missing, &child)) = gaps.iter().min_by_key(|(id, _)| **id) {
+            return Err(FollowPurgeError::Unjudged(Box::new(UnjudgedFollow {
+                remote: remote.clone(),
+                purge: cut.purge.clone(),
+                missing,
+                child,
+            })));
         }
     }
     Ok(())
