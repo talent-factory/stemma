@@ -1400,3 +1400,5 @@ mod guard;
 mod follow;
 // The purge of the hub from a clone, `purge BLOB --remote` (STEMMA-389).
 mod remote;
+// A blame in a clone that lacks the parent of a purge tip (STEMMA-467).
+mod blame;

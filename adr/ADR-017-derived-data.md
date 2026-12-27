@@ -191,10 +191,30 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   no authorizer, as no read does (ADR-002), and they work on a bare repository. The walk keeps
   its own stack, so a long history does not grow the call stack. It stores the value of every
   commit that it passed and did not read from the cache, also of a commit that took the value of
-  a parent, except the working-copy commits of all worktrees. It learns once per blob whether
+  a parent, except the working-copy commits of all worktrees and a value that holds a boundary
+  line (below). It learns once per blob whether
   it is text and how many lines it has. Every object that cannot be read is reported as
   `BlameError::Store`, `Missing`, or `Damaged`, also on the way through the tree that shows a
   conflict; `BlameError::store_error` finds the error of the store, also for a commit.
+- **A boundary in a clone** (STEMMA-467). A clone can hold a tip of a purge of the hub
+  without the parents below it (STEMMA-413). A missing parent is a known boundary where the
+  walk of a purge that the log of the clone recorded ends at it and no remote reference reaches
+  it: neither a remote reference `main` that the entry of the purge recorded, the rule of the
+  fold and the guard, nor one that the clone holds now, as the hub still serves the history below
+  it. The log is read and those tips are walked only when the blame first misses a parent, on
+  every call, as no value at a boundary is stored. Where the walk meets a known boundary before a
+  parent with the same blob, the commit above it is a boundary: each of its lines is given to
+  it and marked (`BlameLine::is_boundary`), as Git marks the lines of a boundary commit, and the
+  commits above take the mark with the line. Treating the missing history as the start of the file was
+  rejected in the review of STEMMA-454: every older line would fall to the tip of the purge.
+  A value that holds a boundary line is not stored, for the boundary as for every commit whose
+  value took such a line, because it changes once the clone holds the parents again; then the
+  blame is whole and stored. Any other missing parent stays damage (`BlameError::History`). A
+  log that cannot be read is `BlameError::Log`, remote references that cannot be read are
+  `BlameError::Refs`, and a walk of the tips that fails is `BlameError::History` with its own
+  cause, also a parent missing below a recorded remote reference `main`, so that a failure
+  neither hides a boundary nor passes for damage. A bare repository is a hub and knows no boundary. `blame_before` of a commit whose
+  first parent is a known boundary reports the missing parent as well.
 - **The purge.** Step 8 removes `derived/` after the delete set and before the journal (ADR-014).
   A failure stops the purge at that step, and `--resume` repeats it.
 - **The removal of unreachable objects** (ADR-007) on a bare repository removes the entries of

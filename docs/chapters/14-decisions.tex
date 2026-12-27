@@ -217,7 +217,8 @@ in einem Entwurf auf den neusten Stand.
   Ein Eintrag ist durch die Art, ihre Version und den Commit bestimmt;
   da sich Commits nie ändern, braucht er keine andere Invalidierung.
   Berechnet wird erst bei einer Abfrage, aus den Werten der Eltern.
-  Gespeichert wird der Wert jedes Commits ausser dem Working-Copy-Commit,
+  Gespeichert wird der Wert jedes Commits ausser dem Working-Copy-Commit
+  und ausser einem Wert, der eine Zeile an einer Grenze eines Klons trägt,
   unter der Sperre der Referenzen, und ein Purge entfernt den Cache.
   Die erste Art ist Blame, abgelegt je Commit und Pfad
   (\goto{ADR-032}[adr:032]);
