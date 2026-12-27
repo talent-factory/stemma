@@ -226,7 +226,8 @@ operation log, runs up the cost of its host, and sends a hub requests that no pe
    Which requests a hub limits, by what unit, and whether it limits a key with a valid token per
    actor of the register, is the hub's matter; ADR-023 names only the limit on requests without a
    valid token. An agent without a clone has no local server and no call log, so only the hub can
-   limit it; its requests are the question of STEMMA-427.
+   limit it; its requests count against the bounds of the hub like every other request
+   (ADR-040, decision 8).
 
 ## Consequences
 
@@ -300,5 +301,6 @@ operation log, runs up the cost of its host, and sends a hub requests that no pe
   a summary of counts next to the call log, if the count costs too much.
 - An option of the server that lowers a limit for one process, never raises it.
 - Whether a hub limits requests with a valid token per actor of the register, and whether
-  ADR-023 then names that 429 as well; for agents without a clone with STEMMA-427.
+  ADR-023 then names that 429 as well, also for the requests of agents without a clone
+  (ADR-040).
 - Whether `op calls` (ADR-037, decision 10) shows how much of each limit an actor has used.
