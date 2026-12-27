@@ -191,7 +191,8 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   no authorizer, as no read does (ADR-002), and they work on a bare repository. The walk keeps
   its own stack, so a long history does not grow the call stack. It stores the value of every
   commit that it passed and did not read from the cache, also of a commit that took the value of
-  a parent, except the working-copy commits of all worktrees. It learns once per blob whether
+  a parent, except the working-copy commits of all worktrees and a value that holds a boundary
+  line (below). It learns once per blob whether
   it is text and how many lines it has. Every object that cannot be read is reported as
   `BlameError::Store`, `Missing`, or `Damaged`, also on the way through the tree that shows a
   conflict; `BlameError::store_error` finds the error of the store, also for a commit.
@@ -206,9 +207,11 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   rejected in the review of STEMMA-454: every older line would fall to the tip of the purge.
   A value that holds a boundary line is not stored, for the boundary as for every commit whose
   value took such a line, because it changes once the clone holds the parents again; then the
-  blame is whole and stored. Any other missing parent stays damage (`BlameError::History`), as
-  does one where the log cannot be read or the walk of the tips fails. `blame_before` of a commit
-  whose first parent is a known boundary reports the missing parent as well.
+  blame is whole and stored. Any other missing parent stays damage (`BlameError::History`). A
+  log that cannot be read is `BlameError::Log`, and a walk of the tips that fails otherwise is
+  `BlameError::History` with its own cause, so that a failure neither hides a boundary nor passes
+  for damage. A bare repository is a hub and knows no boundary. `blame_before` of a commit whose
+  first parent is a known boundary reports the missing parent as well.
 - **The purge.** Step 8 removes `derived/` after the delete set and before the journal (ADR-014).
   A failure stops the purge at that step, and `--resume` repeats it.
 - **The removal of unreachable objects** (ADR-007) on a bare repository removes the entries of

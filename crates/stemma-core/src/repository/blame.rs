@@ -37,6 +37,7 @@ use crate::conflict::AnyCommit;
 use crate::diff::{diff_byte_lines, is_binary, is_too_large, Edit};
 use crate::history::{read_commit, HistoryError};
 use crate::object::{CommitId, EntryMode, Kind, ObjectId, TreeId};
+use crate::oplog::OpLogError;
 use crate::store::{FsObjectStore, ObjectStore, ReadError, StoreError};
 
 /// The kind of the cache that holds a blame. The version rises when the algorithm or the encoding
@@ -162,7 +163,8 @@ impl Repository {
     /// [`BlameError::Store`], [`BlameError::Missing`], [`BlameError::Damaged`], and
     /// [`BlameError::View`] if an object of the history cannot be read;
     /// [`BlameError::store_error`] finds the error of the store in any of them. A missing parent
-    /// that is no known boundary is [`BlameError::History`].
+    /// that is no known boundary is [`BlameError::History`]; [`BlameError::Log`] if the log of a
+    /// clone, read to learn that, cannot be read.
     pub fn blame(&self, commit: CommitId, path: &str) -> Result<Blame, BlameError> {
         if !is_file_path(path) {
             return Err(BlameError::InvalidPath {
@@ -438,8 +440,12 @@ impl<'a> Walk<'a> {
         child: CommitId,
     ) -> Result<Option<Rc<Node>>, BlameError> {
         match self.node(parent, Some(child)) {
-            Err(BlameError::History(HistoryError::Missing { id, .. })) if self.is_gap(id) => {
-                Ok(None)
+            Err(BlameError::History(HistoryError::Missing { id, child })) => {
+                if self.is_gap(id)? {
+                    Ok(None)
+                } else {
+                    Err(BlameError::History(HistoryError::Missing { id, child }))
+                }
             }
             other => other.map(Some),
         }
@@ -448,28 +454,34 @@ impl<'a> Walk<'a> {
     /// Whether the store lacks `id` below a tip of a purge that the log recorded, where no
     /// remote reference `main` reaches it (`RecordedCut::old_reach` and `new_reach`,
     /// STEMMA-413). The log is read and the tips are walked once per walk, at the first missing
-    /// parent. A log that cannot be read, or a cut whose walk fails, knows no boundary, so the
-    /// missing parent stays damage: a failure must not hide one.
-    fn is_gap(&mut self, id: CommitId) -> bool {
-        let repository = self.repository;
-        self.gaps
-            .get_or_insert_with(|| {
-                let Ok(entries) = repository.oplog().entries() else {
-                    return HashSet::new();
-                };
-                let store = repository.objects();
-                let mut gaps = HashSet::new();
-                for cut in recorded_cuts(&entries) {
-                    for reach in [cut.old_reach(store), cut.new_reach(store)]
-                        .into_iter()
-                        .flatten()
-                    {
-                        gaps.extend(reach.gaps.into_keys());
+    /// parent. A side of a cut whose walk misses a parent below a remote reference `main` gives no
+    /// boundary, as that parent is damage. A bare repository is a hub, whose store holds the whole
+    /// history of its references, so it knows no boundary and reads no log.
+    ///
+    /// # Errors
+    ///
+    /// [`BlameError::Log`] if the log cannot be read, and [`BlameError::History`] if the walk of
+    /// a tip fails otherwise: a failure must neither hide a boundary nor pass for damage.
+    fn is_gap(&mut self, id: CommitId) -> Result<bool, BlameError> {
+        if self.repository.is_bare() {
+            return Ok(false);
+        }
+        if self.gaps.is_none() {
+            let entries = self.repository.oplog().entries().map_err(BlameError::Log)?;
+            let store = self.repository.objects();
+            let mut gaps = HashSet::new();
+            for cut in recorded_cuts(&entries) {
+                for reach in [cut.old_reach(store), cut.new_reach(store)] {
+                    match reach {
+                        Ok(reach) => gaps.extend(reach.gaps.into_keys()),
+                        Err(HistoryError::Missing { .. }) => {}
+                        Err(error) => return Err(BlameError::History(error)),
                     }
                 }
-                gaps
-            })
-            .contains(&id)
+            }
+            self.gaps = Some(gaps);
+        }
+        Ok(self.gaps.as_ref().is_some_and(|gaps| gaps.contains(&id)))
     }
 
     /// The value of `commit` from the cache, if its entry decodes and fits the file `blob`. The
@@ -790,6 +802,9 @@ pub enum BlameError {
         /// What is wrong with it.
         reason: String,
     },
+    /// The log of a clone cannot be read, which the walk reads to learn whether a missing parent
+    /// is a boundary below a tip of a purge of the hub (STEMMA-467).
+    Log(OpLogError),
     /// The tree that shows a commit with a conflict cannot be built, for a reason other than an
     /// object that cannot be read.
     View {
@@ -840,6 +855,7 @@ impl fmt::Display for BlameError {
             Self::Store(source) => write!(f, "{source}"),
             Self::Missing { id } => write!(f, "object {id} is not in the object store"),
             Self::Damaged { id, reason } => write!(f, "object {id} is damaged: {reason}"),
+            Self::Log(source) => write!(f, "the log of the recorded purges: {source}"),
             Self::View { commit, source } => {
                 write!(f, "cannot show the conflict of commit {commit}: {source}")
             }
@@ -855,6 +871,7 @@ impl Error for BlameError {
             Self::History(source) => source.source(),
             Self::Store(source) => source.source(),
             Self::View { source, .. } => source.source(),
+            Self::Log(source) => source.source(),
             Self::InvalidPath { .. }
             | Self::UnknownCommit { .. }
             | Self::NoSuchFile { .. }
