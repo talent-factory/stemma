@@ -21,7 +21,7 @@ mit \gl[actor]{Akteur}, Modell und Session (\adr{037}).
 \stopitemize
 
 Die Phase ist entworfen, gebaut ist noch nichts.
-Die Entscheidungen stehen in \adr{034} bis \adr{040}, alle im Status \quotation{Proposed};
+Die Entscheidungen stehen in \adr{034} bis \adr{040}, alle im Status \quotation{Vorgeschlagen};
 die Abschnitte dieses Kapitels beschreiben deshalb einen Vorschlag.
 Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
 und die Befehle kommen mit ihrer Umsetzung in \in{Anhang}[chap:cli].
@@ -397,7 +397,7 @@ sonst würde ein Agent, der zu früh wiederholt, sein eigenes Fenster verschiebe
 Zwei Prozesse desselben Akteurs in zwei Worktrees zählen zusammen,
 weil sie ein Aufrufprotokoll teilen.
 
-\startplacetable[title={Die Vorgaben des Aufruflimits},reference=tab:limits]
+\startplacetable[title={Die Vorgaben des Aufruflimits},reference=tab:limit-defaults]
 \startxtable[frame=off,option=stretch]
 \startxrow[bottomframe=on]
   \startxcell {\bf Bereich} \stopxcell
@@ -420,7 +420,7 @@ weil sie ein Aufrufprotokoll teilen.
 \stopxtable
 \stopplacetable
 
-Die Vorgaben (\in{Tabelle}[tab:limits]) sind eine erste Schätzung,
+Die Vorgaben (\in{Tabelle}[tab:limit-defaults]) sind eine erste Schätzung,
 die mit einer echten Sitzung eines Agenten zu messen ist.
 Die \gl{policy} des Repositorys ändert sie mit einer Zeile wie
 \type{limit actor writes 60 minute}, in Grenzen, die der Code festlegt;

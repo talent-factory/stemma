@@ -431,7 +431,7 @@ in einem Entwurf auf den neusten Stand.
   title={Die API-Schicht und wo sie läuft},
   status={Vorgeschlagen}]
   {Die API ist eine Schicht in einer eigenen Crate, \type{stemma-api},
-  die die Kommandozeile und der MCP-Adapter als Bibliothek im eigenen Prozess aufrufen.
+  die die Kommandozeile und der MCP-Server als Bibliothek im eigenen Prozess aufrufen.
   Ihr Ergebnis ist das Objekt von \type{--json}, aus demselben Encoder,
   und ein Fehler trägt seinen Code nach \goto{ADR-018}[adr:018].
   Der Server läuft lokal neben einer Arbeitskopie und nicht im Hub.
@@ -452,7 +452,7 @@ in einem Entwurf auf den neusten Stand.
   ist kein Werkzeug.
   Jede Antwort trägt den Exit-Code nach \goto{ADR-018}[adr:018] und, wo es eines gibt,
   das Ergebnis von \type{--json}; lange Listen sind begrenzt.
-  Der Adapter ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
+  Der MCP-Server ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
   und wird in Phase 6 nicht über Symposium angeboten.
   Das ADR ergänzt \goto{ADR-034}[adr:034].}
 
@@ -522,7 +522,8 @@ in einem Entwurf auf den neusten Stand.
   Es gelten die Sperre der Referenzen, das Vergleichen und Tauschen nach
   \goto{ADR-008}[adr:008], die Lease nach \goto{ADR-004}[adr:004]
   und die Schleife des Merge-Gates nach \goto{ADR-019}[adr:019];
-  sonst wiederholen weder Adapter noch Schicht einen Aufruf, und keiner wartet auf eine Lease.
+  sonst wiederholen weder der MCP-Server noch die Schicht einen Aufruf,
+  und keiner wartet auf eine Lease.
   Den nächsten Schritt wählt der Agent.
   Ein Server, dessen Arbeitskopie einem anderen Akteur gehört, startet nicht,
   ausser mit \type{--read-only}.
