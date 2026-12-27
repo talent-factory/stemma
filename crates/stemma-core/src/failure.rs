@@ -386,6 +386,7 @@ impl Classify for crate::repository::BlameError {
             }
             Self::View { source, .. } => source.kind(),
             Self::Log(error) => error.kind(),
+            Self::Refs(error) => error.kind(),
         }
     }
 }

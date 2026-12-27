@@ -8,6 +8,7 @@ use crate::history::HistoryError;
 use crate::repository::blame::BLAME;
 use crate::repository::derived::entry_path;
 use crate::repository::{Blame, BlameError, HubPurge};
+use crate::testutil::write_remote_ref;
 
 /// The path of the file that the tests blame.
 const TEXT: &str = "docs/text.md";
@@ -188,6 +189,26 @@ fn a_merge_with_a_parent_at_the_boundary_is_a_boundary_unless_an_earlier_parent_
         [(changed, 1, true), (changed, 2, true), (changed, 3, true)]
     );
     assert!(!stored(clone, changed));
+}
+
+#[test]
+fn a_parent_missing_below_a_remote_reference_of_the_clone_is_damage() {
+    let lost = Lost::new();
+    let (clone, between, rewritten) = (&lost.clone, lost.between, lost.rewritten);
+    // A remote reference that the clone holds now reaches the missing parent, although no entry
+    // of a purge recorded it: the hub still serves that history, so the parent is no boundary.
+    write_remote_ref(&clone.metadata_dir(), "origin/heads/kept", rewritten);
+
+    let error = clone.blame(rewritten, TEXT).unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            BlameError::History(HistoryError::Missing { id, child: Some(child) })
+                if id == between && child == rewritten
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]

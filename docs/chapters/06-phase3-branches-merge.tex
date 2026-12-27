@@ -251,7 +251,7 @@ Ein \gl{clone} kann nach einem \gl{purge} des Hubs eine Spitze des Purge ohne di
 darunter halten (\in{Abschnitt}[sec:fetch-purge]).
 Fehlt dem Speicher ein Elternteil, prüft der Kern, ob es eine bekannte Grenze ist:
 Der Weg von einer Spitze eines Purge, den das Log des Klons aufgezeichnet hat, endet dort,
-und keine entfernte Referenz \type{main} erreicht es.
+und keine entfernte Referenz erreicht es, denn die Geschichte darunter liefert der Hub noch.
 Dann ist der Commit darüber eine Grenze, wie ein \quotation{boundary commit} von Git:
 Seine Zeilen gehören ihm und tragen eine Markierung (\type{BlameLine::is_boundary}), denn sie
 können auch von unterhalb stammen. Die Commits darüber übernehmen die Markierung mit der Zeile.
