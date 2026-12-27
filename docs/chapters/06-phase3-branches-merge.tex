@@ -243,10 +243,26 @@ Cache las. Die \gl[reference-lock]{Sperre der Referenzen} nimmt er nur für das 
 nur für 32 Einträge auf einmal, damit ein schreibender Befehl, der nicht auf sie wartet,
 dazwischen durchkommt. Die Working-Copy-Commits der Worktrees legt er nicht ab,
 denn jeder wird mit dem nächsten Snapshot ersetzt.
+Ebenso wenig legt er einen Wert mit einer Zeile einer Grenze ab (siehe unten), denn er ändert
+sich, sobald der Klon die Eltern wieder hält.
 \stopitemize
+
+Ein \gl{clone} kann nach einem \gl{purge} des Hubs eine Spitze des Purge ohne die Eltern
+darunter halten (\in{Abschnitt}[sec:fetch-purge]).
+Fehlt dem Speicher ein Elternteil, prüft der Kern, ob es eine bekannte Grenze ist:
+Der Weg von einer Spitze eines Purge, den das Log des Klons aufgezeichnet hat, endet dort,
+und keine entfernte Referenz \type{main} erreicht es.
+Dann ist der Commit darüber eine Grenze, wie ein \quotation{boundary commit} von Git:
+Seine Zeilen gehören ihm und tragen eine Markierung (\type{BlameLine::is_boundary}), denn sie
+können auch von unterhalb stammen. Die Commits darüber übernehmen die Markierung mit der Zeile.
+Hat ein Elternteil vor dem fehlenden denselben Blob, gilt die Regel des gleichen Blobs, und der
+Commit ist keine Grenze. Jeder andere fehlende Elternteil bleibt ein Schaden.
+Die fehlende Geschichte als Anfang der Datei zu lesen wäre falsch: Alle älteren Zeilen fielen der
+Spitze zu, und dieser Wert läge auch nach einem späteren Fetch der Eltern im Cache.
 
 Die Abfrage \type{Repository::blame_before} gibt den Blame derselben Datei im ersten Elternteil:
 den Zustand vor der Änderung. Fehlt das Elternteil oder dort die Datei, ist die Antwort leer.
+Fehlt das erste Elternteil an einer Grenze, meldet sie diesen fehlenden Commit.
 Beide Abfragen fragen keinen Authorizer, wie kein Lesen (\adr{002}), und laufen auch auf einem
 \gl{bare-repository}. Einen Befehl dafür gibt es noch nicht.
 
@@ -263,7 +279,7 @@ Ein Eintrag hält nur IDs und Zeilennummern, keinen Inhalt einer Datei.
 jeden Tree auf dem Pfad einmal. Für jeden Commit, der die Datei ändert, kommt ein Diff je
 Elternteil mit Datei hinzu, $O((N+M)\,D)$ für Dateien der Länge $N$ und $M$ mit $D$
 Unterschieden. Der Speicher hält die Werte der besuchten Commits, die die Datei geändert haben,
-mit acht Byte je Zeile. Mit warmem Cache liest die Abfrage den Commit, die Trees auf dem Pfad,
+mit zwölf Byte je Zeile. Mit warmem Cache liest die Abfrage den Commit, die Trees auf dem Pfad,
 einen Eintrag und den Blob.
 
 {\bf Korrektheit.} Die Werte der Eltern stehen fest, bevor ein Commit berechnet wird, und der

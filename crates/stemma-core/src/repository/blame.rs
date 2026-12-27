@@ -13,10 +13,17 @@
 //! contributes no line. The path is followed as it is: a file that was renamed starts at the
 //! commit of the rename.
 //!
+//! A clone can hold a tip of a purge of the hub without the parents below it (STEMMA-413). Where
+//! the walk meets such a parent, a known boundary, before a parent with the same blob, the commit
+//! above it is a boundary: each of its lines is given to it and marked
+//! ([`BlameLine::is_boundary`]), as Git marks the lines of a boundary commit, and the commits
+//! above take the mark with the line (STEMMA-467). Any other missing parent is damage.
+//!
 //! The value of every commit that the walk passed and did not find in the cache is stored, keyed by
 //! the commit and the path (kind `blame`, version 1), unless it is the working-copy commit of a
-//! worktree. An entry holds commit IDs and line numbers, no content. A symbolic link is no file
-//! to blame.
+//! worktree or its value holds a line of a boundary: such a value changes once the clone holds the
+//! parents again. An entry holds commit IDs and line numbers, no content. A symbolic link is no
+//! file to blame.
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -24,6 +31,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use super::derived::{self, DerivedKind, NewEntry};
+use super::statements::recorded_cuts;
 use super::{conflicted, Repository, SnapshotError};
 use crate::conflict::AnyCommit;
 use crate::diff::{diff_byte_lines, is_binary, is_too_large, Edit};
@@ -77,6 +85,7 @@ impl Blame {
 pub struct BlameLine {
     origin: CommitId,
     origin_line: usize,
+    boundary: bool,
     content: Vec<u8>,
 }
 
@@ -91,6 +100,14 @@ impl BlameLine {
         self.origin_line
     }
 
+    /// Whether the line reaches a boundary: a commit of a clone whose parent the clone lacks
+    /// below a tip of a purge of the hub (STEMMA-467). [`origin`](Self::origin) is then that
+    /// commit and [`origin_line`](Self::origin_line) the number of the line there; the line came
+    /// from it or from a commit below it that the clone does not hold.
+    pub fn is_boundary(&self) -> bool {
+        self.boundary
+    }
+
     /// The bytes of the line with its line end; the last line of a file has none if the file does
     /// not end with one.
     pub fn content(&self) -> &[u8] {
@@ -98,11 +115,13 @@ impl BlameLine {
     }
 }
 
-/// Where a line came from, with the commit as an index into the commits of one walk.
+/// Where a line came from, with the commit as an index into the commits of one walk; `boundary`
+/// if the commit is a boundary and the line may come from below it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Origin {
     commit: u32,
     line: u32,
+    boundary: bool,
 }
 
 /// What a walk keeps of a blob that it read: whether it can be blamed, neither binary nor too
@@ -130,6 +149,10 @@ impl Repository {
     /// memory. The values that the walk computed are stored in the cache, best effort
     /// (ADR-017); a failure to store changes nothing in the result.
     ///
+    /// In a clone that lacks the parents below a tip of a purge of the hub, the lines that reach
+    /// such a parent are marked as boundary lines ([`BlameLine::is_boundary`]), and no value
+    /// that holds one is stored (see the module documentation).
+    ///
     /// # Errors
     ///
     /// Returns [`BlameError::InvalidPath`] for a path that is not in the form of the repository,
@@ -138,7 +161,8 @@ impl Repository {
     /// for a file that has no lines to blame, and [`BlameError::History`],
     /// [`BlameError::Store`], [`BlameError::Missing`], [`BlameError::Damaged`], and
     /// [`BlameError::View`] if an object of the history cannot be read;
-    /// [`BlameError::store_error`] finds the error of the store in any of them.
+    /// [`BlameError::store_error`] finds the error of the store in any of them. A missing parent
+    /// that is no known boundary is [`BlameError::History`].
     pub fn blame(&self, commit: CommitId, path: &str) -> Result<Blame, BlameError> {
         if !is_file_path(path) {
             return Err(BlameError::InvalidPath {
@@ -156,7 +180,9 @@ impl Repository {
     ///
     /// Those of [`blame`](Self::blame), for the parent. A first parent with a binary or too large
     /// file at the path is [`BlameError::Binary`] or [`BlameError::TooLarge`] for the parent, not
-    /// `None`: it holds a file, but one without lines.
+    /// `None`: it holds a file, but one without lines. A first parent that the clone lacks below
+    /// a tip of a purge is [`BlameError::History`] as well: the blame before the change is
+    /// unknown there.
     pub fn blame_before(&self, commit: CommitId, path: &str) -> Result<Option<Blame>, BlameError> {
         if !is_file_path(path) {
             return Err(BlameError::InvalidPath {
@@ -186,6 +212,9 @@ struct Walk<'a> {
     shapes: HashMap<ObjectId, Shape>,
     commits: Vec<CommitId>,
     index: HashMap<CommitId, u32>,
+    /// The known boundaries: the parents that the store lacks below a tip of a purge that the
+    /// log of the clone recorded. Found when the walk first misses a parent.
+    gaps: Option<HashSet<CommitId>>,
 }
 
 impl<'a> Walk<'a> {
@@ -198,6 +227,7 @@ impl<'a> Walk<'a> {
             shapes: HashMap::new(),
             commits: Vec::new(),
             index: HashMap::new(),
+            gaps: None,
         }
     }
 
@@ -242,6 +272,7 @@ impl<'a> Walk<'a> {
             .map(|(line, origin)| BlameLine {
                 origin: self.commits[origin.commit as usize],
                 origin_line: origin.line as usize,
+                boundary: origin.boundary,
                 content: line.to_vec(),
             })
             .collect();
@@ -276,13 +307,29 @@ impl<'a> Walk<'a> {
                     continue;
                 }
             }
-            // A parent with the same blob: the commit changed nothing at the path.
+            // A parent with the same blob: the commit changed nothing at the path. A known
+            // boundary before it leaves open whether the missing parent holds the blob as well.
             let mut same = None;
+            let mut boundary = false;
             for parent in &node.parents {
-                if self.node(*parent, Some(commit))?.file == Some(blob) {
-                    same = Some(*parent);
-                    break;
+                match self.parent(*parent, commit)? {
+                    None => {
+                        boundary = true;
+                        break;
+                    }
+                    Some(read) if read.file == Some(blob) => {
+                        same = Some(*parent);
+                        break;
+                    }
+                    Some(_) => {}
                 }
+            }
+            if boundary {
+                let value = self.boundary(commit, blob)?;
+                values.insert(commit, value);
+                found.push(commit);
+                stack.pop();
+                continue;
             }
             if let Some(parent) = same {
                 match values.get(&parent) {
@@ -314,9 +361,13 @@ impl<'a> Walk<'a> {
         }
         let value = Rc::clone(&values[&start]);
         let working_copies = derived::working_copies(self.repository);
+        // A value with a line of a boundary is not final: it changes once the clone holds the
+        // parents again, so neither the boundary nor a commit whose value took such a line from
+        // it is stored.
         let entries = found
             .into_iter()
             .filter(|commit| !working_copies.contains(commit))
+            .filter(|commit| !values[commit].iter().any(|origin| origin.boundary))
             .map(|commit| NewEntry {
                 kind: BLAME,
                 commit,
@@ -359,9 +410,66 @@ impl<'a> Walk<'a> {
                 origin.unwrap_or(Origin {
                     commit: own,
                     line: u32::try_from(number + 1).expect("a blamed file has fewer lines"),
+                    boundary: false,
                 })
             })
             .collect())
+    }
+
+    /// The value of `commit`, a boundary with the file `blob`: every line is a boundary line of
+    /// the commit, as a parent that the store lacks may have brought it.
+    fn boundary(&mut self, commit: CommitId, blob: ObjectId) -> Result<Rc<[Origin]>, BlameError> {
+        let count = self.shape(blob)?.lines;
+        let own = self.intern(commit);
+        Ok((1..=count)
+            .map(|number| Origin {
+                commit: own,
+                line: u32::try_from(number).expect("a blamed file has fewer lines"),
+                boundary: true,
+            })
+            .collect())
+    }
+
+    /// Reads `parent`, a parent of `child`. `None` if the store lacks it and it is a known
+    /// boundary; a missing parent that is none stays the error of the history.
+    fn parent(
+        &mut self,
+        parent: CommitId,
+        child: CommitId,
+    ) -> Result<Option<Rc<Node>>, BlameError> {
+        match self.node(parent, Some(child)) {
+            Err(BlameError::History(HistoryError::Missing { id, .. })) if self.is_gap(id) => {
+                Ok(None)
+            }
+            other => other.map(Some),
+        }
+    }
+
+    /// Whether the store lacks `id` below a tip of a purge that the log recorded, where no
+    /// remote reference `main` reaches it (`RecordedCut::old_reach` and `new_reach`,
+    /// STEMMA-413). The log is read and the tips are walked once per walk, at the first missing
+    /// parent. A log that cannot be read, or a cut whose walk fails, knows no boundary, so the
+    /// missing parent stays damage: a failure must not hide one.
+    fn is_gap(&mut self, id: CommitId) -> bool {
+        let repository = self.repository;
+        self.gaps
+            .get_or_insert_with(|| {
+                let Ok(entries) = repository.oplog().entries() else {
+                    return HashSet::new();
+                };
+                let store = repository.objects();
+                let mut gaps = HashSet::new();
+                for cut in recorded_cuts(&entries) {
+                    for reach in [cut.old_reach(store), cut.new_reach(store)]
+                        .into_iter()
+                        .flatten()
+                    {
+                        gaps.extend(reach.gaps.into_keys());
+                    }
+                }
+                gaps
+            })
+            .contains(&id)
     }
 
     /// The value of `commit` from the cache, if its entry decodes and fits the file `blob`. The
@@ -391,6 +499,7 @@ impl<'a> Walk<'a> {
             value.push(Origin {
                 commit: self.intern(origin),
                 line,
+                boundary: false,
             });
         }
         Ok(Some(value.into()))

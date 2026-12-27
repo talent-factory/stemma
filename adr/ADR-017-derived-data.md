@@ -195,6 +195,20 @@ Built in STEMMA-454 in `stemma-core` (`repository/derived.rs` for the cache,
   it is text and how many lines it has. Every object that cannot be read is reported as
   `BlameError::Store`, `Missing`, or `Damaged`, also on the way through the tree that shows a
   conflict; `BlameError::store_error` finds the error of the store, also for a commit.
+- **A boundary in a clone** (STEMMA-467). A clone can hold a tip of a purge of the hub
+  without the parents below it (STEMMA-413). A missing parent is a known boundary where the
+  walk of a purge that the log of the clone recorded ends at it and no remote reference `main`
+  reaches it, the rule of the fold and the guard; the log is read and those tips are walked only
+  when the blame first misses a parent. Where the walk meets a known boundary before a parent
+  with the same blob, the commit above it is a boundary: each of its lines is given to it and
+  marked (`BlameLine::is_boundary`), as Git marks the lines of a boundary commit, and the commits
+  above take the mark with the line. Treating the missing history as the start of the file was
+  rejected in the review of STEMMA-454: every older line would fall to the tip of the purge.
+  A value that holds a boundary line is not stored, for the boundary as for every commit whose
+  value took such a line, because it changes once the clone holds the parents again; then the
+  blame is whole and stored. Any other missing parent stays damage (`BlameError::History`), as
+  does one where the log cannot be read or the walk of the tips fails. `blame_before` of a commit
+  whose first parent is a known boundary reports the missing parent as well.
 - **The purge.** Step 8 removes `derived/` after the delete set and before the journal (ADR-014).
   A failure stops the purge at that step, and `--resume` repeats it.
 - **The removal of unreachable objects** (ADR-007) on a bare repository removes the entries of
