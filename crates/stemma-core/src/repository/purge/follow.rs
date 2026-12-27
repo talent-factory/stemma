@@ -172,6 +172,21 @@ impl FollowedPurge {
     }
 }
 
+/// A recorded purge whose tips `purge --follow` cannot walk whole: the store of the clone lacks
+/// a parent below one of them ([`FollowPurgeError::Unjudged`], STEMMA-466).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnjudgedFollow {
+    /// The remote whose purges were to be followed.
+    pub remote: RemoteName,
+    /// The purge as the entry `fetch` recorded it: its old and new tip and its owner.
+    pub purge: ReceivedPurge,
+    /// The missing commit, the one with the smallest ID if several are missing, so that the
+    /// report is the same on every run.
+    pub missing: CommitId,
+    /// The commit that the store holds and that names `missing` as its parent.
+    pub child: CommitId,
+}
+
 /// Why `purge --follow` refused or stopped.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -184,6 +199,11 @@ pub enum FollowPurgeError {
     /// The rewrite of a tip of the old history without the derived blobs does not give the new
     /// history: the owner rewrote it in another way. Nothing was written.
     Mismatch(Box<FollowPurgeCheck>),
+    /// The store of the clone lacks a parent below the old or the new tip of a recorded purge, as
+    /// a crash while a batch of objects is put in place can leave it (STEMMA-413), so the follow
+    /// cannot rewrite the history: a new clone is the way out (STEMMA-466). It is damage of the
+    /// store. Nothing was written.
+    Unjudged(Box<UnjudgedFollow>),
     /// The blobs could not be derived, or their purge could not be planned. Nothing was written.
     Plan(PurgeError),
     /// The journal of a purge that has not finished was there before the command, which then
@@ -226,7 +246,7 @@ impl FollowPurgeError {
                     )
             }
             Self::Pending { .. } => true,
-            Self::NoPurge { .. } | Self::Mismatch(_) | Self::Plan(_) => false,
+            Self::NoPurge { .. } | Self::Mismatch(_) | Self::Unjudged(_) | Self::Plan(_) => false,
         }
     }
 
@@ -272,6 +292,14 @@ impl fmt::Display for FollowPurgeError {
                      clone of the hub"
                 )
             }
+            Self::Unjudged(gap) => write!(
+                f,
+                "could not follow the purge of `main` on `{}` from {} to {} by {}, nothing was \
+                 written: this clone lacks the commit {}, a parent of {} below a tip of the \
+                 purge, so the history cannot be rewritten; make a new clone of the hub, which \
+                 brings the new history whole",
+                gap.remote, gap.purge.old, gap.purge.new, gap.purge.actor, gap.missing, gap.child
+            ),
             Self::Plan(error) => error.fmt(f),
             Self::Pending { remote, error } => write!(
                 f,
@@ -349,7 +377,7 @@ impl Error for FollowPurgeError {
         match self {
             Self::Plan(error) => error.source(),
             Self::Pending { error, .. } | Self::Apply { error, .. } => error.source(),
-            Self::NoPurge { .. } | Self::Mismatch(_) => None,
+            Self::NoPurge { .. } | Self::Mismatch(_) | Self::Unjudged(_) => None,
         }
     }
 }
@@ -363,8 +391,9 @@ impl Repository {
     /// # Errors
     ///
     /// [`FollowPurgeError::NoPurge`] if no entry `fetch` of the remote recorded a purge that the
-    /// clone has not followed, [`FollowPurgeError::Mismatch`] if the rewrite does not give the new
-    /// history, and [`FollowPurgeError::Plan`] with the errors of
+    /// clone has not followed, [`FollowPurgeError::Unjudged`] if the store lacks a parent below
+    /// the old or the new tip of a recorded purge, [`FollowPurgeError::Mismatch`] if the rewrite
+    /// does not give the new history, and [`FollowPurgeError::Plan`] with the errors of
     /// [`plan_purge_with`](Self::plan_purge_with), among them [`PurgeError::Agent`] for an agent
     /// before anything is read. [`FollowPurgeError::Pending`] if the journal of a purge exists:
     /// nothing is planned past it, and as the journal keeps every writer out,
@@ -420,6 +449,7 @@ impl Repository {
         }
         let objects = self.objects();
         let history = |error| FollowPurgeError::Plan(PurgeError::History(error));
+        refuse_gaps(objects, remote, &cuts)?;
         let old = reached_from_all(objects, cuts.iter().flat_map(|cut| cut.old_tips()))
             .map_err(history)?;
         // The new history is that of the last fetch that recorded a purge: the new tips of its
@@ -544,6 +574,39 @@ impl Repository {
             purged: Some(purged),
         }))
     }
+}
+
+/// Refuses where the store lacks a parent below the old or the new tip of one of `cuts`
+/// (STEMMA-413): the rewrite cannot read a commit without its parent, and the walks of the
+/// histories would fail with the generic damage of the history, which does not say that a new
+/// clone is the way out (STEMMA-466). The first such purge in the order of the log is named. A
+/// missing parent below the remote reference `main` alone stays the error of the history, as
+/// the hub still serves that history and a fetch fails on it as well.
+///
+/// # Errors
+///
+/// [`FollowPurgeError::Unjudged`] for the gap, and [`FollowPurgeError::Plan`] with
+/// [`PurgeError::History`] if a walk fails otherwise.
+fn refuse_gaps(
+    objects: &FsObjectStore,
+    remote: &RemoteName,
+    cuts: &[super::super::statements::RecordedCut],
+) -> Result<(), FollowPurgeError> {
+    let history = |error| FollowPurgeError::Plan(PurgeError::History(error));
+    for cut in cuts {
+        for reach in [cut.old_reach(objects), cut.new_reach(objects)] {
+            let reach = reach.map_err(history)?;
+            if let Some((&missing, &child)) = reach.gaps.iter().min_by_key(|(id, _)| **id) {
+                return Err(FollowPurgeError::Unjudged(Box::new(UnjudgedFollow {
+                    remote: remote.clone(),
+                    purge: cut.purge.clone(),
+                    missing,
+                    child,
+                })));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The remote branches of `remote` other than `main` that an entry of `entries` which recorded

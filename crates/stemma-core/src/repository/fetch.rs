@@ -140,6 +140,26 @@ pub struct Fetched {
     /// The purges of `main` on the hub that the entry records, in the order of the record: those
     /// after the record entry of the remote reference `main` before the fetch (STEMMA-386).
     pub purges: Vec<HubPurge>,
+    /// The purges of `main` on the hub, in the order of the record, that the fetch could not
+    /// judge because the store of the clone lacks a parent below their old or new tip
+    /// (STEMMA-413, STEMMA-466). Unlike [`purges`](Self::purges), every fetch names them again
+    /// while the gap stays: the clone voids every statement before such a purge that names a
+    /// commit outside the kept history, which can be more than the hub voids, and only a new
+    /// clone restores the full verdict.
+    pub unjudged: Vec<UnjudgedPurge>,
+}
+
+/// A purge of `main` on the hub that a fetch could not judge (STEMMA-466): the store of the clone
+/// lacks a parent below its old or its new tip, as a crash while a batch of objects is put in
+/// place can leave it, and no listed reference reaches that parent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnjudgedPurge {
+    /// The number of the record entry of the purge.
+    pub entry: u64,
+    /// The tip of `main` before the purge.
+    pub old: CommitId,
+    /// The tip of `main` after the purge.
+    pub new: CommitId,
 }
 
 /// A purge of `main` on the hub that a fetch recognized in the record (STEMMA-386, ADR-025):
@@ -453,6 +473,7 @@ impl Repository {
             statements: lines.iter().map(|line| line.hash).collect(),
             merges: merges.iter().map(|merge| merge.pull).collect(),
             purges,
+            unjudged: hub.unjudged,
         };
         match fetch.finish() {
             Ok(()) => Ok(fetched),
@@ -553,10 +574,20 @@ impl Repository {
         let selection =
             selection_of_fetch(&held, &record, &register, self.objects(), live.as_ref())
                 .map_err(|error| failed(FetchStatementsError::History(error)))?;
+        let unjudged = selection
+            .unjudged
+            .iter()
+            .map(|cut| UnjudgedPurge {
+                entry: cut.entry,
+                old: cut.old,
+                new: cut.new,
+            })
+            .collect();
         Ok(FromHub {
             selected: selection.statements,
             merges: selection.merges,
             purges,
+            unjudged,
             numbers,
         })
     }
@@ -716,6 +747,8 @@ struct FromHub {
     /// The purges of the record up to the record entry of `main` in the list, in its order
     /// (STEMMA-386).
     purges: Vec<HubPurge>,
+    /// The purges of the record that the selection could not judge (STEMMA-466).
+    unjudged: Vec<UnjudgedPurge>,
     /// The number of every record entry by its hash.
     numbers: HashMap<RecordHash, u64>,
 }

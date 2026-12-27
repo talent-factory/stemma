@@ -671,17 +671,47 @@ pub(super) fn voided_by_purges(
     live: Option<&Live<'_>>,
     gap: Gap,
 ) -> Result<HashSet<StatementHash>, HistoryError> {
-    let mut void = HashSet::new();
+    judged_by_purges(held, entries, store, live, gap).map(|voided| voided.statements)
+}
+
+/// What [`voided_by_purges`] found: the void statements, and the purges whose walk could not
+/// judge them ([`Gap::Unjudged`], STEMMA-466).
+#[derive(Default)]
+pub(super) struct Voided {
+    /// The held statements that no longer count.
+    pub(super) statements: HashSet<StatementHash>,
+    /// The purges, in the order of the record, below whose old or new tip the store lacks a
+    /// parent, so that every statement before them that names a commit outside the kept history
+    /// is void. Only [`Gap::Unjudged`] gives any.
+    pub(super) unjudged: Vec<Cut>,
+}
+
+/// [`voided_by_purges`] with the purges that the walk could not judge.
+///
+/// # Errors
+///
+/// The errors of [`voided_by_purges`].
+fn judged_by_purges(
+    held: &[HeldStatement],
+    entries: &[RecordEntry],
+    store: &dyn ObjectStore,
+    live: Option<&Live<'_>>,
+    gap: Gap,
+) -> Result<Voided, HistoryError> {
+    let mut voided = Voided::default();
     let cuts = cuts(held, entries);
     if cuts.is_empty() {
-        return Ok(void);
+        return Ok(voided);
     }
     let present = present_of(entries, store)?;
     for cut in cuts {
-        let found = voided_by_cut(held, &cut, store, live, &present, &void, gap)?;
-        void.extend(found);
+        let verdict = judge_cut(held, &cut, store, live, &present, &voided.statements, gap)?;
+        voided.statements.extend(verdict.void);
+        if verdict.unjudged {
+            voided.unjudged.push(cut);
+        }
     }
-    Ok(void)
+    Ok(voided)
 }
 
 /// What the present tip of `main`, the last value of `main` in `entries`, reaches.
@@ -747,21 +777,60 @@ pub(super) fn voided_by_cut(
     void: &HashSet<StatementHash>,
     gap: Gap,
 ) -> Result<HashSet<StatementHash>, HistoryError> {
+    judge_cut(held, cut, store, live, present, void, gap).map(|verdict| verdict.void)
+}
+
+/// What [`judge_cut`] found for one purge.
+struct CutVerdict {
+    /// The held statements that the purge voids.
+    void: HashSet<StatementHash>,
+    /// Whether the walk could not judge the purge ([`Gap::Unjudged`]).
+    unjudged: bool,
+}
+
+impl CutVerdict {
+    /// The verdict of a walk that judged the purge.
+    fn judged(void: HashSet<StatementHash>) -> Self {
+        Self {
+            void,
+            unjudged: false,
+        }
+    }
+}
+
+/// [`voided_by_cut`], which also says whether the walk could not judge the purge. A purge before
+/// which no held statement names a commit is not walked, so it voids nothing and counts as
+/// judged: the gap below its tips takes nothing from the verdict.
+///
+/// # Errors
+///
+/// The errors of [`voided_by_purges`].
+fn judge_cut(
+    held: &[HeldStatement],
+    cut: &Cut,
+    store: &dyn ObjectStore,
+    live: Option<&Live<'_>>,
+    present: &HashSet<CommitId>,
+    void: &HashSet<StatementHash>,
+    gap: Gap,
+) -> Result<CutVerdict, HistoryError> {
     if statements_before(held, cut.entry, void).is_empty() {
-        return Ok(HashSet::new());
+        return Ok(CutVerdict::judged(HashSet::new()));
     }
     if gap == Gap::Damage {
         let mut kept = reached_from(store, cut.new)?;
         kept.extend(present.iter().copied());
         let old = reached_from(store, cut.old)?;
-        return voided_within(held, cut.entry, store, live, &kept, &old, void);
+        return voided_within(held, cut.entry, store, live, &kept, &old, void)
+            .map(CutVerdict::judged);
     }
     let new = reached_until_gap(store, [cut.new])?;
     let old = reached_until_gap(store, [cut.old])?;
     if new.gaps.is_empty() && old.gaps.is_empty() {
         let mut kept = new.reached;
         kept.extend(present.iter().copied());
-        return voided_within(held, cut.entry, store, live, &kept, &old.reached, void);
+        return voided_within(held, cut.entry, store, live, &kept, &old.reached, void)
+            .map(CutVerdict::judged);
     }
     // A cut is unjudged only where no listed reference reaches the missing parent: the hub still
     // holds such history, so its absence is damage. The fetch has walked the listed references
@@ -774,7 +843,10 @@ pub(super) fn voided_by_cut(
     kept.extend(present.iter().copied());
     // The new tip is kept by definition, even where the store does not hold it.
     kept.insert(cut.new);
-    Ok(outside_kept(held, cut.entry, &kept, void))
+    Ok(CutVerdict {
+        void: outside_kept(held, cut.entry, &kept, void),
+        unjudged: true,
+    })
 }
 
 /// The held statements before the record entry `entry`, without those in `void`, that name a
@@ -1053,6 +1125,11 @@ pub(crate) struct Selection {
     pub(crate) statements: Vec<HeldStatement>,
     /// The merges of the record, in its order.
     pub(crate) merges: Vec<Merge>,
+    /// The purges of the record, in its order, that the walk could not judge because the store
+    /// of the clone lacks a parent below their old or new tip ([`Gap::Unjudged`], STEMMA-466):
+    /// the selection voided every statement before them that names a commit outside the kept
+    /// history, which can be more than the hub voids.
+    pub(crate) unjudged: Vec<Cut>,
 }
 
 /// The [`Selection`] of a fetch, with `live`, what the references of the hub reach, which a fetch
@@ -1079,8 +1156,10 @@ pub(crate) fn selection_of_fetch(
 ) -> Result<Selection, HistoryError> {
     // The void statements are judged once, for the statements and the merges alike.
     let live = live.map(Live::Known);
-    let void = voided_by_purges(held, record, store, live.as_ref(), Gap::Unjudged)?;
-    Ok(select(held, record, register, store, &void))
+    let voided = judged_by_purges(held, record, store, live.as_ref(), Gap::Unjudged)?;
+    let mut selection = select(held, record, register, store, &voided.statements);
+    selection.unjudged = voided.unjudged;
+    Ok(selection)
 }
 
 /// The [`Selection`] of the held statements without those in `void`.
@@ -1111,7 +1190,11 @@ fn select(
         })
         .cloned()
         .collect();
-    Selection { statements, merges }
+    Selection {
+        statements,
+        merges,
+        unjudged: Vec::new(),
+    }
 }
 
 /// The operation that the authorizer is asked for a statement, and its target. `None` for a kind

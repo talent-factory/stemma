@@ -4462,6 +4462,19 @@ Ebenso lehnt es ab, wenn eine Umschreibung nicht passt: Dann hat der Owner die
 Geschichte anders umgeschrieben als ein Purge, die Meldung nennt die Spitze und ihre Umschreibung,
 und der Ausweg ist ein neuer Klon. In beiden Fällen ist nichts geschrieben. Die Fehler des Plans
 gelten wie unten, und der Authorizer wird für jeden Blob gefragt.
+Mit Exit-Code 5 lehnt \type{--follow} ab, wenn dem Speicher des Klons ein Elternteil unter der
+alten oder der neuen Spitze eines aufgezeichneten Purge fehlt (\in{Abschnitt}[sec:fetch-purge]):
+Einen Commit ohne seinen Elternteil kann es nicht umschreiben.
+Die Meldung nennt den Purge mit alter und neuer Spitze und Owner, den fehlenden Commit und sein
+Kind und den Ausweg, einen neuen Klon; nichts ist geschrieben.
+
+\starttyping
+$ stemma purge --follow origin --actor "human ana"
+stemma: could not follow the purge of `main` on `origin` from b3:e6d3b2... to
+  b3:f5d52b... by human daniel, nothing was written: this clone lacks the commit
+  b3:9a1c04..., a parent of b3:f5d52b... below a tip of the purge, so the history
+  cannot be rewritten; make a new clone of the hub, which brings the new history whole
+\stoptyping
 Bleibt der Purge stehen, gilt für alle Blobs zusammen, was für einen Purge gilt:
 \type{stemma purge --resume} macht ihn für alle fertig, und vor seinem Eintrag macht
 \type{stemma purge --abort} ihn für alle rückgängig. Bei mehreren Blobs hat das Journal den Kopf
@@ -5075,6 +5088,7 @@ dessen Dateien, wie \type{switch -c}; hat der Hub kein \type{main}, bleibt der B
 Commit. Das Log hat danach die Einträge \type{init}, \type{fetch} und \type{switch}.
 Kein lokaler Branch folgt einer Remote-Referenz von selbst: Spätere \type{fetch} bewegen nur
 die Remote-Referenzen.
+Kann der Fetch einen Purge nicht beurteilen, warnt der Befehl wie \type{fetch}.
 
 {\bf Textform.} Eine Zeile mit Adresse, Verzeichnis und der Zahl der Remote-Referenzen und
 Commits, eine Zeile mit dem Fingerabdruck wie bei \type{remote add} und eine Zeile zum Branch
@@ -5160,6 +5174,12 @@ Begründung, einmal (\in{Abschnitt}[sec:fetch-purge]).
 Erklärungen über die entfernten Commits zählen im Klon danach nicht mehr; die Commits selbst
 behält er, bis er sich selbst purgt.
 Ein neuer Klon meldet keinen Purge.
+Fehlt dem Speicher des Klons ein Elternteil unter einer Spitze eines Purge, den keine Referenz
+der Liste erreicht, kann der Fetch den Purge nicht beurteilen (\in{Abschnitt}[sec:fetch-purge]).
+Er geht dann weiter, und der Befehl warnt auf der Fehlerausgabe je solchen Purge, bei jedem
+Fetch, solange die Lücke bleibt, ebenso \type{clone}; der Exit-Code bleibt 0.
+Die Warnung nennt den Purge mit alter und neuer Spitze und seiner Nummer in der Aufzeichnung, sagt,
+dass offene Pull Requests in \type{pr list} fehlen können, und rät zu einem neuen Klon.
 Haben alle Remote-Referenzen ihren Stand schon und kommt nichts Neues, schreibt er keinen
 Eintrag. Einen lokalen Branch bringt \type{rebase remotes/REMOTE/heads/main} nach.
 
@@ -5177,6 +5197,8 @@ Hashes der geholten Erklärungen in der \gl{order-of-the-hub}, \type{merges}, di
 Eröffnungen, deren Merge der Eintrag nennt, und \type{purges}, je erkanntem Purge ein Objekt mit
 \type{entry} (seine Nummer in der Aufzeichnung), \type{old}, \type{new}, \type{owner} und
 \type{reason}; das Feld kam ohne neues \type{schema} dazu.
+Zuletzt \type{unjudged}, je Purge, den der Fetch nicht beurteilen konnte, ein Objekt mit
+\type{entry}, \type{old} und \type{new}; auch dieses Feld kam ohne neues \type{schema} dazu.
 
 {\bf Fehler.} Exit-Code 1, ohne Eintrag: ein Remote, das es nicht gibt, ein Hub, der einen
 anderen Schlüssel als den festgehaltenen nennt (die Meldung nennt beide Fingerabdrücke und den
@@ -5219,6 +5241,16 @@ Fetched from `origin`: 1 remote reference, 0 commits received.
     reason: a key of the payment provider was committed
   This clone still holds the removed commits until it is purged as well; statements about
   them no longer count, and merge, rebase, pr merge and push refuse to bring them along.
+\stoptyping
+
+Fehlt dem Klon ein Elternteil unter einer Spitze des Purge, steht davor auf der Fehlerausgabe:
+
+\starttyping
+stemma: warning: this clone lacks a parent below a tip of the purge of `main` on
+  `origin` from e6d3b2bcdb12 to f5d52b9e7a81 (record entry 12), so the fetch could
+  not judge which statements the purge voids; here, every statement before it that
+  names a commit outside the kept history no longer counts, and an open pull request
+  may be missing from `pr list`. A new clone of the hub restores the full verdict
 \stoptyping
 
 \section{push}

@@ -2160,6 +2160,12 @@ neue Spitze oberhalb der Lücke noch der heutige Stand von \type{main} erreicht,
 geht weiter (\adr{025}).
 Der lokale Fold urteilt nach derselben Regel, auch über Erklärungen, die ein früherer Fetch
 platziert hat.
+Damit urteilt der Klon strenger als der Hub: Ein offener Pull Request auf einem eigenen Commit
+kann im Klon ungültig sein, während der Hub ihn zählt.
+Der Fetch meldet darum jeden Purge, den er nicht beurteilen konnte, mit einer Warnung auf der
+Fehlerausgabe, die den Purge nennt und zu einem neuen Klon rät; der Exit-Code bleibt 0.
+Die Warnung kommt bei jedem Fetch wieder, solange die Lücke bleibt, denn erst ein neuer Klon
+stellt das volle Urteil her.
 Ohne diese Regel scheiterte jeder weitere Fetch des Klons am selben Fehler, und nur ein neuer
 Klon half.
 Fehlt der Elternteil unter einer Spitze, die eine Referenz der Liste erreicht, scheitert der Fetch
@@ -2190,7 +2196,8 @@ Ausgenommen ist ein Elternteil, der unter einer Spitze des Purge fehlt, wie oben
 Die Wege enden dort, und ein Commit, dessen Geschichte ihn erreicht, gilt unter der neuen
 Geschichte als erhalten und unter der alten als entfernt.
 \type{purge --follow} kann einen Commit ohne seinen Elternteil nicht umschreiben und lehnt dann
-mit Exit-Code 5 ab; der Ausweg ist ein neuer Klon.
+mit Exit-Code 5 ab; die Meldung nennt den Purge und den fehlenden Commit, und der Ausweg ist ein
+neuer Klon (\in{Abschnitt}[sec:follow-purge]).
 Welche Commits ein Befehl mitbringt:
 \startitemize
 \item \type{merge}: die Spitzen beider Branches, ausser wenn der Branch den anderen schon hat.
@@ -2313,6 +2320,13 @@ Als Warnung ist er nur ein Hinweis.
 
 Stimmt eine Umschreibung nicht, hat der Owner die Geschichte anders umgeschrieben als ein Purge,
 und der Befehl lehnt ab; der Ausweg ist ein neuer Klon.
+Fehlt dem Speicher des Klons ein Elternteil unter der alten oder der neuen Spitze eines
+aufgezeichneten Purge, wie es ein Absturz beim Ablegen der Objekte hinterlassen kann
+(\in{Abschnitt}[sec:fetch-purge]), lässt sich die Geschichte nicht umschreiben.
+Der Befehl prüft das, bevor er die Blobs ableitet, und lehnt mit Exit-Code 5 ab, denn dem
+Speicher fehlt ein Commit unter einer Spitze, die er hält.
+Die Meldung nennt den ersten solchen Purge mit alter und neuer Spitze und Owner, den fehlenden
+Commit und sein Kind, und sie nennt den Ausweg, einen neuen Klon; geschrieben ist nichts.
 Sonst purgt er alle Blobs in einem einzigen lokalen Purge, mit einem Journal und einem Eintrag
 \type{purge} (entschieden mit dem Autor am 19.~Dezember 2026, STEMMA-407).
 Das ergibt dieselben Commits wie die Purges der Blobs nacheinander, denn jeder nimmt nur seinen

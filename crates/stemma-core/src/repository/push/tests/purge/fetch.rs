@@ -13,8 +13,7 @@ use crate::oplog::ReceivedPurge;
 use crate::refs::RefKind;
 use crate::repository::accept::{reached_from_all, selection_of_fetch};
 use crate::repository::{
-    FetchStatementsError, Fetched, FollowPurgeError, HubPurge, PurgeError, Restored, TagPolicy,
-    UnfollowedError,
+    FetchStatementsError, Fetched, FollowPurgeError, HubPurge, Restored, TagPolicy, UnfollowedError,
 };
 use crate::store::{sealed, RawObject, StoreError};
 use crate::testutil::DISK_MESSAGE;
@@ -655,10 +654,32 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
     let public = statements_of_open_pulls(&held, &entries, &register_of(), clone.objects());
     let names = |opening: &Statement| public.iter().any(|one| one.hash() == opening.hash());
     assert!(!names(&side) && !names(&fork) && !names(&own));
+    // The selection names both purges as unjudged: the rewritten commit is the new tip of the
+    // first and the old tip of the second, and its parent is missing.
+    let unjudged: Vec<_> = selection
+        .unjudged
+        .iter()
+        .map(|cut| (cut.old, cut.new))
+        .collect();
+    assert_eq!(unjudged, tips);
 
-    // The fetch goes on and records both purges, where it failed before.
+    // The fetch goes on and records both purges, where it failed before, and reports that it
+    // could not judge them (STEMMA-466).
     let fetched = p.fetch_into(&clone);
     assert_eq!(fetched.purges.len(), 2);
+    let reported: Vec<_> = fetched
+        .unjudged
+        .iter()
+        .map(|purge| (purge.old, purge.new))
+        .collect();
+    assert_eq!(reported, tips);
+    let numbers: Vec<_> = fetched.purges.iter().map(|purge| purge.entry).collect();
+    let unjudged_numbers: Vec<_> = fetched.unjudged.iter().map(|purge| purge.entry).collect();
+    assert_eq!(unjudged_numbers, numbers);
+    // A later fetch names them again, as the gap stays, although it records no purge.
+    let again = p.fetch_into(&clone);
+    assert!(again.purges.is_empty());
+    assert_eq!(again.unjudged, fetched.unjudged);
     // The fold of the clone judges by the same rule, also for the opening that an earlier
     // fetch placed before the purges, and the plan of a local purge can read its verdict.
     assert!(!holds_open(&clone, &fork));
@@ -678,18 +699,21 @@ fn a_clone_that_holds_a_purge_tip_without_its_parent_voids_what_the_kept_history
             "{refused:?}"
         );
     }
-    // The follow cannot rewrite a commit without its parent and fails; a new clone is the way
-    // out.
+    // The follow cannot rewrite a commit without its parent and refuses with its own error,
+    // which names the first purge, the missing commit, and a new clone as the way out
+    // (STEMMA-466).
     let follow = clone.plan_follow(&origin(), &human("ana"), &AllowAll, TagPolicy::Refuse);
-    assert!(
-        matches!(
-            follow,
-            Err(FollowPurgeError::Plan(PurgeError::History(
-                HistoryError::Missing { .. }
-            )))
-        ),
-        "{follow:?}"
-    );
+    let Err(FollowPurgeError::Unjudged(gap)) = &follow else {
+        panic!("{follow:?}");
+    };
+    assert_eq!((gap.purge.old, gap.purge.new), (merged, rewritten));
+    assert_eq!((gap.missing, gap.child), (between, rewritten));
+    assert_eq!(gap.remote, origin());
+    let error = follow.unwrap_err();
+    assert!(!error.made());
+    let message = error.to_string();
+    assert!(message.contains(&between.to_string()), "{message}");
+    assert!(message.contains("make a new clone of the hub"), "{message}");
 }
 
 #[test]

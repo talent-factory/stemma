@@ -34,7 +34,7 @@ use stemma_core::remote::{CaFile, HubKeyError, RemoteAddress, RemoteConfig, Remo
 use stemma_core::remote::{RemoteRef, RemoteRefName};
 use stemma_core::repository::{
     broke_off, read_ref_list, Changes, CloneError, FetchError, Fetched, InitError, InitOptions,
-    PinError, RemoteConfigError, RemoteSetup, Repository, Revision, SwitchTarget,
+    PinError, RemoteConfigError, RemoteSetup, Repository, Revision, SwitchTarget, UnjudgedPurge,
 };
 use stemma_core::signature::{KeyFingerprint, PublicKey, SshKeygen};
 use stemma_core::transport::{sign_in, SignInError, TransportError};
@@ -1019,6 +1019,29 @@ fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
     text
 }
 
+/// Warns on the error output once for each purge of `main` on the hub that the fetch could not
+/// judge (STEMMA-466). The fetch has happened, so the exit code stays 0.
+fn warn_unjudged(remote: &RemoteName, fetched: &Fetched) {
+    for purge in &fetched.unjudged {
+        // A warning that cannot be written is dropped on purpose, as in `main`.
+        let _ = writeln!(io::stderr(), "{}", unjudged_warning(remote, purge));
+    }
+}
+
+/// The warning of [`warn_unjudged`] for one purge.
+fn unjudged_warning(remote: &RemoteName, purge: &UnjudgedPurge) -> String {
+    format!(
+        "stemma: warning: this clone lacks a parent below a tip of the purge of `main` on \
+         `{remote}` from {} to {} (record entry {}), so the fetch could not judge which \
+         statements the purge voids; here, every statement before it that names a commit outside \
+         the kept history no longer counts, and an open pull request may be missing from `pr \
+         list`. A new clone of the hub restores the full verdict",
+        short_id(purge.old),
+        short_id(purge.new),
+        purge.entry
+    )
+}
+
 fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
     let references: Vec<String> = moved_refs(fetched)
         .into_iter()
@@ -1054,9 +1077,23 @@ fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
             )
         })
         .collect();
+    // The purges that the fetch could not judge (STEMMA-466).
+    let unjudged: Vec<String> = fetched
+        .unjudged
+        .iter()
+        .map(|purge| {
+            format!(
+                "{{\"entry\":{},\"old\":{},\"new\":{}}}",
+                purge.entry,
+                quote(&purge.old.to_string()),
+                quote(&purge.new.to_string())
+            )
+        })
+        .collect();
     format!(
         "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"entry\":{},\"commits\":{},\"objects\":{},\
-         \"references\":[{}],\"statements\":[{}],\"merges\":[{}],\"purges\":[{}]}}\n",
+         \"references\":[{}],\"statements\":[{}],\"merges\":[{}],\"purges\":[{}],\
+         \"unjudged\":[{}]}}\n",
         quote(remote.as_str()),
         fetched
             .entry
@@ -1067,7 +1104,8 @@ fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
         references.join(","),
         hashes(&fetched.statements),
         hashes(&fetched.merges),
-        purges.join(",")
+        purges.join(","),
+        unjudged.join(",")
     )
 }
 
@@ -1089,6 +1127,7 @@ pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError
     let fetched = repository
         .fetch(&args.remote, &mut transport, &who, &AllowAll)
         .map_err(|error| fetch_error(error, &args.remote, &config.address, &transport))?;
+    warn_unjudged(&args.remote, &fetched);
     let text = if args.json {
         fetched_json(&args.remote, &fetched)
     } else {
@@ -1184,6 +1223,7 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
         &AllowAll,
     )
     .map_err(|error| clone_error(error, &setup.address, &transport))?;
+    warn_unjudged(&args.remote, &fetched);
     let made = |what: String| {
         NetworkError::incomplete(format!(
             "the clone in `{}` is made, but {what}",
@@ -1388,7 +1428,59 @@ mod tests {
         assert!(
             json.ends_with(&format!(
                 "\"purges\":[{{\"entry\":7,\"old\":\"{}\",\"new\":\"{}\",\
-                 \"owner\":\"human daniel\",\"reason\":\"a key \\\"leaked\\\"\"}}]}}\n",
+                 \"owner\":\"human daniel\",\"reason\":\"a key \\\"leaked\\\"\"}}],\
+                 \"unjudged\":[]}}\n",
+                tips.old, tips.new
+            )),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn a_fetch_that_could_not_judge_a_purge_warns_and_names_it_in_the_json() {
+        // Commit IDs are made by the core alone; an entry of the log that names two gives them.
+        let (old, new) = ("1d".repeat(32), "4f".repeat(32));
+        let entry = Entry::parse(
+            format!(
+                "stemma-oplog 3\nnumber 7\ntime 1700000000\nactor human ana\nprevious -\n\
+                 operation fetch\npurge b3:{old} b3:{new} human daniel\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let tips = &entry.change().unwrap().purges()[0];
+        let remote = RemoteName::try_new("origin").unwrap();
+        let purge = UnjudgedPurge {
+            entry: 4,
+            old: tips.old,
+            new: tips.new,
+        };
+        let warning = unjudged_warning(&remote, &purge);
+        assert!(
+            warning.starts_with(&format!(
+                "stemma: warning: this clone lacks a parent below a tip of the purge of `main` \
+                 on `origin` from {} to {} (record entry 4)",
+                short_id(tips.old),
+                short_id(tips.new)
+            )),
+            "{warning}"
+        );
+        assert!(warning.contains("`pr list`"), "{warning}");
+        assert!(
+            warning.ends_with("A new clone of the hub restores the full verdict"),
+            "{warning}"
+        );
+        let mut fetched = Fetched::default();
+        fetched.unjudged = vec![purge];
+        // The warning stands beside the result; the text of the fetch stays as it was.
+        assert_eq!(
+            fetched_text(&remote, &fetched),
+            "Nothing new from `origin`.\n"
+        );
+        let json = fetched_json(&remote, &fetched);
+        assert!(
+            json.ends_with(&format!(
+                "\"unjudged\":[{{\"entry\":4,\"old\":\"{}\",\"new\":\"{}\"}}]}}\n",
                 tips.old, tips.new
             )),
             "{json}"

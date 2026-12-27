@@ -7453,6 +7453,39 @@ mod tests {
     }
 
     #[test]
+    fn a_follow_that_lacks_a_parent_below_a_tip_ends_with_code_5_and_names_a_new_clone() {
+        use stemma_core::oplog::ReceivedPurge;
+        use stemma_core::register::Identity;
+        use stemma_core::repository::{FollowPurgeError, UnjudgedFollow};
+        let (dir, first_id, first, merge_id, _) = merge_commit("follow-unjudged");
+        let rewritten = first.rewrite(first.tree(), first.author().clone(), 9, "rewritten");
+        let gap = FollowPurgeError::Unjudged(Box::new(UnjudgedFollow {
+            remote: stemma_core::remote::RemoteName::try_new("origin").unwrap(),
+            purge: ReceivedPurge {
+                old: merge_id,
+                new: rewritten.id(),
+                actor: Identity::human("daniel").unwrap(),
+            },
+            missing: first_id,
+            child: rewritten.id(),
+        }));
+        assert!(!gap.made());
+        let message = gap.to_string();
+        assert!(
+            message.starts_with(&format!(
+                "could not follow the purge of `main` on `origin` from {merge_id} to {} by human \
+                 daniel, nothing was written: this clone lacks the commit {first_id}",
+                rewritten.id()
+            )),
+            "{message}"
+        );
+        assert!(message.contains("make a new clone of the hub"), "{message}");
+        // The store of the clone is damaged, as before this error had its own message.
+        assert_eq!(CliError::FollowPurge(gap).exit_code(), ExitCode::from(5));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_commit_with_two_parents_lists_both_in_the_text_and_the_json() {
         let (dir, first_id, first, merge_id, merge) = merge_commit("log-two-parents");
         let second_id = merge.parents()[1];
