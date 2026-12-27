@@ -17,8 +17,9 @@ ADR is accepted:
 - ADR-018: a limit that is reached is a further case of code 6 (decision 7).
 - ADR-035, decision 6: the envelope of a tool gains the field `limit` (decision 7).
 - ADR-037: the line `operation` names the operation of the layer, one per tool (decision 3); an
-  entry gains the line `limited` (decisions 7 and 8); and an entry with that line names an
-  operation that did not run (decision 7).
+  entry gains the line `limited` (decisions 7 and 8); and an entry with `limited actor` or
+  `limited sponsor` names an operation that did not run (decision 7), where `limited hub` marks
+  a call that ran (decision 8).
 
 ## Context
 
@@ -84,9 +85,13 @@ operation log, runs up the cost of its host, and sends a hub requests that no pe
    that a limit sets, and counts the entries of the actor in each window. Nothing is kept in the
    process between two requests (ADR-034, decision 6), so a process that is stopped and started
    again keeps its count, and two processes of one actor in two worktrees count together, since
-   they share one call log (ADR-037, decision 1). A clone has a call log of its own, so the calls
-   in two clones are counted apart. A call is counted only once its entry is written, after its
-   operation (ADR-037, decision 5), so the calls of the actor that are in flight when another
+   they share one call log (ADR-037, decision 1). A window of *w* seconds holds the entries whose
+   time *t* lies in (*now* − *w*, *now*]: an entry exactly *w* seconds old has left it. An entry
+   whose time lies after the time of the check, as after a clock that was set back, is not
+   counted, and the scan goes on past it: a brake errs towards letting a call through rather than
+   locking an actor out until the clock has caught up. A clone has a call log of its own, so the
+   calls in two clones are counted apart. A call is counted only once its entry is written, after
+   its operation (ADR-037, decision 5), so the calls of the actor that are in flight when another
    call is checked are not yet counted: the limit can be exceeded by as many calls as the actor
    has in flight at once, in all its processes. Taking the lock of the call log for the count
    would not close that gap, and a brake allows it.
@@ -174,11 +179,13 @@ operation log, runs up the cost of its host, and sends a hub requests that no pe
    `window` is in seconds. `retry_after` is the number of whole seconds, at least 1, until the
    count of the window falls below the limit again, that is until the entry that stands at the
    place *count − allowed + 1* from the oldest leaves the window; after an overshoot (decision 2)
-   that is a later entry than the oldest. If several limits are reached, the field names the one
-   with the longest wait. A new field does not raise `schema` (ADR-018). The field tells a client
-   what the message tells a person, so that a program need not read the text. The server does
-   not wait and does not retry (ADR-035, decision 7); waiting is the choice of the client, which
-   knows whether the person is waiting too.
+   that is a later entry than the oldest. With that entry at time *t*, it is *t* + *w* − *now*,
+   so a call made `retry_after` seconds later finds the entry outside the window (decision 2). If
+   several limits are reached, the field names the one with the longest wait, and the message and
+   the line `limited` of the entry name the same limit. A new field does not raise `schema`
+   (ADR-018). The field tells a client what the message tells a person, so that a program need
+   not read the text. The server does not wait and does not retry (ADR-035, decision 7); waiting
+   is the choice of the client, which knows whether the person is waiting too.
 
    The refused call writes its entry in the call log like every call (ADR-037, decision 2), with
    code 6 and one more line after `code`, which this ADR adds to the entry of ADR-037 before its
@@ -190,27 +197,36 @@ operation log, runs up the cost of its host, and sends a hub requests that no pe
 
    The line names the limit as the policy line does; a limit of a hub is `limited hub`
    (decision 8). It tells a refusal by a limit from a held lock, which is code 6 as well, and it
-   keeps a refusal by the local limit out of the count (decision 3). Such an entry names an
-   operation that did not run, which ADR-037 (decision 5) says the call log never does; the line
-   says so, as the code of a call that the authorizer refused does. ADR-037 reads, once this ADR
-   is accepted, that the call log never names an operation as run that did not run.
+   keeps a refusal by the local limit out of the count (decision 3). An entry with
+   `limited actor` or `limited sponsor` names an operation that did not run, which ADR-037
+   (decision 5) says the call log never does; the line says so, as the code of a call that the
+   authorizer refused does. ADR-037 reads, once this ADR is accepted, that the call log never
+   names an operation as run that did not run. An entry with `limited hub` is a call that ran
+   (decision 8).
 8. **A limit of the hub reaches the agent in the same form.** The local limit counts before a
    request leaves the machine, and it does not protect a hub: the hub limits what reaches it, by
    its own rules, and answers 429 with `Retry-After` (ADR-023). A tool that reaches a hub (those
    whose `openWorldHint` is true, ADR-035, decision 3) answers such a 429 with code 6, as the
    command does, and with the field `limit` set to `{"scope": "hub", "retry_after": N}`, with the
    seconds of `Retry-After` as the hub gives them (ADR-028); the hub says no more, so the other
-   fields are absent. Its entry in the call log carries the line `limited hub`. Unlike a refusal
-   by the local limit, that call ran: it reached the hub, and a tool of a pull request may have
-   written its statement and its entry of the operation log before it was sent. It therefore
-   counts, as a call and, for a write, as a write, so that a loop against a hub that refuses it
-   meets the local limit too. A 503 with `Retry-After` is a busy hub, not a limit, and keeps
-   code 6 without the field. The two limits are counted apart and neither knows the other: a
-   call that passes the local limit may meet the limit of the hub. Which requests a hub limits,
-   by what unit, and whether it limits a key with a valid token per actor of the register, is
-   the hub's matter; ADR-023 names only the limit on requests without a valid token. An agent
-   without a clone has no local server and no call log, so only the hub can limit it; its
-   requests are the question of STEMMA-427.
+   fields are absent. A tool of a pull request or a check (`pr_open`, `pr_approve`, `pr_close`,
+   `check_record`) writes its entry and its statement before it sends them, and the command is
+   not repeated after that: `pr submit` sends what the hub did not take (chapter 12). Such a tool
+   answers the 429, once its entry is written, with code 6 as the command does, and the field
+   `limit` adds `"retry_tool": "pr_submit"`; the message names `pr_submit`, as the message of the
+   command names `stemma pr submit`. A model that waits and then calls the same tool would open a
+   second pull request or approve twice; the field names the tool to call instead. Without
+   `retry_tool` the call to retry is the same one. Its entry in the call log carries the line
+   `limited hub`. Unlike a refusal by the local limit, that call ran: it reached the hub, and a
+   tool of a pull request may have written its statement and its entry of the operation log
+   before it was sent. It therefore counts, as a call and, for a write, as a write, so that a
+   loop against a hub that refuses it meets the local limit too. A 503 with `Retry-After` is a
+   busy hub, not a limit, and keeps code 6 without the field. The two limits are counted apart
+   and neither knows the other: a call that passes the local limit may meet the limit of the hub.
+   Which requests a hub limits, by what unit, and whether it limits a key with a valid token per
+   actor of the register, is the hub's matter; ADR-023 names only the limit on requests without a
+   valid token. An agent without a clone has no local server and no call log, so only the hub can
+   limit it; its requests are the question of STEMMA-427.
 
 ## Consequences
 
