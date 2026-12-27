@@ -366,6 +366,41 @@ the message. The cause of an error in the general sense, such as the source chai
 is not meant. (Ursachenangabe)
 _Avoid_: Error code, reason (for this object)
 
+**Agent interface**:
+The way an agent reaches the operations of Stemma through defined tools: the API layer and the
+MCP server on it, as opposed to the command line that an agent may also run in a shell
+(ADR-034). (Agenten-Schnittstelle)
+_Avoid_: Agent API, bot interface
+
+**API layer**:
+The crate `stemma-api` that holds, for every operation of the command line, the request, the
+result, the call into the core, the JSON encoding of the result, and the mapping of a failure to
+its exit code; the command line and the MCP server call it as a library, each in its own process
+(ADR-034). (API-Schicht)
+_Avoid_: API server (for the layer), backend
+
+**MCP server**:
+The program `stemma-mcp` that offers the operations of the API layer as tools over the Model
+Context Protocol; a client starts it as a subprocess over stdio, one process per client, bound
+at its start to one working copy and one actor (ADR-034, ADR-035). (MCP-Server)
+_Avoid_: MCP adapter (in prose), agent server
+
+**Tool**:
+One operation of the API layer as the MCP server offers it, with a name, an input schema, and
+hints; a command whose forms read and write becomes several tools (ADR-035). (Werkzeug)
+_Avoid_: Function, endpoint (for a tool)
+
+**Envelope**:
+The object that every answer of a tool is: `schema`, the exit code, the result of `--json`, the
+message, and the fields `truncated`, `cause`, and `limit` where they apply (ADR-035, ADR-038,
+ADR-039). (Umschlag)
+_Avoid_: Wrapper, response object
+
+**Process identifier**:
+The 128 random bits that the MCP server draws at its start and writes into every entry of the
+call log, so that the calls of one process stay together (ADR-037). (Prozesskennung)
+_Avoid_: Session, PID (for this value)
+
 ## Actors and permissions
 
 **Actor**:

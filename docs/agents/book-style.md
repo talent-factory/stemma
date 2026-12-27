@@ -226,6 +226,12 @@ this table and to `GLOSSARY.md` (the English domain glossary) in the same pull r
 | Aufrufprotokoll | Audit-Log, Operation Log (for this record) | The local record of every call through the agent interface (ADR-037) |
 | Aufruflimit | Rate Limit, Quota (for this limit) | How many calls and writes an actor, or optionally all agents of a sponsor, may make through the agent interface per minute and per hour (ADR-038) |
 | Ursachenangabe | Ursache, Fehlercode (for this object) | The object with a `kind` that a failure of the agent interface carries next to its exit code (ADR-039); plain "Ursache" keeps its general sense |
+| Agenten-Schnittstelle | Agenten-API | The API layer and the MCP server through which an agent reaches the operations as tools (ADR-034) |
+| API-Schicht | API-Server (for the layer), Backend | The crate `stemma-api` that the command line and the MCP server call as a library (ADR-034) |
+| MCP-Server | MCP-Adapter (in prose) | The program `stemma-mcp` that offers the operations as tools over stdio (ADR-035) |
+| Werkzeug | Tool, Funktion | One operation of the API layer as the MCP server offers it (ADR-035) |
+| Umschlag | Wrapper, Antwortobjekt | The object of every answer of a tool: `schema`, `code`, `result`, `message`, and the optional fields (ADR-035) |
+| Prozesskennung | PID, Session (for this value) | The random value of one MCP server process in every entry of the call log (ADR-037) |
 | Restore | Wiederherstellung | `op restore` and its entry (ADR-013) |
 | Purge | Bereinigung | Removing a blob from history and log (ADR-014) |
 | Stub | | An entry whose operation and IDs a purge removed (ADR-014) |

@@ -14,6 +14,11 @@
   {Ein Akteur, der ein Programm ist, benannt mit seinem Modell, seiner Sitzung
   und seinem Sponsor.}
 
+\glossaryentry{agent-interface}{Agenten-Schnittstelle}
+  {Der Weg, auf dem ein Agent die Operationen von Stemma über definierte Werkzeuge erreicht:
+  die API-Schicht und der MCP-Server darauf,
+  im Unterschied zur Kommandozeile, die ein Agent auch in einer Shell aufrufen kann.}
+
 \glossaryentry{actor}{Akteur}
   {Der Mensch oder Agent, in dessen Namen eine Operation läuft.}
 
@@ -41,6 +46,12 @@
   beurteilt und die Reihenfolge der Prüfungen festlegt, sodass ein Hub keine selbst zusammensetzt.
   Für ein Ref-Update schreibt sie den Eintrag der Aufzeichnung, bewegt die Referenzen,
   alle oder keine, und gibt die Quittung oder eine typisierte Ablehnung zurück.}
+
+\glossaryentry{api-layer}{API-Schicht}
+  {Die Crate \type{stemma-api}, die für jede Operation der Kommandozeile Anfrage, Ergebnis,
+  Aufruf des Kerns, die JSON-Kodierung des Ergebnisses
+  und die Abbildung eines Fehlschlags auf seinen Exit-Code hält.
+  Kommandozeile und MCP-Server rufen sie als Bibliothek auf, jeweils im eigenen Prozess.}
 
 \glossaryentry{working-copy}{Arbeitskopie}
   {Der bearbeitbare Zustand eines Repositorys, festgehalten als Commit.}
@@ -289,6 +300,12 @@
   {Die zufällige ID des Operation Log eines \type{.stemma}.
   Ein Hub hält Anker pro Repository und Log-ID.}
 
+\glossaryentry{mcp-server}{MCP-Server}
+  {Das Programm \type{stemma-mcp}, das die Operationen der API-Schicht als Werkzeuge
+  über das Model Context Protocol anbietet.
+  Ein Client startet es als Unterprozess über stdio, ein Prozess je Client,
+  beim Start an eine Arbeitskopie und einen Akteur gebunden.}
+
 \glossaryentry{memo}{Memo}
   {Die Hashtabelle, in der der Plan eines Purge die umgeschriebene Fassung
   jedes gesehenen Trees und Commits hält, sodass jeder nur einmal umgeschrieben wird.}
@@ -410,6 +427,11 @@
   Sie ist vom Format des Repositorys unabhängig.
   Die erste Zahl ist 1, und ab dem ersten Release mit dem Protokoll
   ist jede Änderung einer Nachricht eine neue Zahl.}
+
+\glossaryentry{process-identifier}{Prozesskennung}
+  {Die 128 Zufallsbits, die der MCP-Server bei seinem Start zieht
+  und in jeden Eintrag des Aufrufprotokolls schreibt,
+  damit die Aufrufe eines Prozesses zusammenbleiben.}
 
 \glossaryentry{check-result}{Prüfergebnis}
   {Die Aussage, dass der Tree eines Commits eine Menge von Tests bestanden hat oder nicht,
@@ -583,6 +605,11 @@
   und gibt eine Summe von Trees zurück, die ein einzelner Tree ist, wenn nichts in Konflikt steht.
   Er schreibt Blobs und Trees, aber keinen Commit und keinen Zeiger.}
 
+\glossaryentry{envelope}{Umschlag}
+  {Das Objekt, das jede Antwort eines Werkzeugs ist: \type{schema}, der Exit-Code,
+  das Ergebnis von \type{--json}, die Meldung
+  und, wo sie zutreffen, die Felder \type{truncated}, \type{cause} und \type{limit}.}
+
 \glossaryentry{undo-redo-of-a-purge}{Undo, Redo}
   {Die Begriffe der Datenbank-Wiederherstellung für die beiden Richtungen des Journals
   eines Purge: \type{--abort} entfernt die neuen Objekte vor dem Eintrag \type{purge} (Undo),
@@ -627,6 +654,11 @@
   oder den Grund der Ablehnung.
   Sie schreibt nichts und ist keine Freigabe;
   das Gate entscheidet neu, wenn die Bewegung von \type{main} eintrifft.}
+
+\glossaryentry{tool}{Werkzeug}
+  {Eine Operation der API-Schicht, wie der MCP-Server sie anbietet,
+  mit Namen, Schema der Argumente und Hinweisen.
+  Ein Befehl, dessen Formen lesen und schreiben, wird zu mehreren Werkzeugen.}
 
 \glossaryentry{revoked-key}{Widerrufener Schlüssel}
   {Ein Schlüssel, den das Akteursregister zurückzieht, weil er kompromittiert sein könnte.
