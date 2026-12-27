@@ -1024,6 +1024,8 @@ impl Classify for FollowPurgeError {
         match self {
             Self::Plan(error) => error.kind(),
             Self::Pending { error, .. } | Self::Apply { error, .. } => error.kind(),
+            // The store of the clone lacks a commit below a tip that it holds (STEMMA-466).
+            Self::Unjudged(_) => FailureKind::Damaged,
             Self::NoPurge { .. } | Self::Mismatch(_) => FailureKind::Other,
         }
     }

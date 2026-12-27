@@ -142,8 +142,8 @@ pub use commit::{CommitError, Committed};
 pub use conflicted::ConflictedFile;
 pub use difference::{Comparison, Content, Diff, DiffError, FileDiff, Side, TextDiff};
 pub use fetch::{
-    read_ref_list, CloneError, FetchError, FetchStatementsError, Fetched, HubPurge, FETCH,
-    MAX_REF_LIST,
+    read_ref_list, CloneError, FetchError, FetchStatementsError, Fetched, HubPurge, UnjudgedPurge,
+    FETCH, MAX_REF_LIST,
 };
 pub use follow::{Behind, Followed};
 pub use gate::{Dropped, DroppedReason, GateError, GateMerge, Retry, MAX_ATTEMPTS};
@@ -160,7 +160,7 @@ pub use pull::PullError;
 pub use purge::{
     Aborted, ApplyPurgeError, FollowPurgeCheck, FollowPurgeError, FollowPurgePlan, FollowedPurge,
     HubBranch, JournalError, LeftOut, MovedAway, PurgeError, PurgeFailure, PurgePlan, PurgeStep,
-    Purged, RemotePurge, RemotePurgeError, RemotePurged, TagPolicy,
+    Purged, RemotePurge, RemotePurgeError, RemotePurged, TagPolicy, UnjudgedFollow,
 };
 pub use push::{
     AnchorFailure, PushError, PushTarget, Pushed, RemoteMerge, RemoteMergeError, Uploaded,
