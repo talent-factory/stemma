@@ -382,10 +382,11 @@ aus denen aller Remotes, die dieses Repository haben.
 Wer einen Pull Request mit \type{fetch} geholt hat, gibt ihn also frei,
 ohne zuerst einen Branch anzulegen; \type{pr list} zählt seine Freigaben ebenso.
 Ein lokaler Branch geht vor, auch vor einem genannten Remote, denn ihn sieht der Reviewer an.
-Den Merge macht der Klon dagegen weiterhin nur über einen lokalen Branch.
 Nennen zwei solche Remotes verschiedene Commits, ist der Kopf unklar,
 und der Kern schreibt nichts, bis ein \type{fetch} die Remotes einig macht
 oder ein genanntes Remote oder ein lokaler Branch ihn festlegt.
+Ebenso liest \type{pr merge} über einen Hub den Kopf aus der Remote-Referenz des Remotes,
+auf das der Merge geht (\in{Abschnitt}[sec:main-moves]); unklar ist er dort nie.
 Der Kern prüft beim Schreiben unter \type{refs.lock}:
 
 \startitemize

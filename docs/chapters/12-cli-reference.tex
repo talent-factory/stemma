@@ -3767,7 +3767,8 @@ sonst der aller Remotes mit diesem Repository, wenn sie sich einig sind.
 So gibt ein Reviewer einen geholten Pull Request ohne eigenen Branch frei,
 und \type{list} zählt dessen Freigaben ebenso.
 Ein lokaler Branch geht vor, auch wenn \type{--remote} ein Remote nennt.
-Für \type{merge} braucht der Klon den Branch dagegen noch.
+Ebenso liest \type{merge} über einen Hub den Kopf ohne lokalen Branch aus der Remote-Referenz
+des Remotes, auf das der Merge geht (siehe unten).
 Wer den Pull Request öffnete oder einen Commit darin schrieb, gibt ihn nicht selbst frei.
 Die Signatur der Freigabe ist Teil ihrer Erklärung; eine Beweisdatei schreibt der Befehl nicht.
 \type{merge} führt den Pull Request durch das Merge-Gate (\adr{019}): Das Gate mergt den Branch auf
@@ -3963,6 +3964,9 @@ denn sonst hätte das lokale \type{main} einen Commit, den der Hub nicht hat.
 Vorbedingungen: ein Remote mit diesem Repository und einem festgehaltenen Schlüssel,
 \type{--key}, kein \type{--level},
 und ein lokales \type{main}, das die Spitze des Hubs oder ein Vorfahre von ihr ist, oder keins.
+Einen lokalen Branch des Pull Request braucht der Befehl nicht:
+Fehlt er, ist der Kopf der Commit von \type{remotes/REMOTE/heads/BRANCH} dieses Remotes,
+wie ihn der \type{fetch} des Versuchs brachte; ein lokaler Branch geht vor.
 Der Befehl holt wie \type{fetch},
 beurteilt die Änderung auf der Spitze \type{T} von \type{main} auf dem Hub
 nach der Policy und dem Register von \type{T} und den Erklärungen des Klons,
@@ -3992,6 +3996,9 @@ Exit-Code 1, ohne dass etwas gesendet oder geschrieben ist:
 kein passendes Remote, ein fehlendes \type{--key} oder ein angegebenes \type{--level}.
 Exit-Code 1 auch, ohne dass ein Ref-Update gesendet ist,
 für ein lokales \type{main} mit Commits, die der Hub nicht hat,
+für einen lokalen Branch oder eine Remote-Referenz, die nicht den Kopf des Pull Request nennt,
+etwa weil ein Push den Branch auf dem Hub weiterbewegte oder löschte
+(\type{has another head than its opening names}),
 für einen Kopf oder ein lokales \type{main}, das Commits erreicht, die ein Purge auf dem Hub
 entfernte, dem der Klon noch nicht gefolgt ist (statt der Meldung über ein lokales \type{main}
 neben dem Hub),
