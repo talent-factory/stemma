@@ -20,8 +20,9 @@
 //! no failure there, as the log names the entry of a purge, an abort leaves the repository as it
 //! was before the purge, and nothing can undo either.
 //!
-//! A command that only reads (`log`, `op log`, `status`, `tag` and `branch` without a name, `op
-//! restore --dry-run`, `switch --dry-run`, and `purge` without `--apply`, `--resume`, or `--abort`)
+//! A command that only reads (`log`, `op log`, `op calls`, `status`, `tag` and `branch` without a
+//! name, `op restore --dry-run`, `switch --dry-run`, and `purge` without `--apply`, `--resume`, or
+//! `--abort`)
 //! has made nothing by its output, so a failed write of its output is code 1; some of the output
 //! may already be written, and a script discards it. A closed pipe is not a failure, and it does
 //! not hide an error of flushing that comes after the output. The one exception is a closed pipe
@@ -632,6 +633,8 @@ struct PurgeArgs {
 enum OpCommand {
     /// List the entries of the operation log, newest first
     Log(OpLogArgs),
+    /// List the entries of the call log of the agent interface, newest first (ADR-037)
+    Calls(OpCallsArgs),
     /// Put back the state before an entry: HEAD, the working copy, and the branches it moved
     Restore(OpRestoreArgs),
     /// Check the hash chain of the whole log, and print the anchor of its last entry if that is in
@@ -722,6 +725,44 @@ struct OpLogArgs {
     /// Write one JSON object per line instead of text (the schema of ADR-018)
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Debug, Args)]
+struct OpCallsArgs {
+    /// A directory of the repository: the one that contains `.stemma`, or one below it
+    #[arg(
+        short = 'C',
+        long = "repository",
+        value_name = "DIR",
+        default_value = "."
+    )]
+    repository: PathBuf,
+
+    /// The number of entries to show, after the filters
+    #[arg(short = 'n', long, value_name = "N", default_value = "20")]
+    limit: NonZeroUsize,
+
+    /// Show only the calls of an agent with this session
+    #[arg(long, value_name = "SESSION")]
+    session: Option<String>,
+
+    /// Show only the calls of the actor with this identifier, a human or an agent. Unlike the
+    /// `--actor` of other commands, it is a filter and is not read from STEMMA_ACTOR
+    #[arg(long, value_name = "ID")]
+    actor: Option<String>,
+
+    /// Show only the calls of the process with this identifier (32 lowercase hexadecimal digits)
+    #[arg(long, value_name = "PROCESS", value_parser = parse_process)]
+    process: Option<stemma_core::calls::ProcessId>,
+
+    /// Write one JSON object per line instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
+}
+
+/// Reads the identifier of a process for `op calls --process`.
+fn parse_process(text: &str) -> Result<stemma_core::calls::ProcessId, String> {
+    text.parse().map_err(|error| format!("{error}"))
 }
 
 #[derive(Debug, Args)]
@@ -1597,6 +1638,9 @@ fn run(cli: Cli, out: &mut dyn Write) -> Result<ExitCode, CliError> {
         Command::Op {
             command: OpCommand::Log(args),
         } => show_op_log(args, out).map(|()| ExitCode::SUCCESS),
+        Command::Op {
+            command: OpCommand::Calls(args),
+        } => show_op_calls(args, out).map(|()| ExitCode::SUCCESS),
         Command::Op {
             command: OpCommand::Restore(args),
         } => restore(args, out).map(|()| ExitCode::SUCCESS),
@@ -2882,6 +2926,37 @@ fn show_op_log(args: OpLogArgs, out: &mut dyn Write) -> Result<(), CliError> {
             Err(source) => {
                 return Err(CliError::Write {
                     entry: item.entry.number(),
+                    source,
+                });
+            }
+            Ok(()) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Writes the entries of `op calls`, the newest first, as text or one JSON line each; the
+/// operation is [`api::op_calls::op_calls`]. A closed pipe ends the output quietly.
+fn show_op_calls(args: OpCallsArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let calls = api::op_calls::op_calls(&api::op_calls::OpCallsRequest {
+        repository: args.repository,
+        limit: args.limit,
+        session: args.session,
+        actor: args.actor,
+        process: args.process,
+    })?;
+    for entry in calls.entries() {
+        let text = if args.json {
+            api::op_calls::json(entry)
+        } else {
+            op_log::call_text(entry)
+        };
+        match out.write_all(text.as_bytes()) {
+            // The reader of a pipe, such as `head`, has had enough: that is not a failure.
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
+            Err(source) => {
+                return Err(CliError::Write {
+                    entry: entry.number(),
                     source,
                 });
             }

@@ -41,6 +41,7 @@
 mod actor;
 mod allowed;
 pub mod bounds;
+pub mod calls;
 pub mod change;
 pub mod check;
 pub mod conflict;

@@ -17,8 +17,9 @@ entry `remote-pin` (STEMMA-297, format 18), the ID of the log with the last conf
 anchor (STEMMA-300, format 19), and the entries `remote-add` and `remote-remove` (STEMMA-305,
 format 20), the token key in the register (STEMMA-293, format 25), the line `purge` of the
 entry `fetch` (STEMMA-386, format 26), the journal of a purge of several blobs (STEMMA-407,
-format 27), and the cache of derived data `derived/` (STEMMA-454, format 28, ADR-017); the
-others are not yet.
+format 27), and the cache of derived data `derived/` (STEMMA-454, format 28, ADR-017), and the
+call log `calls/` with the files next to it (STEMMA-477, ADR-037), which leaves the format at
+28; the others are not yet.
 
 ## Context
 
@@ -47,7 +48,11 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   writes), and `refs.lock.guard` (the guard of the
   lock, which stays; ADR-008), `purge-pending` (the journal of a purge, only while one runs or after
   it stopped, ADR-014), `fetch-pending` (the journal of a fetch, only while one runs or after it
-  stopped, ADR-023), `derived/` (the cache of derived data, optional, ADR-017), `worktrees/`
+  stopped, ADR-023), `derived/` (the cache of derived data, optional, ADR-017), the call log of
+  the agent interface (ADR-037, made by its first entry, one for all worktrees): `calls/` (one
+  file per entry), `calls-tip`, `calls.lock` (while a writer writes one entry) with its guard
+  `calls.lock.guard`, which stays, `calls-tmp/` (the scratch of its writers), and `calls-start`
+  (written by the prune of decision 9 of ADR-037, which is not built yet), `worktrees/`
   (one state directory for each linked worktree, made by the first `worktree add`; see below),
   and `tmp/` (the temporary files of the object store, the references, the log, and the purge,
   and one directory `receive-<pid>-<n>-<random>/` for each receiving operation that runs,
@@ -197,6 +202,12 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   to 28 under the lock before the first entry of the cache is written, and with its next entry
   or purge. A bare repository rises with the first entry of its cache as well, since a query on
   a hub fills the cache as it does in a clone.
+  The call log (ADR-037, STEMMA-477) adds no version. It keeps no object alive, a purge does not
+  touch it, and no file of the repository names it, so a program that knows only version 28 and
+  ignores `calls/` and the files next to it loses nothing and reports nothing wrongly: it reads
+  and writes the repository as before, and the next call of the agent interface finds the call
+  log as it was. No version of the program refuses a name in `.stemma/` that it does not know,
+  so it need not refuse the repository either (the open item of ADR-037).
   Version 19 adds the file `log-id` and the directory `anchors/` (ADR-026, see "The layout in
   Phase 5"). `init` and `clone` write the ID; a repository of version 18 or before rises to 19
   when it gets its ID or keeps a confirmation, and with its next entry or purge, as every

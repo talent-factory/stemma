@@ -10,6 +10,7 @@
 use std::error;
 use std::fmt;
 
+use stemma_core::calls::CallLogError;
 use stemma_core::failure::{Classify, FailureKind};
 use stemma_core::history::HistoryError;
 use stemma_core::oplog::{EntryHash, OpLogError};
@@ -173,6 +174,13 @@ pub enum Error {
     /// The operation log has no entry at all. `init` writes entry 1, so entries were lost or the
     /// repository was tampered with.
     EmptyLog,
+    /// The call log cannot take an entry or cannot be read (ADR-037): code 5 for damage, 6 for a
+    /// lock that stays held, and 1 otherwise. Before an operation it refuses the call, and the
+    /// operation does not run.
+    CallLog(CallLogError),
+    /// An operation of the agent interface changed something, but its entry in the call log could
+    /// not be written although the check before it passed (ADR-037, decision 5): code 3.
+    CallNotRecorded(CallLogError),
 }
 
 /// The exit code of a failure of the given kind (ADR-018): 6 if a lock is held, 5 if the repository
@@ -224,7 +232,8 @@ impl Error {
         match self {
             Self::Init(InitError::NotDurable { .. })
             | Self::Track(TrackError::NotDurable { .. })
-            | Self::RegisterNotWritten(_) => 3,
+            | Self::RegisterNotWritten(_)
+            | Self::CallNotRecorded(_) => 3,
             // The take-over is made, but not flushed; the command stopped there.
             error
                 if matches!(
@@ -279,6 +288,7 @@ impl Error {
             Self::LogRefs(RefError::NoWorkingCopy { .. }) => 5,
             Self::LogRefs(error) => by_kind(error.kind()),
             Self::OpLog(error) => by_kind(error.kind()),
+            Self::CallLog(error) => by_kind(error.kind()),
             Self::OpLogUnchecked { .. } => by_kind(FailureKind::Damaged),
             Self::OpLogRefs(error) => by_kind(error.kind()),
             Self::Purge(error) => by_kind(error.kind()),
@@ -386,6 +396,12 @@ impl fmt::Display for Error {
             Self::ApplyPurge(error) => error.fmt(f),
             Self::FollowPurge(error) => error.fmt(f),
             Self::OpLog(error) => error.fmt(f),
+            Self::CallLog(error) => error.fmt(f),
+            Self::CallNotRecorded(error) => write!(
+                f,
+                "the operation ran and may have changed the repository or a hub, but its call was \
+                 not recorded: {error}"
+            ),
             Self::OpLogUnchecked { number, reason } => write!(
                 f,
                 "the link of the oldest shown entry to entry {number} cannot be checked, as the \
