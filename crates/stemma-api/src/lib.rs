@@ -15,6 +15,9 @@
 //! client of `stemma-remote` to the network operations of the core (ADR-022, as amended by
 //! ADR-034). It writes JSON by hand and parses none.
 //!
+//! The writer of the call log of the agent interface ([`calls`], ADR-037) is part of the layer:
+//! the MCP adapter opens it, the CLI does not, so a command of the CLI writes no entry there.
+//!
 //! An operation keeps no state between two calls (decision 6): each call opens the repository and
 //! runs as one command of the CLI would. The two warnings of [`discover`] and the warnings that an
 //! operation gives while it runs go to the standard error stream, as on the command line.
@@ -32,6 +35,7 @@ pub mod activity;
 pub mod anchor;
 pub mod anchors;
 pub mod branch;
+pub mod calls;
 pub mod check;
 pub mod commit;
 pub mod error;
@@ -40,6 +44,7 @@ pub mod lease;
 pub mod log;
 pub mod namespace;
 pub mod network;
+pub mod op_calls;
 pub mod op_log;
 pub mod pr;
 pub mod purge;

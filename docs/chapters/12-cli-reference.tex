@@ -289,10 +289,10 @@ verlangen einen Akteur,
 obwohl sie nichts schreiben; sie prüfen ihn, bevor sie das Repository öffnen.
 Einen Akteur verlangen auch \type{diff} mit zwei Kennungen, \type{pr submit}, \type{pr show} mit
 \type{--remote}, \type{activity}, \type{remote visibility} und \type{register cosign}.
-Ohne Akteur laufen \type{log}, \type{op log}, \type{op verify}, \type{op anchor}, die Listenformen
-von \type{branch} und \type{tag}, \type{worktree list}, \type{pr list}, \type{pr show} ohne
-\type{--remote}, \type{check list}, \type{lease show}, \type{remote list}, \type{remote verify}
-und alle Befehle unter \type{account} und \type{namespace}.
+Ohne Akteur laufen \type{log}, \type{op log}, \type{op calls}, \type{op verify}, \type{op anchor},
+die Listenformen von \type{branch} und \type{tag}, \type{worktree list}, \type{pr list},
+\type{pr show} ohne \type{--remote}, \type{check list}, \type{lease show}, \type{remote list},
+\type{remote verify} und alle Befehle unter \type{account} und \type{namespace}.
 Eine Akteur-Zeile in falscher Form endet wie ein fehlender Akteur mit Exit-Code 1,
 nicht mit Exit-Code 2.
 
@@ -325,6 +325,8 @@ Bei einem Fehler schreibt der Befehl kein JSON; es gelten der Exit-Code
 und die Meldung auf der Fehlerausgabe.
 Hat ein Befehl sein Ergebnis und scheitert nur das Sichern oder das Schreiben (Exit-Code 3),
 steht sein Objekt vor dem Fehler auf der Standardausgabe.
+Ebenso bei einem \type{fetch}, dessen Journal liegen blieb,
+und bei einem \type{clone}, nach dem ein späterer Schritt scheiterte.
 Ein anderes Exit-Code 3, etwa bei einem \type{commit}, der nur einen Zeiger bewegte,
 schreibt kein Objekt, denn es gibt noch kein Ergebnis.
 Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass der Befehl
@@ -3041,6 +3043,85 @@ stemma op log -n 5 -C projekt
 stemma op log --json | head -1
 \stoptyping
 
+\section{op calls}
+
+Zeigt das \gl{call-log} der Agenten-Schnittstelle (\adr{037}), die neuesten Einträge zuerst.
+Einen Eintrag schreibt nur der MCP-Server, für jeden Aufruf eines Werkzeugs;
+die Kommandozeile schreibt keinen, auch nicht für diesen Befehl.
+Solange der Server nicht gebaut ist, ist das Log leer
+(\in{Abschnitt}[sec:call-log]).
+
+\starttyping
+stemma op calls [-C VERZEICHNIS] [-n ANZAHL] [--session SESSION] [--actor ID]
+                [--process PROZESS] [--json]
+\stoptyping
+
+\startitemize
+\item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories:
+das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktuelle.
+\item {\bf \type{-n}, \type{--limit} ANZAHL:} Wie viele Einträge der Befehl zeigt,
+nach den Filtern. Standard ist 20. Null ist ein Aufruffehler (Exit-Code 2).
+\item {\bf \type{--session} SESSION:} Nur die Aufrufe eines Agenten mit dieser Session.
+\item {\bf \type{--actor} ID:} Nur die Aufrufe des Akteurs mit dieser Kennung,
+eines Menschen oder eines Agenten.
+Anders als bei den übrigen Befehlen ist \type{--actor} hier ein Filter:
+Der Befehl hat keinen Akteur und liest \type{STEMMA_ACTOR} nicht.
+\item {\bf \type{--process} PROZESS:} Nur die Aufrufe des Prozesses mit dieser Kennung,
+32 hexadezimale Ziffern in Kleinbuchstaben; eine andere Form ist ein Aufruffehler (Exit-Code 2).
+\item {\bf \type{--json}:} Schreibt je Eintrag ein JSON-Objekt pro Zeile statt Text.
+\stopitemize
+
+Der Befehl liest nur, braucht keinen Akteur und nimmt keine Sperre.
+Er liest alle Einträge und prüft die Kette vom ersten Eintrag bis zur Spitze \type{calls-tip},
+bevor er etwas ausgibt; ein Schaden irgendwo im Log beendet ihn also ohne Ausgabe.
+Ein Repository ohne Aufrufprotokoll hat keine Einträge, und der Befehl gibt nichts aus.
+
+{\bf Textform.} Pro Eintrag steht eine Zeile mit Nummer, Zeit (UTC), Akteur, Operation,
+Exit-Code der Antwort und Dauer.
+Eine eingerückte Zeile nennt den Prozess, die Bindung beim Start
+(\type{key} mit dem Fingerabdruck des Schlüssels, \type{entry} oder \type{claim})
+und, bei einem verknüpften Worktree, dessen Namen.
+Es folgen die Argumente, die angegeben wurden, ein Wert, der nicht festgehalten wird,
+als \type{-}, und die Nummern der Einträge des Operation Log, die der Aufruf schrieb.
+Die letzten beiden Zeilen fehlen, wenn sie leer wären.
+
+\starttyping
+2  2026-12-29T09:21:00Z  agent a1 model=m1 session=s1 sponsor=mia  log  code 0  3 ms
+    process 9b2e41f07c5d4a8e3f61b0c2d7e9a154  binding claim
+    arguments limit 5
+1  2026-12-29T09:20:00Z  agent a1 model=m1 session=s1 sponsor=mia  commit  code 0  42 ms
+    process 9b2e41f07c5d4a8e3f61b0c2d7e9a154  binding claim
+    arguments message -
+    oplog 418-419
+\stoptyping
+
+{\bf JSON-Form.} Ein Objekt pro Eintrag mit \type{schema}, \type{number}, \type{time}
+(Sekunden seit der Unix-Epoche), \type{actor}, \type{previous} (der Hash des Eintrags davor,
+\type{null} beim ersten), \type{process}, \type{binding}, \type{worktree} (\type{null} für die
+Wurzel), \type{operation}, \type{arguments} (eine Liste von Objekten mit \type{name} und
+\type{value}, \type{null} für einen Wert, der nicht festgehalten wird), \type{code},
+\type{duration_ms} und \type{oplog} (eine Liste von Bereichen, je erste und letzte Nummer).
+
+{\bf Exit-Codes.} 0, wenn der Befehl die Einträge gezeigt hat, auch keine.
+5, wenn das Log beschädigt ist: ein fremder Name in \type{calls/}, eine Lücke,
+ein Eintrag, der nicht kanonisch ist oder eine unbekannte Zeile hat,
+ein Eintrag, der den Hash des vorigen nicht nennt,
+oder eine Spitze, die vor dem Log steht oder einen anderen Hash nennt.
+Die Meldung nennt die Datei und den Schritt von Hand:
+Kein Befehl repariert das Log; wer den Verlust verstanden hat, schiebt \type{calls/} und
+\type{calls-tip} beiseite, und der nächste Aufruf beginnt ein neues Log.
+1, wenn eine Datei nicht gelesen oder die Ausgabe nicht geschrieben werden kann,
+und für ein Verzeichnis, das kein Repository ist.
+Schliesst der Leser der Ausgabe die Pipe früh, endet der Befehl ohne Meldung mit Exit-Code 0.
+
+{\bf Beispiele.}
+
+\starttyping
+stemma op calls
+stemma op calls --session s1 -n 50
+stemma op calls --process 9b2e41f07c5d4a8e3f61b0c2d7e9a154 --json
+\stoptyping
+
 \section{op verify}
 
 Prüft die Hash-Kette des ganzen Operation Logs (\adr{011}),
@@ -3765,7 +3846,8 @@ sonst der aller Remotes mit diesem Repository, wenn sie sich einig sind.
 So gibt ein Reviewer einen geholten Pull Request ohne eigenen Branch frei,
 und \type{list} zählt dessen Freigaben ebenso.
 Ein lokaler Branch geht vor, auch wenn \type{--remote} ein Remote nennt.
-Für \type{merge} braucht der Klon den Branch dagegen noch.
+Ebenso liest \type{merge} über einen Hub den Kopf ohne lokalen Branch aus der Remote-Referenz
+des Remotes, auf das der Merge geht (siehe unten).
 Wer den Pull Request öffnete oder einen Commit darin schrieb, gibt ihn nicht selbst frei.
 Die Signatur der Freigabe ist Teil ihrer Erklärung; eine Beweisdatei schreibt der Befehl nicht.
 \type{merge} führt den Pull Request durch das Merge-Gate (\adr{019}): Das Gate mergt den Branch auf
@@ -3961,6 +4043,9 @@ denn sonst hätte das lokale \type{main} einen Commit, den der Hub nicht hat.
 Vorbedingungen: ein Remote mit diesem Repository und einem festgehaltenen Schlüssel,
 \type{--key}, kein \type{--level},
 und ein lokales \type{main}, das die Spitze des Hubs oder ein Vorfahre von ihr ist, oder keins.
+Einen lokalen Branch des Pull Request braucht der Befehl nicht:
+Fehlt er, ist der Kopf der Commit von \type{remotes/REMOTE/heads/BRANCH} dieses Remotes,
+wie ihn der \type{fetch} des Versuchs brachte; ein lokaler Branch geht vor.
 Der Befehl holt wie \type{fetch},
 beurteilt die Änderung auf der Spitze \type{T} von \type{main} auf dem Hub
 nach der Policy und dem Register von \type{T} und den Erklärungen des Klons,
@@ -3990,6 +4075,9 @@ Exit-Code 1, ohne dass etwas gesendet oder geschrieben ist:
 kein passendes Remote, ein fehlendes \type{--key} oder ein angegebenes \type{--level}.
 Exit-Code 1 auch, ohne dass ein Ref-Update gesendet ist,
 für ein lokales \type{main} mit Commits, die der Hub nicht hat,
+für einen lokalen Branch oder eine Remote-Referenz, die nicht den Kopf des Pull Request nennt,
+etwa weil ein Push den Branch auf dem Hub weiterbewegte oder löschte
+(\type{has another head than its opening names}),
 für einen Kopf oder ein lokales \type{main}, das Commits erreicht, die ein Purge auf dem Hub
 entfernte, dem der Klon noch nicht gefolgt ist (statt der Meldung über ein lokales \type{main}
 neben dem Hub),
@@ -5096,6 +5184,10 @@ Commits, eine Zeile mit dem Fingerabdruck wie bei \type{remote add} und eine Zei
 \type{main}. {\bf JSON-Form.} \type{schema}, \type{directory}, \type{remote}, \type{address},
 \type{repository}, \type{fingerprint}, \type{expected}, \type{references}, \type{commits} und
 \type{branch} (\type{main} oder \type{null}).
+Nur in einem Objekt vor Exit-Code 3 können \type{repository} und \type{fingerprint}
+\type{null} sein: Die Konfiguration des Remote liess sich nach dem Klon nicht lesen,
+oder sie hält keinen Schlüssel; dann ist nur \type{fingerprint} \type{null}.
+\type{branch} ist dort \type{null}, wenn der Branch \type{main} nicht angelegt wurde.
 
 {\bf Fehler.}
 
@@ -5117,6 +5209,11 @@ ein späterer Aufruf kann gelingen.
 der Fetch oder der Branch \type{main} kam nicht zu Ende, oder die Ausgabe liess sich nicht
 schreiben. Das Verzeichnis bleibt; ein \type{fetch} dort setzt fort, und die Meldung nennt den
 Aufruf \type{switch}, der \type{main} anlegt.
+Hat der Fetch stattgefunden und blieb nur sein Journal \type{fetch-pending} liegen,
+oder scheitert erst ein Schritt nach dem Fetch, das Lesen des Remote, seines Schlüssels oder
+der Remote-Referenz \type{main} oder das Anlegen von \type{main},
+schreibt der Befehl zuerst sein Ergebnis, als Text oder als JSON-Objekt, und dann den Fehler.
+Die Textform lässt dann weg, was fehlt.
 Fehlt die Konfiguration des Remote, etwa weil schon das Sichern scheiterte, sagt die Meldung,
 dass das Verzeichnis zu löschen und der Klon zu wiederholen ist.
 \stopitemize
@@ -5225,7 +5322,10 @@ Wurde das Repository auf dem Hub umbenannt, endet \type{fetch} mit Exit-Code 1, 
 behält seine Adresse; die Meldung nennt die neue Adresse und die Aufrufe
 \type{remote remove} und \type{remote add}, mit denen ein Mensch der Umbenennung folgt.
 Exit-Code 3: Der Eintrag steht im Log, und nicht alle Remote-Referenzen bewegten sich, oder das
-Journal blieb liegen; ein zweiter Aufruf beendet es. Exit-Code 5: ein Schaden im Repository.
+Journal blieb liegen; ein zweiter Aufruf beendet es.
+Blieb nur das Journal liegen, hat der Fetch stattgefunden: Der Befehl schreibt zuerst sein
+Ergebnis, als Text oder als JSON-Objekt, und dann den Fehler, der \type{fetch-pending} nennt.
+Exit-Code 5: ein Schaden im Repository.
 
 {\bf Wiederholen.} \type{fetch} lässt sich nach Erfolg, Fehler und Absturz wiederholen.
 

@@ -5,7 +5,9 @@
 Accepted, implemented. Decided by the author on 2026-10-27 in STEMMA-98 and
 implemented with the exit codes 5 and 6 and `--json` (PR #162). A change of an exit code that
 scripts rely on is level 2 under ADR-004, so the change that implements it needs two agents and
-a human maintainer.
+a human maintainer. ADR-037 (accepted on 2026-12-28) amends it in one point, a further case of
+code 3: a call of the agent interface that changed something, but whose entry in the call log
+could not be written (decision 5 there).
 
 ## Context
 

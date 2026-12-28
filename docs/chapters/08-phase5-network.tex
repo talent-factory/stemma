@@ -1743,6 +1743,16 @@ Code aus.
 Ein Prüfergebnis ist die Erklärung eines Akteurs aus dem Register, und niemand beweist den Lauf.
 Im Kern ist das \type{Repository::merge_gate_remote}.
 
+Den Kopf des Pull Request liest \type{pr merge} aus dem lokalen Branch seines Namens.
+Fehlt der Branch, nimmt es wie \type{pr approve} die Remote-Referenz
+\type{remotes/<Remote>/heads/<Branch>} des Remote, auf das der Merge geht.
+Wer einen Pull Request nur geholt hat, mergt ihn so, ohne den Branch anzulegen;
+ein lokaler Branch geht aber vor.
+Nennt der Kopf, den der Klon so liest, nicht den Kopf, den der Pull Request festhält, etwa weil
+ein Push den Branch auf dem Hub weiterbewegt hat, lehnt der Kern ab, bevor er $M$ baut, und
+sendet nichts.
+Eine Reparatur prüft den Kopf unter der Sperre der Referenzen noch einmal.
+
 Das lokale \type{main} nennt so nie ein $M$, das der Hub nicht angenommen hat.
 Es bewegt sich nur, wenn es noch den Wert vom Beginn des Versuchs hat, und wie beim lokalen
 Gate auch dann, wenn ein anderer Worktree es ausgecheckt hat.
@@ -4107,8 +4117,9 @@ Daniel soll sie danach über den Hub nach \type{main} bringen.
 {\bf Die Befehle.}
 Ana schreibt das Ergebnis ihrer Prüfung für den Kopf des Pull Request, auf der Spitze von
 \type{main}, wie sie der Hub hat.
-Einen lokalen Branch braucht sie dafür nicht: Fehlt er, lesen \type{pr list} und
-\type{pr approve} den Kopf aus der Remote-Referenz \type{remotes/origin/heads/feat}.
+Einen lokalen Branch braucht sie dafür nicht: Fehlt er, lesen \type{pr list},
+\type{pr approve} und \type{pr merge} den Kopf aus der Remote-Referenz
+\type{remotes/origin/heads/feat}.
 Ana legt ihn trotzdem an, weil sie die Änderung in ihrem Arbeitsverzeichnis ansehen will:
 
 \starttyping

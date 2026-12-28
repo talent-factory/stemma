@@ -1325,6 +1325,12 @@ impl LockFile {
     }
 }
 
+/// The name of this host as a lock file names it, for the tests of other modules.
+#[cfg(test)]
+pub(crate) fn tests_host_name() -> Option<&'static str> {
+    host_name()
+}
+
 /// Whether a host name can stand on a line of a lock file: printable ASCII without spaces.
 fn valid_host(host: &str) -> bool {
     !host.is_empty() && host.len() <= 255 && host.bytes().all(|byte| byte.is_ascii_graphic())
@@ -1429,6 +1435,218 @@ fn create_lock_file(path: &Path) -> Result<Option<fs::File>, RefError> {
         Ok(file) => Ok(Some(file)),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
         Err(error) => Err(io_error("create the lock file", path)(error)),
+    }
+}
+
+/// Where a lock lies: the lock file and its guard, which stays (ADR-008). The lock of the
+/// references lies at `refs.lock`, the one of the call log at `calls.lock` (ADR-037).
+#[derive(Debug, Clone)]
+pub(crate) struct LockSite {
+    /// The lock file, which exists while the lock is held.
+    pub(crate) lock: PathBuf,
+    /// The guard, on which the holder holds a lock of the operating system.
+    pub(crate) guard: PathBuf,
+}
+
+/// A lock of its own at a site other than the references, such as the lock of the call log
+/// (ADR-037). It is made and taken over as the lock of the references is, with its guard, and
+/// there is no journal of a purge that keeps it. It is released when the value is dropped.
+#[must_use]
+pub(crate) struct SiteLock {
+    _lock: Lock,
+}
+
+/// Takes the lock at the site, and takes a lock over that a process of this host left when it
+/// ended (ADR-008).
+///
+/// # Errors
+///
+/// Returns [`RefError::Locked`] if it is held, by another process or already by this one, or if
+/// its holder cannot be judged (a lock without a guard, or one that names another host), and
+/// [`RefError::Io`] if the lock file cannot be made.
+pub(crate) fn lock_site(site: &LockSite) -> Result<SiteLock, RefError> {
+    acquire(site, Takeover::Stale, &|| Ok(false)).map(|lock| SiteLock { _lock: lock })
+}
+
+/// Makes the lock file at the site and holds its guard (ADR-008); see [`FsRefStore::acquire`] for
+/// the rules of the takeover. `purge_pending` says whether the journal of a purge exists: with
+/// [`Takeover::Stale`], a lock that a purge left behind is then kept. [`lock_site`] passes a site
+/// without a journal.
+fn acquire(
+    site: &LockSite,
+    takeover: Takeover,
+    purge_pending: &dyn Fn() -> Result<bool, RefError>,
+) -> Result<Lock, RefError> {
+    let path = site.lock.clone();
+    let host = host_name();
+
+    // The list is held from the file to its entry, so an interruption sees either both or none.
+    let mut held = held_locks();
+    let locked = |holder| RefError::Locked {
+        path: path.clone(),
+        holder,
+    };
+    if held_here(site, &held) {
+        return Err(locked(LockHolder::ThisProcess));
+    }
+    let guard = match host {
+        Some(_) => guard(site)?,
+        None => Err("the name of this host is not known".to_owned()),
+    };
+    let token = match (&guard, host) {
+        (Ok(_), Some(host)) => format!(
+            "{LOCK_HEADER}\nhost {host}\npid {}\ntoken {}\n",
+            std::process::id(),
+            unique_temp_name()
+        ),
+        _ => unique_temp_name(),
+    };
+    let mut file = match create_lock_file(&path)? {
+        Some(file) => file,
+        None => {
+            let found = LockFile::read(&path)?;
+            let gone = found.is_none() && !exists(&path)?;
+            let replace = match (&guard, found) {
+                // The holder removed it in between; the file is made anew.
+                _ if gone => false,
+                // Without the guard nothing tells whether the holder runs. A purge without a
+                // guard leaves a file of another form, which `--resume` and `--abort` replace.
+                (Err(_), None) if takeover == Takeover::Any => true,
+                (Err(reason), _) => {
+                    return Err(locked(LockHolder::Unverified {
+                        reason: reason.clone(),
+                    }))
+                }
+                (Ok(_), Some(found)) if Some(found.host.as_str()) != host => {
+                    return Err(locked(LockHolder::Elsewhere {
+                        host: found.host,
+                        process: found.process,
+                    }))
+                }
+                // A purge that stopped keeps its lock for `--resume` or `--abort`;
+                // [`FsRefStore::lock`] reports the purge.
+                (Ok(_), Some(_)) if takeover == Takeover::Stale && purge_pending()? => {
+                    return Err(locked(LockHolder::Unknown))
+                }
+                // Left by a process of this host that ended, also one that had the ID of this
+                // process: this process holds no lock here, as [`HELD`] shows.
+                (Ok(_), Some(_)) => true,
+                (Ok(_), None) if takeover == Takeover::Any => true,
+                (Ok(_), None) => return Err(locked(LockHolder::Unknown)),
+            };
+            if replace {
+                match fault::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(io_error("remove the lock file", &path)(error)),
+                }
+            }
+            // A command without the guard may make the file in between; it holds it then.
+            create_lock_file(&path)?.ok_or_else(|| locked(LockHolder::Running { process: None }))?
+        }
+    };
+    // The lock exists now. If the token cannot be written, the lock is removed again, and the
+    // error is reported.
+    if let Err(error) = file.write_all(token.as_bytes()) {
+        let _ = fault::remove_file(&path);
+        return Err(io_error("write the lock file", &path)(error));
+    }
+    held.push((path.clone(), token.clone()));
+    Ok(Lock {
+        path,
+        token,
+        guard: guard.ok(),
+    })
+}
+
+/// Whether this process holds the lock of the site already, under any spelling of the path of
+/// its directory.
+fn held_here(site: &LockSite, held: &[(PathBuf, String)]) -> bool {
+    let path = &site.lock;
+    // Each path keeps its own file name, so that the lock of the call log is never taken for the
+    // lock of the references in the same directory.
+    let canonical = |lock: &Path| {
+        let name = lock.file_name()?;
+        lock.parent()
+            .and_then(|dir| fs::canonicalize(dir).ok())
+            .map(|dir| dir.join(name))
+    };
+    held.iter().any(|(other, _)| {
+        other == path || canonical(other).is_some_and(|other| Some(other) == canonical(path))
+    })
+}
+
+/// Opens the guard of the lock and takes the lock of the operating system on it, or returns
+/// why it cannot: the guard cannot be opened, or cannot be locked for another reason than a
+/// holder, as on a file system without locks of files. The lock is then made in the form of
+/// an older version, which no command takes over, so that a guard that fails costs the
+/// takeover and never the exclusion; the reason is reported if another command finds the
+/// lock while this one cannot take the guard.
+///
+/// # Errors
+///
+/// Returns [`RefError::Locked`] with [`LockHolder::Running`] if a running process holds the
+/// guard. A guard that is held while no lock file exists is tried again for up to
+/// [`GUARD_RELEASE_LIMIT`] first, since a child of a holder that just released the lock may
+/// still share it; the caller holds [`HELD`] meanwhile, so a release in another thread of this
+/// process waits as long. A guard that cannot be opened, such as one that another user made
+/// and this one may only read, is no error: the lock is made without it.
+fn guard(site: &LockSite) -> Result<Result<fs::File, String>, RefError> {
+    guard_inspecting(site, GUARD_RELEASE_LIMIT, &exists)
+}
+
+/// [`guard`] with the limit and the inspection of the lock file given, so that a test can
+/// wait longer or shorter than [`GUARD_RELEASE_LIMIT`] and make the inspection fail.
+fn guard_inspecting(
+    site: &LockSite,
+    limit: Duration,
+    inspect: &dyn Fn(&Path) -> Result<bool, RefError>,
+) -> Result<Result<fs::File, String>, RefError> {
+    let path = &site.guard;
+    // A lock of the operating system needs no right to write.
+    let opened = fault::open_or_create(path);
+    let file = match opened {
+        Ok(file) => file,
+        Err(error) => {
+            return Ok(Err(format!(
+                "`{}` cannot be opened: {error}",
+                path.display()
+            )))
+        }
+    };
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Ok(file)),
+            Err(fs::TryLockError::WouldBlock) => {
+                // Without a lock file the guard may be held a moment past a release
+                // ([`GUARD_RELEASE_LIMIT`]). A holder that runs makes its file right after
+                // the guard, so a file that is there, or one that cannot be inspected, is
+                // reported at once.
+                let absent = matches!(inspect(&site.lock), Ok(false));
+                if absent && start.elapsed() < limit {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                return Err(RefError::Locked {
+                    path: site.lock.clone(),
+                    holder: LockHolder::Running {
+                        // A detail of the message: a file that cannot be read names no
+                        // process.
+                        process: LockFile::read(&site.lock)
+                            .ok()
+                            .flatten()
+                            .map(|lock| lock.process),
+                    },
+                });
+            }
+            Err(fs::TryLockError::Error(error)) => {
+                return Ok(Err(format!(
+                    "`{}` cannot be locked: {error}",
+                    path.display()
+                )))
+            }
+        }
     }
 }
 
@@ -1982,182 +2200,34 @@ impl FsRefStore {
     /// Such a command takes no lock over either, except that [`Takeover::Any`] replaces a file of
     /// another form, as `--resume` and `--abort` did before the guard existed.
     fn acquire(&self, takeover: Takeover) -> Result<Lock, RefError> {
-        let path = self.lock_path();
-        let host = host_name();
-        // The list is held from the file to its entry, so an interruption sees either both or none.
-        let mut held = held_locks();
-        let locked = |holder| RefError::Locked {
-            path: path.clone(),
-            holder,
-        };
-        if self.held_here(&held) {
-            return Err(locked(LockHolder::ThisProcess));
+        acquire(&self.site(), takeover, &|| self.purge_pending())
+    }
+
+    /// Where the lock of these references lies: `refs.lock` and its guard.
+    fn site(&self) -> LockSite {
+        LockSite {
+            lock: self.lock_path(),
+            guard: self.guard_path(),
         }
-        let guard = match host {
-            Some(_) => self.guard()?,
-            None => Err("the name of this host is not known".to_owned()),
-        };
-        let token = match (&guard, host) {
-            (Ok(_), Some(host)) => format!(
-                "{LOCK_HEADER}\nhost {host}\npid {}\ntoken {}\n",
-                std::process::id(),
-                unique_temp_name()
-            ),
-            _ => unique_temp_name(),
-        };
-        let mut file = match create_lock_file(&path)? {
-            Some(file) => file,
-            None => {
-                let found = LockFile::read(&path)?;
-                let gone = found.is_none() && !exists(&path)?;
-                let replace = match (&guard, found) {
-                    // The holder removed it in between; the file is made anew.
-                    _ if gone => false,
-                    // Without the guard nothing tells whether the holder runs. A purge without a
-                    // guard leaves a file of another form, which `--resume` and `--abort` replace.
-                    (Err(_), None) if takeover == Takeover::Any => true,
-                    (Err(reason), _) => {
-                        return Err(locked(LockHolder::Unverified {
-                            reason: reason.clone(),
-                        }))
-                    }
-                    (Ok(_), Some(found)) if Some(found.host.as_str()) != host => {
-                        return Err(locked(LockHolder::Elsewhere {
-                            host: found.host,
-                            process: found.process,
-                        }))
-                    }
-                    // A purge that stopped keeps its lock for `--resume` or `--abort`;
-                    // [`lock`](Self::lock) reports the purge.
-                    (Ok(_), Some(_)) if takeover == Takeover::Stale && self.purge_pending()? => {
-                        return Err(locked(LockHolder::Unknown))
-                    }
-                    // Left by a process of this host that ended, also one that had the ID of this
-                    // process: this process holds no lock here, as [`HELD`] shows.
-                    (Ok(_), Some(_)) => true,
-                    (Ok(_), None) if takeover == Takeover::Any => true,
-                    (Ok(_), None) => return Err(locked(LockHolder::Unknown)),
-                };
-                if replace {
-                    match fault::remove_file(&path) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                        Err(error) => return Err(io_error("remove the lock file", &path)(error)),
-                    }
-                }
-                // A command without the guard may make the file in between; it holds it then.
-                create_lock_file(&path)?
-                    .ok_or_else(|| locked(LockHolder::Running { process: None }))?
-            }
-        };
-        // The lock exists now. If the token cannot be written, the lock is removed again, and the
-        // error is reported.
-        if let Err(error) = file.write_all(token.as_bytes()) {
-            let _ = fault::remove_file(&path);
-            return Err(io_error("write the lock file", &path)(error));
-        }
-        held.push((path.clone(), token.clone()));
-        Ok(Lock {
-            path,
-            token,
-            guard: guard.ok(),
-        })
     }
 
-    /// Whether this process holds the lock of these references already, under any spelling of
-    /// the path of the metadata directory.
-    fn held_here(&self, held: &[(PathBuf, String)]) -> bool {
-        let path = self.lock_path();
-        let canonical = |lock: &Path| {
-            lock.parent()
-                .and_then(|dir| fs::canonicalize(dir).ok())
-                .map(|dir| dir.join("refs.lock"))
-        };
-        held.iter().any(|(other, _)| {
-            *other == path || canonical(other).is_some_and(|other| Some(other) == canonical(&path))
-        })
-    }
-
-    /// Opens the guard of the lock and takes the lock of the operating system on it, or returns
-    /// why it cannot: the guard cannot be opened, or cannot be locked for another reason than a
-    /// holder, as on a file system without locks of files. The lock is then made in the form of
-    /// an older version, which no command takes over, so that a guard that fails costs the
-    /// takeover and never the exclusion; the reason is reported if another command finds the
-    /// lock while this one cannot take the guard.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RefError::Locked`] with [`LockHolder::Running`] if a running process holds the
-    /// guard. A guard that is held while no lock file exists is tried again for up to
-    /// [`GUARD_RELEASE_LIMIT`] first, since a child of a holder that just released the lock may
-    /// still share it; the caller holds [`HELD`] meanwhile, so a release in another thread of this
-    /// process waits as long. A guard that cannot be opened, such as one that another user made
-    /// and this one may only read, is no error: the lock is made without it.
-    fn guard(&self) -> Result<Result<fs::File, String>, RefError> {
-        self.guard_within(GUARD_RELEASE_LIMIT)
-    }
-
-    /// [`guard`](Self::guard) with the limit given, so that a test can wait longer or shorter
-    /// than [`GUARD_RELEASE_LIMIT`].
+    /// [`guard`] for the lock of these references, with the limit given, so that a test can wait
+    /// longer or shorter than [`GUARD_RELEASE_LIMIT`].
+    #[cfg(test)]
     fn guard_within(&self, limit: Duration) -> Result<Result<fs::File, String>, RefError> {
-        self.guard_inspecting(limit, &exists)
+        guard_inspecting(&self.site(), limit, &exists)
     }
 
     /// [`guard_within`](Self::guard_within) with the inspection of the lock file given, so that a
     /// test can make it fail.
+    #[cfg(test)]
     fn guard_inspecting(
         &self,
         limit: Duration,
         inspect: &dyn Fn(&Path) -> Result<bool, RefError>,
     ) -> Result<Result<fs::File, String>, RefError> {
-        let path = self.guard_path();
-        // A lock of the operating system needs no right to write.
-        let opened = fault::open_or_create(&path);
-        let file = match opened {
-            Ok(file) => file,
-            Err(error) => {
-                return Ok(Err(format!(
-                    "`{}` cannot be opened: {error}",
-                    path.display()
-                )))
-            }
-        };
-        let start = Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Ok(file)),
-                Err(fs::TryLockError::WouldBlock) => {
-                    // Without a lock file the guard may be held a moment past a release
-                    // ([`GUARD_RELEASE_LIMIT`]). A holder that runs makes its file right after
-                    // the guard, so a file that is there, or one that cannot be inspected, is
-                    // reported at once.
-                    let absent = matches!(inspect(&self.lock_path()), Ok(false));
-                    if absent && start.elapsed() < limit {
-                        std::thread::sleep(Duration::from_millis(2));
-                        continue;
-                    }
-                    return Err(RefError::Locked {
-                        path: self.lock_path(),
-                        holder: LockHolder::Running {
-                            // A detail of the message: a file that cannot be read names no
-                            // process.
-                            process: LockFile::read(&self.lock_path())
-                                .ok()
-                                .flatten()
-                                .map(|lock| lock.process),
-                        },
-                    });
-                }
-                Err(fs::TryLockError::Error(error)) => {
-                    return Ok(Err(format!(
-                        "`{}` cannot be locked: {error}",
-                        path.display()
-                    )))
-                }
-            }
-        }
+        guard_inspecting(&self.site(), limit, inspect)
     }
-
     /// Replaces the file with the content, atomically: the content goes to a temporary file, is
     /// flushed, and is renamed over the file. The file is not made read-only, because Windows
     /// refuses to replace one.

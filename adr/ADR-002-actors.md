@@ -4,6 +4,8 @@
 
 Accepted. Confirmed by the author on 2026-10-24 (STEMMA-9) and implemented in Phase 1.
 The open items move to Phase 4 (agent identities) and to a later phase (a configuration file).
+ADR-037 (accepted on 2026-12-28) amends it in one point: a second role is fixed in the core, as
+for a purge, since only a human prunes the call log (decision 9 there).
 
 ## Decision
 

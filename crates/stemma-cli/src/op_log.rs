@@ -3,6 +3,7 @@
 
 use std::fmt::{Display, Write};
 
+use stemma_core::calls::CallEntry;
 use stemma_core::oplog::{Entry, Outcome, Record, CHECK, REMOTE_PIN};
 
 pub(crate) use stemma_api::op_log::HeadValue;
@@ -29,6 +30,41 @@ pub(crate) fn stubs_text(stubs: &[(u64, u64)]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// An entry of the call log for a person (ADR-037): a line with the number, the time, the actor,
+/// the operation, the exit code, and the duration; an indented line with the process, the
+/// binding, and the worktree of a linked one; a line with the arguments that were given, a value
+/// that is not recorded as `-`; and a line with the entries of the operation log that the call
+/// wrote. The last two are left out when they are empty.
+pub(crate) fn call_text(entry: &CallEntry) -> String {
+    let mut out = format!(
+        "{}  {}  {}  {}  code {}  {} ms\n    process {}  binding {}",
+        entry.number(),
+        utc(entry.time()),
+        entry.actor(),
+        entry.operation(),
+        entry.code(),
+        entry.duration_ms(),
+        entry.process(),
+        entry.binding()
+    );
+    if let Some(worktree) = entry.worktree() {
+        let _ = write!(out, "  worktree {worktree}");
+    }
+    out.push('\n');
+    if !entry.arguments().is_empty() {
+        let arguments: Vec<String> = entry
+            .arguments()
+            .iter()
+            .map(|argument| format!("{} {}", argument.name(), argument.recorded().unwrap_or("-")))
+            .collect();
+        let _ = writeln!(out, "    arguments {}", arguments.join(", "));
+    }
+    if !entry.oplog().is_empty() {
+        let _ = writeln!(out, "    oplog {}", stubs_text(entry.oplog()));
+    }
+    out
 }
 
 /// An entry for a person: a line with the number, the time, the actor, and the operation, then

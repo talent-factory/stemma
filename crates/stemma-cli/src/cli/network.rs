@@ -25,6 +25,7 @@ use clap::{Args, Subcommand};
 use stemma_api as api;
 pub(super) use stemma_api::network::{count, hub_of, moved_refs, NetworkError};
 use stemma_core::oplog::Entry;
+use stemma_core::refs::RefKind;
 use stemma_core::remote::{CaFile, RemoteAddress, RemoteName, RemoteRef};
 use stemma_core::repository::{Fetched, RemoteSetup};
 use stemma_core::signature::KeyFingerprint;
@@ -294,6 +295,25 @@ pub(super) fn write_out(
     }
 }
 
+/// Writes the result of a command and then reports `late`, the failure of a step after the
+/// result existed, with its code (ADR-034, decision 2): a script reads the result before it sees
+/// the error. A result that could not be written is named after `late`.
+fn write_then_late(
+    out: &mut dyn Write,
+    text: &str,
+    made: Option<u64>,
+    late: Option<NetworkError>,
+) -> Result<(), CliError> {
+    let written = write_out(out, text, made);
+    match (late, written) {
+        (None, written) => written,
+        (Some(late), Ok(())) => Err(late.into()),
+        (Some(late), Err(error)) => Err(late
+            .reworded(|message| format!("{message}; and {error}"))
+            .into()),
+    }
+}
+
 // `remote`.
 
 pub(super) fn remote(command: RemoteCommand, out: &mut dyn Write) -> Result<(), CliError> {
@@ -489,11 +509,17 @@ pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError
     } else {
         fetched_text(&fetched.remote, &fetched.fetched)
     };
-    write_out(
-        out,
-        &text,
-        fetched.fetched.entry.as_ref().map(Entry::number),
-    )
+    // A late failure is reported after the result, with its code (ADR-034, decision 2).
+    let entry = fetched.fetched.entry.as_ref().map(Entry::number);
+    write_then_late(out, &text, entry, fetched.late)
+}
+
+/// Whether the fetch of a clone brought the remote reference `main`, which a new clone has only
+/// if the hub has `main`.
+fn hub_has_main(fetched: &Fetched) -> bool {
+    moved_refs(fetched).iter().any(|(name, _, new)| {
+        new.is_some() && name.kind == RefKind::Branch && name.name.as_str() == "main"
+    })
 }
 
 /// `clone`: the operation is [`api::network::clone`].
@@ -510,36 +536,48 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
     } else {
         let mut text = format!(
             "Cloned {} into `{}`: {}, {}.\n",
-            cloned.config.address,
+            cloned.address,
             cloned.directory.display(),
             count(moved_refs(&cloned.fetched).len(), "remote reference"),
             count(cloned.fetched.received.commits as usize, "commit")
         );
-        text.push_str(&fingerprint_text(&cloned.fingerprint, cloned.expected));
+        if let Some(fingerprint) = &cloned.fingerprint {
+            text.push_str(&fingerprint_text(fingerprint, cloned.expected));
+        }
         match &cloned.main {
             Some(upstream) => {
                 text.push_str(&format!("The branch `main` starts at `{upstream}`.\n"));
             }
+            // The hub has `main`, and a step after the clone failed: its error names the way.
+            None if hub_has_main(&cloned.fetched) => {}
             None => text.push_str("The hub has no `main`, so no local branch is made.\n"),
         }
         text
     };
     // The clone is made: a result that cannot be written is code 3. A closed pipe is none, as
     // the directory names the clone.
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(error) => Err(api::network::Cloned::incomplete(
-            &cloned.directory,
-            &format!("the result could not be written: {error}"),
-        )
-        .into()),
-        Ok(()) => Ok(()),
+    let written = match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => None,
+        Err(error) => Some(format!("the result could not be written: {error}")),
+        Ok(()) => None,
+    };
+    // A late failure is reported after the result, with its code (ADR-034, decision 2).
+    match (cloned.late, written) {
+        (None, None) => Ok(()),
+        (None, Some(what)) => {
+            Err(api::network::Cloned::incomplete(&cloned.directory, &what).into())
+        }
+        (Some(late), None) => Err(late.into()),
+        (Some(late), Some(what)) => Err(late
+            .reworded(|message| format!("{message}; and {what}"))
+            .into()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::ExitCode;
     use stemma_api::network::{default_directory, fetched_json, read_public_key, unjudged_warning};
     use stemma_core::repository::UnjudgedPurge;
     use stemma_core::signature::PublicKey;
@@ -712,6 +750,44 @@ mod tests {
             )),
             "{json}"
         );
+    }
+
+    /// A writer that fails every write with `kind`.
+    struct Failing(io::ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(self.0))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::from(self.0))
+        }
+    }
+
+    /// A late failure is reported after the result, also when the result cannot be written or
+    /// the pipe closed (ADR-034, decision 2, STEMMA-485).
+    #[test]
+    fn a_late_failure_stands_whether_or_not_the_result_was_written() {
+        let late = || Some(NetworkError::incomplete("the journal stayed"));
+        let error = write_then_late(&mut Vec::new(), "result\n", Some(7), late()).unwrap_err();
+        assert_eq!(error.exit_code(), ExitCode::from(3));
+        assert_eq!(error.to_string(), "the journal stayed");
+        let mut failing = Failing(io::ErrorKind::PermissionDenied);
+        let error = write_then_late(&mut failing, "result\n", Some(7), late()).unwrap_err();
+        assert_eq!(error.exit_code(), ExitCode::from(3));
+        let text = error.to_string();
+        assert!(
+            text.starts_with(
+                "the journal stayed; and entry 7 is written, but the result could \
+                 not be written"
+            ),
+            "{text}"
+        );
+        let mut closed = Failing(io::ErrorKind::BrokenPipe);
+        let error = write_then_late(&mut closed, "result\n", Some(7), late()).unwrap_err();
+        assert_eq!(error.to_string(), "the journal stayed");
+        assert!(write_then_late(&mut closed, "result\n", Some(7), None).is_ok());
     }
 
     #[test]

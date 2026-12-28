@@ -22,8 +22,9 @@ mit \gl[actor]{Akteur}, Modell und Session (\adr{037}).
 
 Gebaut ist die API-Schicht für alle Befehle der Kommandozeile (\adr{034});
 ein JSON-Objekt haben in ihr die Befehle, die \type{--json} haben.
-Die übrigen Entscheidungen stehen in \adr{035} bis \adr{040} im Status
-\quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
+Gebaut ist auch das Aufrufprotokoll mit seinem Schreiber und \type{stemma op calls} (\adr{037}).
+Die übrigen Entscheidungen stehen in \adr{035}, \adr{036} und \adr{038} bis \adr{040}
+im Status \quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
 und der Server, der die Schicht einem Agenten anbietet, ist noch nicht gebaut.
 Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
 und die Befehle kommen mit ihrer Umsetzung in \in{Anhang}[chap:cli].
@@ -71,9 +72,12 @@ Ein Befehl ohne \type{--json}, etwa \type{switch}, \type{pr merge} oder \type{le
 hat in der Schicht seine Anfrage und seinen Ergebnistyp, aber noch kein JSON-Objekt;
 das bekommt er mit dem Werkzeug, das ihn anbietet.
 
-Ein Ergebnis, das besteht, aber nicht dauerhaft ist, gibt die Schicht als Ergebnis zurück,
+Ein Ergebnis, das besteht, aber nicht dauerhaft oder nicht abgeschlossen ist,
+gibt die Schicht als Ergebnis zurück
+und nennt dazu den Exit-Code 3:
 etwa einen Commit, dessen Verzeichnis nicht geschrieben werden konnte,
-und nennt dazu den Exit-Code 3.
+einen Fetch, dessen Journal liegen blieb,
+oder einen Klon, nach dem ein späterer Schritt scheiterte.
 Die Kommandozeile schreibt dann erst das Objekt und endet danach mit diesem Code.
 Ein Befehl mit einer Zeile je Eintrag, \type{log} und \type{op log},
 bekommt seine Einträge einzeln aus der Schicht.
@@ -326,7 +330,11 @@ in den Händen der Umgebung eines Agenten.
 
 \section[sec:call-log]{Das Aufrufprotokoll}
 
-Dieser Abschnitt beschreibt einen Vorschlag (\adr{037}).
+Die Entscheidung ist angenommen (\adr{037}).
+Gebaut sind das Log im Kern, sein Schreiber in der API-Schicht und \type{stemma op calls}.
+Der MCP-Server, der den Schreiber öffnet, die Prüfung der Session bei seinem Start
+und das Kürzen des Logs folgen;
+bis dahin schreibt kein Programm einen Eintrag, und \type{op calls} zeigt ein leeres Log.
 Das Operation Log hält jede Zeigerbewegung fest, aber nichts, was nur gelesen wurde.
 Für einen Agenten ist gerade das Lesen die neue Information,
 etwa wenn er eine Datei liest, die er nicht lesen soll.
@@ -344,7 +352,10 @@ Ihre Schreibvorgänge stehen mit ihrem Akteur im Operation Log,
 und ihre lesenden Befehle haben keinen Akteur.
 
 \startitemize[n]
-\item Vor der Operation prüft der Server, dass das Protokoll einen Eintrag aufnehmen kann.
+\item Vor der Operation prüft der Server, dass das Protokoll einen Eintrag aufnehmen kann:
+Er nimmt die Sperre \type{calls.lock} kurz und gibt sie wieder frei,
+und er liest das Ende des Logs.
+Bleibt die Sperre gehalten, endet der Aufruf mit Exit-Code 6, bevor die Operation läuft.
 Eine Spitze vor dem Log oder ein gebrochenes Glied ist ein Schaden:
 Der Aufruf endet mit Exit-Code 5, und die Operation läuft nicht.
 \item Die Operation läuft.
@@ -353,6 +364,9 @@ Der Aufruf endet mit Exit-Code 5, und die Operation läuft nicht.
 \item Scheitert dieser Schreibvorgang, beantwortet er ein Lesen mit dem Fehlschlag
 des Protokolls und ohne sein Ergebnis, eine gescheiterte Operation mit ihrem eigenen Code
 und eine Änderung mit Exit-Code 3.
+Als Änderung gilt ein Aufruf, der Einträge ins Operation Log schrieb,
+oder ein gelungener Aufruf einer Operation, die auch ohne solchen Eintrag ändert,
+etwa eine Erklärung an einen Hub sendet.
 \stopitemize
 
 Das Protokoll nennt also nie eine Operation als gelaufen, die nicht lief,
@@ -360,8 +374,16 @@ ein Lesen wird erst beantwortet, wenn es festgehalten ist,
 und ein Prozess, der zwischen Operation und Eintrag stoppt, hinterlässt keinen Eintrag;
 ein Schreibvorgang steht dann noch im Operation Log.
 
-Ein Eintrag ist strenger Text, eine Datei je Eintrag, mit dem BLAKE3-Hash des vorigen
-als \gl{hash-chain}:
+Ein Eintrag ist strenger Text, eine Datei je Eintrag von höchstens 64~KiB,
+mit dem BLAKE3-Hash des vorigen als \gl{hash-chain}.
+Neben dem Verzeichnis liegen die Spitze \type{calls-tip}, die Sperre \type{calls.lock}
+mit ihrem Wächter \type{calls.lock.guard} und der Zwischenspeicher \type{calls-tmp/}.
+Eine Sperre, die ein beendeter Prozess liegen liess, übernimmt der nächste Schreiber
+über ihren Wächter, wie bei der Sperre der Referenzen.
+Ist die Sperre gehalten, versucht er es eine Sekunde lang;
+bleibt sie gehalten, endet ein Lesen mit Exit-Code 6 und eine Änderung mit Exit-Code 3,
+wie bei jedem Eintrag, der nach der Operation nicht geschrieben werden kann.
+Ein Leser nimmt jede unbekannte Zeile als Schaden:
 
 \starttyping
 stemma-call 1
@@ -406,7 +428,17 @@ also jede mit \type{:} oder \type{/}.
 Die Session steht in jedem \gl{commit} des Agenten und kann öffentlich werden;
 ein Link auf das Protokoll einer Sitzung würde verraten, wo das ganze Gespräch liegt.
 Gelesen wird das Aufrufprotokoll mit \type{stemma op calls},
-gefiltert nach Session, Akteur oder Prozess.
+gefiltert nach Session, Akteur oder Prozess (\in{Anhang}[chap:cli]).
+Der Befehl prüft die ganze Kette und die Spitze, bevor er etwas zeigt:
+
+\starttyping
+$ stemma op calls -n 1
+17  2026-12-29T09:20:00Z  agent a1 model=m1 session=s1 sponsor=mia  commit  code 0  42 ms
+    process 9b2e41f07c5d4a8e3f61b0c2d7e9a154  binding key SHA256:Xq3…0Ff
+    arguments message -
+    oplog 418-419
+\stoptyping
+
 Kürzen darf es nur ein Mensch, von vorne, und eine Datei \type{calls-start}
 hält fest, ab welchem Eintrag die Kette geprüft wird.
 
@@ -684,7 +716,7 @@ Lesen und Vorschau schreiben nichts in die Aufzeichnung.
 \section[sec:phase6-open]{Offene Fragen}
 
 \startitemize
-\item Die Annahme von \adr{034} bis \adr{040}.
+\item Die Annahme von \adr{035}, \adr{036} und \adr{038} bis \adr{040}.
 Bis dahin ist jeder Abschnitt dieses Kapitels ein Vorschlag.
 \item Ob die API eine eigene Leitung bekommt, etwa HTTP für viele Aufrufe in der Sekunde,
 und wie sich ein Aufrufer dort anmeldet.
@@ -692,8 +724,9 @@ und wie sich ein Aufrufer dort anmeldet.
 damit ein solcher Schlüssel zugelassen werden kann.
 \item Die Zahlen des Aufruflimits, gemessen mit einer echten Sitzung eines Agenten,
 und ob \type{op calls} zeigt, wie viel eines Limits ein Akteur verbraucht hat.
-\item Ob \type{op verify} das Aufrufprotokoll mitprüft, ob seine Spitze je verankert wird
-und ob das Format des Repositorys mit \type{calls/} steigt.
+\item Ob \type{op verify} das Aufrufprotokoll mitprüft und ob seine Spitze je verankert wird.
+Das Format des Repositorys steigt mit \type{calls/} nicht (\adr{009}):
+Ein älteres Programm übergeht das Verzeichnis und verliert nichts.
 \item Ob Werkzeuge wie \type{lease_take} früher kommen,
 damit ein Agent einen Pull Request nach einem Konflikt ohne seinen Menschen neu öffnen kann.
 \item Die Auslieferung über Symposium, sobald \type{stemma-core} auf crates.io liegt.
