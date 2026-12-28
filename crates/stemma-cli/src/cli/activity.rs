@@ -3,7 +3,9 @@
 //! statements of the hub and lists the record entries that the key signed, the statements that
 //! it signed, and the moves of `main` that rested on those statements
 //! (`Repository::key_activity`). It writes nothing, takes no lock of the clone, and proposes
-//! nothing: a revert or a purge stays with the humans.
+//! nothing: a revert or a purge stays with the humans. The operation, its JSON, and its exit
+//! codes are in the layer (`stemma_api::activity`); this module reads the arguments and prints
+//! the report.
 //!
 //! Exit codes (chapter 12): 0 for a report, also an empty one; 1 for a refusal, a failure of
 //! the hub, an unreachable one among them, a key file that cannot be read, a range that is not
@@ -18,17 +20,14 @@ use std::path::PathBuf;
 
 use clap::Args;
 
-use stemma_core::failure::{Classify, FailureKind};
 use stemma_core::protocol::held::{HeldStatement, Range};
 use stemma_core::protocol::record::RecordEntry;
 use stemma_core::remote::RemoteName;
-use stemma_core::repository::{ActivityError, KeyActivity, KeyMove, RestedMove};
-use stemma_core::AllowAll;
+use stemma_core::repository::{KeyActivity, KeyMove};
 
-use super::network::{connect, parse_remote_name, with_status, NetworkError};
-use super::statements::{held_json, hub_error, kind_name, named_remote, short_name, write_out};
-use super::{actor, mask_controls, open, read_public_key, short_id, CliError, ACTOR_ENV};
-use crate::op_log::{quote, JSON_SCHEMA};
+use super::network::{parse_remote_name, NetworkError};
+use super::statements::{kind_name, short_name, write_out};
+use super::{actor, mask_controls, read_public_key, short_id, CliError, ACTOR_ENV};
 
 #[derive(Debug, Args)]
 pub(super) struct ActivityArgs {
@@ -73,7 +72,9 @@ pub(super) struct ActivityArgs {
     public_key: PathBuf,
 }
 
-/// `activity`: reads the record and the statements of the hub and prints the report.
+/// `activity`: reads the record and the statements of the hub and prints the report; the
+/// operation is `stemma_api::activity::activity`. The range and the public key are checked first,
+/// before the actor and the repository.
 pub(super) fn activity(args: ActivityArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let range = Range::try_new(args.from, args.to).map_err(|_| {
         NetworkError::refused(format!(
@@ -83,36 +84,19 @@ pub(super) fn activity(args: ActivityArgs, out: &mut dyn Write) -> Result<(), Cl
             args.to.map_or_else(String::new, |to| format!(" --to {to}"))
         ))
     })?;
-    let key = read_public_key(&args.public_key)?;
-    let who = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let config = named_remote(&repository, &args.remote)?;
-    let mut transport = connect(&config, args.key.as_deref())?;
-    let report = repository
-        .key_activity(&args.remote, &key, range, &mut transport, &who, &AllowAll)
-        .map_err(|error| {
-            let message = error.to_string();
-            match error {
-                // Damage that the hub answered with is exit 5, of the statements as of the
-                // record.
-                damaged if damaged.is_hub_damage() => {
-                    with_status(message, FailureKind::Damaged, &transport)
-                }
-                ActivityError::Read(inner) => hub_error(
-                    &inner,
-                    &args.remote,
-                    &config.address,
-                    &transport,
-                    "nothing was read",
-                ),
-                ActivityError::Store(inner) => NetworkError::of_kind(message, inner.kind()),
-                _ => with_status(message, FailureKind::Other, &transport),
-            }
-        })?;
+    let public_key = read_public_key(&args.public_key)?;
+    let activity = stemma_api::activity::activity(&stemma_api::activity::ActivityRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        key: args.key,
+        remote: args.remote,
+        range,
+        public_key,
+    })?;
     let text = if args.json {
-        json(&args.remote, &report)
+        activity.json()
     } else {
-        human(&args.remote, &report)
+        human(&activity.remote, &activity.report)
     };
     write_out(out, &text)
 }
@@ -222,83 +206,4 @@ fn human(remote: &RemoteName, report: &KeyActivity) -> String {
     }
     text.push_str("Nothing was changed; a revert or a purge is for the humans to decide.\n");
     text
-}
-
-fn entry_json(moved: &KeyMove) -> String {
-    let entry = &moved.entry;
-    let refs: Vec<String> = entry
-        .update()
-        .payload()
-        .moves()
-        .iter()
-        .map(|one| {
-            let or_null =
-                |value: Option<String>| value.map_or_else(|| "null".to_owned(), |v| quote(&v));
-            format!(
-                "{{\"name\":{},\"old\":{},\"new\":{},\"evidence\":{}}}",
-                quote(&one.name().to_string()),
-                or_null(one.old_commit().map(|c| c.to_string())),
-                or_null(one.new_commit().map(|c| c.to_string())),
-                or_null(one.evidence().map(|e| e.to_string()))
-            )
-        })
-        .collect();
-    let gone: Vec<String> = moved.gone.iter().map(|c| quote(&c.to_string())).collect();
-    format!(
-        "{{\"number\":{},\"hash\":{},\"time\":{},\"actor\":{},\"refs\":[{}],\
-         \"checkable\":{},\"gone\":[{}]}}",
-        entry.number(),
-        quote(&entry.hash().to_string()),
-        entry.time(),
-        quote(&entry.actor().to_string()),
-        refs.join(","),
-        moved.checkable(),
-        gone.join(",")
-    )
-}
-
-fn statement_json(held: &HeldStatement) -> String {
-    format!(
-        "{{\"hash\":{},\"kind\":{},\"held\":{}}}",
-        quote(&held.hash().to_string()),
-        quote(&kind_name(held.statement().kind())),
-        held_json(held)
-    )
-}
-
-fn rested_json(rested: &RestedMove) -> String {
-    let on: Vec<String> = rested
-        .statements
-        .iter()
-        .map(|hash| quote(&hash.to_string()))
-        .collect();
-    format!(
-        "{{\"entry\":{},\"evidence\":{},\"statements\":[{}]}}",
-        entry_json(&rested.moved),
-        quote(&rested.evidence.to_string()),
-        on.join(",")
-    )
-}
-
-fn json(remote: &RemoteName, report: &KeyActivity) -> String {
-    let moves: Vec<String> = report.moves.iter().map(entry_json).collect();
-    let statements: Vec<String> = report.statements.iter().map(statement_json).collect();
-    let rested: Vec<String> = report.rested.iter().map(rested_json).collect();
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"key\":{},\"fingerprint\":{},\
-         \"from\":{},\"to\":{},\"last\":{},\"moves\":[{}],\"statements\":[{}],\
-         \"rested\":[{}]}}\n",
-        quote(remote.as_str()),
-        quote(&report.key.to_openssh()),
-        quote(&report.key.fingerprint().to_string()),
-        report.range.first(),
-        report
-            .range
-            .last()
-            .map_or_else(|| "null".to_owned(), |last| last.to_string()),
-        report.last,
-        moves.join(","),
-        statements.join(","),
-        rested.join(",")
-    )
 }

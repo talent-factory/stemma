@@ -1519,6 +1519,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "stemma-api"
+version = "0.5.0"
+dependencies = [
+ "stemma-core",
+ "stemma-remote",
+]
+
+[[package]]
 name = "stemma-cli"
 version = "0.5.0"
 dependencies = [
@@ -1526,6 +1534,7 @@ dependencies = [
  "ctrlc",
  "nix",
  "signal-hook",
+ "stemma-api",
  "stemma-core",
  "stemma-remote",
  "stemma-tui",

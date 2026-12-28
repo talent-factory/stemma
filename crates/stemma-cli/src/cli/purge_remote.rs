@@ -174,7 +174,7 @@ fn failure(
 ) -> CliError {
     let message = error.to_string();
     match error {
-        RemotePurgeError::Plan(inner) => CliError::Purge(inner),
+        RemotePurgeError::Plan(inner) => stemma_api::Error::Purge(inner).into(),
         RemotePurgeError::Planned { source, .. } => {
             NetworkError::of_kind(message, source.kind()).into()
         }

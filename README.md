@@ -13,14 +13,15 @@ Versionskontrollsystem in Rust. API-first, mit Git-artiger CLI, ohne Git-Reposit
 ## Aufbau
 
 - `crates/stemma-core`: Kern (Objekte, Refs, Autorisierung). Alle Oberflächen rufen diesen Kern auf.
-- `crates/stemma-cli`: Kommandozeile, Binary `stemma`.
+- `crates/stemma-api`: API-Schicht (ADR-034): Anfrage, Aufruf des Kerns, Ergebnis und JSON jedes Befehls mit `--json`, die Exit-Codes der Fehlschläge und die Anbindung von `stemma-remote`.
+- `crates/stemma-cli`: Kommandozeile, Binary `stemma`. Sie ruft die Befehle mit `--json` über `stemma-api` auf.
 - `crates/stemma-tui`: Oberfläche im Terminal für `stemma diff --tui` (ratatui).
 - `crates/stemma-remote`: HTTP-Client zum Hub (ureq mit rustls), der den `Transport` des Kerns umsetzt.
 - `docs/`: Buch (ConTeXt), Quellen folgen.
 - `adr/`: Architekturentscheidungen. Siehe `adr/README.md`.
 
-Für Phase 6 sind eine API-Schicht (`stemma-api`) und ein MCP-Server (`stemma-mcp`)
-als eigene Crates vorgeschlagen.
+Für Phase 6 ist ein MCP-Server (`stemma-mcp`) als eigene Crate vorgeschlagen, der die
+API-Schicht als zweiter Aufrufer nutzt.
 
 ## Lizenz
 

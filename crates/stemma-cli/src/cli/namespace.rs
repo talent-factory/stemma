@@ -4,8 +4,9 @@
 //! releases an old name, and sets "private only"; a reader lists the repositories and the owner
 //! overrides.
 //!
-//! Each command wires the HTTP client of `stemma-remote` to the procedures of the core
-//! (`transport::reserve_namespace`, `transport::act_on_namespace`, and the others). It needs no
+//! The operations are in `stemma_api::namespace`, which wires the HTTP client of `stemma-remote`
+//! to the procedures of the core (`transport::reserve_namespace`, `transport::act_on_namespace`,
+//! and the others); this module reads the arguments and writes the result. A command needs no
 //! repository, takes no actor, and writes nothing: no configuration, no file, and no entry of a
 //! log. Every command that is given `--key` signs in with it. A reservation and an act of an
 //! owner are signed with the same key: the hub checks a reservation against the active keys of
@@ -25,32 +26,22 @@
 //! no longer accepts: a later call can succeed.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
 
-use stemma_core::failure::FailureKind;
+use stemma_api as api;
 use stemma_core::policy;
-use stemma_core::protocol::namespace::{
-    is_reason, Act, HeldNamespaceStatement, Name, NamespaceBody, NamespaceProblem,
-    NamespaceStatement, NewRepository, Refused, RepositoryList, Right, Visibility,
-};
+use stemma_core::protocol::namespace::{is_reason, Act, Name, NamespaceProblem, Right, Visibility};
 use stemma_core::protocol::record::HubAddress;
-use stemma_core::protocol::{ErrorMessage, RepositoryId};
+use stemma_core::protocol::RepositoryId;
 use stemma_core::register;
 use stemma_core::remote::CaFile;
-use stemma_core::signature::{PublicKey, SshKeygen};
-use stemma_core::transport::{
-    act_on_namespace, create_repository, namespace_overrides, namespace_repositories,
-    namespace_state, reserve_namespace, sign_in, NamespaceError, NamespaceView, SignInError,
-};
-use stemma_remote::{HttpTransport, Status, Timeouts};
+use stemma_core::transport::NamespaceView;
 
-use super::network::{count, parse_ca_file, read_public_key, NetworkError};
+use super::network::{count, parse_ca_file};
 use super::statements::write_out;
 use super::CliError;
-use crate::op_log::{quote, JSON_SCHEMA};
 
 #[derive(Debug, Subcommand)]
 pub(super) enum NamespaceCommand {
@@ -363,8 +354,29 @@ fn parse_id(text: &str) -> Result<RepositoryId, String> {
         .map_err(|error| error.to_string())
 }
 
+impl HubArgs {
+    /// The hub of the request.
+    fn hub(&self) -> api::namespace::Hub {
+        api::namespace::Hub {
+            address: self.address.clone(),
+            ca_file: self.ca_file.clone(),
+        }
+    }
+}
+
+impl At {
+    /// The hub and the namespace of the request.
+    fn at(&self) -> api::namespace::At {
+        api::namespace::At {
+            hub: self.hub.hub(),
+            namespace: self.namespace.clone(),
+        }
+    }
+}
+
 /// Runs a command of a namespace.
 pub(super) fn namespace(command: NamespaceCommand, out: &mut dyn Write) -> Result<(), CliError> {
+    use api::namespace::{ActTarget, RepositoryAct};
     match command {
         NamespaceCommand::Reserve(args) => reserve(args, out),
         NamespaceCommand::Create(args) => create(args, out),
@@ -376,146 +388,78 @@ pub(super) fn namespace(command: NamespaceCommand, out: &mut dyn Write) -> Resul
                 account: args.account,
                 right: args.right.into(),
             };
-            owner_act(&args.at, &args.key, act, out)
+            act_on(&args.at, &args.key, ActTarget::Namespace(act), out)
         }
         NamespaceCommand::Withdraw(args) => {
             let act = Act::Withdrawal {
                 account: args.account,
                 right: args.right.into(),
             };
-            owner_act(&args.at, &args.key, act, out)
+            act_on(&args.at, &args.key, ActTarget::Namespace(act), out)
         }
         NamespaceCommand::Rename(args) => {
             let act = Act::NamespaceRename { name: args.name };
-            owner_act(&args.at, &args.key, act, out)
+            act_on(&args.at, &args.key, ActTarget::Namespace(act), out)
         }
         NamespaceCommand::RenameRepository(args) => {
-            let name = args.name;
-            let act = move |repository| Act::RepositoryRename { repository, name };
-            repository_act(&args.at, &args.key, &args.repository, act, out)
+            let act = RepositoryAct::Rename { name: args.name };
+            let target = ActTarget::Repository(args.repository, act);
+            act_on(&args.at, &args.key, target, out)
         }
         NamespaceCommand::Delete(args) => {
-            let act = |repository| Act::Deletion { repository };
-            repository_act(&args.at, &args.key, &args.repository, act, out)
+            let target = ActTarget::Repository(args.repository, RepositoryAct::Delete);
+            act_on(&args.at, &args.key, target, out)
         }
         NamespaceCommand::Restore(args) => {
             let act = Act::Restoration {
                 repository: args.id,
             };
-            owner_act(&args.at, &args.key, act, out)
+            act_on(&args.at, &args.key, ActTarget::Namespace(act), out)
         }
         NamespaceCommand::Freeze(args) => {
-            let reason = args.reason;
-            let act = move |repository| Act::Freeze { repository, reason };
-            repository_act(&args.at, &args.key, &args.repository, act, out)
+            let act = RepositoryAct::Freeze {
+                reason: args.reason,
+            };
+            let target = ActTarget::Repository(args.repository, act);
+            act_on(&args.at, &args.key, target, out)
         }
         NamespaceCommand::Unfreeze(args) => {
-            let act = |repository| Act::Lifting { repository };
-            repository_act(&args.at, &args.key, &args.repository, act, out)
+            let target = ActTarget::Repository(args.repository, RepositoryAct::Unfreeze);
+            act_on(&args.at, &args.key, target, out)
         }
         NamespaceCommand::PrivateOnly(args) => {
             let act = Act::PrivateOnly {
                 on: matches!(args.setting, Setting::On),
             };
-            owner_act(&args.at, &args.key, act, out)
+            act_on(&args.at, &args.key, ActTarget::Namespace(act), out)
         }
         NamespaceCommand::Release(args) => {
             let name = args.name;
-            match &args.repository {
-                None => {
-                    let act = Act::NameRelease {
-                        repository: None,
-                        name,
-                    };
-                    owner_act(&args.at, &args.key, act, out)
-                }
-                Some(current) => {
-                    let act = move |id| Act::NameRelease {
-                        repository: Some(id),
-                        name,
-                    };
-                    repository_act(&args.at, &args.key, current, act, out)
-                }
-            }
+            let target = match args.repository {
+                None => ActTarget::Namespace(Act::NameRelease {
+                    repository: None,
+                    name,
+                }),
+                Some(current) => ActTarget::Repository(current, RepositoryAct::Release { name }),
+            };
+            act_on(&args.at, &args.key, target, out)
         }
     }
 }
 
-// Opening and signing in.
-
-/// What a 404 means below the prefix of the hub.
-const NO_HUB: &str = "the hub takes no reservations at this address";
-/// What a 404 means below the prefix of a namespace.
-const NO_NAMESPACE: &str = "the namespace does not exist or may not be read with this sign-in";
-
-fn unsent(error: impl std::fmt::Display) -> NetworkError {
-    NetworkError::refused(format!("{error}; nothing was sent"))
-}
-
-fn open_hub(hub: &HubArgs) -> Result<HttpTransport, NetworkError> {
-    HttpTransport::hub(&hub.address, hub.ca_file.as_ref(), Timeouts::DEFAULT).map_err(unsent)
-}
-
-fn open_namespace(at: &At) -> Result<HttpTransport, NetworkError> {
-    HttpTransport::namespace(
-        &at.hub.address,
-        &at.namespace,
-        at.hub.ca_file.as_ref(),
-        Timeouts::DEFAULT,
-    )
-    .map_err(unsent)
-}
-
-/// Signs in with the key file `key` below the prefix of `transport` and returns its public key.
-fn signed_in(
-    transport: &mut HttpTransport,
-    hub: &HubAddress,
-    key: &Path,
-    not_found: &str,
-) -> Result<PublicKey, NetworkError> {
-    let public = read_public_key(key)?;
-    sign_in(transport, hub, &public, &SshKeygen::new(key))
-        .map_err(|error| sign_in_failure(&error, transport, not_found))?;
-    Ok(public)
-}
-
 // The commands.
 
-/// `namespace reserve`: signs a reservation with the time of now and sends it. Every call signs
-/// a new reservation, so a call after one that the hub holds is refused with `name-taken`.
+/// `namespace reserve`: the operation is [`api::namespace::reserve`].
 fn reserve(args: ReserveArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let time = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_secs()).ok())
-        .ok_or_else(|| unsent("the clock of this machine lies before 1970"))?;
-    let body = NamespaceBody::Reservation {
-        name: args.name.clone(),
-        account: args.account.clone(),
-        time,
-    };
-    // Signed before anything is sent, so that a key that cannot sign sends nothing.
-    let reservation = NamespaceStatement::sign(
-        args.hub.address.clone(),
-        body,
-        &SshKeygen::new(&args.key.file),
-    )
-    .map_err(|error| unsent(format!("cannot sign the reservation: {error}")))?;
-    let mut transport = open_hub(&args.hub)?;
-    signed_in(&mut transport, &args.hub.address, &args.key.file, NO_HUB)?;
-    let held = reserve_namespace(&mut transport, &reservation)
-        .map_err(|error| failure(&error, &transport, Sent::Reservation))?;
-    let hub = &args.hub.address;
+    let reserved = api::namespace::reserve(&api::namespace::ReserveRequest {
+        hub: args.hub.hub(),
+        name: args.name,
+        account: args.account,
+        key: args.key.file,
+    })?;
+    let hub = &reserved.hub;
     let text = if args.hub.json {
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"id\":{},\"account\":{},\
-             \"number\":{}}}\n",
-            quote(hub.as_str()),
-            quote(args.name.as_str()),
-            quote(&held.namespace().to_string()),
-            quote(args.account.as_str()),
-            held.number()
-        )
+        reserved.json()
     } else {
         format!(
             "Reserved the namespace {} ({}) on {hub} for the account {}\n\
@@ -526,10 +470,10 @@ fn reserve(args: ReserveArgs, out: &mut dyn Write) -> Result<(), CliError> {
              \x20 {:<24}  the namespace policy, in the format `stemma-policy 2` if it holds \
              `demand-namespace-owners`\n\
              The hub refuses a first push without one of them.\n",
-            args.name,
-            held.namespace(),
-            args.account,
-            args.name,
+            reserved.name,
+            reserved.held.namespace(),
+            reserved.account,
+            reserved.name,
             register::FILE,
             policy::FILE_NAME,
             policy::NAMESPACE_FILE_NAME,
@@ -538,136 +482,65 @@ fn reserve(args: ReserveArgs, out: &mut dyn Write) -> Result<(), CliError> {
     write_out(out, &text)
 }
 
-/// `namespace create`: signs in and creates the repository.
+/// `namespace create`: the operation is [`api::namespace::create`].
 fn create(args: CreateArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let visibility = if args.public {
-        Visibility::Public
-    } else {
-        Visibility::Private
-    };
-    let request = NewRepository::try_new(args.repository.clone(), visibility).map_err(|error| {
-        unsent(format!(
-            "the name `{}` cannot be a repository: {error}",
-            args.repository
-        ))
+    let created = api::namespace::create(&api::namespace::CreateRequest {
+        at: args.at.at(),
+        repository: args.repository,
+        public: args.public,
+        key: args.key.file,
     })?;
-    let mut transport = open_namespace(&args.at)?;
-    signed_in(
-        &mut transport,
-        &args.at.hub.address,
-        &args.key.file,
-        NO_NAMESPACE,
-    )?;
-    let id = create_repository(&mut transport, &request)
-        .map_err(|error| failure(&error, &transport, Sent::Request))?;
-    let (hub, namespace) = (&args.at.hub.address, &args.at.namespace);
     let text = if args.at.hub.json {
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"repository\":{},\"id\":{},\
-             \"visibility\":{}}}\n",
-            quote(hub.as_str()),
-            quote(namespace.as_str()),
-            quote(args.repository.as_str()),
-            quote(&id.to_string()),
-            quote(visibility.name())
-        )
+        created.json()
     } else {
+        let (hub, namespace) = (&created.at.hub.address, &created.at.namespace);
         format!(
-            "Created the {visibility} repository {namespace}/{} ({id})\n\
+            "Created the {} repository {namespace}/{} ({})\n\
              Its address is {hub}/{namespace}/{}; add it with `stemma remote add`.\n",
-            args.repository, args.repository
+            created.visibility, created.repository, created.id, created.repository
         )
     };
     write_out(out, &text)
 }
 
-/// Opens a transport to the namespace, signed in if a key is given.
-fn reader(args: &ReadArgs) -> Result<HttpTransport, NetworkError> {
-    let mut transport = open_namespace(&args.at)?;
-    if let Some(key) = &args.key {
-        signed_in(&mut transport, &args.at.hub.address, key, NO_NAMESPACE)?;
+/// The request of a command that reads a namespace.
+fn read_request(args: &ReadArgs) -> api::namespace::ReadRequest {
+    api::namespace::ReadRequest {
+        at: args.at.at(),
+        key: args.key.clone(),
     }
-    Ok(transport)
 }
 
-/// `namespace list`: the readable repositories. The list names the own visibility of each
-/// (ADR-030, decision 22); where it names a public one and the sender signed in, the command reads
-/// the statements of the namespace as well, to say whether "private only" makes it act as
-/// private. Only owners read them, so for every other sender that stays unknown.
+/// `namespace list`: the operation is [`api::namespace::list`].
 fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut transport = reader(&args)?;
-    let listed = namespace_repositories(&mut transport)
-        .map_err(|error| failure(&error, &transport, Sent::Read))?;
+    let listed = api::namespace::list(&read_request(&args))?;
     let at = &args.at;
-    let any_public = listed
-        .repositories()
-        .iter()
-        .any(|repository| repository.visibility() == Visibility::Public);
-    let reading = if args.key.is_some() && any_public {
-        private_only_of(&mut transport, at)?
-    } else {
-        PrivateOnly::Skipped
-    };
-    let private_only = match reading {
-        PrivateOnly::Read(on) => Some(on),
-        PrivateOnly::Skipped | PrivateOnly::Refused => None,
-    };
-    let acts_as_private =
-        |visibility: Visibility| visibility == Visibility::Public && private_only == Some(true);
     let text = if at.hub.json {
-        let items: Vec<String> = listed
-            .repositories()
-            .iter()
-            .map(|repository| {
-                format!(
-                    "{{\"name\":{},\"id\":{},\"visibility\":{},\"acts_as_private\":{},\
-                     \"frozen\":{}}}",
-                    quote(repository.name().as_str()),
-                    quote(&repository.id().to_string()),
-                    quote(repository.visibility().name()),
-                    match (repository.visibility(), private_only) {
-                        (Visibility::Private, _) => "false".to_owned(),
-                        (Visibility::Public, None) => "null".to_owned(),
-                        (Visibility::Public, Some(on)) => on.to_string(),
-                    },
-                    repository
-                        .frozen()
-                        .map_or_else(|| "null".to_owned(), |reason| quote(reason.as_str()))
-                )
-            })
-            .collect();
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"private_only\":{},\
-             \"private_only_read\":{},\"repositories\":[{}]}}\n",
-            quote(at.hub.address.as_str()),
-            quote(at.namespace.as_str()),
-            private_only.map_or_else(|| "null".to_owned(), |on| on.to_string()),
-            quote(reading.name()),
-            items.join(",")
-        )
-    } else if listed.repositories().is_empty() {
+        listed.json()
+    } else if listed.listed.repositories().is_empty() {
         format!(
             "The namespace {} on {} has no repository that this sender may read\n",
             at.namespace, at.hub.address
         )
     } else {
+        let private_only = listed.reading.setting();
         let mut text = String::new();
-        for repository in listed.repositories() {
+        for repository in listed.listed.repositories() {
             text.push_str(&format!(
                 "{} {} {}",
                 repository.name(),
                 repository.id(),
                 repository.visibility()
             ));
-            if acts_as_private(repository.visibility()) {
+            if repository.visibility() == Visibility::Public && private_only == Some(true) {
                 text.push_str(" (acts as private: private only)");
             }
             if let Some(reason) = repository.frozen() {
-                text.push_str(&format!(" frozen: {}", reason.as_str()));
+                text.push_str(&format!(" frozen: {}", api::mask_controls(reason.as_str())));
             }
             text.push('\n');
         }
-        if reading == PrivateOnly::Refused {
+        if listed.reading == api::namespace::PrivateOnly::Refused {
             text.push_str(
                 "private only: unknown; only owners read the statements of the namespace\n",
             );
@@ -677,200 +550,57 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
     write_out(out, &text)
 }
 
-/// What `namespace list` learnt of "private only" (the field `private_only_read` of its JSON
-/// form).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PrivateOnly {
-    /// The command did not read the statements: no `--key`, or no public repository.
-    Skipped,
-    /// The hub refused the sender the statements, with `not-owner` or `no-main`.
-    Refused,
-    /// The fold of the statements gave the setting.
-    Read(bool),
-}
-
-impl PrivateOnly {
-    /// The name in the JSON form.
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Skipped => "skipped",
-            Self::Refused => "refused",
-            Self::Read(_) => "read",
-        }
-    }
-}
-
-/// Whether the namespace has "private only", by the fold of its statements, or
-/// [`PrivateOnly::Refused`] for a sender that is no owner, whom the hub refuses the list with
-/// `not-owner`, or with `no-main` while the namespace repository has no register (ADR-030,
-/// decision 10). Every other failure fails the command: a list that does not fold or mixes keys
-/// of the hub is no answer to pass over.
-fn private_only_of(transport: &mut HttpTransport, at: &At) -> Result<PrivateOnly, NetworkError> {
-    match namespace_state(transport, &at.hub.address, &at.namespace) {
-        Ok(view) => Ok(PrivateOnly::Read(view.state().is_private_only())),
-        // Both answer a sender that is no owner: without a register, no owner is known.
-        Err(NamespaceError::Refused(ErrorMessage::NamespaceRefused(
-            Refused::NotOwner { .. } | Refused::NoMain,
-        ))) => Ok(PrivateOnly::Refused),
-        Err(error) => Err(failure(&error, transport, Sent::Read).in_context(
-            "the statements of the namespace, read for \"private only\"; without `--key` the \
-             list is read without them",
-        )),
-    }
-}
-
-/// `namespace overrides`: the owner overrides of the readable repositories, each with the name
-/// of its repository where the list of repositories names it.
+/// `namespace overrides`: the operation is [`api::namespace::overrides`].
 fn overrides(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut transport = reader(&args)?;
-    let held = namespace_overrides(&mut transport)
-        .map_err(|error| failure(&error, &transport, Sent::Read))?;
-    let names = if held.overrides().is_empty() {
-        RepositoryList::default()
-    } else {
-        namespace_repositories(&mut transport)
-            .map_err(|error| failure(&error, &transport, Sent::Read))?
-    };
-    let name_of = |id: Option<RepositoryId>| {
-        names
-            .repositories()
-            .iter()
-            .find(|listed| Some(listed.id()) == id)
-            .map(|listed| listed.name().to_string())
-    };
+    let held = api::namespace::overrides(&read_request(&args))?;
     let at = &args.at;
-    let mut items = Vec::new();
-    let mut lines = String::new();
-    for one in held.overrides() {
-        let statement = one.statement();
-        let id = statement.body().repository();
-        let id_text = id.map(|id| id.to_string()).unwrap_or_default();
-        let stemma_core::protocol::statement::Body::Override(body) = statement.body() else {
-            unreachable!("the reader of the list takes owner overrides only");
-        };
-        let name = name_of(id);
-        items.push(format!(
-            "{{\"repository\":{},\"name\":{},\"number\":{},\"branch\":{},\"holder\":{},\
-             \"actor\":{},\"reason\":{}}}",
-            quote(&id_text),
-            name.as_deref().map_or_else(|| "null".to_owned(), quote),
-            one.number(),
-            quote(body.branch().as_str()),
-            quote(&body.holder().to_string()),
-            quote(&one.actor().to_string()),
-            quote(body.reason())
-        ));
-        lines.push_str(&format!(
-            "{} #{}: {} takes {} from {}: {}\n",
-            name.unwrap_or(id_text),
-            one.number(),
-            one.actor(),
-            body.branch(),
-            body.holder(),
-            body.reason()
-        ));
-    }
     let text = if at.hub.json {
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"overrides\":[{}]}}\n",
-            quote(at.hub.address.as_str()),
-            quote(at.namespace.as_str()),
-            items.join(",")
-        )
-    } else if lines.is_empty() {
+        held.json()
+    } else if held.overrides.is_empty() {
         format!(
             "The namespace {} on {} has no owner override in a repository that this sender may \
              read\n",
             at.namespace, at.hub.address
         )
     } else {
-        lines
+        held.overrides.iter().map(override_line).collect()
     };
     write_out(out, &text)
 }
 
-/// `namespace show`: the state of the namespace by the fold of its statements.
+/// One line of `namespace overrides`. Every text in it comes from the hub, so each is passed
+/// through [`api::mask_controls`]: a control character or a bidi override in a reason must not
+/// steer the terminal of the reader.
+fn override_line(one: &api::namespace::HeldOverride) -> String {
+    let mask = api::mask_controls;
+    format!(
+        "{} #{}: {} takes {} from {}: {}\n",
+        mask(one.name.as_deref().unwrap_or(&one.repository)),
+        one.number,
+        mask(&one.actor),
+        mask(&one.branch),
+        mask(&one.holder),
+        mask(&one.reason)
+    )
+}
+
+/// `namespace show`: the operation is [`api::namespace::show`].
 fn show(args: OwnerArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut transport = open_namespace(&args.at)?;
-    signed_in(
-        &mut transport,
-        &args.at.hub.address,
-        &args.key.file,
-        NO_NAMESPACE,
-    )?;
-    let view = namespace_state(&mut transport, &args.at.hub.address, &args.at.namespace)
-        .map_err(|error| failure(&error, &transport, Sent::Read))?;
-    write_out(out, &state_text(&args.at, &view))
+    let shown = api::namespace::show(&api::namespace::ShowRequest {
+        at: args.at.at(),
+        key: args.key.file,
+    })?;
+    let text = if args.at.hub.json {
+        shown.json()
+    } else {
+        state_text(&args.at, &shown.view)
+    };
+    write_out(out, &text)
 }
 
 fn state_text(at: &At, view: &NamespaceView) -> String {
     let state = view.state();
     let hub_key = view.hub_key().fingerprint().to_string();
-    if at.hub.json {
-        let grants: Vec<String> = state
-            .grants()
-            .iter()
-            .map(|(account, rights)| {
-                let rights: Vec<String> = rights.iter().map(|right| quote(right.name())).collect();
-                format!(
-                    "{{\"account\":{},\"rights\":[{}]}}",
-                    quote(account.as_str()),
-                    rights.join(",")
-                )
-            })
-            .collect();
-        let repositories: Vec<String> = state
-            .repositories()
-            .iter()
-            .map(|(id, repository)| {
-                let names: Vec<String> = repository
-                    .names()
-                    .iter()
-                    .map(|name| quote(name.as_str()))
-                    .collect();
-                let released: Vec<String> = repository
-                    .released()
-                    .iter()
-                    .map(|name| quote(name.as_str()))
-                    .collect();
-                format!(
-                    "{{\"id\":{},\"names\":[{}],\"released\":[{}],\"deleted\":{},\
-                     \"frozen\":{}}}",
-                    quote(&id.to_string()),
-                    names.join(","),
-                    released.join(","),
-                    repository.is_deleted(),
-                    repository.frozen().map_or_else(|| "null".to_owned(), quote)
-                )
-            })
-            .collect();
-        let names: Vec<String> = state
-            .names()
-            .iter()
-            .map(|name| quote(name.as_str()))
-            .collect();
-        let released: Vec<String> = state
-            .released()
-            .iter()
-            .map(|name| quote(name.as_str()))
-            .collect();
-        return format!(
-            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"hub_key\":{},\"namespace\":{},\"id\":{},\
-             \"names\":[{}],\"released\":[{}],\"account\":{},\"statements\":{},\
-             \"private_only\":{},\"grants\":[{}],\"repositories\":[{}]}}\n",
-            quote(at.hub.address.as_str()),
-            quote(&hub_key),
-            quote(state.name().as_str()),
-            quote(&state.id().to_string()),
-            names.join(","),
-            released.join(","),
-            quote(state.account().as_str()),
-            state.last(),
-            state.is_private_only(),
-            grants.join(","),
-            repositories.join(",")
-        );
-    }
     let mut text = format!(
         "namespace {} ({}) on {}\n\
          signed by the hub key {hub_key}\n\
@@ -901,7 +631,7 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
             text.push_str(" deleted");
         }
         if let Some(reason) = repository.frozen() {
-            text.push_str(&format!(" frozen: {reason}"));
+            text.push_str(&format!(" frozen: {}", api::mask_controls(reason)));
         }
         text.push('\n');
         for name in repository.released() {
@@ -911,104 +641,32 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
     text
 }
 
-/// What an act of an owner is about besides the namespace.
-enum Target<'a> {
-    /// The namespace, or a repository by its ID alone.
-    Namespace,
-    /// A repository by the name that the command was given and its ID.
-    Repository(&'a Name, RepositoryId),
-}
-
-/// An act about a repository that the command names: its ID comes from the list of the
-/// repositories that the sender may read.
-fn repository_act(
+/// An act of an owner: the operation is [`api::namespace::act`].
+fn act_on(
     at: &At,
     key: &SigningKey,
-    repository: &Name,
-    act: impl FnOnce(RepositoryId) -> Act,
+    target: api::namespace::ActTarget,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let mut transport = open_namespace(at)?;
-    signed_in(&mut transport, &at.hub.address, &key.file, NO_NAMESPACE)?;
-    let listed = namespace_repositories(&mut transport)
-        .map_err(|error| failure(&error, &transport, Sent::Read))?;
-    let id = listed
-        .repositories()
-        .iter()
-        .find(|listed| listed.name() == repository)
-        .map(|listed| listed.id())
-        .ok_or_else(|| {
-            NetworkError::refused(format!(
-                "the namespace {} on {} lists no repository {repository} for this sender; no \
-                 statement was sent",
-                at.namespace, at.hub.address
-            ))
-        })?;
-    act_with(
-        at,
-        key,
-        transport,
-        Target::Repository(repository, id),
-        act(id),
-        out,
-    )
-}
-
-/// An act of an owner that names no repository by its name.
-fn owner_act(at: &At, key: &SigningKey, act: Act, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut transport = open_namespace(at)?;
-    signed_in(&mut transport, &at.hub.address, &key.file, NO_NAMESPACE)?;
-    act_with(at, key, transport, Target::Namespace, act, out)
-}
-
-/// Signs `act` after the last statement of the namespace and submits it, on a transport that
-/// signed in with `key`.
-fn act_with(
-    at: &At,
-    key: &SigningKey,
-    mut transport: HttpTransport,
-    target: Target<'_>,
-    act: Act,
-    out: &mut dyn Write,
-) -> Result<(), CliError> {
-    let signer = SshKeygen::new(&key.file);
-    let (held, _) = act_on_namespace(&mut transport, &at.hub.address, &at.namespace, act, &signer)
-        .map_err(|error| failure(&error, &transport, Sent::Statement))?;
-    write_out(out, &act_text(at, &target, &held))
-}
-
-fn act_text(at: &At, target: &Target<'_>, held: &HeldNamespaceStatement) -> String {
-    let NamespaceBody::Act { act, .. } = held.statement().body() else {
-        unreachable!("the procedure submits acts only");
+    let acted = api::namespace::act(&api::namespace::ActRequest {
+        at: at.at(),
+        key: key.file.clone(),
+        target,
+    })?;
+    let text = if at.hub.json {
+        acted.json()
+    } else {
+        act_text(at, &acted)
     };
+    write_out(out, &text)
+}
+
+fn act_text(at: &At, acted: &api::namespace::Acted) -> String {
+    let act = acted.act();
     let (hub, namespace) = (&at.hub.address, &at.namespace);
-    if at.hub.json {
-        let repository = act
-            .repository()
-            .map_or_else(|| "null".to_owned(), |id| quote(&id.to_string()));
-        // The new name of a rename and the reason of a freeze, as the text form says them.
-        let name = match act {
-            Act::NamespaceRename { name }
-            | Act::RepositoryRename { name, .. }
-            | Act::NameRelease { name, .. } => quote(name.as_str()),
-            _ => "null".to_owned(),
-        };
-        let reason = match act {
-            Act::Freeze { reason, .. } => quote(reason),
-            _ => "null".to_owned(),
-        };
-        return format!(
-            "{{\"schema\":{JSON_SCHEMA},\"hub\":{},\"namespace\":{},\"statement\":{},\
-             \"number\":{},\"repository\":{repository},\"name\":{name},\"reason\":{reason}}}\n",
-            quote(hub.as_str()),
-            quote(namespace.as_str()),
-            quote(&held.statement().kind().to_string()),
-            held.number()
-        );
-    }
-    let repository = match target {
-        Target::Repository(name, id) => format!("{namespace}/{name} ({id})"),
-        Target::Namespace => act
+    let repository = match &acted.repository {
+        Some((name, id)) => format!("{namespace}/{name} ({id})"),
+        None => act
             .repository()
             .map(|id| format!("the repository {id} of {namespace}"))
             .unwrap_or_default(),
@@ -1030,7 +688,10 @@ fn act_text(at: &At, target: &Target<'_>, held: &HeldNamespaceStatement) -> Stri
         ),
         Act::Deletion { .. } => format!("Deleted {repository}"),
         Act::Restoration { .. } => format!("Restored {repository}"),
-        Act::Freeze { reason, .. } => format!("Froze {repository}: {reason}"),
+        Act::Freeze { reason, .. } => format!(
+            "Froze {repository}: {}",
+            api::mask_controls(&reason.to_string())
+        ),
         Act::Lifting { .. } => format!("Lifted the freeze of {repository}"),
         Act::PrivateOnly { on } => format!(
             "Set private only in {namespace} to {}",
@@ -1048,140 +709,33 @@ fn act_text(at: &At, target: &Target<'_>, held: &HeldNamespaceStatement) -> Stri
              name and is free at once"
         ),
     };
-    format!("{what}\nHeld by {hub} as statement {}\n", held.number())
-}
-
-// The failures.
-
-/// What a failed request may have done on the hub.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Sent {
-    /// A read, which changes nothing.
-    Read,
-    /// A reservation, which the hub may hold although its answer was lost.
-    Reservation,
-    /// A statement of an owner after the list that it follows, which the hub may hold although
-    /// its answer was lost.
-    Statement,
-    /// The creation of a repository, which the hub may have done although its answer was lost.
-    Request,
-}
-
-/// A failure that a later call can mend: code 6.
-fn later(message: String) -> NetworkError {
-    NetworkError::of_kind(
-        format!("{message}; a later call can succeed"),
-        FailureKind::Locked,
+    format!(
+        "{what}\nHeld by {hub} as statement {}\n",
+        acted.held().number()
     )
 }
 
-/// The failure of a sign-in, which changed nothing: a 401 to the signed challenge is a refused
-/// sign-in, code 6; the error `namespace-renamed` is code 1 with the new name; a 401 to the
-/// request for a challenge, before a key was sent, is code 1; every other failure is said as in
-/// [`by_status`].
-fn sign_in_failure(
-    error: &SignInError,
-    transport: &HttpTransport,
-    not_found: &str,
-) -> NetworkError {
-    let message = format!("the sign-in failed: {error}; nothing was changed");
-    match (error, transport.last_status()) {
-        // A 401 to the signed challenge is a refused sign-in (ADR-024), and a new one can succeed.
-        (SignInError::Token(_), Some(Status::SignInNeeded)) => later(message),
-        // The hub answers a sign-in without looking at the namespace (ADR-030, decision 3); a
-        // hub that answers it with the new name is said as at a request.
-        (SignInError::Refused(ErrorMessage::NamespaceRenamed(name)), _) => {
-            NetworkError::refused(renamed(&message, name))
-        }
-        (_, Some(Status::SignInNeeded)) => NetworkError::refused(format!(
-            "{message}; the hub refused the request for a challenge, before a key was sent"
-        )),
-        _ => by_status(message, transport, not_found),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// The failure of a request of a namespace. The note says whether anything changed on the hub,
-/// in this order: a read changes nothing; a statement that the hub holds under another key than
-/// the list is held, and the note asks to compare the key of the hub; one that it holds under
-/// another number than the expected one is held, and the note says so; a statement that was not
-/// sent ([`NamespaceError::nothing_sent`]) reached nothing; a request that the hub answered with
-/// an error ([`NamespaceError::hub_refused`]) did nothing; every other failure after a
-/// reservation, a statement, or a creation was sent may come after the hub did it, and the note
-/// says how to learn the state. The exit code follows the cause, unwrapped from
-/// [`NamespaceError::List`]: a statement that another owner overtook (`stale`) is code 6, because
-/// a new call reads the list again; a renamed namespace is code 1 with its new name; everything
-/// else is said as in [`by_status`], with the meaning of a 404 for the prefix of `sent`.
-fn failure(error: &NamespaceError, transport: &HttpTransport, sent: Sent) -> NetworkError {
-    // The refusal of the hub at the reading of the list before an act is reported as such.
-    let cause = match error {
-        NamespaceError::List(inner) => inner.as_ref(),
-        other => other,
-    };
-    let note = match (error, sent) {
-        (_, Sent::Read) => "nothing was changed",
-        (NamespaceError::HeldByOtherKey(_), _) => {
-            "compare the key of the hub on a second channel before you trust the list"
-        }
-        (NamespaceError::Number { .. }, Sent::Reservation) => "the hub holds the reservation",
-        (NamespaceError::Number { .. }, _) => {
-            "the hub holds the statement; `stemma namespace show` says the state"
-        }
-        _ if error.nothing_sent() => "nothing was sent",
-        _ if error.hub_refused() => "nothing was changed",
-        (_, Sent::Reservation) => {
-            "the hub may hold the reservation; a new call is then refused with `name-taken`, \
-             as it is for a name that another account holds; only the first push of the \
-             namespace repository with this key as an owner shows that the reservation is yours \
-             and completes it"
-        }
-        (_, Sent::Statement) => {
-            "the hub may hold the statement; `stemma namespace show` says the state"
-        }
-        (_, Sent::Request) => {
-            "the hub may have created the repository; `stemma namespace list` says the state, \
-             and the same request answers its ID"
-        }
-    };
-    let message = format!("{error}; {note}");
-    let not_found = if sent == Sent::Reservation {
-        NO_HUB
-    } else {
-        NO_NAMESPACE
-    };
-    match cause {
-        NamespaceError::Refused(ErrorMessage::NamespaceRefused(Refused::Stale { .. })) => later(
-            format!("{message}; another owner submitted a statement first"),
-        ),
-        NamespaceError::Refused(ErrorMessage::NamespaceRenamed(name)) => {
-            NetworkError::refused(renamed(&message, name))
-        }
-        _ => by_status(message, transport, not_found),
-    }
-}
-
-/// The message of a namespace that was renamed to `name`.
-fn renamed(message: &str, name: &Name) -> String {
-    format!("{message}; the namespace is now called {name}; call it by the new name")
-}
-
-/// The failure with what the status of the last answer adds (ADR-023): a hub that is busy (503),
-/// limits the requests (429), fails as a gateway (502), or no longer accepts the token (a 401
-/// while a token is held) is code 6; a redirect, a 401 without a token, and a 404 (with
-/// `not_found`, what it means at this prefix) are code 1 with a hint of their own; everything
-/// else is code 1.
-fn by_status(message: String, transport: &HttpTransport, not_found: &str) -> NetworkError {
-    match transport.last_status() {
-        Some(Status::Busy(_) | Status::RateLimited(_) | Status::BadGateway) => later(message),
-        Some(Status::SignInNeeded) if transport.holds_token() => later(format!(
-            "{message}; the hub no longer accepts the token of the sign-in"
-        )),
-        Some(Status::SignInNeeded) => NetworkError::refused(format!(
-            "{message}; the hub asks for a sign-in: pass `--key KEY_FILE`"
-        )),
-        Some(Status::Redirect(..)) => {
-            NetworkError::refused(format!("{message}; check the address of the hub"))
-        }
-        Some(Status::NotFound) => NetworkError::refused(format!("{message}; {not_found}")),
-        _ => NetworkError::refused(message),
+    /// A reason that the hub holds may carry a bidi override; the line shows it as an escape, so
+    /// that the rest of the line reads as it is stored.
+    #[test]
+    fn an_override_line_masks_the_text_of_the_hub() {
+        let one = api::namespace::HeldOverride {
+            repository: "r1".to_owned(),
+            name: Some("app\u{202e}".to_owned()),
+            number: 7,
+            branch: "main".to_owned(),
+            holder: "agent a\u{2066}".to_owned(),
+            actor: "human daniel".to_owned(),
+            reason: "fix\u{202e}txt.exe\u{1b}[2J".to_owned(),
+        };
+        assert_eq!(
+            override_line(&one),
+            "app\\u{202e} #7: human daniel takes main from agent a\\u{2066}: \
+             fix\\u{202e}txt.exe\\u{1b}[2J\n"
+        );
     }
 }

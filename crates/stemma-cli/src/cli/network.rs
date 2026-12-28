@@ -1,10 +1,9 @@
 //! The commands of the network: `remote`, `clone`, and `fetch` (ADR-022, ADR-023, ADR-026,
 //! STEMMA-305).
 //!
-//! Each command wires the HTTP client of `stemma-remote` to one operation of the core. The core
-//! reads the list of references, pins and checks the key of the hub, writes the entries, and
-//! moves the remote references; this module reads the arguments, makes the transport from the
-//! configuration of the remote, signs in where the remote asks for it, and prints the result.
+//! The operations, their JSON, and their exit codes are in the layer (`stemma_api::network`),
+//! which wires the HTTP client of `stemma-remote` to the core; this module reads the arguments
+//! and prints the result for a person or as JSON (ADR-018).
 //!
 //! Exit codes follow the rest of the program (chapter 12, ADR-023): 1 for a refusal of the hub or
 //! of the core and for a hub that gives no answer of the protocol with another status, 3 if an
@@ -18,102 +17,24 @@
 //! local branch; `merge` or `rebase` with the remote reference brings a branch along.
 
 use std::ffi::OsString;
-use std::fmt;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use stemma_core::failure::{Classify, FailureKind};
-use stemma_core::oplog::{Entry, OpLogError};
-use stemma_core::protocol::record::HubAddress;
-use stemma_core::protocol::ErrorMessage;
-use stemma_core::refs::{BranchName, RefKind};
-use stemma_core::remote::{CaFile, HubKeyError, RemoteAddress, RemoteConfig, RemoteName};
-use stemma_core::remote::{RemoteRef, RemoteRefName};
-use stemma_core::repository::{
-    broke_off, read_ref_list, Changes, CloneError, FetchError, Fetched, InitError, InitOptions,
-    PinError, RemoteConfigError, RemoteSetup, Repository, Revision, SwitchTarget, UnjudgedPurge,
+use stemma_api as api;
+pub(super) use stemma_api::network::{
+    connect, count, fetch_error, hub_address, hub_of, moved_refs, read_public_key, NetworkError,
 };
-use stemma_core::signature::{KeyFingerprint, PublicKey, SshKeygen};
-use stemma_core::transport::{sign_in, SignInError, TransportError};
-use stemma_core::AllowAll;
-use stemma_remote::{HttpTransport, Status, Timeouts};
+use stemma_core::oplog::Entry;
+use stemma_core::remote::{CaFile, RemoteAddress, RemoteName, RemoteRef};
+use stemma_core::repository::{Fetched, RemoteSetup};
+use stemma_core::signature::KeyFingerprint;
 
-use super::{actor, open, short_id, CliError, ACTOR_ENV};
-use crate::op_log::{quote, JSON_SCHEMA};
+use super::{actor, short_id, CliError, ACTOR_ENV};
 
 /// The name of the remote that `clone` and `fetch` take when none is given.
 const ORIGIN: &str = "origin";
-
-/// Why a command of the network fails: the message, and the exit code that it ends with.
-#[derive(Debug)]
-pub(super) struct NetworkError {
-    message: String,
-    code: u8,
-}
-
-impl NetworkError {
-    pub(super) fn refused(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            code: 1,
-        }
-    }
-
-    pub(super) fn of_kind(message: impl Into<String>, kind: FailureKind) -> Self {
-        let code = match kind {
-            FailureKind::Damaged => 5,
-            FailureKind::Locked => 6,
-            FailureKind::Other => 1,
-        };
-        Self {
-            message: message.into(),
-            code,
-        }
-    }
-
-    /// The error with `context` before its message, and its code.
-    pub(super) fn in_context(self, context: &str) -> Self {
-        Self {
-            message: format!("{context}: {}", self.message),
-            code: self.code,
-        }
-    }
-
-    pub(super) fn incomplete(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            code: 3,
-        }
-    }
-
-    pub(super) fn exit_code(&self) -> ExitCode {
-        ExitCode::from(self.code)
-    }
-
-    /// The same failure with another message and the same exit code, for a command that
-    /// reports it as part of another one (STEMMA-312).
-    pub(super) fn reworded(self, message: impl FnOnce(&str) -> String) -> Self {
-        Self {
-            message: message(&self.message),
-            code: self.code,
-        }
-    }
-}
-
-impl fmt::Display for NetworkError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl From<NetworkError> for CliError {
-    fn from(error: NetworkError) -> Self {
-        Self::Network(error)
-    }
-}
 
 // The arguments.
 
@@ -355,298 +276,6 @@ fn parse_address(text: &str) -> Result<RemoteAddress, String> {
     Ok(address)
 }
 
-/// The address of the hub that `address` lies on: the address without its last two components,
-/// the namespace and the repository (ADR-026, ADR-027). A sign-in names it.
-fn hub_of(address: &RemoteAddress) -> Option<String> {
-    let text = address.as_str();
-    let rest = ["https://", "http://"]
-        .iter()
-        .find_map(|scheme| text.strip_prefix(scheme))?;
-    let mut parts = rest.rsplitn(3, '/');
-    let (_repository, _namespace, host) = (parts.next()?, parts.next()?, parts.next()?);
-    if host.is_empty() {
-        return None;
-    }
-    Some(text[..text.len() - rest.len() + host.len()].to_owned())
-}
-
-// The connection.
-
-/// A transport to the repository of `config`, signed in if the configuration asks for it.
-pub(super) fn connect(
-    config: &RemoteConfig,
-    key: Option<&Path>,
-) -> Result<HttpTransport, NetworkError> {
-    connect_noting(config, key, "; nothing was written").map_err(|unconnected| unconnected.error)
-}
-
-/// Why [`connect_noting`] did not connect: the error, and whether the hub could not be reached
-/// for the sign-in, or its answer broke off, so that a later call can succeed.
-pub(super) struct Unconnected {
-    pub(super) error: NetworkError,
-    pub(super) unreachable: bool,
-}
-
-impl From<NetworkError> for Unconnected {
-    fn from(error: NetworkError) -> Self {
-        Self {
-            error,
-            unreachable: false,
-        }
-    }
-}
-
-/// [`connect`] with `note` after the message of a failure that the remote or the hub causes:
-/// what the failure leaves behind. A command that wrote an entry before it connects says so
-/// itself (STEMMA-312).
-pub(super) fn connect_noting(
-    config: &RemoteConfig,
-    key: Option<&Path>,
-    note: &str,
-) -> Result<HttpTransport, Unconnected> {
-    connect_as(config, key, note, config.sign_in)
-}
-
-// The visibility of a repository (STEMMA-364).
-
-/// [`connect`] that signs in with `key` whether or not the remote asks for a sign-in, for a
-/// request that only a reader with a right may make, such as a visibility statement.
-pub(super) fn connect_signed_in(
-    config: &RemoteConfig,
-    key: &Path,
-    note: &str,
-) -> Result<HttpTransport, Unconnected> {
-    connect_as(config, Some(key), note, true)
-}
-
-/// Opens the transport of the remote and signs in if `sign_in_now` says so.
-fn connect_as(
-    config: &RemoteConfig,
-    key: Option<&Path>,
-    note: &str,
-    sign_in_now: bool,
-) -> Result<HttpTransport, Unconnected> {
-    let mut transport = HttpTransport::new(config, Timeouts::DEFAULT)
-        .map_err(|error| NetworkError::refused(format!("{error}{note}")))?;
-    if sign_in_now {
-        let key = key.ok_or_else(|| {
-            NetworkError::refused(format!(
-                "the remote asks for a sign-in: pass `--key KEY_FILE`{note}"
-            ))
-        })?;
-        let public = read_public_key(key)?;
-        let hub = hub_of(&config.address).ok_or_else(|| {
-            NetworkError::refused(format!(
-                "the address `{}` of the remote names no namespace and repository, so the hub \
-                 to sign in to is not known{note}",
-                config.address
-            ))
-        })?;
-        let called = HubAddress::try_new(hub.clone()).map_err(|error| {
-            NetworkError::refused(format!("the address of the hub `{hub}`: {error}"))
-        })?;
-        if let Err(error) = sign_in(&mut transport, &called, &public, &SshKeygen::new(key)) {
-            let unreachable = match &error {
-                SignInError::Transport(TransportError::Carrier(_))
-                | SignInError::Token(TransportError::Carrier(_)) => true,
-                SignInError::Body(body) => broke_off(body),
-                _ => false,
-            };
-            let message = format!("the sign-in failed: {error}{note}");
-            // A 401 that answers the sign-in itself is not a remote that lacks one. To the signed
-            // challenge it is a refused sign-in (ADR-024), and a new one can succeed, as a busy
-            // hub's later call can: code 6. A 401 to the request for a challenge, which carries
-            // no key, is not an answer of the protocol, and a new call meets it again.
-            let error = match (&error, transport.last_status()) {
-                (SignInError::Token(_), Some(Status::SignInNeeded)) => NetworkError::of_kind(
-                    format!(
-                        "{message}; the hub refused the sign-in, and a new sign-in can succeed"
-                    ),
-                    FailureKind::Locked,
-                ),
-                (_, Some(Status::SignInNeeded)) => NetworkError::refused(format!(
-                    "{message}; the hub refused the request for a challenge, before a key was sent"
-                )),
-                _ => with_status(message, FailureKind::Other, &transport),
-            };
-            return Err(Unconnected { error, unreachable });
-        }
-    }
-    Ok(transport)
-}
-
-/// The address of the hub of the remote `config` (ADR-026): what a ref update and an anchor name,
-/// and what a sign-in is made to.
-pub(super) fn hub_address(config: &RemoteConfig) -> Result<HubAddress, NetworkError> {
-    let hub = hub_of(&config.address).ok_or_else(|| {
-        NetworkError::refused(format!(
-            "the address `{}` of the remote names no namespace and repository, so its hub is not \
-             known; nothing was sent",
-            config.address
-        ))
-    })?;
-    HubAddress::try_new(hub.clone()).map_err(|error| {
-        NetworkError::refused(format!(
-            "the address of the hub `{hub}`: {error}; nothing was sent"
-        ))
-    })
-}
-
-/// The public key of a key file: the file itself if it holds a public key, and otherwise the
-/// file with `.pub` appended.
-pub(super) fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
-    let read = |path: &Path| {
-        std::fs::read_to_string(path).map_err(|error| {
-            NetworkError::refused(format!(
-                "cannot read the key file {}: {error}",
-                path.display()
-            ))
-        })
-    };
-    let text = read(key)?;
-    let first = match PublicKey::from_openssh(text.trim()) {
-        Ok(public) => return Ok(public),
-        Err(error) => error,
-    };
-    // The file holds no public key, so it is the private key, and its public key lies beside it.
-    let mut public = key.as_os_str().to_owned();
-    public.push(".pub");
-    let public = PathBuf::from(public);
-    let text = std::fs::read_to_string(&public).map_err(|error| {
-        NetworkError::refused(format!(
-            "the key file {} holds no public key ({first}), and {} cannot be read: {error}",
-            key.display(),
-            public.display()
-        ))
-    })?;
-    PublicKey::from_openssh(text.trim()).map_err(|error| {
-        NetworkError::refused(format!(
-            "the key file {} holds no public key ({first}), and {} is none either: {error}",
-            key.display(),
-            public.display()
-        ))
-    })
-}
-
-/// The error of a command that spoke to a hub, with what the status of the last answer adds: a
-/// busy hub, a limit on requests, a hub that fails as a gateway (502), and a token that the hub
-/// no longer accepts are code 6, a redirect is named with its new address, and a repository that
-/// the hub does not serve and a missing sign-in are said as such (ADR-023, ADR-024). A 404 is
-/// read as a missing repository, as its body `not-readable` or a body that cannot be read says. A
-/// caller that can meet the other bodies of a 404 reports them before: `renamed` ([`renamed_to`])
-/// and `unknown-want` ([`fetch_error`]).
-pub(super) fn with_status(
-    message: String,
-    kind: FailureKind,
-    transport: &HttpTransport,
-) -> NetworkError {
-    // The message of the transport names the status, the wait, and the new address already.
-    match transport.last_status() {
-        Some(Status::Busy(_) | Status::RateLimited(_) | Status::BadGateway)
-            if kind == FailureKind::Other =>
-        {
-            NetworkError::of_kind(
-                format!("{message}; a later call can succeed"),
-                FailureKind::Locked,
-            )
-        }
-        Some(Status::Redirect(..)) => {
-            NetworkError::refused(format!("{message}; check the address of the remote"))
-        }
-        Some(Status::NotFound) => NetworkError::refused(format!(
-            "{message}; the repository does not exist or may not be read with this sign-in"
-        )),
-        // A transport that holds a token signed in, so the hub no longer accepts that token. A
-        // new call signs in again: code 6, unless the command already failed in another way.
-        Some(Status::SignInNeeded) if transport.holds_token() => NetworkError::of_kind(
-            format!(
-                "{message}; the hub no longer accepts the token of the sign-in, and a new call \
-                 signs in again"
-            ),
-            if kind == FailureKind::Other {
-                FailureKind::Locked
-            } else {
-                kind
-            },
-        ),
-        Some(Status::SignInNeeded) => NetworkError::refused(format!(
-            "{message}; the hub asks for a sign-in: add the remote with `--sign-in` and pass \
-             `--key KEY_FILE`"
-        )),
-        _ => NetworkError::of_kind(message, kind),
-    }
-}
-
-// The rename of a repository (ADR-027, STEMMA-329).
-/// The new address of a repository that the hub answered as renamed (ADR-027), if `answer` says
-/// so: the hub of `address` with the new name, or the new name alone if the address names no hub.
-/// The old name answers 404 with the error `renamed`; the advice of a rename replaces the text of
-/// a repository that the hub does not serve.
-pub(super) fn renamed_to(answer: &ErrorMessage, address: &RemoteAddress) -> Option<String> {
-    let ErrorMessage::Renamed(path) = answer else {
-        return None;
-    };
-    Some(match hub_of(address) {
-        Some(hub) => format!("{hub}/{path}"),
-        None => path.to_string(),
-    })
-}
-
-/// [`renamed_to`] for the error of a fetch or of a reading of the reference list.
-pub(super) fn renamed_address(error: &FetchError, address: &RemoteAddress) -> Option<String> {
-    match error {
-        FetchError::Refused(answer) => renamed_to(answer, address),
-        _ => None,
-    }
-}
-
-/// The refusal of a fetch whose `want` no branch and no tag of the hub reaches (ADR-023): the
-/// hub answers 404 with the error `unknown-want`, which is no missing repository. A reference
-/// that moved after the list was read leads there, so a new call, which reads the list again,
-/// can succeed: code 6, as for a busy hub. `None` for every other error.
-fn unknown_want(error: &FetchError) -> Option<NetworkError> {
-    let FetchError::Refused(ErrorMessage::UnknownWant(_)) = error else {
-        return None;
-    };
-    Some(NetworkError::of_kind(
-        format!(
-            "{error}; a reference of the hub may have moved since its list was read, and a \
-             new call reads it again"
-        ),
-        FailureKind::Locked,
-    ))
-}
-
-/// The refusal of a command whose hub answered that the repository was renamed: the message with
-/// `advice`, which names the new address. The client changes no configuration on its own.
-pub(super) fn renamed(message: impl fmt::Display, advice: impl fmt::Display) -> NetworkError {
-    NetworkError::refused(format!("{message}; {advice}"))
-}
-
-/// The command that pins the new key of a hub that changed its key.
-pub(super) fn key_hint(error: &HubKeyError, remote: &RemoteName) -> String {
-    match error {
-        HubKeyError::Changed { offered, .. } => {
-            format!("; then run `stemma remote pin {remote} --expect-key {offered}`")
-        }
-        HubKeyError::NotPinned => format!(
-            "; compare the fingerprint of the key of the hub on a second channel and run \
-             `stemma remote pin {remote} --expect-key FINGERPRINT`"
-        ),
-        _ => String::new(),
-    }
-}
-
-/// `1 remote reference`, `2 remote references`.
-pub(super) fn count(number: usize, noun: &str) -> String {
-    let plural = if number == 1 { "" } else { "s" };
-    format!("{number} {noun}{plural}")
-}
-
-fn not_flushed(error: &OpLogError) -> bool {
-    matches!(error, OpLogError::NotFlushed { .. })
-}
-
 /// Writes the result of a command. A closed pipe is no failure, also after an entry: `op log`
 /// names the entry of every one of these commands.
 pub(super) fn write_out(
@@ -667,14 +296,6 @@ pub(super) fn write_out(
     }
 }
 
-pub(super) fn json_or_null(value: Option<String>) -> String {
-    value.map_or_else(|| "null".to_owned(), |text| quote(&text))
-}
-
-fn fingerprint_of(config: &RemoteConfig) -> Option<KeyFingerprint> {
-    config.hub_key.as_ref().map(PublicKey::fingerprint)
-}
-
 // `remote`.
 
 pub(super) fn remote(command: RemoteCommand, out: &mut dyn Write) -> Result<(), CliError> {
@@ -688,287 +309,7 @@ pub(super) fn remote(command: RemoteCommand, out: &mut dyn Write) -> Result<(), 
     }
 }
 
-fn remote_config_error(error: RemoteConfigError, remote: &RemoteName) -> NetworkError {
-    match &error {
-        RemoteConfigError::Written { .. } => NetworkError::incomplete(format!(
-            "{error}; look at `remote list`, and run the command again if it does not show the \
-             change, which writes a second entry"
-        )),
-        RemoteConfigError::Log(inner) if not_flushed(inner) => NetworkError::incomplete(format!(
-            "{error}; look at `op log`, and run the command again if the remote did not change"
-        )),
-        RemoteConfigError::Update(inner) if inner.entry().is_some() => {
-            NetworkError::incomplete(format!("{error}; run `remote remove {remote}` again"))
-        }
-        RemoteConfigError::HubKey(inner) => {
-            let hint = key_hint(inner, remote);
-            NetworkError::refused(format!("{error}{hint}"))
-        }
-        _ => NetworkError::of_kind(error.to_string(), error.kind()),
-    }
-}
-
-/// Adds a remote (ADR-026): the first contact reads the list of references, pins the key of the
-/// hub against the expected fingerprint, and writes the entry `remote-add` and the
-/// configuration. No remote reference moves; `fetch` brings them.
-fn remote_add(args: RemoteAddArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let who = actor(args.common.actor)?;
-    let repository = open(&args.common.repository)?;
-    // A name that is taken is refused before the hub is contacted or signed in to; the core
-    // checks it again under the lock.
-    let taken = repository
-        .remote(&args.name)
-        .map_err(|error| NetworkError::of_kind(error.to_string(), error.kind()))?;
-    if taken.is_some() {
-        let error = RemoteConfigError::Exists(args.name.clone());
-        return Err(NetworkError::refused(format!("{error}; nothing was written")).into());
-    }
-    let setup = args.contact.setup(args.address);
-    let mut transport = connect(&setup.provisional(), args.key.key.as_deref())?;
-    let added = match repository.add_remote(&args.name, &setup, &mut transport, &who, &AllowAll) {
-        Ok(added) => added,
-        Err(RemoteConfigError::List(error)) => {
-            if let Some(new) = renamed_address(&error, &setup.address) {
-                let advice = format!("nothing was written; add the remote with the address {new}");
-                return Err(renamed(error, advice).into());
-            }
-            let kind = error.kind();
-            return Err(
-                with_status(format!("{error}; nothing was written"), kind, &transport).into(),
-            );
-        }
-        Err(error) => return Err(remote_config_error(error, &args.name).into()),
-    };
-    let text = if args.json {
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"address\":{},\"repository\":{},\
-             \"fingerprint\":{},\"expected\":{},\"entry\":{}}}\n",
-            quote(args.name.as_str()),
-            quote(added.config.address.as_str()),
-            quote(&added.config.repository.to_string()),
-            quote(&added.fingerprint.to_string()),
-            setup.expected.is_some(),
-            added.entry.number()
-        )
-    } else {
-        format!(
-            "Added the remote `{}` at {}.\n{}",
-            args.name,
-            added.config.address,
-            fingerprint_text(&added.fingerprint, setup.expected.is_some())
-        )
-    };
-    write_out(out, &text, Some(added.entry.number()))
-}
-
-/// The line that names the pinned key: confirmed by the expected fingerprint, or to be compared.
-fn fingerprint_text(fingerprint: &KeyFingerprint, expected: bool) -> String {
-    if expected {
-        format!("The key of the hub has the expected fingerprint {fingerprint} and is pinned.\n")
-    } else {
-        format!(
-            "Pinned the key of the hub with the fingerprint {fingerprint}; compare it on a second \
-             channel.\n"
-        )
-    }
-}
-
-/// Lists the remotes, sorted by name: the name, the address, and the fingerprint of the pinned
-/// key (or `-`), and the CA file and the sign-in where they are set.
-fn remote_list(args: RemoteListArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(&args.repository)?;
-    let remotes = repository
-        .remotes()
-        .map_err(|error| NetworkError::of_kind(error.to_string(), error.kind()))?;
-    for (name, config) in remotes {
-        let fingerprint = fingerprint_of(&config).map(|key| key.to_string());
-        let text = if args.json {
-            format!(
-                "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"address\":{},\"repository\":{},\
-                 \"fingerprint\":{},\"ca_file\":{},\"sign_in\":{}}}\n",
-                quote(name.as_str()),
-                quote(config.address.as_str()),
-                quote(&config.repository.to_string()),
-                json_or_null(fingerprint),
-                json_or_null(config.ca_file.as_ref().map(ToString::to_string)),
-                config.sign_in
-            )
-        } else {
-            let mut line = format!(
-                "{name} {} {}",
-                config.address,
-                fingerprint.as_deref().unwrap_or("-")
-            );
-            if let Some(file) = &config.ca_file {
-                line.push_str(&format!(" ca-file={file}"));
-            }
-            if config.sign_in {
-                line.push_str(" sign-in");
-            }
-            line.push('\n');
-            line
-        };
-        match out.write_all(text.as_bytes()) {
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
-            Err(error) => {
-                return Err(NetworkError::refused(format!("cannot write the list: {error}")).into())
-            }
-            Ok(()) => {}
-        }
-    }
-    Ok(())
-}
-
-/// Removes a remote: the entry `remote-remove` names the configuration and the remote references,
-/// which are deleted after it. The hub is not asked.
-fn remote_remove(args: RemoteRemoveArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let who = actor(args.common.actor)?;
-    let repository = open(&args.common.repository)?;
-    let removed = repository
-        .remove_remote(&args.name, &who, &AllowAll)
-        .map_err(|error| remote_config_error(error, &args.name))?;
-    let text = if args.json {
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"references\":{},\"entry\":{}}}\n",
-            quote(args.name.as_str()),
-            removed.refs.len(),
-            removed.entry.number()
-        )
-    } else {
-        format!(
-            "Removed the remote `{}` and its {}.\n",
-            args.name,
-            count(removed.refs.len(), "remote reference")
-        )
-    };
-    write_out(out, &text, Some(removed.entry.number()))
-}
-
-fn pin_error(error: PinError) -> NetworkError {
-    let kind = match &error {
-        PinError::Refs(inner) => inner.kind(),
-        PinError::Remote(inner) => inner.kind(),
-        PinError::Log(inner) => inner.kind(),
-        _ => FailureKind::Other,
-    };
-    match &error {
-        PinError::Log(inner) if not_flushed(inner) => NetworkError::incomplete(format!(
-            "{error}; the entry is in the log: pin the key again"
-        )),
-        PinError::Io { .. } => NetworkError::incomplete(format!(
-            "{error}; the entry is in the log and the old key may still be pinned: pin the key \
-             again"
-        )),
-        _ => NetworkError::of_kind(error.to_string(), kind),
-    }
-}
-
-/// Pins the key that the hub names now, after a human compared its fingerprint on a second
-/// channel (ADR-026): the entry `remote-pin` with the old and the new key. An agent is refused.
-fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let who = actor(args.common.actor)?;
-    let repository = open(&args.common.repository)?;
-    let config = repository
-        .remote(&args.name)
-        .map_err(|error| NetworkError::of_kind(error.to_string(), error.kind()))?
-        .ok_or_else(|| NetworkError::refused(format!("there is no remote `{}`", args.name)))?;
-    let mut transport = connect(&config, args.key.key.as_deref())?;
-    let list = read_ref_list(&mut transport).map_err(|error| {
-        if let Some(new) = renamed_address(&error, &config.address) {
-            return renamed(error, unchanged(&args.name, &new, "nothing was pinned"));
-        }
-        let kind = error.kind();
-        with_status(format!("{error}; nothing was pinned"), kind, &transport)
-    })?;
-    let pinned = repository
-        .pin_hub_key_again(&args.name, &list, &args.expect_key, &who, &AllowAll)
-        .map_err(pin_error)?;
-    let number = pinned.as_ref().map(Entry::number);
-    let text = if args.json {
-        format!(
-            "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"fingerprint\":{},\"entry\":{}}}\n",
-            quote(args.name.as_str()),
-            quote(&args.expect_key.to_string()),
-            number.map_or_else(|| "null".to_owned(), |number| number.to_string())
-        )
-    } else if pinned.is_some() {
-        format!(
-            "Pinned the key {} for the hub of the remote `{}`.\n",
-            args.expect_key, args.name
-        )
-    } else {
-        format!(
-            "The key {} is pinned for the remote `{}` already.\n",
-            args.expect_key, args.name
-        )
-    };
-    write_out(out, &text, number)
-}
-
 // `fetch`.
-
-/// The advice for a remote whose repository was renamed: its configuration stays as it is, and
-/// following the rename is a decision of the user.
-pub(super) fn unchanged(remote: &RemoteName, new: &str, nothing: &str) -> String {
-    format!(
-        "{nothing}, and the remote `{remote}` keeps its address; to follow the rename, run \
-         `stemma remote remove {remote}` and add it again with the address {new}"
-    )
-}
-
-/// The error of a fetch from `remote` at `address`; a renamed repository is named with its new
-/// address, and a `want` that the hub answers with `unknown-want` is code 6 ([`unknown_want`]).
-pub(super) fn fetch_error(
-    error: FetchError,
-    remote: &RemoteName,
-    address: &RemoteAddress,
-    transport: &HttpTransport,
-) -> NetworkError {
-    if let Some(new) = renamed_address(&error, address) {
-        return renamed(&error, unchanged(remote, &new, "nothing was fetched"));
-    }
-    if let Some(refused) = unknown_want(&error) {
-        return refused;
-    }
-    let kind = error.kind();
-    match &error {
-        FetchError::JournalLeft { fetched, .. } => {
-            // The entry is written and the statements are judged, so the warning stands.
-            warn_unjudged(remote, fetched);
-            NetworkError::incomplete(format!("{error}; the next fetch reads it"))
-        }
-        FetchError::Update(inner) if inner.entry().is_some() => {
-            NetworkError::incomplete(format!("{error}; fetch again"))
-        }
-        FetchError::HubKey(inner) => {
-            let hint = key_hint(inner, remote);
-            NetworkError::refused(format!("{error}{hint}"))
-        }
-        _ => with_status(error.to_string(), kind, transport),
-    }
-}
-
-/// The remote references that a fetch moved, created, or deleted, from its entry.
-fn moved_refs(fetched: &Fetched) -> Vec<(RemoteRefName, Option<RemoteRef>, Option<RemoteRef>)> {
-    fetched
-        .entry
-        .as_ref()
-        .and_then(Entry::change)
-        .map(|change| {
-            change
-                .remotes()
-                .iter()
-                .map(|(name, moved)| {
-                    (
-                        name.clone(),
-                        moved.before().copied(),
-                        moved.after().copied(),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
 
 fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
     let moved = moved_refs(fetched);
@@ -1021,288 +362,167 @@ fn fetched_text(remote: &RemoteName, fetched: &Fetched) -> String {
     text
 }
 
-/// Warns on the error output once for each purge of `main` on the hub that the fetch could not
-/// judge (STEMMA-466). The fetch has happened, so the exit code stays 0.
-fn warn_unjudged(remote: &RemoteName, fetched: &Fetched) {
-    for purge in &fetched.unjudged {
-        // A warning that cannot be written is dropped on purpose, as in `main`.
-        let _ = writeln!(io::stderr(), "{}", unjudged_warning(remote, purge));
+// `clone`.
+
+/// `remote add`: the operation is [`api::network::remote_add`].
+fn remote_add(args: RemoteAddArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let added = api::network::remote_add(&api::network::RemoteAddRequest {
+        actor: actor(args.common.actor)?,
+        repository: args.common.repository,
+        setup: args.contact.setup(args.address),
+        key: args.key.key,
+        name: args.name,
+    })?;
+    let text = if args.json {
+        added.json()
+    } else {
+        format!(
+            "Added the remote `{}` at {}.\n{}",
+            added.name,
+            added.added.config.address,
+            fingerprint_text(&added.added.fingerprint, added.expected)
+        )
+    };
+    write_out(out, &text, Some(added.added.entry.number()))
+}
+
+/// The line that names the pinned key: confirmed by the expected fingerprint, or to be compared.
+fn fingerprint_text(fingerprint: &KeyFingerprint, expected: bool) -> String {
+    if expected {
+        format!("The key of the hub has the expected fingerprint {fingerprint} and is pinned.\n")
+    } else {
+        format!(
+            "Pinned the key of the hub with the fingerprint {fingerprint}; compare it on a second \
+             channel.\n"
+        )
     }
 }
 
-/// The warning of [`warn_unjudged`] for one purge.
-fn unjudged_warning(remote: &RemoteName, purge: &UnjudgedPurge) -> String {
-    format!(
-        "stemma: warning: this clone lacks a parent below a tip of the purge of `main` on \
-         `{remote}` from {} to {} (record entry {}), so the fetch could not judge which \
-         statements the purge voids; here, every statement before it that names a commit outside \
-         the kept history no longer counts, and an open pull request may be missing from `pr \
-         list`. A new clone of the hub restores the full verdict",
-        short_id(purge.old),
-        short_id(purge.new),
-        purge.entry
-    )
-}
-
-fn fetched_json(remote: &RemoteName, fetched: &Fetched) -> String {
-    let references: Vec<String> = moved_refs(fetched)
-        .into_iter()
-        .map(|(name, old, new)| {
-            let side = |value: Option<RemoteRef>| json_or_null(value.map(|v| v.commit.to_string()));
-            format!(
-                "{{\"name\":{},\"old\":{},\"new\":{}}}",
-                quote(&name.to_string()),
-                side(old),
-                side(new)
-            )
-        })
-        .collect();
-    let hashes = |hashes: &[stemma_core::protocol::statement::StatementHash]| {
-        hashes
-            .iter()
-            .map(|hash| quote(&hash.to_string()))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    // The purges of `main` on the hub that the fetch recorded (STEMMA-386).
-    let purges: Vec<String> = fetched
-        .purges
-        .iter()
-        .map(|purge| {
-            format!(
-                "{{\"entry\":{},\"old\":{},\"new\":{},\"owner\":{},\"reason\":{}}}",
-                purge.entry,
-                quote(&purge.old.to_string()),
-                quote(&purge.new.to_string()),
-                quote(&purge.owner.to_string()),
-                quote(&purge.reason)
-            )
-        })
-        .collect();
-    // The purges that the fetch could not judge (STEMMA-466).
-    let unjudged: Vec<String> = fetched
-        .unjudged
-        .iter()
-        .map(|purge| {
-            format!(
-                "{{\"entry\":{},\"old\":{},\"new\":{}}}",
-                purge.entry,
-                quote(&purge.old.to_string()),
-                quote(&purge.new.to_string())
-            )
-        })
-        .collect();
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"entry\":{},\"commits\":{},\"objects\":{},\
-         \"references\":[{}],\"statements\":[{}],\"merges\":[{}],\"purges\":[{}],\
-         \"unjudged\":[{}]}}\n",
-        quote(remote.as_str()),
-        fetched
-            .entry
-            .as_ref()
-            .map_or_else(|| "null".to_owned(), |entry| entry.number().to_string()),
-        fetched.received.commits,
-        fetched.received.objects,
-        references.join(","),
-        hashes(&fetched.statements),
-        hashes(&fetched.merges),
-        purges.join(","),
-        unjudged.join(",")
-    )
-}
-
-/// Fetches from a remote (ADR-008, ADR-023): moves its remote references to the state of the
-/// hub, with one entry `fetch`. No local branch moves.
-pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let who = actor(args.common.actor)?;
-    let repository = open(&args.common.repository)?;
-    let config = repository
-        .remote(&args.remote)
-        .map_err(|error| NetworkError::of_kind(error.to_string(), error.kind()))?
-        .ok_or_else(|| {
-            NetworkError::refused(format!(
-                "there is no remote `{}`; add it with `remote add`",
-                args.remote
-            ))
-        })?;
-    let mut transport = connect(&config, args.key.key.as_deref())?;
-    let fetched = repository
-        .fetch(&args.remote, &mut transport, &who, &AllowAll)
-        .map_err(|error| fetch_error(error, &args.remote, &config.address, &transport))?;
-    warn_unjudged(&args.remote, &fetched);
-    let text = if args.json {
-        fetched_json(&args.remote, &fetched)
-    } else {
-        fetched_text(&args.remote, &fetched)
-    };
-    write_out(out, &text, fetched.entry.as_ref().map(Entry::number))
-}
-
-// `clone`.
-
-/// The directory that `clone` makes when none is given: the last component of the address,
-/// which [`parse_address`] made sure is neither `.` nor `..`.
-fn default_directory(address: &RemoteAddress) -> PathBuf {
-    let last = address
-        .as_str()
-        .rsplit('/')
-        .next()
-        .expect("split yields one part at least");
-    PathBuf::from(last)
-}
-
-/// Refuses a target of `clone` that exists and is not an empty directory: the clone would mix
-/// with what is there, and the switch to `main` would take it into a snapshot.
-fn refuse_used_directory(directory: &Path) -> Result<(), NetworkError> {
-    let used = match std::fs::read_dir(directory) {
-        Ok(mut entries) => entries.next().is_some(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) if error.kind() == io::ErrorKind::NotADirectory => true,
-        Err(error) => {
-            return Err(NetworkError::refused(format!(
-                "cannot read the directory `{}`: {error}; nothing was made",
-                directory.display()
-            )))
+/// Lists the remotes, sorted by name: the name, the address, and the fingerprint of the pinned
+/// key (or `-`), and the CA file and the sign-in where they are set.
+fn remote_list(args: RemoteListArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    for remote in api::network::remote_list(&args.repository)? {
+        let text = if args.json {
+            remote.json()
+        } else {
+            let config = &remote.config;
+            let fingerprint = remote.fingerprint().map(|key| key.to_string());
+            let mut line = format!(
+                "{} {} {}",
+                remote.name,
+                config.address,
+                fingerprint.as_deref().unwrap_or("-")
+            );
+            if let Some(file) = &config.ca_file {
+                line.push_str(&format!(" ca-file={file}"));
+            }
+            if config.sign_in {
+                line.push_str(" sign-in");
+            }
+            line.push('\n');
+            line
+        };
+        match out.write_all(text.as_bytes()) {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
+            Err(error) => {
+                return Err(NetworkError::refused(format!("cannot write the list: {error}")).into())
+            }
+            Ok(()) => {}
         }
-    };
-    if used {
-        return Err(NetworkError::refused(format!(
-            "`{}` exists and is not an empty directory; nothing was made",
-            directory.display()
-        )));
     }
     Ok(())
 }
 
-/// The error of a clone. Its fetch runs after the repository is made, so a failure there,
-/// `unknown-want` too, is an unfinished clone ([`CloneError::After`]), and a fetch there goes on.
-/// A repository that is complete but whose directory could not be flushed
-/// ([`InitError::NotDurable`]) is made as well, without its remote (STEMMA-395).
-fn clone_error(
-    error: CloneError,
-    address: &RemoteAddress,
-    transport: &HttpTransport,
-) -> NetworkError {
-    if let CloneError::Before(fetch) = &error {
-        if let Some(new) = renamed_address(fetch, address) {
-            return renamed(&error, format!("nothing was made; clone the address {new}"));
-        }
-    }
-    let kind = error.kind();
-    match &error {
-        CloneError::After { .. } => NetworkError::incomplete(error.to_string()),
-        CloneError::Before(FetchError::HubKey(_)) => {
-            NetworkError::refused(format!("{error}; nothing was made"))
-        }
-        CloneError::Before(_) => with_status(format!("{error}; nothing was made"), kind, transport),
-        // The repository is complete and its directory stays, so code 1 ("nothing was made")
-        // would be wrong; its remote was never configured (STEMMA-395).
-        CloneError::Init(InitError::NotDurable { .. }) => NetworkError::incomplete(format!(
-            "{error}; its remote is not configured: remove the directory and clone again"
-        )),
-        _ => NetworkError::of_kind(error.to_string(), kind),
-    }
+/// `remote remove`: the operation is [`api::network::remote_remove`].
+fn remote_remove(args: RemoteRemoveArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let removed = api::network::remote_remove(&api::network::RemoteRemoveRequest {
+        actor: actor(args.common.actor)?,
+        repository: args.common.repository,
+        name: args.name,
+    })?;
+    let text = if args.json {
+        removed.json()
+    } else {
+        format!(
+            "Removed the remote `{}` and its {}.\n",
+            removed.name,
+            count(removed.removed.refs.len(), "remote reference")
+        )
+    };
+    write_out(out, &text, Some(removed.removed.entry.number()))
 }
 
-/// Clones a repository of a hub (ADR-023, ADR-026): reads the list, pins the key of the hub,
-/// makes the repository with the remote, fetches, and makes the branch `main` at
-/// `remotes/<remote>/heads/main` with its files, if the hub has `main`.
-pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let who = actor(args.actor)?;
-    let directory = args
-        .directory
-        .unwrap_or_else(|| default_directory(&args.address));
-    refuse_used_directory(&directory)?;
-    let setup = args.contact.setup(args.address);
-    let mut transport = connect(&setup.provisional(), args.key.key.as_deref())?;
-    let (repository, fetched) = Repository::clone_remote(
-        &directory,
-        &InitOptions::default(),
-        &args.remote,
-        &setup,
-        &mut transport,
-        &who,
-        &AllowAll,
-    )
-    .map_err(|error| clone_error(error, &setup.address, &transport))?;
-    warn_unjudged(&args.remote, &fetched);
-    let made = |what: String| {
-        NetworkError::incomplete(format!(
-            "the clone in `{}` is made, but {what}",
-            directory.display()
-        ))
-    };
-    let config = repository
-        .remote(&args.remote)
-        .map_err(|error| made(format!("its remote cannot be read: {error}")))?
-        .ok_or_else(|| made(format!("its remote `{}` is gone", args.remote)))?;
-    let fingerprint = fingerprint_of(&config)
-        .ok_or_else(|| made(format!("its remote `{}` holds no key", args.remote)))?;
-    let main = BranchName::try_new("main").expect("`main` is a branch name");
-    let upstream = RemoteRefName {
-        remote: args.remote.clone(),
-        kind: RefKind::Branch,
-        name: main.clone(),
-    };
-    let has_main = repository
-        .refs()
-        .remote_ref(&upstream)
-        .map_err(|error| {
-            made(format!(
-                "its remote reference `{upstream}` cannot be read: {error}; run `switch -c main \
-                 {upstream}` there"
-            ))
-        })?
-        .is_some();
-    if has_main {
-        let target = SwitchTarget::Create {
-            name: main.clone(),
-            start: Some(Revision::Remote(upstream.clone())),
-        };
-        // The directory was empty, so the new repository has no change to carry; what the switch
-        // did is what the output says.
-        let _switched = repository
-            .switch(&target, Changes::Carry, &who, &AllowAll)
-            .map_err(|error| {
-                NetworkError::incomplete(format!(
-                    "the clone in `{}` is made, but the branch `main` could not be made at \
-                     `{upstream}`: {error}; run `switch -c main {upstream}` there",
-                    directory.display()
-                ))
-            })?;
-    }
+/// `remote pin`: the operation is [`api::network::remote_pin`].
+fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let pinned = api::network::remote_pin(&api::network::RemotePinRequest {
+        actor: actor(args.common.actor)?,
+        repository: args.common.repository,
+        name: args.name,
+        expect_key: args.expect_key,
+        key: args.key.key,
+    })?;
+    let number = pinned.entry.as_ref().map(Entry::number);
     let text = if args.json {
+        pinned.json()
+    } else if pinned.entry.is_some() {
         format!(
-            "{{\"schema\":{JSON_SCHEMA},\"directory\":{},\"remote\":{},\"address\":{},\
-             \"repository\":{},\"fingerprint\":{},\"expected\":{},\"references\":{},\
-             \"commits\":{},\"branch\":{}}}\n",
-            quote(&directory.display().to_string()),
-            quote(args.remote.as_str()),
-            quote(config.address.as_str()),
-            quote(&config.repository.to_string()),
-            quote(&fingerprint.to_string()),
-            setup.expected.is_some(),
-            moved_refs(&fetched).len(),
-            fetched.received.commits,
-            if has_main {
-                quote(main.as_str())
-            } else {
-                "null".to_owned()
-            }
+            "Pinned the key {} for the hub of the remote `{}`.\n",
+            pinned.fingerprint, pinned.name
         )
+    } else {
+        format!(
+            "The key {} is pinned for the remote `{}` already.\n",
+            pinned.fingerprint, pinned.name
+        )
+    };
+    write_out(out, &text, number)
+}
+
+/// `fetch`: the operation is [`api::network::fetch`].
+pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let fetched = api::network::fetch(&api::network::FetchRequest {
+        actor: actor(args.common.actor)?,
+        repository: args.common.repository,
+        remote: args.remote,
+        key: args.key.key,
+    })?;
+    let text = if args.json {
+        fetched.json()
+    } else {
+        fetched_text(&fetched.remote, &fetched.fetched)
+    };
+    write_out(
+        out,
+        &text,
+        fetched.fetched.entry.as_ref().map(Entry::number),
+    )
+}
+
+/// `clone`: the operation is [`api::network::clone`].
+pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let cloned = api::network::clone(&api::network::CloneRequest {
+        actor: actor(args.actor)?,
+        setup: args.contact.setup(args.address),
+        key: args.key.key,
+        remote: args.remote,
+        directory: args.directory,
+    })?;
+    let text = if args.json {
+        cloned.json()
     } else {
         let mut text = format!(
             "Cloned {} into `{}`: {}, {}.\n",
-            config.address,
-            directory.display(),
-            count(moved_refs(&fetched).len(), "remote reference"),
-            count(fetched.received.commits as usize, "commit")
+            cloned.config.address,
+            cloned.directory.display(),
+            count(moved_refs(&cloned.fetched).len(), "remote reference"),
+            count(cloned.fetched.received.commits as usize, "commit")
         );
-        text.push_str(&fingerprint_text(&fingerprint, setup.expected.is_some()));
-        if has_main {
-            text.push_str(&format!("The branch `main` starts at `{upstream}`.\n"));
-        } else {
-            text.push_str("The hub has no `main`, so no local branch is made.\n");
+        text.push_str(&fingerprint_text(&cloned.fingerprint, cloned.expected));
+        match &cloned.main {
+            Some(upstream) => {
+                text.push_str(&format!("The branch `main` starts at `{upstream}`.\n"));
+            }
+            None => text.push_str("The hub has no `main`, so no local branch is made.\n"),
         }
         text
     };
@@ -1310,7 +530,11 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
     // the directory names the clone.
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(error) => Err(made(format!("the result could not be written: {error}")).into()),
+        Err(error) => Err(api::network::Cloned::incomplete(
+            &cloned.directory,
+            &format!("the result could not be written: {error}"),
+        )
+        .into()),
         Ok(()) => Ok(()),
     }
 }
@@ -1318,6 +542,9 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stemma_api::network::{default_directory, fetched_json, unjudged_warning};
+    use stemma_core::repository::UnjudgedPurge;
+    use stemma_core::signature::PublicKey;
 
     #[test]
     fn the_hub_of_an_address_is_the_address_without_namespace_and_repository() {

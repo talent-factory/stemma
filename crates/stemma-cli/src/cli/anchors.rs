@@ -2,8 +2,8 @@
 //! tip of the log without a push, `remote verify`, the full check of the record of a hub, and the
 //! part of `op verify --hub` that checks the log against the anchors that the hub holds.
 //!
-//! The core builds, checks, and keeps; this module makes the transport from the configuration
-//! of the remote, signs in where the remote asks for it, and prints the result for humans or
+//! The operations, their JSON, and their exit codes are in the layer
+//! (`stemma_api::anchors`); this module reads the arguments and prints the result for humans or
 //! as JSON (ADR-018).
 //!
 //! Exit codes (chapter 12): 0 when the check holds or the hub confirmed the anchor; 5 for what
@@ -21,22 +21,13 @@ use std::path::PathBuf;
 
 use clap::Args;
 
-use stemma_core::failure::{Classify, FailureKind};
-use stemma_core::protocol::anchor::{AnchorRefusal, HeldAnchor};
-use stemma_core::protocol::record::{RecordError, StandingError};
-use stemma_core::protocol::ErrorMessage;
-use stemma_core::register::ModeError;
-use stemma_core::remote::{RemoteAddress, RemoteName};
-use stemma_core::repository::{
-    AnchorCheck, AnchorFailure, HubCheckError, LogAnchorError, RecordCheck, Repository,
-};
-use stemma_core::signature::SshKeygen;
-use stemma_remote::HttpTransport;
+use stemma_api::utc;
+use stemma_core::protocol::anchor::HeldAnchor;
+use stemma_core::remote::RemoteName;
+use stemma_core::repository::{AnchorCheck, RecordCheck, Repository};
 
-use super::network::{connect, count, hub_address, key_hint, parse_remote_name, with_status};
-use super::network::{renamed, renamed_address, renamed_to, unchanged, write_out, NetworkError};
-use super::{open, CliError};
-use crate::op_log::{quote, utc, JSON_SCHEMA};
+use super::network::{count, parse_remote_name, write_out};
+use super::CliError;
 
 /// The name of the remote that the commands take when none is given.
 const ORIGIN: &str = "origin";
@@ -95,20 +86,17 @@ pub(super) struct RemoteVerifyArgs {
 // `op anchor`.
 
 /// Sends the anchor of the tip of the log to the hub of a remote and keeps the confirmation
-/// (ADR-026), without a push.
+/// (ADR-026), without a push; the operation is `stemma_api::anchors::op_anchor`.
 pub(super) fn op_anchor(args: OpAnchorArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(&args.repository)?;
-    let config = super::statements::named_remote(&repository, &args.remote)?;
-    let hub = hub_address(&config)?;
-    let mut transport = connect(&config, Some(&args.key))?;
-    let signer = SshKeygen::new(&args.key);
-    let held = repository
-        .send_anchor_to(&args.remote, &hub, &mut transport, &signer)
-        .map_err(|failure| anchor_failure(&failure, &args.remote, &config.address, &transport))?;
+    let anchored = stemma_api::anchors::op_anchor(&stemma_api::anchors::OpAnchorRequest {
+        repository: args.repository,
+        key: args.key,
+        remote: args.remote,
+    })?;
     let text = if args.json {
-        anchor_json(&args.remote, &held)
+        anchored.json()
     } else {
-        anchor_text(&args.remote, &held)
+        anchor_text(&anchored.remote, &anchored.held)
     };
     write_out(out, &text, None)
 }
@@ -128,87 +116,20 @@ fn anchor_text(remote: &RemoteName, held: &HeldAnchor) -> String {
     )
 }
 
-fn anchor_json(remote: &RemoteName, held: &HeldAnchor) -> String {
-    let tip = held.tip();
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"log\":{},\"entry\":{},\"hash\":{},\
-         \"anchor\":{},\"record\":{},\"time\":{}}}\n",
-        quote(remote.as_str()),
-        quote(&held.log().to_string()),
-        tip.number,
-        quote(&tip.hash.to_string()),
-        held.number(),
-        held.record(),
-        quote(&utc(held.time()))
-    )
-}
-
-/// The exit code and the words of an anchor that the hub did not confirm, or whose
-/// confirmation was not kept. A repository that the hub answers as renamed, to the anchor or to
-/// the list of references that a changed key of the hub asks for, is named with its new address
-/// (ADR-027).
-fn anchor_failure(
-    failure: &AnchorFailure,
-    remote: &RemoteName,
-    address: &RemoteAddress,
-    transport: &HttpTransport,
-) -> NetworkError {
-    let new = match failure {
-        AnchorFailure::Refused(answer) => renamed_to(answer, address),
-        AnchorFailure::Answer(inner) => renamed_address(inner, address),
-        _ => None,
-    };
-    // Before every other arm: the fallback reads a 404 as a missing repository.
-    if let Some(new) = new {
-        return renamed(failure, unchanged(remote, &new, "nothing was anchored"));
-    }
-    let check = format!("`stemma op verify --hub {remote}` checks the log against its anchors");
-    match failure {
-        // The hub holds this log further or otherwise than it stands here: the signal that
-        // anchors exist for. The hub keeps the contradicting anchor as evidence.
-        AnchorFailure::Refused(ErrorMessage::AnchorRefused(AnchorRefusal::Contradicts {
-            held,
-        })) => NetworkError::of_kind(
-            format!(
-                "the hub of `{remote}` holds the anchor as contradicting: it confirmed entry {} \
-                 of this log with the hash {}, and the log does not continue it; {check}",
-                held.number, held.hash
-            ),
-            FailureKind::Damaged,
-        ),
-        AnchorFailure::Refused(ErrorMessage::AnchorRefused(AnchorRefusal::Key { .. })) => {
-            NetworkError::refused(format!(
-                "{failure}; the register at the tip of `main` on the hub holds no active key of \
-                 this signature"
-            ))
-        }
-        AnchorFailure::Log(error) | AnchorFailure::NotKept(error) => {
-            let hint = match &**error {
-                stemma_core::repository::LogAnchorError::HubKey(inner) => key_hint(inner, remote),
-                _ if error.kind() == FailureKind::Damaged => format!("; {check}"),
-                _ => String::new(),
-            };
-            NetworkError::of_kind(format!("{failure}{hint}"), error.kind())
-        }
-        _ => with_status(failure.to_string(), FailureKind::Other, transport),
-    }
-}
-
 // `remote verify`.
 
-/// The full check of the record of the hub of a remote (ADR-025, ADR-026): from the first
-/// receipt of the log, the chain, the signatures of the hub, and every receipt of the log.
+/// The full check of the record of the hub of a remote (ADR-025, ADR-026); the operation is
+/// `stemma_api::anchors::remote_verify`.
 pub(super) fn remote_verify(args: RemoteVerifyArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(&args.repository)?;
-    let config = super::statements::named_remote(&repository, &args.remote)?;
-    let mut transport = connect(&config, args.key.as_deref())?;
-    let check = repository
-        .verify_record(&args.remote, &mut transport)
-        .map_err(|error| check_failure(&error, &args.remote, &config.address, &transport))?;
+    let verified = stemma_api::anchors::remote_verify(&stemma_api::anchors::RemoteVerifyRequest {
+        repository: args.repository,
+        key: args.key,
+        remote: args.remote,
+    })?;
     let text = if args.json {
-        record_json(&args.remote, &check)
+        verified.json()
     } else {
-        record_text(&args.remote, &check)
+        record_text(&verified.remote, &verified.check)
     };
     write_out(out, &text, None)
 }
@@ -277,95 +198,6 @@ fn numbers(list: &[u64]) -> String {
         .join(", ")
 }
 
-fn record_json(remote: &RemoteName, check: &RecordCheck) -> String {
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"remote\":{},\"first\":{},\"last\":{},\"entries\":{},\
-         \"receipts\":{},\"unchecked\":[{}]}}\n",
-        quote(remote.as_str()),
-        check.first,
-        check.last,
-        check.entries,
-        check.receipts,
-        check
-            .unchecked
-            .iter()
-            .map(u64::to_string)
-            .collect::<Vec<_>>()
-            .join(",")
-    )
-}
-
-/// The exit code and the words of a check against a hub that failed or found something. A
-/// repository that the hub answers as renamed, to the list of references or to a reading
-/// request, is named with its new address (ADR-027).
-fn check_failure(
-    error: &HubCheckError,
-    remote: &RemoteName,
-    address: &RemoteAddress,
-    transport: &HttpTransport,
-) -> NetworkError {
-    let new = match error {
-        HubCheckError::Refused(answer) => renamed_to(answer, address),
-        HubCheckError::List(inner) => renamed_address(inner, address),
-        _ => None,
-    };
-    // Before every other arm: the fallback reads a 404 as a missing repository.
-    if let Some(new) = new {
-        return renamed(error, unchanged(remote, &new, "nothing was checked"));
-    }
-    match error {
-        HubCheckError::HubKey(inner) => {
-            NetworkError::refused(format!("{error}{}", key_hint(inner, remote)))
-        }
-        HubCheckError::NoSuchRemote(_) => {
-            NetworkError::refused(format!("{error}; add it with `remote add`"))
-        }
-        // The store of this clone cannot read the register of an entry: no finding about the
-        // hub, whatever its kind (a corrupt object is damage, a failed read is not).
-        HubCheckError::Chain(RecordError::Standing {
-            source: StandingError::Unreadable(ModeError::Store(_) | ModeError::Io(_)),
-            ..
-        }) => NetworkError::of_kind(
-            format!("{error}; the clone failed, not the hub: its store cannot read the register"),
-            error.kind(),
-        ),
-        // The log of this clone no longer holds an entry that the hub confirmed. The local
-        // check of `op verify` passed before, so it is no help here.
-        HubCheckError::Log(inner)
-            if matches!(
-                **inner,
-                LogAnchorError::Confirmation(_) | LogAnchorError::Diverged(_)
-            ) && error.kind() == FailureKind::Damaged =>
-        {
-            NetworkError::of_kind(
-                format!(
-                    "{error}; the log of this clone lost or changed an entry after the hub \
-                     confirmed it"
-                ),
-                FailureKind::Damaged,
-            )
-        }
-        // What the hub served does not hold.
-        HubCheckError::Chain(_)
-        | HubCheckError::ReceiptMissing { .. }
-        | HubCheckError::ReceiptRewritten { .. }
-        | HubCheckError::ListDisagrees { .. }
-            if error.kind() == FailureKind::Damaged =>
-        {
-            NetworkError::of_kind(
-                format!("{error}; do not trust the hub of `{remote}` until it is cleared up"),
-                FailureKind::Damaged,
-            )
-        }
-        // The log of this clone, or a file of it, is damaged.
-        _ if error.kind() == FailureKind::Damaged => NetworkError::of_kind(
-            format!("{error}; the clone failed, not the hub: `stemma op verify` checks the log"),
-            FailureKind::Damaged,
-        ),
-        _ => with_status(error.to_string(), error.kind(), transport),
-    }
-}
-
 // `op verify --hub`.
 
 /// The lines of `op verify --hub REMOTE`: the log against the anchors that the hub of `remote`
@@ -375,11 +207,7 @@ pub(super) fn verify_hub(
     remote: &RemoteName,
     key: Option<&std::path::Path>,
 ) -> Result<String, CliError> {
-    let config = super::statements::named_remote(repository, remote)?;
-    let mut transport = connect(&config, key)?;
-    let check = repository
-        .verify_anchors_at(remote, &mut transport)
-        .map_err(|error| check_failure(&error, remote, &config.address, &transport))?;
+    let check = stemma_api::anchors::verify_hub(repository, remote, key)?;
     Ok(hub_text(remote, &check))
 }
 
@@ -414,155 +242,12 @@ fn hub_text(remote: &RemoteName, check: &AnchorCheck) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::process::ExitCode;
-
-    use stemma_core::object::ObjectId;
-    use stemma_core::oplog::Receipt;
-    use stemma_core::protocol::anchor::Point;
-    use stemma_core::repository::AnchorFinding;
-    use stemma_core::repository::FetchError;
-    use stemma_core::repository::RemoteSetup;
-    use stemma_core::store::{CorruptReason, ReadError, StoreError};
-    use stemma_remote::Timeouts;
+    use stemma_api::anchors::record_json;
 
     use super::*;
 
-    fn address() -> RemoteAddress {
-        RemoteAddress::try_new("https://hub.example/ns/project").unwrap()
-    }
-
-    fn transport() -> HttpTransport {
-        HttpTransport::new(
-            &RemoteSetup::new(address()).provisional(),
-            Timeouts::DEFAULT,
-        )
-        .unwrap()
-    }
-
     fn origin() -> RemoteName {
         RemoteName::try_new("origin").unwrap()
-    }
-
-    /// A rename that the hub answers to the list of references, which `op anchor` reads after
-    /// the hub changed its key, is named with its new address as well (STEMMA-358).
-    #[test]
-    fn a_renamed_answer_to_the_list_names_the_new_address() {
-        let renamed = || {
-            ErrorMessage::parse(b"stemma-protocol 1\nerror renamed\nname ns/project-2\n").unwrap()
-        };
-        let failure = AnchorFailure::Answer(Box::new(FetchError::Refused(renamed())));
-        let failure = anchor_failure(&failure, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(1));
-        let text = failure.to_string();
-        assert!(
-            text.contains("https://hub.example/ns/project-2")
-                && text.contains("nothing was anchored")
-                && !text.contains("does not exist"),
-            "{text}"
-        );
-        let error = HubCheckError::List(Box::new(FetchError::Refused(renamed())));
-        let failure = check_failure(&error, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(1));
-        let text = failure.to_string();
-        assert!(
-            text.contains("https://hub.example/ns/project-2")
-                && text.contains("nothing was checked"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn a_record_that_the_hub_cut_is_exit_code_5_and_a_missing_remote_1() {
-        let receipt = Receipt {
-            number: 4,
-            hash: format!("b3:{}", "07".repeat(32)).parse().unwrap(),
-        };
-        let error = HubCheckError::ReceiptMissing { receipt, last: 3 };
-        let failure = check_failure(&error, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(5));
-        assert!(
-            failure.to_string().contains("do not trust the hub"),
-            "{failure}"
-        );
-        // Damage of the log of this clone is not laid on the hub.
-        let error = HubCheckError::Log(Box::new(LogAnchorError::LogIdDamaged {
-            path: "log-id".into(),
-        }));
-        let failure = check_failure(&error, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(5));
-        let text = failure.to_string();
-        assert!(
-            text.contains("the clone failed, not the hub") && !text.contains("do not trust"),
-            "{text}"
-        );
-        let error = HubCheckError::NoSuchRemote(origin());
-        let failure = check_failure(&error, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(1));
-        assert!(failure.to_string().contains("remote add"), "{failure}");
-    }
-
-    #[test]
-    fn a_log_cut_after_the_hub_confirmed_it_does_not_point_back_to_op_verify() {
-        let anchor = Point {
-            number: 9,
-            hash: format!("b3:{}", "07".repeat(32)).parse().unwrap(),
-        };
-        let error =
-            HubCheckError::Log(Box::new(LogAnchorError::Confirmation(AnchorFinding::Cut {
-                anchor,
-                last: Some(7),
-            })));
-        let failure = check_failure(&error, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(5));
-        let text = failure.to_string();
-        assert!(
-            text.contains("lost or changed an entry after the hub confirmed it")
-                && !text.contains("`stemma op verify`")
-                && !text.contains("do not trust"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn a_store_of_the_clone_that_cannot_read_a_register_is_not_laid_on_the_hub() {
-        let unreadable = |source: ModeError| {
-            HubCheckError::Chain(RecordError::Standing {
-                number: 3,
-                source: StandingError::Unreadable(source),
-            })
-        };
-        // A failed read is exit code 1, a corrupt object exit code 5; neither blames the hub.
-        let failed = unreadable(ModeError::Io(std::io::Error::other("disk")));
-        let corrupt = unreadable(ModeError::Store(ReadError::Store(Box::new(
-            StoreError::Corrupt {
-                id: format!("b3:{}", "07".repeat(32))
-                    .parse::<ObjectId>()
-                    .unwrap(),
-                path: "objects/07".into(),
-                reason: CorruptReason::NoHeaderEnd,
-            },
-        ))));
-        for (error, code) in [(failed, 1), (corrupt, 5)] {
-            let failure = check_failure(&error, &origin(), &address(), &transport());
-            assert_eq!(failure.exit_code(), ExitCode::from(code));
-            let text = failure.to_string();
-            assert!(
-                text.contains("the clone failed, not the hub") && !text.contains("do not trust"),
-                "{text}"
-            );
-        }
-        // A register commit that holds no register is what the hub named: a finding.
-        let error = HubCheckError::Chain(RecordError::Standing {
-            number: 3,
-            source: StandingError::NoRegister,
-        });
-        let failure = check_failure(&error, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(5));
-        assert!(failure.to_string().contains("do not trust"), "{failure}");
-    }
-
-    fn hash(byte: &str) -> stemma_core::oplog::EntryHash {
-        format!("b3:{}", byte.repeat(32)).parse().unwrap()
     }
 
     #[test]
@@ -596,79 +281,6 @@ mod tests {
             json.contains("\"remote\":\"origin\",\"first\":2,\"last\":6,\"entries\":5,")
                 && json.ends_with("\"receipts\":1,\"unchecked\":[4,6]}\n"),
             "{json}"
-        );
-    }
-
-    #[test]
-    fn a_remote_without_a_pinned_key_and_a_refusal_of_the_hub_are_exit_code_1() {
-        let error = HubCheckError::HubKey(stemma_core::remote::HubKeyError::NotPinned);
-        let failure = check_failure(&error, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(1));
-        assert!(
-            failure
-                .to_string()
-                .contains("run `stemma remote pin origin --expect-key FINGERPRINT`"),
-            "{failure}"
-        );
-        let error = HubCheckError::Refused(ErrorMessage::NotReadable);
-        let failure = check_failure(&error, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(1));
-        assert!(!failure.to_string().contains("do not trust"), "{failure}");
-    }
-
-    #[test]
-    fn an_anchor_after_the_hub_confirmed_it_fails_with_1_or_5_and_never_3() {
-        let point = |number, byte| Point {
-            number,
-            hash: hash(byte),
-        };
-        // A key that the register on the hub does not hold: a refusal, exit code 1.
-        let message = format!(
-            "stemma-protocol 1\nerror anchor-refused\nrefused key b3:{}\n",
-            "0a".repeat(32)
-        );
-        let message = ErrorMessage::parse(message.as_bytes()).unwrap();
-        assert!(matches!(
-            message,
-            ErrorMessage::AnchorRefused(AnchorRefusal::Key { .. })
-        ));
-        let failure = AnchorFailure::Refused(message);
-        let failure = anchor_failure(&failure, &origin(), &address(), &transport());
-        assert_eq!(failure.exit_code(), ExitCode::from(1));
-        assert!(
-            failure
-                .to_string()
-                .contains("holds no active key of this signature"),
-            "{failure}"
-        );
-        // The hub confirmed, and the clone kept a later confirmation: exit code 1.
-        let older = LogAnchorError::Older {
-            kept: point(9, "09"),
-            offered: point(7, "07"),
-        };
-        let failure = AnchorFailure::NotKept(Box::new(older));
-        assert_eq!(
-            anchor_failure(&failure, &origin(), &address(), &transport()).exit_code(),
-            ExitCode::from(1)
-        );
-        // The hub confirmed an entry that the log no longer holds: exit code 5, with the check
-        // against the anchors of the hub.
-        let cut = LogAnchorError::Confirmation(AnchorFinding::Cut {
-            anchor: point(9, "09"),
-            last: Some(7),
-        });
-        let failure = anchor_failure(
-            &AnchorFailure::NotKept(Box::new(cut)),
-            &origin(),
-            &address(),
-            &transport(),
-        );
-        assert_eq!(failure.exit_code(), ExitCode::from(5));
-        assert!(
-            failure
-                .to_string()
-                .contains("`stemma op verify --hub origin`"),
-            "{failure}"
         );
     }
 }

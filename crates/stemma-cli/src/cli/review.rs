@@ -20,10 +20,8 @@
 //! but a token key needs a second touch for the proof, which can be missing.
 
 use std::ffi::OsString;
-use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Subcommand};
@@ -31,16 +29,15 @@ use clap::{Args, Subcommand};
 use stemma_core::failure::{Classify, FailureKind};
 use stemma_core::lease::DEFAULT_MINUTES;
 use stemma_core::object::CommitId;
-use stemma_core::oplog::{CheckResult, Entry, OpLogError};
+use stemma_core::oplog::{CheckResult, Entry};
 use stemma_core::policy::RiskLevel;
-use stemma_core::pull::{NotCounted, PullState, TARGET};
-use stemma_core::refs::{BranchName, RefKind};
+use stemma_core::pull::{NotCounted, PullState};
+use stemma_core::refs::BranchName;
 use stemma_core::register::{self, Identity, Mode, ProofFile, Register};
 use stemma_core::repository::{
     Behind, CheckError, Followed, GateError, LeaseError, PullError, Repository, Revision,
 };
 use stemma_core::signature::{self, PayloadKind, PublicKey, SshKeygen};
-use stemma_core::statements::SetError;
 use stemma_core::store::{ObjectStore, StoreError};
 use stemma_core::{Actor, AllowAll};
 
@@ -50,145 +47,12 @@ use super::{
     actor, handled_text, mask_controls, open, parse_revision, saved_text, short_id, CliError,
     ACTOR_ENV,
 };
-use stemma_core::remote::{RemoteName, RemoteRefName};
+pub(super) use stemma_api::review::{
+    check_kind, gate_kind, lease_kind, not_flushed, pull_error, register_of, register_of_hub,
+};
+use stemma_core::remote::RemoteName;
 
-/// Why a command of the review path fails: the message, and the exit code that it ends with.
-#[derive(Debug)]
-pub(super) struct ReviewError {
-    message: String,
-    code: u8,
-}
-
-impl ReviewError {
-    fn refused(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            code: 1,
-        }
-    }
-
-    fn of_kind(message: impl Into<String>, kind: FailureKind) -> Self {
-        let code = match kind {
-            FailureKind::Damaged => 5,
-            FailureKind::Locked => 6,
-            _ => 1,
-        };
-        Self {
-            message: message.into(),
-            code,
-        }
-    }
-
-    fn incomplete(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            code: 3,
-        }
-    }
-
-    pub(super) fn exit_code(&self) -> ExitCode {
-        ExitCode::from(self.code)
-    }
-}
-
-impl fmt::Display for ReviewError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl From<ReviewError> for CliError {
-    fn from(error: ReviewError) -> Self {
-        Self::Review(error)
-    }
-}
-
-/// A log error that says the entry may be in the log although its flush is not confirmed.
-fn not_flushed(error: &OpLogError) -> bool {
-    matches!(error, OpLogError::NotFlushed { .. })
-}
-
-// The core classifies the errors of the storage layers, but not the errors of the review path that
-// wrap them. These functions look through the wrapping, so that damage ends with 5 and a held lock
-// with 6 wherever it surfaces.
-
-pub(super) fn pull_kind(error: &PullError) -> FailureKind {
-    match error {
-        PullError::Refs(inner) => inner.kind(),
-        PullError::Log(inner) => inner.kind(),
-        PullError::History(inner) => inner.kind(),
-        PullError::Store(inner) => inner.kind(),
-        PullError::Lease(inner) => lease_kind(inner),
-        PullError::Statements(inner) => set_kind(inner),
-        PullError::Remote(inner) => inner.kind(),
-        _ => FailureKind::Other,
-    }
-}
-
-/// A file of the set that is no statement under the name of its hash is damage; a failure of
-/// the file system is not.
-fn set_kind(error: &SetError) -> FailureKind {
-    match error {
-        SetError::Malformed { .. }
-        | SetError::WrongName { .. }
-        | SetError::TooLarge { .. }
-        | SetError::UnexpectedFile(_) => FailureKind::Damaged,
-        _ => FailureKind::Other,
-    }
-}
-
-fn check_kind(error: &CheckError) -> FailureKind {
-    match error {
-        CheckError::Refs(inner) => inner.kind(),
-        CheckError::Log(inner) => inner.kind(),
-        CheckError::Store(inner) => inner.kind(),
-        CheckError::History(inner) => inner.kind(),
-        CheckError::Statements(inner) => set_kind(inner),
-        _ => FailureKind::Other,
-    }
-}
-
-fn lease_kind(error: &LeaseError) -> FailureKind {
-    match error {
-        LeaseError::Refs(inner) => inner.kind(),
-        LeaseError::Log(inner) => inner.kind(),
-        LeaseError::Corrupt { .. } => FailureKind::Damaged,
-        _ => FailureKind::Other,
-    }
-}
-
-fn gate_kind(error: &GateError) -> FailureKind {
-    match error {
-        GateError::Refs(inner) => inner.kind(),
-        GateError::Log(inner) => inner.kind(),
-        GateError::Store(inner) => inner.kind(),
-        GateError::History(inner) => inner.kind(),
-        GateError::Merge(inner) => inner.kind(),
-        GateError::Update(inner) => inner.kind(),
-        GateError::Pull(inner) => pull_kind(inner),
-        GateError::Check(inner) => check_kind(inner),
-        GateError::Unfollowed(inner) => inner.kind(),
-        GateError::Register(inner) => inner.kind(),
-        _ => FailureKind::Other,
-    }
-}
-
-pub(super) fn pull_error(error: PullError) -> ReviewError {
-    if matches!(&error, PullError::Log(inner) if not_flushed(inner)) {
-        return ReviewError::incomplete(error.to_string());
-    }
-    // The statement is signed and checked against the register before the first write.
-    if matches!(
-        error,
-        PullError::SignatureRequired
-            | PullError::KeyNotActive
-            | PullError::Sign(_)
-            | PullError::Proof(_)
-    ) {
-        return ReviewError::refused(format!("{error}; nothing is written"));
-    }
-    ReviewError::of_kind(error.to_string(), pull_kind(&error))
-}
+pub(super) use stemma_api::review::ReviewError;
 
 /// [`gate_error`] for the merge with a hub, whose local verdict fails as the local gate does.
 /// In a repair, where the hub holds the change already, the move of the local `main` with its
@@ -526,49 +390,6 @@ fn branch_name(text: &str) -> Result<BranchName, ReviewError> {
         .map_err(|error| ReviewError::refused(format!("branch {text:?}: {error}")))
 }
 
-/// The mode of the repository: the register of an enforcing one, `None` for an open one.
-pub(super) fn register_of(repository: &Repository) -> Result<Option<Register>, ReviewError> {
-    match Mode::of(repository) {
-        Ok(Mode::Open) => Ok(None),
-        Ok(Mode::Enforcing(register)) => Ok(Some(register)),
-        Err(error) => Err(ReviewError::of_kind(
-            format!("the actor register cannot be read: {error}"),
-            FailureKind::Damaged,
-        )),
-    }
-}
-
-/// The register by which the hub of `remote` judges a statement or a merge: that of `T`, the tip
-/// of `main` on the hub, as `remotes/REMOTE/heads/main` names it since the last fetch (chapter 8,
-/// the gate of a hub). It does not depend on the commit that HEAD names (STEMMA-415). Without
-/// that reference, or if `T` holds no register, which the hub never accepts, it is the register
-/// of HEAD ([`register_of`]), and the hub decides.
-pub(super) fn register_of_hub(
-    repository: &Repository,
-    remote: &RemoteName,
-) -> Result<Option<Register>, ReviewError> {
-    let main = RemoteRefName {
-        remote: remote.clone(),
-        kind: RefKind::Branch,
-        name: BranchName::try_new(TARGET).expect("`main` is a branch name"),
-    };
-    let tip = repository
-        .refs()
-        .remote_ref(&main)
-        .map_err(|error| ReviewError::of_kind(error.to_string(), error.kind()))?;
-    let Some(tip) = tip else {
-        return register_of(repository);
-    };
-    match Register::at_commit(repository.objects(), &tip.commit) {
-        Ok(Some(register)) => Ok(Some(register)),
-        Ok(None) => register_of(repository),
-        Err(error) => Err(ReviewError::of_kind(
-            format!("the actor register of `{main}` cannot be read: {error}"),
-            error.kind(),
-        )),
-    }
-}
-
 /// The commit that a revision names: a commit ID that the store holds, the tip of a branch or
 /// a tag, or the commit of a remote reference. A bare name that is both a branch and a tag is
 /// refused; `heads/` or `tags/` decide.
@@ -830,7 +651,8 @@ fn pr_open(args: PrOpenArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let later = format!("`stemma pr submit {}`", entry.number());
     let submitted = destination.map(|destination| {
         let own = own_statement(&entry);
-        destination.submit_after(
+        statements::submit_after(
+            &destination,
             &repository,
             &entry,
             own,
@@ -916,7 +738,8 @@ fn submit_pull_after(
             return Some((String::new(), Some(error.into())));
         }
     };
-    Some(destination.submit_after(
+    Some(statements::submit_after(
+        destination,
         repository,
         entry,
         own_statement(entry),
@@ -1337,7 +1160,8 @@ fn check_record(args: CheckRecordArgs, out: &mut dyn Write) -> Result<(), CliErr
     let later = "only `stemma pr submit PULL` of a pull request whose head is this commit";
     let submitted = destination.map(|destination| {
         let own = own_statement(&entry);
-        destination.submit_after(
+        statements::submit_after(
+            &destination,
             &repository,
             &entry,
             own,
