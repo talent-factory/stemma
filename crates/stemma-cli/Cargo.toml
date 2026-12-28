@@ -18,9 +18,6 @@ stemma-api = { path = "../stemma-api" }
 # The types that the text output and `diff --tui` present (ADR-034, decision 7); the operations
 # run in `stemma-api`.
 stemma-core = { path = "../stemma-core" }
-# The HTTP client of `purge --remote` and `pr merge --remote`, which have no `--json` and have not
-# moved into `stemma-api` yet (ADR-028, ADR-034).
-stemma-remote = { path = "../stemma-remote" }
 stemma-tui = { path = "../stemma-tui" }
 
 # `signal-hook` reports which signal came, so that a SIGTERM or SIGHUP can end the command while

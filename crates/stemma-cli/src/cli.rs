@@ -100,7 +100,7 @@ use crate::op_log::{self};
 use stemma_api as api;
 use stemma_api::anchor::Anchor;
 use stemma_api::log::conflict_sides;
-use stemma_api::{actor, escape_path, mask_controls, open, short_id, TakenOverNote, ACTOR_ENV};
+use stemma_api::{actor, escape_path, mask_controls, short_id, TakenOverNote, ACTOR_ENV};
 use stemma_core::conflict::AnyCommit;
 use stemma_core::diff::Edit;
 use stemma_core::moved::{moved_lines, MovedLines};
@@ -2295,7 +2295,6 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
     }
     let actor = actor(args.actor)?;
     if let Some(remote) = args.remote {
-        let repository = open(&args.repository)?;
         let blob = args
             .blob
             .expect("the parser requires the blob without --resume or --abort");
@@ -2307,7 +2306,7 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             reason: args.reason.as_deref(),
             key: args.key.as_deref(),
         };
-        return purge_remote::purge_remote(&repository, &actor, remote_args, out);
+        return purge_remote::purge_remote(args.repository, actor, remote_args, out);
     }
     let (made, text) = if args.resume || args.abort {
         let request = api::purge::StoppedPurgeRequest {
