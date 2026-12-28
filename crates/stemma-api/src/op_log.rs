@@ -180,7 +180,8 @@ pub fn op_log(request: &OpLogRequest) -> Result<OpLog, Error> {
 
 impl OpLog {
     /// The entries one by one, the newest first, so that a caller writes each as it comes and
-    /// can stop early (ADR-034, decision 2).
+    /// can stop writing early (ADR-034, decision 2). They were all read and checked by [`op_log`]
+    /// before this call: stopping early saves the writing, not the reading.
     pub fn items(&self) -> impl Iterator<Item = OpLogItem<'_>> {
         self.entries
             .iter()

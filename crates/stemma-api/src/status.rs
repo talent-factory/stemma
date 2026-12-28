@@ -26,9 +26,10 @@ pub struct StatusRequest {
 ///
 /// # Errors
 ///
-/// [`Error::Open`] and [`Error::Status`].
-pub fn status(request: &StatusRequest) -> Result<TakenOver<Status>, Error> {
-    let repository = open(&request.repository)?;
+/// [`Error::Open`] and [`Error::Status`], each as a [`TakenOver`] that names the entry of a
+/// take-over written before the failure.
+pub fn status(request: &StatusRequest) -> Result<TakenOver<Status>, Box<TakenOver<Error>>> {
+    let repository = open(&request.repository).map_err(TakenOver::before)?;
     let repository = taking_over(repository, request.take_over);
     TakenOver::of(&repository, |repository| {
         repository

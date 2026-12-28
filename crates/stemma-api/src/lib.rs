@@ -148,31 +148,38 @@ pub fn taking_over(repository: Repository, wanted: bool) -> Repository {
 
 /// The result of an operation that may take the working copy over (`--take-over`), and the number
 /// of the entry of the take-over, if one was written. The caller names that entry after it wrote
-/// the result ([`TakenOverNote`]), so that the standard output stays the result alone.
+/// the result ([`TakenOverNote`]), so that the standard output stays the result alone. A failure
+/// comes in the same shape, boxed as `Box<TakenOver<Error>>`, because the take-over may have been
+/// written before the operation failed: the caller names its entry with the failure, and the
+/// layer writes nothing.
 #[derive(Debug)]
 pub struct TakenOver<T> {
-    /// The result of the operation.
+    /// The result of the operation, or its failure.
     pub result: T,
     /// The number of the entry of the take-over, if the operation wrote one.
     pub entry: Option<u64>,
 }
 
 impl<T> TakenOver<T> {
-    /// Runs `operation` on the repository and keeps the entry of a take-over with its result. A
-    /// failure names the entry at once, through [`TakeOverNote`], before the caller reports it.
+    /// A failure before the repository could be taken over: no entry was written.
+    fn before(result: T) -> Box<Self> {
+        Box::new(Self {
+            result,
+            entry: None,
+        })
+    }
+
+    /// Runs `operation` on the repository and keeps the entry of a take-over with its result or
+    /// with its failure.
     fn of<E>(
         repository: &Repository,
         operation: impl FnOnce(&Repository) -> Result<T, E>,
-    ) -> Result<Self, E> {
-        match operation(repository) {
-            Ok(result) => Ok(Self {
-                result,
-                entry: repository.taken_over().map(|entry| entry.number()),
-            }),
-            Err(error) => {
-                let _note = TakeOverNote(repository);
-                Err(error)
-            }
+    ) -> Result<Self, Box<TakenOver<E>>> {
+        let outcome = operation(repository);
+        let entry = repository.taken_over().map(|entry| entry.number());
+        match outcome {
+            Ok(result) => Ok(Self { result, entry }),
+            Err(result) => Err(Box::new(TakenOver { result, entry })),
         }
     }
 }

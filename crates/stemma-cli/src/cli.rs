@@ -3169,7 +3169,8 @@ fn commit(args: CommitArgs, out: &mut dyn Write) -> Result<(), CliError> {
         repository: args.repository,
         message: args.message,
         take_over: args.take_over,
-    })?;
+    })
+    .map_err(|failed| failed_after_take_over(*failed))?;
     // The entry of a take-over is named after the result, as for the other commands.
     let _note = TakenOverNote(committed.entry);
     let result = committed.result;
@@ -3200,7 +3201,10 @@ fn finish_commit_as(result: Committed, json: bool, out: &mut dyn Write) -> Resul
         commit_text(&result)
     };
     let committed = format!("{} on {}", result.commit, result.branch);
-    let late = result.late;
+    // The layer decides whether the commit is durable (ADR-034, decision 2); the late error only
+    // gives the message.
+    let durable = api::commit::code(&result) == 0;
+    let late = result.late.filter(|_| !durable);
     match out.write_all(text.as_bytes()) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
@@ -3463,6 +3467,14 @@ fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
     Ok(())
 }
 
+/// The failure of `status` or `commit`. The entry of a take-over that was written before it is
+/// named at once, so that the note comes before the message of the failure, as for the other
+/// commands.
+fn failed_after_take_over(failed: api::TakenOver<api::Error>) -> CliError {
+    let _note = TakenOverNote(failed.entry);
+    CliError::from(failed.result)
+}
+
 /// Reports what the working copy changes and which files are not tracked. The core saves the
 /// tracked files first, so the status is of the working copy as it is now.
 fn status(args: StatusArgs, out: &mut dyn Write) -> Result<(), CliError> {
@@ -3470,7 +3482,8 @@ fn status(args: StatusArgs, out: &mut dyn Write) -> Result<(), CliError> {
         actor: actor(args.actor)?,
         repository: args.repository,
         take_over: args.take_over,
-    })?;
+    })
+    .map_err(|failed| failed_after_take_over(*failed))?;
     // The entry of a take-over is named after the status, as for the other commands.
     let _note = TakenOverNote(reported.entry);
     finish_status_as(reported.result, args.json, out)
@@ -3874,7 +3887,13 @@ fn finish_status_as(status: Status, json: bool, out: &mut dyn Write) -> Result<(
         status_text(&status)
     };
     let entry = status.snapshot.as_ref().map(|saved| saved.entry.number());
-    let late = status.snapshot.and_then(|saved| saved.late);
+    // The layer decides whether the snapshot is durable (ADR-034, decision 2); the late error only
+    // gives the message.
+    let durable = api::status::code(&status) == 0;
+    let late = status
+        .snapshot
+        .and_then(|saved| saved.late)
+        .filter(|_| !durable);
     match out.write_all(text.as_bytes()) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}

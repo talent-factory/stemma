@@ -69,7 +69,8 @@ pub fn log(request: &LogRequest) -> Result<Log, Error> {
 
 impl Log {
     /// The commits one by one, children before parents, so that a caller writes each as it comes
-    /// and can stop early (ADR-034, decision 2).
+    /// and can stop writing early (ADR-034, decision 2). They were all read by [`log`] before this
+    /// call: stopping early saves the writing, not the reading.
     pub fn items(&self) -> impl Iterator<Item = LogItem<'_>> {
         self.commits.iter().map(|(id, commit)| LogItem {
             id: *id,

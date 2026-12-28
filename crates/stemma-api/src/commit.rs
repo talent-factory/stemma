@@ -23,16 +23,17 @@ pub struct CommitRequest {
 
 /// Names the working-copy commit and starts a new one. The core saves the tracked files first, so
 /// a change since the last command is part of the commit. A commit whose directory could not be
-/// flushed is a result (`Committed::late`), which the caller reports with the code of
-/// [`code`], 3, after the object (ADR-018). `Committed::resumed` says that the call finished a commit that had stopped,
-/// and that its message was not used.
+/// flushed is a result (`Committed::late`), which the caller reports with the code of [`code`],
+/// 3, after the object (ADR-018). `Committed::resumed` says that the call finished a commit that
+/// had stopped, and that its message was not used.
 ///
 /// # Errors
 ///
-/// [`Error::Open`] and [`Error::Commit`]; the code of the latter is 3 if a pointer moved
+/// [`Error::Open`] and [`Error::Commit`], each as a [`TakenOver`] that names the entry of a
+/// take-over written before the failure; the code of the latter is 3 if a pointer moved
 /// ([`crate::error::pointer_moved`]).
-pub fn commit(request: &CommitRequest) -> Result<TakenOver<Committed>, Error> {
-    let repository = open(&request.repository)?;
+pub fn commit(request: &CommitRequest) -> Result<TakenOver<Committed>, Box<TakenOver<Error>>> {
+    let repository = open(&request.repository).map_err(TakenOver::before)?;
     let repository = taking_over(repository, request.take_over);
     TakenOver::of(&repository, |repository| {
         repository
