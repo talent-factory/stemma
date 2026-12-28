@@ -56,6 +56,9 @@ Ein Befehl mit \type{--json} läuft so durch die Schicht:
 \item Die Kommandozeile liest die Argumente und den Akteur
 und baut daraus die Anfrage.
 Ein Fehler der Argumente endet hier mit Exit-Code 2.
+Nur \type{pr show} gibt den Akteur als Text weiter:
+die Schicht liest ihn erst, wenn sie mit \type{--remote} den Hub fragt,
+so dass ein falscher Akteur ohne \type{--remote} nicht stört.
 \item Die Schicht öffnet das Repository, ruft die Operation des Kerns auf
 und gibt das Ergebnis zurück oder einen Fehlschlag mit seinem Exit-Code.
 \item Die Kommandozeile schreibt das Ergebnis als Text oder, mit \type{--json},

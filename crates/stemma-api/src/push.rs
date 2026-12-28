@@ -23,6 +23,7 @@
 //! held, a hub that is busy (503) or limits the requests (429), and a gateway that fails (502)
 //! before the update was sent.
 
+use std::io::{self, Write};
 use std::path::PathBuf;
 
 use stemma_core::failure::{Classify, FailureKind};
@@ -360,7 +361,10 @@ fn moves_json(receipt: &RecordEntry) -> String {
 /// The warning of an anchor that is missing after a push or a merge that happened (ADR-026).
 pub fn warn_anchor(anchor: &Result<HeldAnchor, AnchorFailure>, what: &str) {
     let Err(failure) = anchor else { return };
-    eprintln!(
+    // A warning that cannot be written is dropped on purpose: `eprintln!` would panic on a closed
+    // stderr, after the hub already holds the push and before its result is written.
+    let _ = writeln!(
+        io::stderr(),
         "stemma: warning: {what} happened, but the anchor of the log is missing: {failure}; {}",
         anchor_hint(failure)
     );

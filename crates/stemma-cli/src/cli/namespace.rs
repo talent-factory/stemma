@@ -711,7 +711,7 @@ fn act_text(at: &At, acted: &api::namespace::Acted) -> String {
     };
     format!(
         "{what}\nHeld by {hub} as statement {}\n",
-        acted.held.number()
+        acted.held().number()
     )
 }
 

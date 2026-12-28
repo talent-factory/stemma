@@ -716,8 +716,8 @@ pub struct Acted {
     pub at: At,
     /// The repository that the request named, by its name and its ID, if it named one.
     pub repository: Option<(Name, RepositoryId)>,
-    /// The statement as the hub holds it.
-    pub held: HeldNamespaceStatement,
+    /// The statement as the hub holds it; always an act, so it is read through [`Acted::held`].
+    held: HeldNamespaceStatement,
 }
 
 /// Signs the act after the last statement of the namespace and submits it, signed in with the
@@ -763,7 +763,13 @@ pub fn act(request: &ActRequest) -> Result<Acted, Error> {
 }
 
 impl Acted {
-    /// The act that the hub holds.
+    /// The statement as the hub holds it.
+    #[must_use]
+    pub fn held(&self) -> &HeldNamespaceStatement {
+        &self.held
+    }
+
+    /// The act of the held statement.
     #[must_use]
     pub fn act(&self) -> &Act {
         let NamespaceBody::Act { act, .. } = self.held.statement().body() else {
