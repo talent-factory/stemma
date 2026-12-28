@@ -1,15 +1,15 @@
 //! `remote visibility`: a human owner makes the repository of a remote public or private on its
 //! hub (ADR-030, decision 22, STEMMA-364).
 //!
-//! The operation signs in to the repository of the remote with the key of the request, whether
-//! or not the remote asks for a sign-in, reads the statements that the hub holds, takes the last visibility
-//! statement among them as the previous one, signs a visibility statement with the same key, and
-//! submits it. The held answer is checked against the pinned key of the hub and the repository ID
-//! of the remote, as for every submission. Nothing is written into the clone: the held statement
-//! reaches it with the next fetch. A namespace repository is never public (ADR-027, STEMMA-410):
-//! a change to public of a remote whose address names one is refused before the sign-in, and a
-//! hub that names the namespace repository to its accepting operation refuses it as well with
-//! `namespace-repository` (STEMMA-414), whatever the address says.
+//! The operation signs in to the repository of the remote with the key of the request, whether or
+//! not the remote asks for a sign-in, reads the statements that the hub holds, takes the last
+//! visibility statement among them as the previous one, signs a visibility statement with the same
+//! key, and submits it. The held answer is checked against the pinned key of the hub and the
+//! repository ID of the remote, as for every submission. Nothing is written into the clone: the
+//! held statement reaches it with the next fetch. A namespace repository is never public (ADR-027,
+//! STEMMA-410): a change to public of a remote whose address names one is refused before the
+//! sign-in, and a hub that names the namespace repository to its accepting operation refuses it as
+//! well with `namespace-repository` (STEMMA-414), whatever the address says.
 //!
 //! Exit codes (chapter 12): 0 when the hub holds the statement; 1 for a change to public of a
 //! namespace repository, for a refusal of the hub (`namespace-repository`, `private-only`,

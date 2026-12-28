@@ -14,8 +14,9 @@ traits got the requests of a namespace (STEMMA-360). How much of the hub is pass
 parties has an answer for now, given by the author in STEMMA-319, decision 13, and recorded by
 STEMMA-370; the item stays open until a real decision (see "Open items").
 ADR-034 amends it in one point: the wiring of `stemma-core` and `stemma-remote` that this ADR
-gives to the CLI lies in the API layer `stemma-api` since STEMMA-475, and the CLI calls the
-network operations through it.
+gives to the CLI moves into the API layer `stemma-api`. Since STEMMA-475 the CLI calls the
+network operations that have `--json` through it; `purge --remote` and `pr merge --remote` still
+wire `stemma-remote` in the CLI until they move into the layer.
 
 ## Context
 

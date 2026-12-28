@@ -29,15 +29,14 @@
 //! code 3. An `op restore` writes its result before an error that follows a restore that was made,
 //! as `commit` does.
 //!
-//! Two more codes split code 1 (ADR-018,
-//! [`stemma_core::failure::FailureKind`]). Code 5 is damage: the log, a reference file, or an object is not as it must be, or the chain does not match an anchor; a
-//! retry does not help. Code 6 is a held lock, or a log whose writer lost every number race; a
-//! later call can succeed. Code 4 is not among them: `diff --exit-code` ends with it when a file
-//! differs. Code 3 takes precedence when a result exists but is incomplete or not durable (a
+//! Two more codes split code 1 (ADR-018, [`stemma_core::failure::FailureKind`]). Code 5 is damage:
+//! the log, a reference file, or an object is not as it must be, or the chain does not match an
+//! anchor; a retry does not help. Code 6 is a held lock, or a log whose writer lost every number
+//! race; a later call can succeed. Code 4 is not among them: `diff --exit-code` ends with it when a
+//! file differs. Code 3 takes precedence when a result exists but is incomplete or not durable (a
 //! pointer moved only partly, a flush failed, the output that alone names the result could not be
-//! written), whatever the cause was; a snapshot that came first and was followed by another
-//! failure keeps the code of that failure. Most errors of `init` and of opening a repository stay
-//! at 1.
+//! written), whatever the cause was; a snapshot that came first and was followed by another failure
+//! keeps the code of that failure. Most errors of `init` and of opening a repository stay at 1.
 //!
 //! `switch` and `rebase` follow `op restore`: a stop after their entry is code 1 and the same call
 //! run again finishes it, a stop after some of the pointers is code 3, and the snapshot that came

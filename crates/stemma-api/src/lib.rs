@@ -184,7 +184,8 @@ pub struct TakenOverNote(pub Option<u64>);
 impl Drop for TakenOverNote {
     fn drop(&mut self) {
         if let Some(entry) = self.0 {
-            // A note that cannot be written is dropped on purpose: the result does not depend on it.
+            // A note that cannot be written is dropped on purpose: the result does not depend
+            // on it.
             let _ = writeln!(
                 io::stderr(),
                 "stemma: took the working copy over as entry {entry}"
@@ -201,7 +202,8 @@ pub struct TakeOverNote<'a>(pub &'a Repository);
 impl Drop for TakeOverNote<'_> {
     fn drop(&mut self) {
         if let Some(entry) = self.0.taken_over() {
-            // A note that cannot be written is dropped on purpose, the result does not depend on it.
+            // A note that cannot be written is dropped on purpose: the result does not depend
+            // on it.
             let _ = writeln!(
                 io::stderr(),
                 "stemma: took the working copy over as entry {}",

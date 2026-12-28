@@ -58,10 +58,9 @@ pub struct OpLogItem<'a> {
 /// the chain of the entries they decide whether each move took effect (see `oplog::outcomes`). A
 /// writer may be between its entry and its move while the references are read: the lock is
 /// looked at before and after, and the log is listed again, and if anything shows a writer, a
-/// pointer that still has its old value is not called a failed move.
-/// Damage in
-/// the entry before the oldest shown one or in the references fails; another reason only gives a
-/// warning on the standard error stream, and the outcomes of the newest entries stay unknown.
+/// pointer that still has its old value is not called a failed move. Damage in the entry before
+/// the oldest shown one or in the references fails; another reason only gives a warning on the
+/// standard error stream, and the outcomes of the newest entries stay unknown.
 ///
 /// # Errors
 ///
