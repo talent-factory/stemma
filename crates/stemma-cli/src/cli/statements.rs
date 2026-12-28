@@ -43,22 +43,16 @@ use std::path::PathBuf;
 use clap::Args;
 
 use stemma_api as api;
-pub(super) use stemma_api::statements::{
-    hashes_of_pull, hub_error, kind_name, named_remote, remote_of_pull, resolve_acted_on,
-    short_name, Destination,
-};
-use stemma_api::statements::{refusal_line, send};
-use stemma_core::oplog::Entry;
-use stemma_core::protocol::statement::StatementHash;
+use stemma_api::statements::refusal_line;
+pub(super) use stemma_api::statements::{kind_name, short_name};
 use stemma_core::remote::RemoteName;
-use stemma_core::repository::{Outcome, Repository, Submission};
-use stemma_core::Actor;
+use stemma_core::repository::{Outcome, Submission};
 
-use super::network::{parse_remote_name, read_public_key, NetworkError};
+use super::network::{parse_remote_name, NetworkError};
 use super::{actor, mask_controls, short_id, CliError, ACTOR_ENV};
 
 /// One line for each answer of the hub.
-fn submissions_text(submitted: &[Submission]) -> String {
+pub(super) fn submissions_text(submitted: &[Submission]) -> String {
     let mut text = String::new();
     for submission in submitted {
         let name = short_name(submission.hash);
@@ -150,96 +144,6 @@ pub(super) fn write_out(out: &mut dyn Write, text: &str) -> Result<(), CliError>
             Err(NetworkError::refused(format!("cannot write the result: {error}")).into())
         }
         Ok(()) => Ok(()),
-    }
-}
-
-/// Submits `hashes` to the remote of `destination` after `entry` was written, and returns the
-/// lines to print after the line of the command, and the error to end with if the submission
-/// did not finish or the hub refused `own`, the statement of the command; the refusal of an older
-/// statement is a line only. `later` names the call of `pr submit` that sends them later.
-///
-/// A remote that asks for a sign-in needs one more touch of a token key. What is written is
-/// said before it, as who gives up there with Ctrl-C reads no message after it.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn submit_after(
-    destination: &Destination,
-    repository: &Repository,
-    entry: &Entry,
-    own: StatementHash,
-    hashes: &[StatementHash],
-    later: &str,
-    key: Option<&std::path::Path>,
-    who: &Actor,
-) -> (String, Option<CliError>) {
-    if destination.offline() {
-        let to = destination.remote_name().map_or_else(
-            || format!("a remote with the repository {}", destination.repository()),
-            |name| format!("`{name}`"),
-        );
-        return (
-            format!("The statement counts in this clone; {later} sends it to {to}.\n"),
-            None,
-        );
-    }
-    let (remote, config) = match destination.remote() {
-        Ok(remote) => remote,
-        Err(error) => return (String::new(), Some(error.into())),
-    };
-    let written = format!(
-        "entry {} is written and counts in this clone",
-        entry.number()
-    );
-    let token = key
-        .filter(|_| config.sign_in)
-        .and_then(|key| read_public_key(key).ok())
-        .is_some_and(|key| key.is_token_key());
-    if token {
-        // Not `eprintln!`, which panics if the standard error is closed.
-        let _ = writeln!(
-            io::stderr(),
-            "Now {written}; the next touch is for the sign-in to `{remote}` only. Without \
-             it, {later} sends the statement later."
-        );
-    }
-    match send(repository, remote, config, hashes, key, who, "") {
-        Ok(submitted) => {
-            let mut text = format!("Submitted to `{remote}`:\n");
-            text.push_str(&submissions_text(&submitted));
-            let refused = submitted
-                .iter()
-                .any(|submission| submission.hash == own && submission.is_refused());
-            let error = refused.then(|| {
-                NetworkError::refused(format!(
-                    "the hub of `{remote}` refused the statement; {written}"
-                ))
-                .into()
-            });
-            (text, error)
-        }
-        Err(unfinished) => {
-            let mut text = String::new();
-            if !unfinished.submitted.is_empty() {
-                text = format!("Submitted to `{remote}`:\n");
-                text.push_str(&submissions_text(&unfinished.submitted));
-            }
-            let message = |inner: &str, when: &str| {
-                format!(
-                    "{written}, but the submission to `{remote}` did not finish: {inner}; \
-                     {later} sends it {when}"
-                )
-            };
-            // Only a hub that could not be reached is exit 3; any other failure keeps its
-            // own code, as a repeat would fail the same way until it is fixed, such as a
-            // blocked key or a bound of the hub (STEMMA-354).
-            let error = if unfinished.unreachable {
-                NetworkError::incomplete(message(&unfinished.error.to_string(), "later"))
-            } else {
-                unfinished
-                    .error
-                    .reworded(|inner| message(inner, "once the cause is fixed"))
-            };
-            (text, Some(error.into()))
-        }
     }
 }
 

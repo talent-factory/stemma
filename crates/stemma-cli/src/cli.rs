@@ -2295,7 +2295,6 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             .exit()
     }
     let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
     if let Some(remote) = args.remote {
         let blob = args
             .blob
@@ -2308,8 +2307,9 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             reason: args.reason.as_deref(),
             key: args.key.as_deref(),
         };
-        return purge_remote::purge_remote(&repository, &actor, remote_args, out);
+        return purge_remote::purge_remote(args.repository, actor, remote_args, out);
     }
+    let repository = open(&args.repository)?;
     let (made, text) = if args.resume {
         let purged = repository
             .resume_purge(&actor, &AllowAll)

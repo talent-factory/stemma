@@ -3,7 +3,10 @@
 //! For every operation that the command line offers with `--json`, this crate holds the request
 //! (the arguments after parsing, as a type), the call that runs the operation on the core, the
 //! result (a type), and the JSON of the result, which is the object that the command writes with
-//! `--json` (ADR-018). It also maps every failure of an operation to its exit code ([`Error`]).
+//! `--json` (ADR-018). It also maps every failure of an operation to its exit code ([`Error`]),
+//! the failures of the merge gate and of the lease among them ([`review`], ADR-039). The review
+//! path (`pr`, `check`, `lease`, and `purge --remote`) has no `--json` yet and passes through the
+//! layer with its request and result types alone (ADR-034, decision 2).
 //! The CLI and, later, the MCP adapter link it and call it in their own process; neither calls
 //! the core for such an operation past it. The CLI keeps the parsing of the arguments, the text
 //! output, the writing of its output and the code of a write that fails, the signal codes, the
@@ -29,13 +32,17 @@ pub mod account;
 pub mod activity;
 pub mod anchor;
 pub mod anchors;
+pub mod check;
 pub mod commit;
 pub mod error;
 pub mod json;
+pub mod lease;
 pub mod log;
 pub mod namespace;
 pub mod network;
 pub mod op_log;
+pub mod pr;
+pub mod purge_remote;
 pub mod push;
 pub mod review;
 pub mod statements;
