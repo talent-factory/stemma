@@ -5099,7 +5099,8 @@ Commits, eine Zeile mit dem Fingerabdruck wie bei \type{remote add} und eine Zei
 \type{repository}, \type{fingerprint}, \type{expected}, \type{references}, \type{commits} und
 \type{branch} (\type{main} oder \type{null}).
 Nur in einem Objekt vor Exit-Code 3 können \type{repository} und \type{fingerprint}
-\type{null} sein: Die Konfiguration des Remote liess sich nach dem Klon nicht lesen.
+\type{null} sein: Die Konfiguration des Remote liess sich nach dem Klon nicht lesen,
+oder sie hält keinen Schlüssel; dann ist nur \type{fingerprint} \type{null}.
 \type{branch} ist dort \type{null}, wenn der Branch \type{main} nicht angelegt wurde.
 
 {\bf Fehler.}
@@ -5122,7 +5123,8 @@ ein späterer Aufruf kann gelingen.
 der Fetch oder der Branch \type{main} kam nicht zu Ende, oder die Ausgabe liess sich nicht
 schreiben. Das Verzeichnis bleibt; ein \type{fetch} dort setzt fort, und die Meldung nennt den
 Aufruf \type{switch}, der \type{main} anlegt.
-Scheitert erst ein Schritt nach dem Fetch, das Lesen des Remote, seines Schlüssels oder
+Hat der Fetch stattgefunden und blieb nur sein Journal \type{fetch-pending} liegen,
+oder scheitert erst ein Schritt nach dem Fetch, das Lesen des Remote, seines Schlüssels oder
 der Remote-Referenz \type{main} oder das Anlegen von \type{main},
 schreibt der Befehl zuerst sein Ergebnis, als Text oder als JSON-Objekt, und dann den Fehler.
 Die Textform lässt dann weg, was fehlt.

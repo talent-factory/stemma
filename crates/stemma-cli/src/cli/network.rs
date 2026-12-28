@@ -570,6 +570,7 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::ExitCode;
     use stemma_api::network::{default_directory, fetched_json, unjudged_warning};
     use stemma_core::repository::UnjudgedPurge;
     use stemma_core::signature::PublicKey;
@@ -742,6 +743,44 @@ mod tests {
             )),
             "{json}"
         );
+    }
+
+    /// A writer that fails every write with `kind`.
+    struct Failing(io::ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(self.0))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::from(self.0))
+        }
+    }
+
+    /// A late failure is reported after the result, also when the result cannot be written or
+    /// the pipe closed (ADR-034, decision 2, STEMMA-485).
+    #[test]
+    fn a_late_failure_stands_whether_or_not_the_result_was_written() {
+        let late = || Some(NetworkError::incomplete("the journal stayed"));
+        let error = write_then_late(&mut Vec::new(), "result\n", Some(7), late()).unwrap_err();
+        assert_eq!(error.exit_code(), ExitCode::from(3));
+        assert_eq!(error.to_string(), "the journal stayed");
+        let mut failing = Failing(io::ErrorKind::PermissionDenied);
+        let error = write_then_late(&mut failing, "result\n", Some(7), late()).unwrap_err();
+        assert_eq!(error.exit_code(), ExitCode::from(3));
+        let text = error.to_string();
+        assert!(
+            text.starts_with(
+                "the journal stayed; and entry 7 is written, but the result could \
+                 not be written"
+            ),
+            "{text}"
+        );
+        let mut closed = Failing(io::ErrorKind::BrokenPipe);
+        let error = write_then_late(&mut closed, "result\n", Some(7), late()).unwrap_err();
+        assert_eq!(error.to_string(), "the journal stayed");
+        assert!(write_then_late(&mut closed, "result\n", Some(7), None).is_ok());
     }
 
     #[test]

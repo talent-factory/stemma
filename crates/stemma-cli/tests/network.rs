@@ -1003,10 +1003,12 @@ fn a_fetch_whose_journal_stays_writes_its_result_and_ends_with_code_3() {
         }
         let failed = run_failing(&copy, &args, &[("read", &metadata)]);
         assert_eq!(failed.code, 3, "{}", failed.stderr);
+        // The rule met the last step, the flush after the journal was removed.
         assert!(
             failed
                 .stderr
                 .contains("the fetch has happened, but its journal `fetch-pending` stayed")
+                && failed.stderr.contains("could not flush the directory")
                 && failed.stderr.contains("the next fetch reads it"),
             "{}",
             failed.stderr

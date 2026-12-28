@@ -1074,7 +1074,7 @@ impl Cloned {
     /// `fingerprint`, `expected`, `references` (their number), `commits`, and `branch` (`main`,
     /// or `null` if the hub has no `main` or the branch could not be made). `repository` and
     /// `fingerprint` are `null` if the configuration of the remote could not be read after the
-    /// clone.
+    /// clone, and `fingerprint` alone if the configuration holds no key.
     #[must_use]
     pub fn json(&self) -> String {
         format!(
@@ -1104,12 +1104,13 @@ impl Cloned {
 /// Clones a repository of a hub (ADR-023, ADR-026): reads the list, pins the key of the hub,
 /// makes the repository with the remote, fetches, and makes the branch `main` at
 /// `remotes/<remote>/heads/main` with its files, if the hub has `main`. A step after the clone is
-/// made that fails is part of the result ([`Cloned::late`], code 3): the clone exists.
+/// made that fails is part of the result ([`Cloned::late`], code 3): the clone exists. So is a
+/// journal `fetch-pending` that the fetch of the clone left.
 ///
 /// # Errors
 ///
-/// [`Error::Network`]; its code is 3 if the repository is made and its fetch failed, or if its
-/// directory could not be flushed.
+/// [`Error::Network`]; its code is 3 if the repository is made and its fetch failed before it
+/// happened, or if its directory could not be flushed.
 pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
     let directory = request
         .directory
@@ -1118,7 +1119,7 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
     refuse_used_directory(&directory)?;
     let setup = &request.setup;
     let mut transport = connect(&setup.provisional(), request.key.as_deref())?;
-    let (repository, fetched) = Repository::clone_remote(
+    let made = Repository::clone_remote(
         &directory,
         &InitOptions::default(),
         &request.remote,
@@ -1126,8 +1127,44 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
         &mut transport,
         &request.actor,
         &AllowAll,
-    )
-    .map_err(|error| clone_error(error, &setup.address, &transport))?;
+    );
+    let (repository, fetched, journal) = match made {
+        Ok((repository, fetched)) => (repository, fetched, None),
+        // The fetch of the clone has happened and only its journal stayed: the clone and its
+        // fetch are the result, as for `fetch` (ADR-034, decision 2).
+        Err(CloneError::After {
+            path,
+            configured: true,
+            source,
+        }) => match *source {
+            FetchError::JournalLeft { fetched, source } => {
+                let late = Cloned::incomplete(
+                    &path,
+                    &format!(
+                        "its fetch has happened, and its journal `fetch-pending` stayed: \
+                         {source}; a fetch there reads it"
+                    ),
+                );
+                let repository = match open(&path) {
+                    Ok(repository) => repository,
+                    Err(error) => {
+                        let message = format!("; and it cannot be opened: {error}");
+                        return Err(late.reworded(|late| format!("{late}{message}")).into());
+                    }
+                };
+                (repository, *fetched, Some(late))
+            }
+            other => {
+                let error = CloneError::After {
+                    path,
+                    configured: true,
+                    source: Box::new(other),
+                };
+                return Err(clone_error(error, &setup.address, &transport).into());
+            }
+        },
+        Err(error) => return Err(clone_error(error, &setup.address, &transport).into()),
+    };
     warn_unjudged(&request.remote, &fetched);
     let mut cloned = Cloned {
         directory,
@@ -1140,7 +1177,13 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
         main: None,
         late: None,
     };
-    cloned.late = finish_clone(&repository, &request.actor, &mut cloned).err();
+    let finished = finish_clone(&repository, &request.actor, &mut cloned).err();
+    cloned.late = match (journal, finished) {
+        (Some(journal), Some(finished)) => {
+            Some(journal.reworded(|message| format!("{message}; then {finished}")))
+        }
+        (journal, finished) => journal.or(finished),
+    };
     Ok(cloned)
 }
 
