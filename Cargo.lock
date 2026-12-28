@@ -1536,7 +1536,6 @@ dependencies = [
  "signal-hook",
  "stemma-api",
  "stemma-core",
- "stemma-remote",
  "stemma-tui",
 ]
 
