@@ -1461,15 +1461,17 @@ pub(crate) struct SiteLock {
 ///
 /// # Errors
 ///
-/// Returns [`RefError::Locked`] if another process holds it, and [`RefError::Io`] if the lock file
-/// cannot be made.
+/// Returns [`RefError::Locked`] if it is held, by another process or already by this one, or if
+/// its holder cannot be judged (a lock without a guard, or one that names another host), and
+/// [`RefError::Io`] if the lock file cannot be made.
 pub(crate) fn lock_site(site: &LockSite) -> Result<SiteLock, RefError> {
     acquire(site, Takeover::Stale, &|| Ok(false)).map(|lock| SiteLock { _lock: lock })
 }
 
-/// Makes the lock file at the site, without looking at the journal of a purge, and holds its guard
-/// (ADR-008); see [`FsRefStore::acquire`] for the rules of the takeover. `purge_pending` says
-/// whether the journal of a purge exists, which keeps a lock that a purge left behind.
+/// Makes the lock file at the site and holds its guard (ADR-008); see [`FsRefStore::acquire`] for
+/// the rules of the takeover. `purge_pending` says whether the journal of a purge exists: with
+/// [`Takeover::Stale`], a lock that a purge left behind is then kept. [`lock_site`] passes a site
+/// without a journal.
 fn acquire(
     site: &LockSite,
     takeover: Takeover,

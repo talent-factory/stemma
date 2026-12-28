@@ -21,7 +21,9 @@
 //! holds it for one entry: it reads the tip and the last entry, writes the entry to a temporary
 //! file in `calls-tmp/`, flushes it, links it to the next number, flushes the directory, and
 //! replaces the tip. A writer that stopped between its link and its tip leaves a tip one behind,
-//! which is no damage; the next writer writes the tip. A tip ahead of the log and a broken link
+//! which is no damage; the next writer writes the tip. A tip further behind, after a tip that
+//! could not be replaced more than once, is no damage either as long as it names the hash of its
+//! entry, as for the operation log (ADR-011). A tip ahead of the log and a broken link
 //! are damage, which no command repairs: a person who has understood the loss moves `calls/` and
 //! `calls-tip` aside, and the next writer starts a new log.
 //!
@@ -334,8 +336,8 @@ impl CallRecord {
     /// # Errors
     ///
     /// Returns [`CallEntryError::Invalid`] for two arguments of the same name, a name of a
-    /// worktree that is not visible ASCII without spaces, or a number of the operation log that
-    /// is 0 or beyond the last one.
+    /// worktree that is empty, longer than 255 bytes, or not visible ASCII without spaces, or a
+    /// number of the operation log that is 0 or beyond [`crate::oplog::MAX_NUMBER`].
     pub fn new(
         origin: &CallOrigin,
         time: i64,
@@ -549,7 +551,8 @@ impl CallEntry {
     ///
     /// # Errors
     ///
-    /// Returns [`CallEntryError::Malformed`] with the number of the line, counted from 1.
+    /// Returns [`CallEntryError::Malformed`] with the number of the line, counted from 1, or 0 for
+    /// a file that is not UTF-8 or does not end with a newline.
     pub fn parse(bytes: &[u8]) -> Result<Self, CallEntryError> {
         let text = std::str::from_utf8(bytes).map_err(|_| CallEntryError::Malformed {
             line: 0,
@@ -622,7 +625,10 @@ impl CallEntry {
             })?
             .unwrap_or_default();
         if reader.index != lines.len() {
-            return Err(reader.malformed("an unknown line or a line out of its order"));
+            return Err(CallEntryError::Malformed {
+                line: reader.index + 1,
+                what: "an unknown line or a line out of its order",
+            });
         }
         let record = CallRecord {
             time,
@@ -825,9 +831,12 @@ impl FsCallLog {
             if name.as_encoded_bytes().first() == Some(&b'.') {
                 continue;
             }
+            // A directory or a link with the name of an entry is no entry either.
+            let is_file = item.file_type().is_ok_and(|kind| kind.is_file());
             let number = name
                 .to_str()
                 .and_then(parse_file_name)
+                .filter(|_| is_file)
                 .ok_or_else(|| CallLogError::UnexpectedFile { path: item.path() })?;
             numbers.push(number);
         }
@@ -1013,12 +1022,28 @@ impl FsCallLog {
     ///
     /// # Errors
     ///
-    /// [`CallLogError::Locked`] if the lock stays held, the damage of
-    /// [`CallLogError::is_damage`], [`CallLogError::TooLarge`] and [`CallLogError::Full`] for an
-    /// entry that cannot be written, [`CallLogError::NotFlushed`] for an entry that is in place
-    /// but not known to be flushed, and [`CallLogError::Io`] if the storage fails.
+    /// [`CallLogError::Locked`] if the lock stays held, [`CallLogError::Lock`] if the lock file
+    /// cannot be made, the damage of [`CallLogError::is_damage`], [`CallLogError::TooLarge`] and
+    /// [`CallLogError::Full`] for an entry that cannot be written, [`CallLogError::NotFlushed`]
+    /// for an entry that is in place but not known to be flushed, and [`CallLogError::Io`] if the
+    /// storage fails.
     pub fn append(&self, record: CallRecord) -> Result<CallEntry, CallLogError> {
+        self.append_with(|| Ok(record))
+    }
+
+    /// Writes an entry as [`append`](Self::append) does, with the record that `make` returns once
+    /// the lock is held, so that the time of the entry is the time at which it is written and
+    /// grows with its number (ADR-037, decision 4), also after a wait for the lock.
+    ///
+    /// # Errors
+    ///
+    /// See [`append`](Self::append), and [`CallLogError::Entry`] if `make` fails.
+    pub fn append_with(
+        &self,
+        make: impl FnOnce() -> Result<CallRecord, CallEntryError>,
+    ) -> Result<CallEntry, CallLogError> {
         let _lock = self.lock()?;
+        let record = make().map_err(CallLogError::Entry)?;
         let temp_dir = self.temp_dir();
         for dir in [self.dir(), temp_dir.clone()] {
             match fault::create_dir(&dir) {
@@ -1563,6 +1588,101 @@ mod tests {
             CallLogError::BrokenLink { number: 2, .. }
         ));
         assert!(log.append(commit_record()).unwrap_err().is_damage());
+    }
+
+    #[test]
+    fn a_changed_last_entry_is_found_by_the_tip() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        log.append(commit_record()).unwrap();
+        log.append(commit_record()).unwrap();
+        let path = dir.path().join(DIR).join("000000000002");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("code 0", "code 1")).unwrap();
+        let is_mismatch = |error: CallLogError| {
+            matches!(error, CallLogError::TipMismatch { number: 2, .. }) && error.is_damage()
+        };
+        assert!(is_mismatch(log.check().unwrap_err()));
+        assert!(is_mismatch(log.entries().unwrap_err()));
+        assert!(is_mismatch(log.append(commit_record()).unwrap_err()));
+    }
+
+    #[test]
+    fn a_tip_behind_is_checked_against_its_own_entry() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        log.append(commit_record()).unwrap();
+        let tip = fs::read(dir.path().join(TIP_FILE)).unwrap();
+        log.append(commit_record()).unwrap();
+        log.append(commit_record()).unwrap();
+        fs::write(dir.path().join(TIP_FILE), &tip).unwrap();
+        log.check().unwrap();
+        // Entry 1, which the tip names, changes along with the link of entry 2 to it.
+        let path = dir.path().join(DIR).join("000000000001");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("code 0", "code 1")).unwrap();
+        assert!(matches!(
+            log.check().unwrap_err(),
+            CallLogError::TipMismatch { number: 1, .. }
+        ));
+    }
+
+    #[test]
+    fn a_lost_entry_in_the_middle_is_a_gap() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        for _ in 0..3 {
+            log.append(commit_record()).unwrap();
+        }
+        fs::remove_file(dir.path().join(DIR).join("000000000001")).unwrap();
+        assert!(matches!(
+            log.check().unwrap_err(),
+            CallLogError::Gap { missing: 1, .. }
+        ));
+    }
+
+    #[test]
+    fn a_tip_that_is_not_canonical_is_damage() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        let entry = log.append(commit_record()).unwrap();
+        for tip in [
+            format!("stemma-calls-tip 1\nnumber 01\nhash {}\n", entry.hash()),
+            format!("stemma-calls-tip 1\nnumber 1\nhash {}", entry.hash()),
+            "stemma-calls-tip 1\nnumber 1\nhash b3:00\n".to_owned(),
+        ] {
+            fs::write(dir.path().join(TIP_FILE), tip).unwrap();
+            assert!(matches!(
+                log.check().unwrap_err(),
+                CallLogError::BadTip { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn an_entry_file_larger_than_the_limit_is_damage() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        log.append(commit_record()).unwrap();
+        let path = dir.path().join(DIR).join("000000000001");
+        let mut text = fs::read_to_string(&path).unwrap();
+        text.push_str(&"x".repeat(MAX_ENTRY_LEN as usize));
+        fs::write(&path, text).unwrap();
+        let error = log.read(1).unwrap_err();
+        assert!(matches!(error, CallLogError::Corrupt { .. }), "{error}");
+        assert!(error.is_damage());
+    }
+
+    #[test]
+    fn a_directory_with_the_name_of_an_entry_is_damage() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        log.append(commit_record()).unwrap();
+        fs::create_dir(dir.path().join(DIR).join("000000000002")).unwrap();
+        assert!(matches!(
+            log.check().unwrap_err(),
+            CallLogError::UnexpectedFile { .. }
+        ));
     }
 
     #[test]

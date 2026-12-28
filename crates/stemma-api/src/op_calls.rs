@@ -33,7 +33,7 @@ pub struct OpCalls {
 
 /// Reads the call log and keeps the newest entries that pass the filters. It has no actor, like
 /// `op log`, and takes no lock. Every entry is read and the chain is checked from entry 1 to the
-/// tip, so damage anywhere fails the call, before a caller writes anything. A repository without
+/// tip, so damage anywhere fails the call before any entry is returned. A repository without
 /// a call log has no entries.
 ///
 /// # Errors

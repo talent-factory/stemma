@@ -751,7 +751,7 @@ struct OpCallsArgs {
     #[arg(long, value_name = "ID")]
     actor: Option<String>,
 
-    /// Show only the calls of the process with this identifier (32 hexadecimal digits)
+    /// Show only the calls of the process with this identifier (32 lowercase hexadecimal digits)
     #[arg(long, value_name = "PROCESS", value_parser = parse_process)]
     process: Option<stemma_core::calls::ProcessId>,
 

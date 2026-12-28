@@ -13,7 +13,14 @@ scratch, and the limit of 64 KiB), the writer and the classes of the arguments i
 (`crates/stemma-api/src/calls.rs`), the numbers of the entries of the operation log that the
 core reports as it writes them (`oplog::capture_written`), and `stemma op calls`. The MCP adapter
 that opens the writer (STEMMA-422), the check of the session at the start of the server
-(decision 7), and the prune with `calls-start` (decision 9) are not built yet. It
+(decision 7), and the prune with `calls-start` (decision 9) are not built yet. The slice reads
+three points of decision 5 more closely: a call changed something if it wrote entries of the
+operation log, or if it succeeded and its operation may change something outside it (a
+statement sent to a hub), so a failed operation that wrote entries is answered with code 3 as
+well; a tip behind by more than one entry is no damage either, as long as it names the hash of
+its entry, as for the operation log; and an entry that is in place but not known to be flushed
+counts as written. The time and the duration of an entry are taken under the lock of the call
+log, so a wait for it counts in the duration. It
 answers the open item of ADR-034 on where the session of an agent comes from (decision 5 there),
 and the open item of ADR-011 on a view of what one session did, for the calls of the agent
 interface. It amends ADR-002 in one point, a second role fixed in the core (only a human

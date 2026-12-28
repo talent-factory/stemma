@@ -10,6 +10,7 @@
 //! [`Recorded`], which gives each field a class (decision 6).
 
 use std::fmt::Display;
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -38,6 +39,14 @@ pub trait Recorded {
     /// The operation of the layer, as the line `operation` names it: the name of the command for
     /// a command with one form (`commit`, `op-log`), and the form for a command with several.
     const OPERATION: &'static str;
+
+    /// Whether the operation may change something without an entry of the operation log, such as
+    /// a statement that it sends to a hub. Such an operation that succeeded counts as a change
+    /// when its entry in the call log fails (ADR-037, decision 5), and is answered with code 3.
+    /// An operation that only reads, or whose changes are all in the operation log, says
+    /// `false`; the default is `true`, so that an operation without a class counts as a write,
+    /// as ADR-038 (decision 3) counts it.
+    const WRITES: bool = true;
 
     /// Names every argument that was given, with its class.
     fn arguments(&self, arguments: &mut Arguments);
@@ -109,10 +118,10 @@ pub struct Called<T, E> {
     /// The result of the operation, or its failure.
     pub result: Result<T, E>,
     /// The failure to write the entry, if the operation ran but its entry could not be written
-    /// although the check before it passed. The code of the answer is then 3 if the call wrote
-    /// entries of the operation log ([`Error::CallNotRecorded`]); a failed operation that
+    /// although the check before it passed. The code of the answer is then 3 if the call changed
+    /// something ([`Error::CallNotRecorded`], see [`CallWriter::call`]); a failed operation that
     /// changed nothing keeps its own code, and this is only part of its message
-    /// ([`Error::CallLog`]).
+    /// ([`Error::CallLog`]), which the caller has to show with the failure.
     pub unrecorded: Option<Error>,
 }
 
@@ -172,11 +181,13 @@ impl CallWriter {
     /// duration, and the numbers of the entries of the operation log that the operation wrote,
     /// as the core reports them ([`capture_written`]).
     ///
-    /// If the entry cannot be written although the check passed: a read (no entry of the
-    /// operation log) is answered with the failure of the log and without its result; a failed
-    /// operation that changed nothing keeps its failure; and an operation that wrote entries of
-    /// the operation log is answered with its result or failure and code 3
-    /// ([`Called::unrecorded`]).
+    /// If the entry cannot be written although the check passed: an operation that changed
+    /// something is answered with its result or failure and code 3 ([`Called::unrecorded`]); it
+    /// changed something if it wrote entries of the operation log, or if it succeeded and its
+    /// request says [`Recorded::WRITES`]. A read is answered with the failure of the log and
+    /// without its result, and a failed operation that changed nothing keeps its failure. An
+    /// entry that is in place but not known to be flushed counts as written, with a warning on
+    /// the standard error stream.
     ///
     /// # Errors
     ///
@@ -196,13 +207,28 @@ impl CallWriter {
             .and_then(|arguments| {
                 self.append(R::OPERATION, arguments, answered, start, written.clone())
             });
-        let Err(error) = recorded else {
-            return Ok(Called {
-                result,
-                unrecorded: None,
-            });
+        let error = match recorded {
+            Ok(_) => {
+                return Ok(Called {
+                    result,
+                    unrecorded: None,
+                })
+            }
+            // The entry is in place, with the code of this answer; only its flush is not known.
+            // The call is recorded, and the answer stays as it is, as the operation log counts
+            // such an entry as written.
+            Err(error @ CallLogError::NotFlushed { .. }) => {
+                // A warning that cannot be written is dropped on purpose, the answer does not
+                // depend on it.
+                let _ = writeln!(io::stderr(), "stemma: warning: {error}");
+                return Ok(Called {
+                    result,
+                    unrecorded: None,
+                });
+            }
+            Err(error) => error,
         };
-        if !written.is_empty() {
+        if !written.is_empty() || (R::WRITES && result.is_ok()) {
             return Ok(Called {
                 result,
                 unrecorded: Some(Error::CallNotRecorded(error)),
@@ -242,18 +268,20 @@ impl CallWriter {
                 what: "the name of the operation is not valid",
             })
         })?;
-        let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let record = CallRecord::new(
-            &self.origin,
-            now(),
-            operation,
-            arguments,
-            code,
-            duration_ms,
-            oplog,
-        )
-        .map_err(CallLogError::Entry)?;
-        self.log.append(record)
+        // The time and the duration are taken under the lock of the call log, so that the time
+        // grows with the number and the start of the call is its time less its duration.
+        self.log.append_with(|| {
+            let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            CallRecord::new(
+                &self.origin,
+                now(),
+                operation,
+                arguments,
+                code,
+                duration_ms,
+                oplog,
+            )
+        })
     }
 }
 
@@ -294,6 +322,7 @@ mod classes {
 
     impl Recorded for StatusRequest {
         const OPERATION: &'static str = "status";
+        const WRITES: bool = false;
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
@@ -307,6 +336,7 @@ mod classes {
 
     impl Recorded for LogRequest {
         const OPERATION: &'static str = "log";
+        const WRITES: bool = false;
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
@@ -321,6 +351,7 @@ mod classes {
 
     impl Recorded for OpLogRequest {
         const OPERATION: &'static str = "op-log";
+        const WRITES: bool = false;
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
@@ -333,6 +364,7 @@ mod classes {
 
     impl Recorded for OpCallsRequest {
         const OPERATION: &'static str = "op-calls";
+        const WRITES: bool = false;
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
@@ -353,6 +385,8 @@ mod classes {
 
     impl Recorded for FetchRequest {
         const OPERATION: &'static str = "fetch";
+        // A fetch changes the clone alone, and every change of a pointer is in the operation log.
+        const WRITES: bool = false;
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
@@ -406,6 +440,7 @@ mod classes {
 
     impl Recorded for PrShowRequest {
         const OPERATION: &'static str = "pr-show";
+        const WRITES: bool = false;
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
@@ -429,7 +464,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use stemma_core::calls::{Binding, FsCallLog, ProcessId};
+    use stemma_core::calls::{Binding, CallOrigin, FsCallLog, ProcessId};
     use stemma_core::repository::{InitOptions, Repository};
     use stemma_core::{Actor, AllowAll};
 
@@ -632,15 +667,206 @@ mod tests {
                 |result: &Result<(), Error>| result.as_ref().map_or_else(Error::code, |()| 0),
                 |_| {
                     damage(&dir);
-                    Err(Error::EmptyLog)
+                    Err(Error::NoCommitToTag)
                 },
             )
             .unwrap();
+        // The failure of the log is code 5; the failure of the operation, code 1, stays.
         assert!(matches!(called.unrecorded, Some(Error::CallLog(_))));
+        assert!(matches!(called.result, Err(Error::NoCommitToTag)));
         assert_eq!(
             called.code(|result| result.as_ref().map_or_else(Error::code, |()| 0)),
-            5
+            1
         );
+    }
+
+    #[test]
+    fn a_failed_write_that_wrote_entries_of_the_operation_log_is_code_3() {
+        let dir = repository();
+        let writer = writer(&dir);
+        let code = |result: &Result<TakenOverCommit, Error>| {
+            result.as_ref().map_or_else(Error::code, |_| 0)
+        };
+        let called = writer
+            .call(&commit_request(&dir), code, |request| {
+                let made = commit::commit(request).map_err(|failure| failure.result)?;
+                damage(&dir);
+                // A failure after the commit, which is in the operation log.
+                drop(made);
+                Err(Error::NoCommitToTag)
+            })
+            .unwrap();
+        assert!(matches!(called.result, Err(Error::NoCommitToTag)));
+        assert!(matches!(called.unrecorded, Some(Error::CallNotRecorded(_))));
+        assert_eq!(called.code(code), 3);
+    }
+
+    #[test]
+    fn a_write_to_a_hub_whose_entry_fails_is_code_3() {
+        let dir = repository();
+        let writer = writer(&dir);
+        let request = crate::push::PushRequest {
+            repository: dir.0.clone(),
+            actor: agent(),
+            key: PathBuf::from("key"),
+            remote: stemma_core::remote::RemoteName::try_new("origin").unwrap(),
+            references: vec!["main".to_owned()],
+            delete: Vec::new(),
+        };
+        let code = |result: &Result<(), Error>| result.as_ref().map_or_else(Error::code, |()| 0);
+        // No entry of the operation log: the change is on the hub alone.
+        let called = writer
+            .call(&request, code, |_| {
+                damage(&dir);
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(called.unrecorded, Some(Error::CallNotRecorded(_))));
+        assert_eq!(called.code(code), 3);
+    }
+
+    /// The arguments of every request with a class, each optional field given, a flag set, and a
+    /// secret in every field whose value must stay out of the log.
+    #[test]
+    fn every_request_records_its_arguments_by_class() {
+        use std::ffi::OsString;
+
+        use stemma_core::remote::RemoteName;
+
+        use crate::network::FetchRequest;
+        use crate::op_log::OpLogRequest;
+        use crate::push::PushRequest;
+        use crate::statements::{PrShowRequest, PrSubmitRequest};
+        use crate::status::StatusRequest;
+
+        const SECRET: &str = "s3cr3t";
+        let dir = PathBuf::from(SECRET);
+        let key = || PathBuf::from(SECRET);
+        let origin = || RemoteName::try_new("origin").unwrap();
+        fn listed<R: Recorded>(request: &R) -> Vec<(String, Option<String>)> {
+            let arguments = arguments_of(request).unwrap();
+            let record = CallRecord::new(
+                &CallOrigin {
+                    actor: Actor::human("daniel").unwrap(),
+                    process: ProcessId::from_bytes([1; 16]),
+                    binding: Binding::Claim,
+                    worktree: None,
+                },
+                0,
+                OperationName::try_new(R::OPERATION).unwrap(),
+                arguments,
+                0,
+                0,
+                Vec::new(),
+            )
+            .unwrap();
+            let entry = CallEntry::linked(1, None, record).unwrap();
+            let text = String::from_utf8(entry.encode()).unwrap();
+            assert!(!text.contains("s3cr3t"), "{text}");
+            entry
+                .arguments()
+                .iter()
+                .map(|argument| {
+                    (
+                        argument.name().to_owned(),
+                        argument.recorded().map(str::to_owned),
+                    )
+                })
+                .collect()
+        }
+        let value = |name: &str, value: &str| (name.to_owned(), Some(value.to_owned()));
+        let withheld = |name: &str| (name.to_owned(), None);
+
+        let commit = CommitRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            message: SECRET.to_owned(),
+            take_over: true,
+        };
+        assert_eq!(
+            listed(&commit),
+            vec![withheld("message"), value("take-over", "true")]
+        );
+        let status = StatusRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            take_over: false,
+        };
+        assert_eq!(listed(&status), Vec::new());
+        let log = LogRequest {
+            repository: dir.clone(),
+            limit: NonZeroUsize::new(7),
+            first_parent: true,
+        };
+        assert_eq!(
+            listed(&log),
+            vec![value("first-parent", "true"), value("limit", "7")]
+        );
+        let op_log = OpLogRequest {
+            repository: dir.clone(),
+            limit: NonZeroUsize::new(9).unwrap(),
+        };
+        assert_eq!(listed(&op_log), vec![value("limit", "9")]);
+        let op_calls = OpCallsRequest {
+            repository: dir.clone(),
+            limit: NonZeroUsize::new(4).unwrap(),
+            session: Some(SECRET.to_owned()),
+            actor: Some(SECRET.to_owned()),
+            process: Some(ProcessId::from_bytes([0xab; 16])),
+        };
+        assert_eq!(
+            listed(&op_calls),
+            vec![
+                withheld("actor"),
+                value("limit", "4"),
+                value("process", &"ab".repeat(16)),
+                withheld("session"),
+            ]
+        );
+        let fetch = FetchRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            remote: origin(),
+            key: Some(key()),
+        };
+        assert_eq!(
+            listed(&fetch),
+            vec![withheld("key"), value("remote", "origin")]
+        );
+        let push = PushRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            key: key(),
+            remote: origin(),
+            references: vec![SECRET.to_owned()],
+            delete: vec![SECRET.to_owned()],
+        };
+        assert_eq!(
+            listed(&push),
+            vec![
+                withheld("delete"),
+                withheld("key"),
+                withheld("references"),
+                value("remote", "origin"),
+            ]
+        );
+        let submit = PrSubmitRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            key: Some(key()),
+            pull: SECRET.to_owned(),
+            remote: Some(origin()),
+        };
+        let expected = vec![withheld("key"), withheld("pull"), value("remote", "origin")];
+        assert_eq!(listed(&submit), expected);
+        let show = PrShowRequest {
+            repository: dir,
+            actor: Some(OsString::from(SECRET)),
+            key: Some(key()),
+            pull: SECRET.to_owned(),
+            remote: Some(origin()),
+        };
+        assert_eq!(listed(&show), expected);
     }
 
     #[test]
