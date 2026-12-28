@@ -981,6 +981,137 @@ fn a_clone_whose_directory_cannot_be_flushed_is_code_3_and_names_the_way_back() 
 }
 
 #[test]
+fn a_fetch_whose_journal_stays_writes_its_result_and_ends_with_code_3() {
+    let hub = Hub::start();
+    let place = Dir::new();
+    ok(
+        place.path(),
+        &["clone", "--actor", ACTOR, &hub.address, "copy"],
+    );
+    let copy = place.path().join("copy");
+    let metadata = copy.join(".stemma");
+    for json in [true, false] {
+        hub.commit(if json { "second\n" } else { "third\n" });
+        let before = operations(&copy).len();
+        // The journal `fetch-pending` lies directly in `.stemma`, and the flush of that directory
+        // after its removal is the last step of the fetch. A journal that is there already is
+        // not flushed when it is opened, so the rule denies that last step and nothing before it.
+        std::fs::write(metadata.join("fetch-pending"), "stemma-fetch 1\n").unwrap();
+        let mut args = vec!["fetch", "--actor", ACTOR];
+        if json {
+            args.push("--json");
+        }
+        let failed = run_failing(&copy, &args, &[("read", &metadata)]);
+        assert_eq!(failed.code, 3, "{}", failed.stderr);
+        // The rule met the last step, the flush after the journal was removed.
+        assert!(
+            failed
+                .stderr
+                .contains("the fetch has happened, but its journal `fetch-pending` stayed")
+                && failed.stderr.contains("could not flush the directory")
+                && failed.stderr.contains("the next fetch reads it"),
+            "{}",
+            failed.stderr
+        );
+        // The result comes first: one JSON object, or the text, with the moved reference.
+        if json {
+            assert_eq!(failed.stdout.lines().count(), 1, "{}", failed.stdout);
+            assert!(
+                failed.stdout.starts_with("{\"schema\":")
+                    && failed
+                        .stdout
+                        .contains("\"name\":\"remotes/origin/heads/main\""),
+                "{}",
+                failed.stdout
+            );
+        } else {
+            assert!(
+                failed
+                    .stdout
+                    .starts_with("Fetched from `origin`: 1 remote reference"),
+                "{}",
+                failed.stdout
+            );
+        }
+        // The entry is written, and the next fetch finds nothing new.
+        assert_eq!(operations(&copy).len(), before + 1);
+        let nothing = ok(&copy, &["fetch", "--actor", ACTOR]);
+        assert_eq!(nothing.stdout, "Nothing new from `origin`.\n");
+        assert!(!metadata.join("fetch-pending").exists());
+    }
+}
+
+#[test]
+fn a_clone_whose_branch_main_cannot_be_made_writes_its_result_and_ends_with_code_3() {
+    let hub = Hub::start();
+    // A file in a directory: the checkout of `main` makes the directory and a name in it, which
+    // the rule denies; the clone itself writes nothing there.
+    write(hub.dir.path(), "sub/file.txt", "below\n");
+    track_ok(hub.dir.path(), "sub/file.txt");
+    ok(hub.dir.path(), &["commit", "--actor", ACTOR, "-m", "sub"]);
+    let place = Dir::new();
+    for json in [true, false] {
+        let name = if json { "json" } else { "text" };
+        let copy = place.path().join(name);
+        let mut args = vec!["clone", "--actor", ACTOR];
+        if json {
+            args.push("--json");
+        }
+        args.extend([hub.address.as_str(), name]);
+        let failed = run_failing(place.path(), &args, &[("write", &copy.join("sub"))]);
+        assert_eq!(failed.code, 3, "{}", failed.stderr);
+        assert!(
+            failed.stderr.contains(&format!(
+                "the clone in `{name}` is made, but the branch `main` could not be made at \
+                 `remotes/origin/heads/main`"
+            )) && failed
+                .stderr
+                .contains("run `switch -c main remotes/origin/heads/main` there"),
+            "{}",
+            failed.stderr
+        );
+        if json {
+            assert_eq!(failed.stdout.lines().count(), 1, "{}", failed.stdout);
+            assert!(
+                failed.stdout.contains(&format!(
+                    "\"fingerprint\":\"{}\",\"expected\":false,\"references\":1",
+                    fingerprint(KEY)
+                )) && failed.stdout.ends_with("\"branch\":null}\n"),
+                "{}",
+                failed.stdout
+            );
+        } else {
+            assert!(
+                failed
+                    .stdout
+                    .starts_with(&format!("Cloned {} into `{name}`", hub.address))
+                    && failed.stdout.contains(&fingerprint(KEY))
+                    && !failed.stdout.contains("The hub has no `main`"),
+                "{}",
+                failed.stdout
+            );
+        }
+        // The clone is there with its remote; the way back that the error names finishes it.
+        assert!(ok(&copy, &["remote", "list"]).stdout.starts_with("origin "));
+        ok(
+            &copy,
+            &[
+                "switch",
+                "--actor",
+                ACTOR,
+                "-c",
+                "main",
+                "remotes/origin/heads/main",
+            ],
+        );
+        assert_eq!(
+            std::fs::read_to_string(copy.join("sub/file.txt")).unwrap(),
+            "below\n"
+        );
+    }
+}
+
+#[test]
 fn a_taken_name_is_refused_before_the_hub_is_asked_for_a_sign_in() {
     let hub = Hub::start();
     let local = repository();
