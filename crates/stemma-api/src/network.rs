@@ -1128,8 +1128,11 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
         &request.actor,
         &AllowAll,
     );
-    let (repository, fetched, journal) = match made {
-        Ok((repository, fetched)) => (repository, fetched, None),
+    // What did not finish after the clone was made, each as the end of "the clone ... is made,
+    // but ...".
+    let mut unfinished = Vec::new();
+    let (repository, fetched) = match made {
+        Ok((repository, fetched)) => (Some(repository), fetched),
         // The fetch of the clone has happened and only its journal stayed: the clone and its
         // fetch are the result, as for `fetch` (ADR-034, decision 2).
         Err(CloneError::After {
@@ -1138,21 +1141,21 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
             source,
         }) => match *source {
             FetchError::JournalLeft { fetched, source } => {
-                let late = Cloned::incomplete(
-                    &path,
-                    &format!(
-                        "its fetch has happened, and its journal `fetch-pending` stayed: \
-                         {source}; a fetch there reads it"
-                    ),
-                );
+                unfinished.push(format!(
+                    "its fetch has happened, and its journal `fetch-pending` stayed: {source}; a \
+                     fetch there reads it"
+                ));
                 let repository = match open(&path) {
-                    Ok(repository) => repository,
+                    Ok(repository) => Some(repository),
                     Err(error) => {
-                        let message = format!("; and it cannot be opened: {error}");
-                        return Err(late.reworded(|late| format!("{late}{message}")).into());
+                        unfinished.push(format!(
+                            "the new repository cannot be opened: {error}; the branch `main` is \
+                             not made"
+                        ));
+                        None
                     }
                 };
-                (repository, *fetched, Some(late))
+                (repository, *fetched)
             }
             other => {
                 let error = CloneError::After {
@@ -1177,51 +1180,54 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
         main: None,
         late: None,
     };
-    let finished = finish_clone(&repository, &request.actor, &mut cloned).err();
-    cloned.late = match (journal, finished) {
-        (Some(journal), Some(finished)) => {
-            Some(journal.reworded(|message| format!("{message}; then {finished}")))
+    if let Some(repository) = &repository {
+        if let Err(what) = finish_clone(repository, &request.actor, &mut cloned) {
+            unfinished.push(what);
         }
-        (journal, finished) => journal.or(finished),
-    };
+    }
+    if !unfinished.is_empty() {
+        cloned.late = Some(Cloned::incomplete(
+            &cloned.directory,
+            &unfinished.join("; and "),
+        ));
+    }
     Ok(cloned)
 }
 
 /// The steps of [`clone`] after the clone is made: reads its remote and the key of its hub into
 /// `cloned`, and makes the branch `main` if the hub has `main`. The first step that fails ends
-/// it with code 3.
-fn finish_clone(
-    repository: &Repository,
-    actor: &Actor,
-    cloned: &mut Cloned,
-) -> Result<(), NetworkError> {
-    let made = |what: String| Cloned::incomplete(&cloned.directory, &what);
-    let remote = &cloned.remote;
-    let config = repository
-        .remote(remote)
-        .map_err(|error| made(format!("its remote cannot be read: {error}")))?
-        .ok_or_else(|| made(format!("its remote `{remote}` is gone")))?;
-    let fingerprint = fingerprint_of(&config);
-    let missing = fingerprint.is_none();
-    cloned.config = Some(config);
-    cloned.fingerprint = fingerprint;
-    if missing {
-        return Err(made(format!("its remote `{}` holds no key", cloned.remote)));
-    }
+/// it with what did not finish, which [`clone`] reports with code 3.
+fn finish_clone(repository: &Repository, actor: &Actor, cloned: &mut Cloned) -> Result<(), String> {
+    let remote = cloned.remote.clone();
     let main = BranchName::try_new("main").expect("`main` is a branch name");
     let upstream = RemoteRefName {
-        remote: cloned.remote.clone(),
+        remote: remote.clone(),
         kind: RefKind::Branch,
         name: main.clone(),
     };
+    // A step before the branch `main` stops it as well; the way to make it by hand is named.
+    let no_main = format!(
+        "; the branch `main` is not made: if the hub has `main`, run `switch -c main {upstream}` \
+         there"
+    );
+    let config = repository
+        .remote(&remote)
+        .map_err(|error| format!("its remote cannot be read: {error}{no_main}"))?
+        .ok_or_else(|| format!("its remote `{remote}` is gone{no_main}"))?;
+    let fingerprint = fingerprint_of(&config);
+    cloned.config = Some(config);
+    cloned.fingerprint = fingerprint;
+    if fingerprint.is_none() {
+        return Err(format!("its remote `{remote}` holds no key{no_main}"));
+    }
     let has_main = repository
         .refs()
         .remote_ref(&upstream)
         .map_err(|error| {
-            made(format!(
+            format!(
                 "its remote reference `{upstream}` cannot be read: {error}; run `switch -c main \
                  {upstream}` there"
-            ))
+            )
         })?
         .is_some();
     if has_main {
@@ -1234,10 +1240,10 @@ fn finish_clone(
         let _switched = repository
             .switch(&target, Changes::Carry, actor, &AllowAll)
             .map_err(|error| {
-                made(format!(
+                format!(
                     "the branch `main` could not be made at `{upstream}`: {error}; run `switch \
                      -c main {upstream}` there"
-                ))
+                )
             })?;
         cloned.main = Some(upstream);
     }

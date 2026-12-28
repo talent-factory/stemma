@@ -27,6 +27,7 @@ pub(super) use stemma_api::network::{
     connect, count, fetch_error, hub_address, hub_of, moved_refs, read_public_key, NetworkError,
 };
 use stemma_core::oplog::Entry;
+use stemma_core::refs::RefKind;
 use stemma_core::remote::{CaFile, RemoteAddress, RemoteName, RemoteRef};
 use stemma_core::repository::{Fetched, RemoteSetup};
 use stemma_core::signature::KeyFingerprint;
@@ -515,6 +516,14 @@ pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError
     write_then_late(out, &text, entry, fetched.late)
 }
 
+/// Whether the fetch of a clone brought the remote reference `main`, which a new clone has only
+/// if the hub has `main`.
+fn hub_has_main(fetched: &Fetched) -> bool {
+    moved_refs(fetched).iter().any(|(name, _, new)| {
+        new.is_some() && name.kind == RefKind::Branch && name.name.as_str() == "main"
+    })
+}
+
 /// `clone`: the operation is [`api::network::clone`].
 pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let cloned = api::network::clone(&api::network::CloneRequest {
@@ -541,8 +550,8 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
             Some(upstream) => {
                 text.push_str(&format!("The branch `main` starts at `{upstream}`.\n"));
             }
-            // A step after the clone failed, and its error says what is missing.
-            None if cloned.late.is_some() => {}
+            // The hub has `main`, and a step after the clone failed: its error names the way.
+            None if hub_has_main(&cloned.fetched) => {}
             None => text.push_str("The hub has no `main`, so no local branch is made.\n"),
         }
         text
