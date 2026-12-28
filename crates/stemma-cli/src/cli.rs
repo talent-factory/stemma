@@ -70,10 +70,9 @@ use std::env;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
-use std::path::{self, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -101,27 +100,21 @@ use crate::op_log::{self};
 use stemma_api as api;
 use stemma_api::anchor::Anchor;
 use stemma_api::log::conflict_sides;
-use stemma_api::{
-    actor, discover, escape_path, mask_controls, open, short_id, taking_over, TakeOverNote,
-    TakenOverNote, ACTOR_ENV,
-};
+use stemma_api::{actor, escape_path, mask_controls, open, short_id, TakenOverNote, ACTOR_ENV};
 use stemma_core::conflict::AnyCommit;
 use stemma_core::diff::Edit;
-use stemma_core::history::{self, Parents};
 use stemma_core::moved::{moved_lines, MovedLines};
-use stemma_core::object::{CommitId, ObjectId, METADATA_DIR};
+use stemma_core::object::{CommitId, ObjectId};
 use stemma_core::oplog::{self};
 use stemma_core::refs::{BranchName, Head, RefError};
-use stemma_core::register::{self, Bound, Identity, IdentityKind, Mode, Register, Role};
+use stemma_core::register::{self};
 use stemma_core::repository::{
-    normalize_path_in, Changes, Committed, Comparison, Content, Diff, Discovered, FollowPurgePlan,
-    Handled, InitError, InitOptions, MergeKind, Merged, MovedAway, Planned, PurgePlan, Purged,
-    Rebased, Repository, ReservedPrefix, RestoreError, RestorePlan, Revision, StatementsVerified,
-    Status, SwitchPlan, SwitchTarget, Switched, TagPolicy, TrackError, Tracking, UpdateError,
-    WorktreeBranch, BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
+    Aborted, Changes, Committed, Comparison, Content, Diff, FollowPurgePlan, Handled, InitError,
+    MergeKind, Merged, MovedAway, Planned, PurgePlan, Purged, Rebased, ReservedPrefix,
+    RestoreError, RestorePlan, Revision, StatementsVerified, Status, SwitchPlan, SwitchTarget,
+    Switched, TagPolicy, TrackError, Tracking, UpdateError, WorktreeBranch, BRANCH_PREFIX,
+    REMOTE_PREFIX, TAG_PREFIX,
 };
-use stemma_core::signature::{self, PayloadKind, PublicKey, Signature, SshKeygen};
-use stemma_core::{Actor, AllowAll};
 
 /// How many of the files that `worktree remove --force` deleted with the directory the output
 /// lists; it names the number of the others.
@@ -1649,10 +1642,13 @@ fn worktree_add(args: WorktreeAddArgs, out: &mut dyn Write) -> Result<(), CliErr
         Some(text) => Some(self::actor(Some(text))?),
         None => None,
     };
-    let repository = open(&args.repository)?;
-    let added = repository
-        .add_worktree(&args.path, &branch, owner.as_ref(), &actor, &AllowAll)
-        .map_err(api::Error::Worktree)?;
+    let added = api::worktree::add(&api::worktree::WorktreeAddRequest {
+        repository: args.repository,
+        actor,
+        path: args.path,
+        branch,
+        owner,
+    })?;
     let text = format!(
         "Added the worktree {} in {} on {} branch {} as entry {}\nOwner: {}\n",
         added.name,
@@ -1682,16 +1678,13 @@ fn worktree_add(args: WorktreeAddArgs, out: &mut dyn Write) -> Result<(), CliErr
 /// the authorizer for `worktree-remove`, and again for the snapshot.
 fn worktree_remove(args: WorktreeRemoveArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let removed = repository
-        .remove_worktree(
-            &args.worktree,
-            args.force,
-            args.take_over,
-            &actor,
-            &AllowAll,
-        )
-        .map_err(api::Error::Worktree)?;
+    let removed = api::worktree::remove(&api::worktree::WorktreeRemoveRequest {
+        repository: args.repository,
+        actor,
+        worktree: args.worktree,
+        force: args.force,
+        take_over: args.take_over,
+    })?;
     let mut text = format!(
         "Removed the worktree {} in {} as entry {}\n",
         removed.name,
@@ -1749,10 +1742,7 @@ fn worktree_remove(args: WorktreeRemoveArgs, out: &mut dyn Write) -> Result<(), 
 /// `(detached <short id>)`), and the owner, in columns padded to the longest value. The command only
 /// reads.
 fn worktree_list(args: WorktreeListArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(&args.repository)?;
-    let rows: Vec<[String; 4]> = repository
-        .worktrees()
-        .map_err(api::Error::Worktree)?
+    let rows: Vec<[String; 4]> = api::worktree::list(&args.repository)?
         .into_iter()
         .map(|info| {
             let branch = match &info.head {
@@ -1844,24 +1834,25 @@ fn switch(args: SwitchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     } else {
         Changes::Carry
     };
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let repository = taking_over(repository, args.take_over);
-    let _note = TakeOverNote(&repository);
+    let request = api::switch::SwitchRequest {
+        repository: args.repository,
+        actor: actor(args.actor)?,
+        target,
+        changes,
+        take_over: args.take_over,
+    };
+    let target = &request.target;
     if args.dry_run {
-        return match repository
-            .plan_switch(&target, changes, &actor, &AllowAll)
-            .map_err(api::Error::Switch)?
-        {
+        let (planned, _note) = with_note(api::switch::plan_switch(&request));
+        return match planned? {
             Planned::AlreadyOn(name) => {
                 write_switch(out, &format!("Already on {name}\n"), None, None)
             }
-            Planned::Would(plan) => {
-                write_switch(out, &plan_switch_text(&target, &plan), None, None)
-            }
+            Planned::Would(plan) => write_switch(out, &plan_switch_text(target, &plan), None, None),
         };
     }
-    match repository.switch(&target, changes, &actor, &AllowAll) {
+    let (switched, _note) = with_note(api::switch::switch(&request));
+    match switched {
         Ok(Switched::AlreadyOn(name)) => {
             write_switch(out, &format!("Already on {name}\n"), None, None)
         }
@@ -1872,23 +1863,24 @@ fn switch(args: SwitchArgs, out: &mut dyn Write) -> Result<(), CliError> {
             ..
         }) => write_switch(
             out,
-            &switched_text(&target, snapshot.as_deref(), &handled, &entry),
+            &switched_text(target, snapshot.as_deref(), &handled, &entry),
             Some(entry.number()),
             snapshot.as_deref().map(oplog::Entry::number),
         ),
-        Err(error) => {
+        Err(api::Error::Switch(error)) => {
             if error.made() {
                 if let Some(entry) = error.entry() {
                     // The message of the error names the entries too, so a failure to write is
                     // not reported on top of it.
                     let _ = out.write_all(
-                        switched_text(&target, error.snapshot(), &Handled::Nothing, entry)
+                        switched_text(target, error.snapshot(), &Handled::Nothing, entry)
                             .as_bytes(),
                     );
                 }
             }
             Err(api::Error::Switch(error).into())
         }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -1950,11 +1942,13 @@ fn switched_text(
 /// failure for "up to date", and it is one after a rebase, because the output is the only place
 /// that names the entry.
 fn rebase(args: RebaseArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let repository = taking_over(repository, args.take_over);
-    let _note = TakeOverNote(&repository);
-    match repository.rebase(&args.target, &actor, &AllowAll) {
+    let (rebased, _note) = with_note(api::switch::rebase(&api::switch::RebaseRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        target: args.target.clone(),
+        take_over: args.take_over,
+    }));
+    match rebased {
         Ok(Rebased::UpToDate) => write_rebase(
             out,
             &format!("Already up to date with {}\n", qualified(&args.target)),
@@ -1975,7 +1969,7 @@ fn rebase(args: RebaseArgs, out: &mut dyn Write) -> Result<(), CliError> {
                 snapshot.as_deref().map(oplog::Entry::number),
             )
         }
-        Err(error) => {
+        Err(api::Error::Rebase(error)) => {
             if error.made() {
                 if let Some(entry) = error.entry() {
                     // The message of the error names the entries too, so a failure to write is
@@ -1992,6 +1986,7 @@ fn rebase(args: RebaseArgs, out: &mut dyn Write) -> Result<(), CliError> {
             }
             Err(api::Error::Rebase(error).into())
         }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -2143,11 +2138,14 @@ fn plan_switch_text(target: &SwitchTarget, plan: &SwitchPlan) -> String {
 /// it is one after a merge or a snapshot entry, because the output is the only place that names
 /// the entry.
 fn merge(args: MergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let repository = taking_over(repository, args.take_over);
-    let _note = TakeOverNote(&repository);
-    match repository.merge(&args.branch, args.message.as_deref(), &actor, &AllowAll) {
+    let (merged, _note) = with_note(api::switch::merge(&api::switch::MergeRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        branch: args.branch.clone(),
+        message: args.message,
+        take_over: args.take_over,
+    }));
+    match merged {
         Ok(Merged::UpToDate { snapshot }) => write_merge(
             out,
             &format!(
@@ -2172,7 +2170,7 @@ fn merge(args: MergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
                 snapshot.as_deref().map(oplog::Entry::number),
             )
         }
-        Err(error) => {
+        Err(api::Error::Merge(error)) => {
             if error.made() {
                 if let (Some(entry), Some(result)) = (error.entry(), error.result()) {
                     // The message of the error names the entries too, so a failure to write is
@@ -2189,6 +2187,7 @@ fn merge(args: MergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             }
             Err(api::Error::Merge(error).into())
         }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -2295,8 +2294,8 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             .exit()
     }
     let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
     if let Some(remote) = args.remote {
+        let repository = open(&args.repository)?;
         let blob = args
             .blob
             .expect("the parser requires the blob without --resume or --abort");
@@ -2310,22 +2309,18 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
         };
         return purge_remote::purge_remote(&repository, &actor, remote_args, out);
     }
-    let (made, text) = if args.resume {
-        let purged = repository
-            .resume_purge(&actor, &AllowAll)
-            .map_err(api::Error::ApplyPurge)?;
-        warn_scratch_left(&purged);
-        purged_text("Finished the purge of", &purged)
-    } else if args.abort {
-        let aborted = repository
-            .abort_purge(&actor, &AllowAll)
-            .map_err(api::Error::ApplyPurge)?;
-        let made = format!(
-            "Undid the purge of {}; removed {} new objects",
-            blobs_named(aborted.plan()),
-            aborted.removed().len()
-        );
-        (made.clone(), format!("{made}\n"))
+    let (made, text) = if args.resume || args.abort {
+        let request = api::purge::StoppedPurgeRequest {
+            repository: args.repository,
+            actor,
+        };
+        if args.resume {
+            let purged = api::purge::resume(&request)?;
+            warn_scratch_left(&purged);
+            purged_text("Finished the purge of", &purged)
+        } else {
+            abort_text(&api::purge::abort(&request)?)
+        }
     } else {
         let tags = if args.move_tags {
             TagPolicy::Move
@@ -2333,24 +2328,31 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             TagPolicy::Refuse
         };
         if let Some(remote) = args.follow {
-            return follow_purge(&repository, &remote, &actor, tags, args.apply, out);
+            let request = api::purge::FollowRequest {
+                repository: args.repository,
+                actor,
+                remote,
+                tags,
+            };
+            return follow_purge(&request, args.apply, out);
         }
-        let blob = args
-            .blob
-            .expect("the parser requires the blob without --resume, --abort, or --follow");
+        let request = api::purge::PurgeRequest {
+            repository: args.repository,
+            actor,
+            blob: args
+                .blob
+                .expect("the parser requires the blob without --resume, --abort, or --follow"),
+            tags,
+        };
         if !args.apply {
-            let plan = repository
-                .plan_purge_with(blob, &actor, &AllowAll, tags)
-                .map_err(api::Error::Purge)?;
+            let plan = api::purge::plan(&request)?;
             return match out.write_all(purge_text(&plan, args.move_tags).as_bytes()) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
                 Err(error) => Err(CliError::PurgeOutput(error)),
             };
         }
-        let purged = repository
-            .apply_purge_with(blob, &actor, &AllowAll, tags)
-            .map_err(api::Error::ApplyPurge)?;
+        let purged = api::purge::apply(&request)?;
         warn_scratch_left(&purged);
         purged_text("Purged", &purged)
     };
@@ -2361,41 +2363,47 @@ fn purge(args: PurgeArgs, out: &mut dyn Write) -> Result<(), CliError> {
     }
 }
 
+/// What an abort of a purge made, as the first line of the output says it, and the output.
+fn abort_text(aborted: &Aborted) -> (String, String) {
+    let made = format!(
+        "Undid the purge of {}; removed {} new objects",
+        blobs_named(aborted.plan()),
+        aborted.removed().len()
+    );
+    (made.clone(), format!("{made}\n"))
+}
+
 /// Follows the purges of `main` on the hub of `remote` (ADR-014), or shows what that would do.
 /// Without `apply` it writes nothing; with it, the derived blobs are purged together in one purge
 /// (STEMMA-407). If it stops, its journal finishes it, or before its entry undoes it, as a whole.
 /// A closed pipe is not a failure.
 fn follow_purge(
-    repository: &Repository,
-    remote: &stemma_core::remote::RemoteName,
-    actor: &Actor,
-    tags: TagPolicy,
+    request: &api::purge::FollowRequest,
     apply: bool,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     if !apply {
-        let plan = repository
-            .plan_follow(remote, actor, &AllowAll, tags)
-            .map_err(api::Error::FollowPurge)?;
+        let plan = api::purge::plan_follow(request)?;
         if plan.blobs().is_empty() {
             warn_moved_away(&plan);
         }
-        let text = follow_text(&plan, tags == TagPolicy::Move);
+        let text = follow_text(&plan, request.tags == TagPolicy::Move);
         return match out.write_all(text.as_bytes()) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
             Err(error) => Err(CliError::PurgeOutput(error)),
         };
     }
-    let followed = match repository.apply_follow(remote, actor, &AllowAll, tags) {
+    let followed = match api::purge::follow(request) {
         Ok(followed) => followed,
-        Err(error) => {
+        Err(api::Error::FollowPurge(error)) => {
             // The purge left its journal or is finished: `--resume` cannot name the paths, as
             // the journal keeps none, so they are named now, before the error. An output that
             // cannot be written leaves the error to report.
             let _ = out.write_all(secret_paths_text(STOPPED_AT, error.secret_paths()).as_bytes());
             return Err(api::Error::FollowPurge(error).into());
         }
+        Err(error) => return Err(error.into()),
     };
     let plan = followed.plan();
     let made = if plan.blobs().is_empty() {
@@ -2704,24 +2712,26 @@ fn ranges(numbers: &[u64]) -> String {
 /// a plan or for nothing to restore; after a restore it is, because the output is the only place
 /// that names the entry.
 fn restore(args: OpRestoreArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let repository = taking_over(repository, args.take_over);
-    let _note = TakeOverNote(&repository);
+    let request = api::switch::RestoreRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        number: args.number,
+        force: args.force,
+        take_over: args.take_over,
+    };
     if args.dry_run {
-        let plan = repository
-            .plan_restore(args.number, args.force, &actor, &AllowAll)
-            .map_err(api::Error::Restore)?;
-        return write_restore(out, &plan_text(args.number, plan.as_ref()), None, None);
+        let (plan, _note) = with_note(api::switch::plan_restore(&request));
+        return write_restore(out, &plan_text(args.number, plan?.as_ref()), None, None);
     }
-    match repository.restore(args.number, args.force, &actor, &AllowAll) {
+    let (restored, _note) = with_note(api::switch::restore(&request));
+    match restored {
         Ok(result) => write_restore(
             out,
             &restored_text(args.number, result.snapshot(), result.entry()),
             result.entry().map(oplog::Entry::number),
             result.snapshot().map(oplog::Entry::number),
         ),
-        Err(error) => {
+        Err(api::Error::Restore(error)) => {
             if error.pointer_moved() {
                 // The message of the error names the entries too, so a failure to write is not
                 // reported on top of it.
@@ -2729,6 +2739,7 @@ fn restore(args: OpRestoreArgs, out: &mut dyn Write) -> Result<(), CliError> {
             }
             Err(api::Error::Restore(error).into())
         }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -2966,26 +2977,15 @@ fn log_text(id: CommitId, commit: &AnyCommit, current: bool) -> String {
 /// an anchor kept outside the repository shows that the log was not rewritten. It only reads, and
 /// a closed pipe is not a failure.
 fn verify_op_log(args: OpVerifyArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(&args.repository)?;
-    let entries = repository.oplog().verify().map_err(api::Error::OpLog)?;
-    let last = entries.last().ok_or(api::Error::EmptyLog)?;
-    if let Some(anchor) = args.anchor {
-        let entry = entries
-            .iter()
-            .find(|entry| entry.number() == anchor.number)
-            .ok_or(api::Error::AnchorMissing {
-                number: anchor.number,
-            })?;
-        let found = entry.hash().ok_or(api::Error::AnchorUnchained {
-            number: anchor.number,
-        })?;
-        if found != anchor.hash {
-            return Err(api::Error::AnchorMismatch { anchor, found }.into());
-        }
-    }
-    let start = oplog::chain_start(&entries);
-    let mut text = format!("Checked {} entries of the operation log", entries.len());
-    match start {
+    let hub = args.hub.clone();
+    let verified = api::verify::verify(&api::verify::VerifyRequest {
+        repository: args.repository,
+        anchor: args.anchor,
+        hub: args.hub,
+        key: args.key,
+    })?;
+    let mut text = format!("Checked {} entries of the operation log", verified.entries);
+    match verified.chain_start {
         Some(1) => text.push_str(": the hash chain holds.\n"),
         Some(start) => text.push_str(&format!(
             ": the hash chain holds from entry {start}; entries 1 to {} were written before it \
@@ -2997,48 +2997,29 @@ fn verify_op_log(args: OpVerifyArgs, out: &mut dyn Write) -> Result<(), CliError
              it.\n",
         ),
     }
-    if let Some(anchor) = args.anchor {
+    if let Some(anchor) = verified.anchor {
         text.push_str(&format!(
             "Entry {} still has the hash of the anchor.\n",
             anchor.number
         ));
     }
-    let register = match Mode::of(&repository) {
-        Ok(Mode::Open) => None,
-        Ok(Mode::Enforcing(register)) => {
-            // A bound of another log counts from the `fetch` entry that brought it (ADR-026).
-            let register = repository
-                .register_for_log(&register, &entries)
-                .map_err(api::Error::LogId)?;
-            let proofs = register::check_proofs(&repository.metadata_dir(), &register, &entries)
-                .map_err(|error| CliError::from(api::Error::RegisterDamaged(error.to_string())))?;
-            text.push_str(&format!(
-                "The actor register is valid, and {proofs} proofs of log entries hold against \
-                 it.\n"
-            ));
-            Some(register)
-        }
-        Err(error) => return Err(api::Error::RegisterDamaged(error.to_string()).into()),
-    };
-    let verified = repository
-        .verify_statements(&entries, register.as_ref())
-        .map_err(|error| CliError::from(api::Error::RegisterDamaged(error.to_string())))?;
-    if verified.statements > 0 {
-        text.push_str(&statements_text(verified, register.is_some()));
+    if let Some(proofs) = verified.proofs {
+        text.push_str(&format!(
+            "The actor register is valid, and {proofs} proofs of log entries hold against \
+             it.\n"
+        ));
+    }
+    if verified.statements.statements > 0 {
+        text.push_str(&statements_text(
+            verified.statements,
+            verified.proofs.is_some(),
+        ));
     }
     // The anchors that the hub holds for this log (ADR-026, STEMMA-313).
-    if let Some(remote) = &args.hub {
-        text.push_str(&anchors::verify_hub(
-            &repository,
-            remote,
-            args.key.as_deref(),
-        )?);
+    if let (Some(remote), Some(check)) = (&hub, &verified.hub) {
+        text.push_str(&anchors::hub_text(remote, check));
     }
-    if let Some(hash) = last.hash() {
-        let anchor = Anchor {
-            number: last.number(),
-            hash,
-        };
+    if let Some(anchor) = verified.last {
         text.push_str(&format!("anchor {anchor}\n"));
     }
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
@@ -3088,38 +3069,13 @@ fn statements_text(verified: StatementsVerified, enforcing: bool) -> String {
 /// it is the snapshot that ADR-010 asks for before a command that changes something; `op log`
 /// only reads and takes none.
 fn track(args: TrackArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let Discovered {
-        repository,
-        subdirectory,
-        ..
-    } = discover(&args.repository)?;
-    let repository = taking_over(repository, args.take_over);
-    let _note = TakeOverNote(&repository);
-    let paths: Vec<String> = args
-        .paths
-        .iter()
-        .map(|path| normalize_path_in(&subdirectory, path))
-        .collect();
-    let result = repository.track(&paths, &actor, &AllowAll);
-    finish_track(result, out).map_err(|error| below_the_root(error, &subdirectory))
-}
-
-/// The failure of a `track` that ran in `subdirectory` of the root: a refusal for the spelling of a
-/// path becomes [`api::Error::TrackSpelling`], so that its message names the path from there too.
-/// Any other failure, and every failure at the root, stays as it is.
-fn below_the_root(error: CliError, subdirectory: &str) -> CliError {
-    match error {
-        CliError::Api(failure) if !subdirectory.is_empty() => match *failure {
-            api::Error::Track(error @ TrackError::Spelling { .. }) => api::Error::TrackSpelling {
-                error: Box::new(error),
-                subdirectory: subdirectory.to_owned(),
-            }
-            .into(),
-            other => other.into(),
-        },
-        other => other,
-    }
+    let (result, _note) = with_note(api::track::track(&api::track::TrackRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        paths: args.paths,
+        take_over: args.take_over,
+    }));
+    finish_track(result, out)
 }
 
 /// Writes what `track` did. If the files are tracked but a directory could not be flushed, the
@@ -3127,11 +3083,11 @@ fn below_the_root(error: CliError, subdirectory: &str) -> CliError {
 /// before it reads the error. If the list cannot be written, the error names the files and keeps
 /// the flush error (`CliError::TrackOutput`). A closed pipe ends the output quietly, as it does
 /// for `op log`; the flush error is still returned.
-fn finish_track(result: Result<Tracking, TrackError>, out: &mut dyn Write) -> Result<(), CliError> {
+fn finish_track(result: Result<Tracking, api::Error>, out: &mut dyn Write) -> Result<(), CliError> {
     let (added, late) = match result {
         Ok(tracking) => (tracking.added, None),
-        Err(TrackError::NotDurable { added, error }) => (added, Some(error)),
-        Err(error) => return Err(api::Error::Track(error).into()),
+        Err(api::Error::Track(TrackError::NotDurable { added, error })) => (added, Some(error)),
+        Err(error) => return Err(error.into()),
     };
     match out.write_all(track_text(&added).as_bytes()) {
         Ok(()) => {}
@@ -3330,24 +3286,16 @@ fn list_tags(dir: &Path, json: bool, out: &mut dyn Write) -> Result<(), CliError
 /// entry with the operation `branch` to the operation log (the core asks the authorizer for it,
 /// and the command passes `AllowAll` until the policy of phase 4 exists); listing only reads.
 fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let operation =
-        || oplog::OperationName::try_new("branch").expect("`branch` is an operation name");
-    if let Some(name) = &args.delete {
-        let actor = actor(args.actor)?;
-        let repository = open(&args.repository)?;
-        let tip = repository
-            .refs()
-            .branch(name)
-            .map_err(api::Error::BranchRefs)?
-            .ok_or_else(|| CliError::from(api::Error::NoSuchBranch(name.clone())))?;
-        // The tip goes to the core as the value that the branch is expected to have, so a branch
-        // that moved since is not deleted by mistake.
-        let entry = repository
-            .delete_branch(&operation(), name, tip.object_id(), &actor, &AllowAll)
-            .map_err(api::Error::Branch)?;
+    if let Some(name) = args.delete {
+        let deleted = api::branch::delete(&api::branch::DeleteRequest {
+            actor: actor(args.actor)?,
+            repository: args.repository,
+            name: name.clone(),
+        })?;
+        let tip = deleted.tip;
         let text = format!(
             "Deleted branch {name}, which was at {tip}\nTo bring it back: stemma op restore {}\n",
-            entry.number()
+            deleted.entry.number()
         );
         return finish_branch(&text, &format!("{name}, which was at {tip}"), out);
     }
@@ -3355,52 +3303,28 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
         unreachable!("the argument parser takes exactly two names for --move");
     }
     if let Some([old, new]) = args.rename.as_deref() {
-        let actor = actor(args.actor)?;
-        let repository = open(&args.repository)?;
-        let tip = repository
-            .refs()
-            .branch(old)
-            .map_err(api::Error::BranchRefs)?
-            .ok_or_else(|| CliError::from(api::Error::NoSuchBranch(old.clone())))?;
-        let entry = repository
-            .rename_branch(&operation(), old, new, tip.object_id(), &actor, &AllowAll)
-            .map_err(api::Error::Branch)?;
+        let renamed = api::branch::rename(&api::branch::RenameRequest {
+            actor: actor(args.actor)?,
+            repository: args.repository,
+            old: old.clone(),
+            new: new.clone(),
+        })?;
+        let tip = renamed.tip;
         let text = format!(
             "Renamed branch {old} to {new}, at {tip}\nTo undo it: stemma op restore {}\n",
-            entry.number()
+            renamed.entry.number()
         );
         return finish_branch(&text, &format!("{old} to {new}, at {tip}"), out);
     }
     let Some(name) = args.name else {
         return list_branches(&args.repository, out);
     };
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    // A branch that exists is a taken name, not a moved branch: say so before the core does, and
-    // before the start, so that the more basic error comes first.
-    if let Some(found) = repository
-        .refs()
-        .branch(&name)
-        .map_err(api::Error::BranchRefs)?
-    {
-        return Err(
-            api::Error::Branch(UpdateError::Refs(RefError::BranchExists { name, found })).into(),
-        );
-    }
-    let start = match &args.start {
-        Some(revision) => repository
-            .revision_commit(revision)
-            .map_err(api::Error::BranchStart)?,
-        None => repository
-            .refs()
-            .resolve_head()
-            .map_err(api::Error::BranchRefs)?
-            .ok_or(api::Error::NoCommitToBranch)?,
-    }
-    .object_id();
-    repository
-        .create_branch(&operation(), &name, start, &actor, &AllowAll)
-        .map_err(api::Error::Branch)?;
+    let start = api::branch::create(&api::branch::BranchRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        name: name.clone(),
+        start: args.start,
+    })?;
     finish_branch(
         &format!("Created branch {name} at {start}\n"),
         &format!("{name} at {start}"),
@@ -3426,31 +3350,25 @@ fn finish_branch(text: &str, made: &str, out: &mut dyn Write) -> Result<(), CliE
 /// HEAD is a first line `(detached <short id>)`, in the place of a name, for the commit that HEAD
 /// names. The names are padded to the longest one.
 fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
-    let repository = open(dir)?;
-    let refs = repository.refs();
-    let head = refs.head().map_err(api::Error::BranchRefs)?;
-    let mut rows: Vec<(bool, String, CommitId)> = Vec::new();
-    if let Head::Detached(commit) = &head {
-        rows.push((true, format!("(detached {})", short_id(*commit)), *commit));
-    }
-    for (name, commit) in refs.branches().map_err(api::Error::BranchRefs)? {
-        let current = head == Head::Branch(name.clone());
-        rows.push((current, name.to_string(), commit));
-    }
-    let width = rows
+    let branches = api::branch::list(dir)?;
+    let label = |row: &api::branch::Listed| match &row.name {
+        Some(name) => name.to_string(),
+        None => format!("(detached {})", short_id(row.commit)),
+    };
+    let width = branches
+        .rows
         .iter()
-        .map(|(_, label, _)| label.chars().count())
+        .map(|row| label(row).chars().count())
         .max()
         .unwrap_or(0);
-    for (current, label, commit) in rows {
-        let commits = history::ancestors(repository.objects(), commit, Parents::First, Some(1))
-            .map_err(api::Error::History)?;
-        let message = commits.first().map_or("", |(_, found)| found.message());
+    for row in &branches.rows {
+        let label = label(row);
+        let message = branches.message(row.commit)?;
         let subject = mask_controls(message.lines().next().unwrap_or(""));
         let text = format!(
             "{} {label:<width$} {} {subject}",
-            if current { '*' } else { ' ' },
-            short_id(commit)
+            if row.current { '*' } else { ' ' },
+            short_id(row.commit)
         );
         let text = format!("{}\n", text.trim_end());
         match out.write_all(text.as_bytes()) {
@@ -3465,6 +3383,19 @@ fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
         }
     }
     Ok(())
+}
+
+/// The result or the failure of an operation that may take the working copy over, and the note
+/// that names the entry of the take-over when it is dropped: the caller holds it until it has
+/// written the result, or the part of it that a failure after a move leaves.
+fn with_note<T>(answer: api::Answer<T>) -> (Result<T, api::Error>, TakenOverNote) {
+    match answer {
+        Ok(done) => (Ok(done.result), TakenOverNote(done.entry)),
+        Err(failed) => {
+            let failed = *failed;
+            (Err(failed.result), TakenOverNote(failed.entry))
+        }
+    }
 }
 
 /// The failure of `status` or `commit`. The entry of a take-over that was written before it is
@@ -3518,21 +3449,14 @@ fn diff(args: DiffArgs, out: &mut dyn Write) -> Result<ExitCode, CliError> {
     if args.tui && !(cfg!(unix) && io::stdout().is_terminal()) {
         return Err(CliError::TuiUnavailable);
     }
-    let actor = actor(args.actor)?;
-    let Discovered {
-        repository,
-        subdirectory,
-        ..
-    } = discover(&args.repository)?;
-    let repository = taking_over(repository, args.take_over);
-    let _note = TakeOverNote(&repository);
-    let paths: Vec<String> = paths
-        .iter()
-        .map(|path| normalize_path_in(&subdirectory, path))
-        .collect();
-    let result = repository
-        .diff_paths(&actor, &AllowAll, comparison, &paths)
-        .map_err(api::Error::Diff)?;
+    let (result, _note) = with_note(api::track::diff(&api::track::DiffRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        comparison,
+        paths: paths.to_vec(),
+        take_over: args.take_over,
+    }));
+    let result = result?;
     let differs = !result.files().is_empty();
     if args.tui {
         // Without a difference there is nothing to browse, so the interface does not start.
@@ -3997,40 +3921,17 @@ fn conflict_note(sides: Option<usize>, lead: &str) -> String {
 
 fn init(args: InitArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let actor = actor(args.actor)?;
-    // The key is read before anything is made, so that a wrong file leaves no repository.
-    let owner = args
-        .owner_key
-        .as_deref()
-        .map(|path| owner_register(&actor, path))
-        .transpose()?;
-    let options = InitOptions::new(args.initial_branch);
-    let created = absolute(&args.repository.join(METADATA_DIR));
+    let initialized = api::register::init(&api::register::InitRequest {
+        repository: args.repository,
+        actor: actor.clone(),
+        initial_branch: args.initial_branch,
+        owner_key: args.owner_key,
+    })?;
+    let note_path = initialized.created.clone();
     // A repository that is complete but not durable is announced like a success, so that a
     // script can find it, and the command ends with the error afterwards.
-    let late = match Repository::init(&args.repository, &options, &actor, &AllowAll) {
-        Ok(_) => None,
-        Err(error @ InitError::NotDurable { .. }) => Some(error),
-        Err(error) => return Err(api::Error::Init(error).into()),
-    };
-    if let Some(register) = owner {
-        let written = Repository::open(&args.repository)
-            .map_err(|error| error.to_string())
-            .and_then(|repository| {
-                register::enter_enforcing(&repository, &register).map_err(|e| e.to_string())
-            });
-        if let Err(reason) = written {
-            return Err(api::Error::RegisterNotWritten(format!(
-                "the repository was created in {}, but its actor register could not be written \
-                 ({reason}); do not run `init` again",
-                created.display()
-            ))
-            .into());
-        }
-    }
-    let enforcing = args.owner_key.is_some();
-    let note_path = created.clone();
-    finish_init(created, late, out)?;
-    if enforcing {
+    finish_init(initialized.created, initialized.late, out)?;
+    if initialized.enforcing {
         writeln!(
             out,
             "Enforcing mode: {} names {actor} as the owner; add it with the first commit. There \
@@ -4053,51 +3954,10 @@ fn init(args: InitArgs, out: &mut dyn Write) -> Result<(), CliError> {
 /// left as it is. There is no way back.
 fn enforce(args: EnforceArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let actor = actor(args.actor)?;
-    // The key is read before anything is changed, so that a wrong file leaves the repository open.
-    let register = owner_register(&actor, &args.owner_key)?;
-    let repository = open(&args.repository)?;
-    match Mode::of(&repository) {
-        Ok(Mode::Open) => {}
-        Ok(Mode::Enforcing(_)) => {
-            return Err(api::Error::Register(
-                "the repository is enforcing already; `register` changes its actor register"
-                    .to_owned(),
-            )
-            .into())
-        }
-        Err(error) => return Err(api::Error::RegisterDamaged(error.to_string()).into()),
-    }
-    let path = repository.path().join(register::FILE);
-    // The directory of the register must not be a link: the write would reach a file outside the
-    // repository.
-    if let Some(parent) = path.parent() {
-        if let Ok(meta) = fs::symlink_metadata(parent) {
-            if !meta.is_dir() {
-                return Err(api::Error::Register(format!(
-                    "{} exists in the working copy and is not a directory; move it away first",
-                    parent.display()
-                ))
-                .into());
-            }
-        }
-    }
-    if fs::symlink_metadata(&path).is_ok() {
-        return Err(api::Error::Register(format!(
-            "{} exists in the working copy already; the repository is open, so move it away \
-             first",
-            register::FILE
-        ))
-        .into());
-    }
-    register::enter_enforcing(&repository, &register).map_err(|error| {
-        api::Error::RegisterNotWritten(format!(
-            "the actor register could not be written completely ({error}); the marker {} in the \
-             metadata directory may be set without a complete {}, which makes the repository \
-             damaged and not open. Check both before any further step; do not run `enforce` \
-             again",
-            register::MARKER,
-            register::FILE
-        ))
+    api::register::enforce(&api::register::EnforceRequest {
+        repository: args.repository,
+        actor: actor.clone(),
+        owner_key: args.owner_key,
     })?;
     writeln!(
         out,
@@ -4114,29 +3974,6 @@ fn enforce(args: EnforceArgs, out: &mut dyn Write) -> Result<(), CliError> {
     })
 }
 
-/// The register that `init --owner-key` makes: the actor, a human, owns it with the key of the
-/// file.
-fn owner_register(actor: &Actor, path: &Path) -> Result<Register, CliError> {
-    let key = read_public_key(path)?;
-    Register::with_owner(Identity::of(actor), key)
-        .map_err(|error| CliError::from(api::Error::Register(format!("--owner-key: {error}"))))
-}
-
-fn read_public_key(path: &Path) -> Result<PublicKey, CliError> {
-    let text = fs::read_to_string(path).map_err(|error| {
-        api::Error::Register(format!(
-            "cannot read the key file {}: {error}",
-            path.display()
-        ))
-    })?;
-    PublicKey::from_openssh(&text).map_err(|error| {
-        CliError::from(api::Error::Register(format!(
-            "the key file {}: {error}",
-            path.display()
-        )))
-    })
-}
-
 /// `register add-key`, `retire`, and `revoke`: changes the register file of the working copy. The
 /// file is level 3, so the change goes through a commit that a human owner approves. Whether the
 /// actor may change the entry is decided from the actor claim: the owner changes any entry, anyone
@@ -4145,64 +3982,37 @@ fn read_public_key(path: &Path) -> Result<PublicKey, CliError> {
 /// in the log by mistake, and never lets a later one pass.
 fn register_command(command: RegisterCommand, out: &mut dyn Write) -> Result<(), CliError> {
     let (action, args) = match command {
-        RegisterCommand::AddKey(args) => ("Added", args),
-        RegisterCommand::Retire(args) => ("Retired", args),
-        RegisterCommand::Revoke(args) => ("Revoked", args),
+        RegisterCommand::AddKey(args) => (api::register::KeyAction::Add, args),
+        RegisterCommand::Retire(args) => (api::register::KeyAction::Retire, args),
+        RegisterCommand::Revoke(args) => (api::register::KeyAction::Revoke, args),
         RegisterCommand::AddAgent(args) => return register_add_agent(args, out),
         RegisterCommand::Cosign(args) => return register_cosign(args, out),
         RegisterCommand::AddHuman(args) => return register_add_human(args, out),
     };
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let key = read_public_key(&args.key_file)?;
-    let identity = match &args.identity {
-        Some(text) => text.parse::<Identity>().map_err(|error| {
-            CliError::from(api::Error::Register(format!(
-                "--identity {text:?}: {error}"
-            )))
-        })?,
-        None => Identity::of(&actor),
-    };
-    let (repository, path, mut register) = load_register(repository)?;
-    if identity != Identity::of(&actor) && !register.is_owner(&actor) {
-        return Err(api::Error::Register(format!(
-            "{actor} is not an owner, so it changes only its own entry, not the entry of {identity}"
-        ))
-        .into());
-    }
-    let from = repository
-        .oplog()
-        .entries()
-        .map_err(api::Error::OpLog)?
-        .last()
-        .map_or(1, |entry| entry.number() + 1);
-    // The number counts in this log only, so the bound names its ID (ADR-026); in every
-    // other clone the bound is the `fetch` entry that brings the register commit.
-    let bound = match action {
-        "Added" => Bound::from(from),
-        _ => Bound::in_log(from, repository.log_id().map_err(api::Error::LogId)?),
-    };
-    let mut cascaded = Vec::new();
-    let changed = match action {
-        "Added" => register.add_key(&identity, key),
-        "Retired" => register.retire(&identity, &key, bound),
-        _ => register.revoke(&identity, &key, bound).map(|agents| {
-            cascaded = agents;
-        }),
-    };
-    changed.map_err(|error| CliError::from(api::Error::Register(error.to_string())))?;
-    write_register(&path, &register)?;
+    let changed = api::register::change_key(&api::register::KeyRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        action,
+        key_file: args.key_file,
+        identity: args.identity,
+    })?;
+    let (identity, from) = (&changed.identity, changed.from);
     let mut text = match action {
-        "Added" => format!(
+        api::register::KeyAction::Add => format!(
             "Added a key of {identity} to {}; commit the file.\n",
             register::FILE
         ),
-        _ => format!(
-            "{action} a key of {identity} from log entry {from} in {}; commit the file.\n",
+        api::register::KeyAction::Retire | api::register::KeyAction::Revoke => format!(
+            "{} a key of {identity} from log entry {from} in {}; commit the file.\n",
+            if action == api::register::KeyAction::Retire {
+                "Retired"
+            } else {
+                "Revoked"
+            },
             register::FILE
         ),
     };
-    for agent in &cascaded {
+    for agent in &changed.cascaded {
         text.push_str(&format!(
             "Revoked every key of {agent}, whose sponsor is {identity}, from log entry {from}.\n"
         ));
@@ -4217,117 +4027,15 @@ fn register_command(command: RegisterCommand, out: &mut dyn Write) -> Result<(),
         })
 }
 
-/// Opens the register file of an enforcing repository for a change: the repository, the path of
-/// the file, and the register that it holds.
-fn load_register(repository: Repository) -> Result<(Repository, PathBuf, Register), CliError> {
-    let path = repository.path().join(register::FILE);
-    // The same rule as `op verify`: the marker or a register in the base commit makes the
-    // repository enforcing.
-    let mode = Mode::of(&repository)
-        .map_err(|error| CliError::from(api::Error::RegisterDamaged(error.to_string())))?;
-    if mode == Mode::Open {
-        return Err(api::Error::Register(
-            "the repository is open and has no actor register; `init --owner-key` starts an \
-             enforcing repository, and `enforce --owner-key` takes an existing one there"
-                .to_owned(),
-        )
-        .into());
-    }
-    // The file and its directory must be what they are: a link would let the write reach a file
-    // outside the repository.
-    for part in [path.parent().unwrap_or(&path), path.as_path()] {
-        let regular = fs::symlink_metadata(part)
-            .map(|meta| !meta.file_type().is_symlink())
-            .unwrap_or(false);
-        if !regular {
-            return Err(api::Error::RegisterDamaged(format!(
-                "{} is missing or is a link; the register is a regular file",
-                part.display()
-            ))
-            .into());
-        }
-    }
-    // The repository is enforcing, so a register file that cannot be read is damage.
-    let bytes = fs::read(&path).map_err(|error| {
-        api::Error::RegisterDamaged(format!("cannot read {}: {error}", path.display()))
-    })?;
-    let register = Register::parse(&bytes)
-        .map_err(|error| CliError::from(api::Error::RegisterDamaged(error.to_string())))?;
-    Ok((repository, path, register))
-}
-
-/// Replaces the register file with the register, through a temporary file of the same directory.
-fn write_register(path: &Path, register: &Register) -> Result<(), CliError> {
-    // A register that the reader would refuse is never written: the repository could not be used.
-    if let Err(error) = Register::parse(register.encode().as_bytes()) {
-        return Err(api::Error::Register(format!(
-            "the change would make a register that cannot be read: {error}"
-        ))
-        .into());
-    }
-    let temporary = path.with_extension("tmp");
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .and_then(|mut file| {
-            file.write_all(register.encode().as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&temporary, path));
-    if let Err(error) = written {
-        let _ = fs::remove_file(&temporary);
-        return Err(
-            api::Error::Register(format!("cannot write {}: {error}", path.display())).into(),
-        );
-    }
-    Ok(())
-}
-
-fn parse_agent(id: &str, flag: &str) -> Result<Identity, CliError> {
-    parse_identifier("agent", id, flag)
-}
-
-fn parse_human(id: &str, flag: &str) -> Result<Identity, CliError> {
-    parse_identifier("human", id, flag)
-}
-
-/// The identity of a flag that takes the bare identifier, without the kind in front of it.
-fn parse_identifier(kind: &str, id: &str, flag: &str) -> Result<Identity, CliError> {
-    format!("{kind} {id}").parse::<Identity>().map_err(|_| {
-        CliError::from(api::Error::Register(format!(
-            "{flag} {id:?}: expected an identifier of visible ASCII without a space"
-        )))
-    })
-}
-
-fn parse_agent_role(text: &str) -> Result<Role, CliError> {
-    match text {
-        "member" => Ok(Role::Member),
-        "owner" => Err(api::Error::Register("an agent cannot be an owner".to_owned()).into()),
-        _ => Err(api::Error::Register(format!("--role {text:?}: expected `member`")).into()),
-    }
-}
-
 /// `register cosign`: the sponsor signs the entry of an agent. Nothing is written; the signature
 /// goes to the standard output, and the owner who adds the agent reads it from a file.
 fn register_cosign(args: RegisterCosignArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let sponsor = Identity::of(&actor);
-    if sponsor.kind() != IdentityKind::Human {
-        return Err(api::Error::Register(
-            "the sponsor of an agent is a human; an agent cannot co-sign".to_owned(),
-        )
-        .into());
-    }
-    let agent = parse_agent(&args.agent, "--agent")?;
-    let role = parse_agent_role(&args.role)?;
-    let signature = signature::sign(
-        &SshKeygen::new(&args.key_file),
-        PayloadKind::Sponsorship,
-        &register::sponsorship_payload(&agent, role, &sponsor),
-    )
-    .map_err(|error| CliError::from(api::Error::Register(format!("cannot sign: {error}"))))?;
+    let signature = api::register::cosign(&api::register::CosignRequest {
+        actor: actor(args.actor)?,
+        key_file: args.key_file,
+        agent: args.agent,
+        role: args.role,
+    })?;
     out.write_all(signature.to_armored().as_bytes())
         .and_then(|()| out.flush())
         .map_err(|source| {
@@ -4342,35 +4050,15 @@ fn register_cosign(args: RegisterCosignArgs, out: &mut dyn Write) -> Result<(), 
 /// once a human owner has approved the commit. The co-signature of the sponsor is checked here
 /// and again whenever the register is read.
 fn register_add_agent(args: RegisterAddAgentArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let key = read_public_key(&args.key_file)?;
-    let agent = parse_agent(&args.agent, "--agent")?;
-    let sponsor = parse_human(&args.sponsor, "--sponsor")?;
-    let role = parse_agent_role(&args.role)?;
-    let text = fs::read_to_string(&args.cosign).map_err(|error| {
-        api::Error::Register(format!(
-            "cannot read the signature file {}: {error}",
-            args.cosign.display()
-        ))
+    let (agent, sponsor) = api::register::add_agent(&api::register::AddAgentRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        key_file: args.key_file,
+        agent: args.agent,
+        sponsor: args.sponsor,
+        role: args.role,
+        cosign: args.cosign,
     })?;
-    let cosign = Signature::from_armored(&text).map_err(|error| {
-        api::Error::Register(format!(
-            "the signature file {}: {error}",
-            args.cosign.display()
-        ))
-    })?;
-    let (_repository, path, mut register) = load_register(repository)?;
-    if !register.is_owner(&actor) {
-        return Err(api::Error::Register(format!(
-            "{actor} is not an owner, so it does not add an agent"
-        ))
-        .into());
-    }
-    register
-        .add_agent(agent.clone(), role, sponsor.clone(), key, cosign)
-        .map_err(|error| CliError::from(api::Error::Register(error.to_string())))?;
-    write_register(&path, &register)?;
     let line = format!(
         "Added {agent} with sponsor {sponsor} to {}; commit the file.\n",
         register::FILE
@@ -4389,31 +4077,13 @@ fn register_add_agent(args: RegisterAddAgentArgs, out: &mut dyn Write) -> Result
 /// level 3, so the entry counts once a human owner has approved the commit. The new human signs
 /// nothing; the key file names the key that will speak for them.
 fn register_add_human(args: RegisterAddHumanArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let actor = actor(args.actor)?;
-    let repository = open(&args.repository)?;
-    let key = read_public_key(&args.key_file)?;
-    let human = parse_human(&args.human, "--human")?;
-    let role = match args.role.as_str() {
-        "member" => Role::Member,
-        "owner" => Role::Owner,
-        text => {
-            return Err(api::Error::Register(format!(
-                "--role {text:?}: expected `member` or `owner`"
-            ))
-            .into())
-        }
-    };
-    let (_repository, path, mut register) = load_register(repository)?;
-    if !register.is_owner(&actor) {
-        return Err(api::Error::Register(format!(
-            "{actor} is not an owner, so it does not add a human"
-        ))
-        .into());
-    }
-    register
-        .add_human(human.clone(), role, key)
-        .map_err(|error| CliError::from(api::Error::Register(error.to_string())))?;
-    write_register(&path, &register)?;
+    let (human, role) = api::register::add_human(&api::register::AddHumanRequest {
+        actor: actor(args.actor)?,
+        repository: args.repository,
+        key_file: args.key_file,
+        human: args.human,
+        role: args.role,
+    })?;
     let line = format!(
         "Added {human} as {} to {}; commit the file.\n",
         role.name(),
@@ -4448,13 +4118,6 @@ fn finish_init(
             not_durable: late.map(Box::new),
         }),
     }
-}
-
-/// The path as an absolute one, so that a script can use it after it changes its working
-/// directory. If the working directory cannot be read, the path as given is still a correct
-/// answer.
-fn absolute(path: &Path) -> PathBuf {
-    path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 pub fn main() -> ExitCode {
@@ -4628,6 +4291,8 @@ mod tests {
     use std::str::FromStr;
     use stemma_core::object::Commit;
     use stemma_core::oplog::OpLogError;
+    use stemma_core::repository::{InitOptions, Repository};
+    use stemma_core::{Actor, AllowAll};
 
     fn status_json(status: &Status) -> String {
         api::status::json(status)
@@ -5843,7 +5508,7 @@ mod tests {
             }),
         };
         let mut out = Vec::new();
-        let error = finish_track(Err(late), &mut out).unwrap_err();
+        let error = finish_track(Err(api::Error::Track(late)), &mut out).unwrap_err();
         assert_eq!(String::from_utf8(out).unwrap(), "tracked a.txt\n");
         assert_eq!(error.exit_code(), ExitCode::from(3), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -5861,13 +5526,13 @@ mod tests {
             },
         }));
         let mut out = Vec::new();
-        let error = finish_track(Err(failed), &mut out).unwrap_err();
+        let error = finish_track(Err(api::Error::Track(failed)), &mut out).unwrap_err();
         assert_eq!(error.exit_code(), ExitCode::FAILURE, "{error}");
         assert!(out.is_empty());
         let refused = TrackError::InvalidPath {
             path: String::new(),
         };
-        let error = finish_track(Err(refused), &mut out).unwrap_err();
+        let error = finish_track(Err(api::Error::Track(refused)), &mut out).unwrap_err();
         assert_eq!(error.exit_code(), ExitCode::FAILURE, "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -6015,50 +5680,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_spelling_refusal_below_the_root_gets_the_second_hint() {
-        let spelling = || {
-            api::Error::Track(TrackError::Spelling {
-                path: "src/foo.txt".to_owned(),
-                on_disk: Some("src/Foo.txt".to_owned()),
-            })
-        };
-        assert!(matches!(
-            below_the_root(spelling().into(), "src").api(),
-            Some(api::Error::TrackSpelling { .. })
-        ));
-        // At the root there is nothing to translate, and another failure stays as it is.
-        assert!(matches!(
-            below_the_root(spelling().into(), "").api(),
-            Some(api::Error::Track(TrackError::Spelling { .. }))
-        ));
-        let other = api::Error::Track(TrackError::NotFound {
-            path: "src/x".to_owned(),
-        });
-        assert!(matches!(
-            below_the_root(other.into(), "src").api(),
-            Some(api::Error::Track(TrackError::NotFound { .. }))
-        ));
-        // A hint without a spelling (`on_disk` is `None`) adds nothing to the core message.
-        let error = below_the_root(
-            CliError::from(api::Error::Track(TrackError::Spelling {
-                path: "src/foo.txt".to_owned(),
-                on_disk: None,
-            })),
-            "src",
-        );
-        assert!(!error.to_string().contains("write `"), "{error}");
-        // Names are written escaped, as in the other output.
-        let error = api::Error::TrackSpelling {
-            error: Box::new(TrackError::Spelling {
-                path: "s\nrc/foo".to_owned(),
-                on_disk: Some("s\nrc/Foo".to_owned()),
-            }),
-            subdirectory: "s\nrc".to_owned(),
-        };
-        assert!(!error.to_string().contains('\n'), "{error}");
-    }
-
-    #[test]
     fn a_spelling_hint_below_the_root_also_names_the_path_from_the_directory() {
         let error = api::Error::TrackSpelling {
             error: Box::new(TrackError::Spelling {
@@ -6085,7 +5706,7 @@ mod tests {
     #[test]
     fn a_track_that_is_not_durable_keeps_the_flush_error_when_the_list_cannot_be_written() {
         let not_durable = || {
-            Err(TrackError::NotDurable {
+            api::Error::Track(TrackError::NotDurable {
                 added: vec!["a.txt".to_owned()],
                 error: Box::new(UpdateError::Refs(RefError::Locked {
                     path: PathBuf::from("lock"),
@@ -6093,7 +5714,7 @@ mod tests {
                 })),
             })
         };
-        let error = finish_track(not_durable(), &mut Full).unwrap_err();
+        let error = finish_track(Err(not_durable()), &mut Full).unwrap_err();
         assert!(
             matches!(
                 &error,
@@ -6107,7 +5728,7 @@ mod tests {
         assert_eq!(error.exit_code(), ExitCode::from(3));
         assert!(error.to_string().contains("a.txt"), "{error}");
         // A closed pipe is quiet, but the flush error is not lost.
-        let error = finish_track(not_durable(), &mut Closed).unwrap_err();
+        let error = finish_track(Err(not_durable()), &mut Closed).unwrap_err();
         assert!(
             matches!(
                 error.api(),
@@ -6629,14 +6250,6 @@ mod tests {
             message.contains("was created") && message.contains("disk"),
             "{message}"
         );
-    }
-
-    #[test]
-    fn the_path_in_the_result_is_absolute() {
-        assert!(absolute(Path::new("a/b")).is_absolute());
-        // `/a/b` has no drive on Windows and would be completed, so the path comes from the system.
-        let given = std::env::temp_dir().join("a").join("b");
-        assert_eq!(absolute(&given), given);
     }
 
     #[test]

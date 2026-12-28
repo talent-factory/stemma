@@ -11,8 +11,10 @@ slices. It amends ADR-022 in one point: the wiring of `stemma-core` and `stemma-
 from the CLI into `stemma-api` (decision 7). ADR-022 notes the amendment in its history.
 Accepted by the author on 2026-12-27, with the first slice, STEMMA-475: it adds the crate
 `stemma-api` and moves into it every command that has `--json`, with the mapping of a failure to
-its code and the wiring of `stemma-remote`. The commands without `--json` and the MCP adapter
-(STEMMA-422) are not built yet.
+its code and the wiring of `stemma-remote`. The second slice, STEMMA-476, moves the commands
+without `--json` with their request and result types, and the mapping of the merge gate and the
+lease to their codes (ADR-039); their JSON comes with the tools that offer them. The MCP adapter
+(STEMMA-422) is not built yet.
 
 ## Context
 

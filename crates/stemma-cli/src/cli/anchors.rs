@@ -24,7 +24,7 @@ use clap::Args;
 use stemma_api::utc;
 use stemma_core::protocol::anchor::HeldAnchor;
 use stemma_core::remote::RemoteName;
-use stemma_core::repository::{AnchorCheck, RecordCheck, Repository};
+use stemma_core::repository::{AnchorCheck, RecordCheck};
 
 use super::network::{count, parse_remote_name, write_out};
 use super::CliError;
@@ -201,17 +201,8 @@ fn numbers(list: &[u64]) -> String {
 // `op verify --hub`.
 
 /// The lines of `op verify --hub REMOTE`: the log against the anchors that the hub of `remote`
-/// holds for it (ADR-026). `key` signs in where the remote asks for it.
-pub(super) fn verify_hub(
-    repository: &Repository,
-    remote: &RemoteName,
-    key: Option<&std::path::Path>,
-) -> Result<String, CliError> {
-    let check = stemma_api::anchors::verify_hub(repository, remote, key)?;
-    Ok(hub_text(remote, &check))
-}
-
-fn hub_text(remote: &RemoteName, check: &AnchorCheck) -> String {
+/// holds for it (ADR-026); the check is [`stemma_api::anchors::verify_hub`].
+pub(super) fn hub_text(remote: &RemoteName, check: &AnchorCheck) -> String {
     let mut text = match check.last {
         None => format!("The hub of `{remote}` holds no confirmed anchor of this log.\n"),
         Some(last) => format!(

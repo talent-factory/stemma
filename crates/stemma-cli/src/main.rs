@@ -1,6 +1,6 @@
-//! The `stemma` command line. It is a thin layer over `stemma-api` and `stemma-core`: it reads the
-//! arguments, calls the operation in the layer (or, for a command without `--json`, the core), and
-//! prints the result (ADR-002, ADR-009, ADR-034).
+//! The `stemma` command line. It is a thin layer over `stemma-api`: it reads the arguments, calls
+//! the operation in the layer, and prints the result with the types of `stemma-core` (ADR-002,
+//! ADR-009, ADR-034).
 
 mod cli;
 mod op_log;

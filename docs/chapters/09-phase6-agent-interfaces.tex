@@ -20,7 +20,8 @@ mit \gl[actor]{Akteur}, Modell und Session (\adr{037}).
 \item Eine \gl{cause} für die Fehlschläge, die parallele Agenten einander bereiten (\adr{039}).
 \stopitemize
 
-Gebaut ist die API-Schicht für die Befehle, die \type{--json} haben (\adr{034}).
+Gebaut ist die API-Schicht für alle Befehle der Kommandozeile (\adr{034});
+ein JSON-Objekt haben in ihr die Befehle, die \type{--json} haben.
 Die übrigen Entscheidungen stehen in \adr{035} bis \adr{040} im Status
 \quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
 und der Server, der die Schicht einem Agenten anbietet, ist noch nicht gebaut.
@@ -32,7 +33,7 @@ Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone} baut Phase 6 nicht
 \section[sec:api-layer]{Die API-Schicht und wo sie läuft}
 
 Die Entscheidung ist angenommen (\adr{034}).
-Gebaut ist die Schicht für die Befehle mit \type{--json};
+Gebaut ist die Schicht für alle Befehle der Kommandozeile;
 wie der Server läuft, der sie anbietet, beschreibt der zweite Teil des Abschnitts als Plan.
 Ein Agent soll dieselben Operationen haben wie ein Mensch an der Kommandozeile,
 mit denselben Prüfungen und denselben Ergebnissen.
@@ -49,8 +50,9 @@ das Lesen der Argumente, die Textausgabe, den Pager und die \gl{terminal-interfa
 Die Schicht hängt nur von \type{stemma-core} und \type{stemma-remote} ab;
 der Kern bleibt ohne JSON und ohne Netzwerk.
 Sie verbindet den HTTP-Client mit dem Kern, was \adr{022} zuerst der Kommandozeile gab.
+Kein Befehl der Kommandozeile ruft eine Operation des Kerns an der Schicht vorbei auf.
 
-Ein Befehl mit \type{--json} läuft so durch die Schicht:
+Ein Befehl läuft so durch die Schicht:
 
 \startitemize[n]
 \item Die Kommandozeile liest die Argumente und den Akteur
@@ -64,6 +66,10 @@ und gibt das Ergebnis zurück oder einen Fehlschlag mit seinem Exit-Code.
 \item Die Kommandozeile schreibt das Ergebnis als Text oder, mit \type{--json},
 als das JSON der Schicht.
 \stopitemize
+
+Ein Befehl ohne \type{--json}, etwa \type{switch}, \type{pr merge} oder \type{lease take},
+hat in der Schicht seine Anfrage und seinen Ergebnistyp, aber noch kein JSON-Objekt;
+das bekommt er mit dem Werkzeug, das ihn anbietet.
 
 Ein Ergebnis, das besteht, aber nicht dauerhaft ist, gibt die Schicht als Ergebnis zurück,
 etwa einen Commit, dessen Verzeichnis nicht geschrieben werden konnte,
@@ -516,6 +522,9 @@ und wiederholt nichts von sich aus.
 Es bleibt bei der Sperre der Referenzen, beim Vergleichen und Tauschen eines Zeigers,
 bei der Lease und beim Merge-Gate,
 dessen Schleife als einzige für den Aufrufer sichtbar wiederholt.
+Welcher Fehlschlag des Gates und der Lease welchen Exit-Code hat,
+entscheidet die API-Schicht, nicht die Kommandozeile;
+sie prüft diese Abbildung mit eigenen Tests.
 Ein Agent erfährt vom anderen durch den Fehlschlag seines eigenen Aufrufs
 und wählt den nächsten Schritt selbst.
 

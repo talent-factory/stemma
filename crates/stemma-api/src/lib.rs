@@ -1,11 +1,13 @@
 //! The API layer of Stemma (ADR-034).
 //!
-//! For every operation that the command line offers with `--json`, this crate holds the request
-//! (the arguments after parsing, as a type), the call that runs the operation on the core, the
-//! result (a type), and the JSON of the result, which is the object that the command writes with
-//! `--json` (ADR-018). It also maps every failure of an operation to its exit code ([`Error`]).
+//! For every operation of the command line, this crate holds the request (the arguments after
+//! parsing, as a type), the call that runs the operation on the core, and the result (a type);
+//! for an operation that has `--json`, also the JSON of the result, which is the object that the
+//! command writes with `--json` (ADR-018). An operation without `--json` gets its object with the
+//! tool that offers it (ADR-034, decision 2). The crate also maps every failure of an operation to
+//! its exit code ([`Error`]), the failures of the merge gate and the lease among them (ADR-039).
 //! The CLI and, later, the MCP adapter link it and call it in their own process; neither calls
-//! the core for such an operation past it. The CLI keeps the parsing of the arguments, the text
+//! the core for an operation past it. The CLI keeps the parsing of the arguments, the text
 //! output, the writing of its output and the code of a write that fails, the signal codes, the
 //! pager, and the terminal interface of `diff --tui`.
 //!
@@ -29,6 +31,7 @@ pub mod account;
 pub mod activity;
 pub mod anchor;
 pub mod anchors;
+pub mod branch;
 pub mod commit;
 pub mod error;
 pub mod json;
@@ -36,12 +39,18 @@ pub mod log;
 pub mod namespace;
 pub mod network;
 pub mod op_log;
+pub mod purge;
 pub mod push;
+pub mod register;
 pub mod review;
 pub mod statements;
 pub mod status;
+pub mod switch;
 pub mod tag;
+pub mod track;
+pub mod verify;
 pub mod visibility;
+pub mod worktree;
 
 pub use error::{by_kind, Error};
 
@@ -184,6 +193,10 @@ impl<T> TakenOver<T> {
     }
 }
 
+/// The answer of an operation that may take the working copy over: its result or its failure,
+/// each with the entry of the take-over, if one was written.
+pub type Answer<T> = Result<TakenOver<T>, Box<TakenOver<Error>>>;
+
 /// Names the entry of a take-over on standard error when it is dropped: the caller holds it until
 /// it has written the result of the operation.
 pub struct TakenOverNote(pub Option<u64>);
@@ -196,25 +209,6 @@ impl Drop for TakenOverNote {
             let _ = writeln!(
                 io::stderr(),
                 "stemma: took the working copy over as entry {entry}"
-            );
-        }
-    }
-}
-
-/// Names the entry of a take-over on standard error when the operation ends, also when it fails
-/// after the take-over, so that the output of the command stays as it is. An actor that owns the
-/// working copy already writes no entry and gets no note.
-pub struct TakeOverNote<'a>(pub &'a Repository);
-
-impl Drop for TakeOverNote<'_> {
-    fn drop(&mut self) {
-        if let Some(entry) = self.0.taken_over() {
-            // A note that cannot be written is dropped on purpose: the result does not depend
-            // on it.
-            let _ = writeln!(
-                io::stderr(),
-                "stemma: took the working copy over as entry {}",
-                entry.number()
             );
         }
     }

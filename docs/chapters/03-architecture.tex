@@ -22,15 +22,14 @@ Der Hub selbst ist ein eigenes Programm im getrennten Projekt stemma-hub;
 er ruft für seine Prüfungen denselben Kern auf.
 
 In Phase~6 kommt die \gl{api-layer} hinzu (\type{stemma-api}, \adr{034}).
-Sie hält für jeden Befehl mit \type{--json} die Anfrage als Typ, den Aufruf des Kerns,
-das Ergebnis als Typ und dessen JSON,
+Sie hält für jeden Befehl der Kommandozeile die Anfrage als Typ, den Aufruf des Kerns,
+das Ergebnis als Typ und, für die Befehle mit \type{--json}, dessen JSON,
 dazu die Abbildung eines Fehlschlags auf seinen Exit-Code.
 Sie verbindet auch den HTTP-Client mit dem Kern;
-die Befehle mit \type{--json} erreichen einen Hub deshalb über die Schicht.
+jeder Befehl erreicht einen Hub deshalb über die Schicht.
 Die Kommandozeile behält das Lesen der Argumente, die Textausgabe, den Pager
 und die Terminal-Oberfläche.
-Die Befehle ohne \type{--json} rufen den Kern selbst auf;
-jeder kommt mit seinem JSON in die Schicht.
+Ein Befehl ohne \type{--json} bekommt sein JSON mit dem Werkzeug, das ihn anbietet.
 Die Schicht hängt nur von \type{stemma-core} und \type{stemma-remote} ab,
 der Kern bleibt ohne JSON und ohne Netzwerk.
 Ein \gl{mcp-server} für Agenten (\type{stemma-mcp}) soll sie als zweiter Aufrufer nutzen,

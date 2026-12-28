@@ -15,8 +15,8 @@ path = "src/main.rs"
 clap = { version = "4.6.7", features = ["derive", "env", "wrap_help"] }
 # The operations, their results, their JSON, and the exit codes of their failures (ADR-034).
 stemma-api = { path = "../stemma-api" }
-# The operations without `--json`, which the CLI still runs on the core, and the types that the
-# text output and `diff --tui` present (ADR-034, decision 7).
+# The types that the text output and `diff --tui` present (ADR-034, decision 7); the operations
+# run in `stemma-api`.
 stemma-core = { path = "../stemma-core" }
 # The HTTP client of `purge --remote` and `pr merge --remote`, which have no `--json` and have not
 # moved into `stemma-api` yet (ADR-028, ADR-034).
