@@ -1,12 +1,19 @@
 # ADR-037: The call log
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Amends:** ADR-002, ADR-018
 
 Proposed in STEMMA-424, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
-on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). It waits for
-the author. The closing task of the map carries it into chapter 9 and creates the slices. It
+on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). The closing
+task of the map carries it into chapter 9 and creates the slices. Accepted by the author on
+2026-12-28, with the first slice, STEMMA-477: it builds the call log in `stemma-core`
+(`crates/stemma-core/src/calls.rs`: the format, the chain, the tip, the lock with its guard, the
+scratch, and the limit of 64 KiB), the writer and the classes of the arguments in `stemma-api`
+(`crates/stemma-api/src/calls.rs`), the numbers of the entries of the operation log that the
+core reports as it writes them (`oplog::capture_written`), and `stemma op calls`. The MCP adapter
+that opens the writer (STEMMA-422), the check of the session at the start of the server
+(decision 7), and the prune with `calls-start` (decision 9) are not built yet. It
 answers the open item of ADR-034 on where the session of an agent comes from (decision 5 there),
 and the open item of ADR-011 on a view of what one session did, for the calls of the agent
 interface. It amends ADR-002 in one point, a second role fixed in the core (only a human
@@ -227,7 +234,10 @@ coding agent puts a link to the session logs into every commit message. MCP of t
     the entries newest first, with `-n`, filters by `--session`, `--actor`, and `--process`, and
     writes one JSON object per line with `--json` (ADR-018). It checks the chain of the entries
     it shows and the tip, as `op log` does. Its synopsis and its exit codes come with its slice
-    and the command line reference.
+    and the command line reference. *Built in STEMMA-477:* it reads every entry and checks the
+    chain from entry 1 to the tip, so damage anywhere is code 5; `--actor` matches the
+    identifier of the actor, a human or an agent, and is a filter, not read from `STEMMA_ACTOR`;
+    `--process` takes the 32 hexadecimal digits of a process identifier.
 
 ## Consequences
 
@@ -281,10 +291,10 @@ coding agent puts a link to the session logs into every commit message. MCP of t
   the binding at the start. A signature on the entry is left out (decision 4, ADR-036); a hub
   that checks a proof per call would reopen it.
 - Whether `op verify` checks the call log too, and whether its tip is ever anchored.
-- Whether the repository format rises with `calls/` (ADR-009); an older program that ignores
-  the directory loses nothing, but one that refuses unknown names would refuse the repository.
-  The layout of ADR-009 lists `calls/`, `calls-tip`, `calls-start`, `calls.lock`,
-  `calls.lock.guard`, and `calls-tmp/` with the slice that builds the log.
+- *Decided with STEMMA-477:* the repository format does not rise with `calls/` (ADR-009). An
+  older program that ignores the directory loses nothing, and no version refuses a name in
+  `.stemma/` that it does not know. The layout of ADR-009 lists `calls/`, `calls-tip`,
+  `calls-start`, `calls.lock`, `calls.lock.guard`, and `calls-tmp/`.
 - A command that repairs a damaged call log, or starts a new one, in place of the step by hand
   (decision 9).
 - Whether a request may declare a model in its metadata as a line of its own, kept apart from

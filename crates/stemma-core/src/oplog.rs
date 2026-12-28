@@ -5617,6 +5617,12 @@ impl FsOpLog {
         if let Ok(entry) = &result {
             let _ = self.write_tip(entry);
         }
+        // An entry that is in place counts as written, also one that is not known to be flushed.
+        match &result {
+            Ok(entry) => note_written(entry.number),
+            Err(OpLogError::NotFlushed { entry, .. }) => note_written(entry.number),
+            Err(_) => {}
+        }
         result
     }
 
@@ -5734,6 +5740,49 @@ impl FsOpLog {
         }
         Err(OpLogError::Contended { attempts: ATTEMPTS })
     }
+}
+
+thread_local! {
+    /// The numbers of the entries that this thread wrote while [`capture_written`] runs, or
+    /// `None` outside of it.
+    static WRITTEN: std::cell::RefCell<Option<Vec<u64>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Notes the number of an entry that this thread wrote, for [`capture_written`].
+fn note_written(number: u64) {
+    WRITTEN.with_borrow_mut(|written| {
+        if let Some(written) = written {
+            written.push(number);
+        }
+    });
+}
+
+/// Runs `run` and returns its result with the numbers of the entries that it wrote into an
+/// operation log, in the order in which they were written. The core reports them as it writes
+/// them, so a caller does not read them from the tip, which another writer may move in between
+/// (ADR-037, decision 4). Only the entries that this thread writes are counted, and every
+/// operation of the core writes its entries on the thread that called it. A capture inside
+/// another one reports its numbers to both.
+pub fn capture_written<T>(run: impl FnOnce() -> T) -> (T, Vec<u64>) {
+    /// Restores the outer capture also if `run` panics.
+    struct Restore(Option<Option<Vec<u64>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(outer) = self.0.take() {
+                WRITTEN.with_borrow_mut(|written| *written = outer);
+            }
+        }
+    }
+    let outer = WRITTEN.with_borrow_mut(|written| written.replace(Vec::new()));
+    let mut restore = Restore(Some(outer));
+    let result = run();
+    let numbers = WRITTEN.with_borrow_mut(Option::take).unwrap_or_default();
+    let mut outer = restore.0.take().flatten();
+    if let Some(outer) = &mut outer {
+        outer.extend_from_slice(&numbers);
+    }
+    WRITTEN.with_borrow_mut(|written| *written = outer);
+    (result, numbers)
 }
 
 /// Checks that a `purge` entry lists every stub (ADR-014). A listed number that is not a stub yet

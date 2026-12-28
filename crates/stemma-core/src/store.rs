@@ -1352,7 +1352,7 @@ pub(crate) fn remove_scratch(root: &Path) {
 /// Removes one scratch file or damaged object file, best effort. An object is made read-only before its rename, and
 /// Windows may refuse to remove a read-only file, so the flag is cleared there first, as the purge
 /// does for an object. On Unix the permission of the directory decides.
-fn remove_scratch_file(path: &Path) {
+pub(crate) fn remove_scratch_file(path: &Path) {
     if cfg!(windows) {
         if let Ok(metadata) = fs::symlink_metadata(path) {
             if metadata.is_file() && metadata.permissions().readonly() {

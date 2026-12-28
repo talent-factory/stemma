@@ -482,7 +482,7 @@ in einem Entwurf auf den neusten Stand.
 
 \decision[number=037, file=ADR-037-the-call-log.md,
   title={Das Aufrufprotokoll},
-  status={Vorgeschlagen}]
+  status={Angenommen}]
   {Jeder Aufruf über die Agenten-Schnittstelle, lesend oder schreibend,
   schreibt einen Eintrag in ein lokales Log neben dem Operation Log,
   das nie gepusht wird und das kein Hub erhält.
@@ -495,7 +495,9 @@ in einem Entwurf auf den neusten Stand.
   Eine Session, die wie ein Link aussieht, weist der Server beim Start ab.
   Ein beschädigtes Log weist jeden Aufruf ab, bevor seine Operation läuft.
   Die Einträge sind zu einer Hash-Kette verbunden, ein eigenes Lock ordnet die Schreiber,
-  und nur ein Mensch kürzt das Log von vorn.}
+  und nur ein Mensch kürzt das Log von vorn.
+  Das Format des Repositorys steigt mit dem Log nicht.
+  Das ADR ergänzt \goto{ADR-002}[adr:002] und \goto{ADR-018}[adr:018].}
 
 \decision[number=038, file=ADR-038-the-limit-per-actor.md,
   title={Das Aufruflimit},
