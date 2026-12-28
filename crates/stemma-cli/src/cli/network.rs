@@ -296,6 +296,25 @@ pub(super) fn write_out(
     }
 }
 
+/// Writes the result of a command and then reports `late`, the failure of a step after the
+/// result existed, with its code (ADR-034, decision 2): a script reads the result before it sees
+/// the error. A result that could not be written is named after `late`.
+fn write_then_late(
+    out: &mut dyn Write,
+    text: &str,
+    made: Option<u64>,
+    late: Option<NetworkError>,
+) -> Result<(), CliError> {
+    let written = write_out(out, text, made);
+    match (late, written) {
+        (None, written) => written,
+        (Some(late), Ok(())) => Err(late.into()),
+        (Some(late), Err(error)) => Err(late
+            .reworded(|message| format!("{message}; and {error}"))
+            .into()),
+    }
+}
+
 // `remote`.
 
 pub(super) fn remote(command: RemoteCommand, out: &mut dyn Write) -> Result<(), CliError> {
@@ -491,11 +510,9 @@ pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError
     } else {
         fetched_text(&fetched.remote, &fetched.fetched)
     };
-    write_out(
-        out,
-        &text,
-        fetched.fetched.entry.as_ref().map(Entry::number),
-    )
+    // A late failure is reported after the result, with its code (ADR-034, decision 2).
+    let entry = fetched.fetched.entry.as_ref().map(Entry::number);
+    write_then_late(out, &text, entry, fetched.late)
 }
 
 /// `clone`: the operation is [`api::network::clone`].
@@ -512,30 +529,41 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
     } else {
         let mut text = format!(
             "Cloned {} into `{}`: {}, {}.\n",
-            cloned.config.address,
+            cloned.address,
             cloned.directory.display(),
             count(moved_refs(&cloned.fetched).len(), "remote reference"),
             count(cloned.fetched.received.commits as usize, "commit")
         );
-        text.push_str(&fingerprint_text(&cloned.fingerprint, cloned.expected));
+        if let Some(fingerprint) = &cloned.fingerprint {
+            text.push_str(&fingerprint_text(fingerprint, cloned.expected));
+        }
         match &cloned.main {
             Some(upstream) => {
                 text.push_str(&format!("The branch `main` starts at `{upstream}`.\n"));
             }
+            // A step after the clone failed, and its error says what is missing.
+            None if cloned.late.is_some() => {}
             None => text.push_str("The hub has no `main`, so no local branch is made.\n"),
         }
         text
     };
     // The clone is made: a result that cannot be written is code 3. A closed pipe is none, as
     // the directory names the clone.
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(error) => Err(api::network::Cloned::incomplete(
-            &cloned.directory,
-            &format!("the result could not be written: {error}"),
-        )
-        .into()),
-        Ok(()) => Ok(()),
+    let written = match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => None,
+        Err(error) => Some(format!("the result could not be written: {error}")),
+        Ok(()) => None,
+    };
+    // A late failure is reported after the result, with its code (ADR-034, decision 2).
+    match (cloned.late, written) {
+        (None, None) => Ok(()),
+        (None, Some(what)) => {
+            Err(api::network::Cloned::incomplete(&cloned.directory, &what).into())
+        }
+        (Some(late), None) => Err(late.into()),
+        (Some(late), Some(what)) => Err(late
+            .reworded(|message| format!("{message}; and {what}"))
+            .into()),
     }
 }
 

@@ -325,6 +325,8 @@ Bei einem Fehler schreibt der Befehl kein JSON; es gelten der Exit-Code
 und die Meldung auf der Fehlerausgabe.
 Hat ein Befehl sein Ergebnis und scheitert nur das Sichern oder das Schreiben (Exit-Code 3),
 steht sein Objekt vor dem Fehler auf der Standardausgabe.
+Ebenso bei einem \type{fetch}, dessen Journal liegen blieb,
+und bei einem \type{clone}, nach dem ein späterer Schritt scheiterte.
 Ein anderes Exit-Code 3, etwa bei einem \type{commit}, der nur einen Zeiger bewegte,
 schreibt kein Objekt, denn es gibt noch kein Ergebnis.
 Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass der Befehl
@@ -5096,6 +5098,9 @@ Commits, eine Zeile mit dem Fingerabdruck wie bei \type{remote add} und eine Zei
 \type{main}. {\bf JSON-Form.} \type{schema}, \type{directory}, \type{remote}, \type{address},
 \type{repository}, \type{fingerprint}, \type{expected}, \type{references}, \type{commits} und
 \type{branch} (\type{main} oder \type{null}).
+Nur in einem Objekt vor Exit-Code 3 können \type{repository} und \type{fingerprint}
+\type{null} sein: Die Konfiguration des Remote liess sich nach dem Klon nicht lesen.
+\type{branch} ist dort \type{null}, wenn der Branch \type{main} nicht angelegt wurde.
 
 {\bf Fehler.}
 
@@ -5117,6 +5122,10 @@ ein späterer Aufruf kann gelingen.
 der Fetch oder der Branch \type{main} kam nicht zu Ende, oder die Ausgabe liess sich nicht
 schreiben. Das Verzeichnis bleibt; ein \type{fetch} dort setzt fort, und die Meldung nennt den
 Aufruf \type{switch}, der \type{main} anlegt.
+Scheitert erst ein Schritt nach dem Fetch, das Lesen des Remote, seines Schlüssels oder
+der Remote-Referenz \type{main} oder das Anlegen von \type{main},
+schreibt der Befehl zuerst sein Ergebnis, als Text oder als JSON-Objekt, und dann den Fehler.
+Die Textform lässt dann weg, was fehlt.
 Fehlt die Konfiguration des Remote, etwa weil schon das Sichern scheiterte, sagt die Meldung,
 dass das Verzeichnis zu löschen und der Klon zu wiederholen ist.
 \stopitemize
@@ -5225,7 +5234,10 @@ Wurde das Repository auf dem Hub umbenannt, endet \type{fetch} mit Exit-Code 1, 
 behält seine Adresse; die Meldung nennt die neue Adresse und die Aufrufe
 \type{remote remove} und \type{remote add}, mit denen ein Mensch der Umbenennung folgt.
 Exit-Code 3: Der Eintrag steht im Log, und nicht alle Remote-Referenzen bewegten sich, oder das
-Journal blieb liegen; ein zweiter Aufruf beendet es. Exit-Code 5: ein Schaden im Repository.
+Journal blieb liegen; ein zweiter Aufruf beendet es.
+Blieb nur das Journal liegen, hat der Fetch stattgefunden: Der Befehl schreibt zuerst sein
+Ergebnis, als Text oder als JSON-Objekt, und dann den Fehler, der \type{fetch-pending} nennt.
+Exit-Code 5: ein Schaden im Repository.
 
 {\bf Wiederholen.} \type{fetch} lässt sich nach Erfolg, Fehler und Absturz wiederholen.
 

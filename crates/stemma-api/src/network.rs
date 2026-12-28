@@ -21,6 +21,7 @@ use stemma_core::failure::{Classify, FailureKind};
 use stemma_core::oplog::Entry;
 use stemma_core::protocol::record::HubAddress;
 use stemma_core::protocol::ErrorMessage;
+use stemma_core::receive::FetchJournalError;
 use stemma_core::refs::{BranchName, RefKind};
 use stemma_core::remote::{HubKeyError, RemoteAddress, RemoteConfig, RemoteName};
 use stemma_core::remote::{RemoteRef, RemoteRefName};
@@ -452,10 +453,10 @@ pub fn fetch_error(
     }
     let kind = error.kind();
     match &error {
-        FetchError::JournalLeft { fetched, .. } => {
+        FetchError::JournalLeft { fetched, source } => {
             // The entry is written and the statements are judged, so the warning stands.
             warn_unjudged(remote, fetched);
-            NetworkError::incomplete(format!("{error}; the next fetch reads it"))
+            journal_left(source)
         }
         FetchError::Update(inner) if inner.entry().is_some() => {
             NetworkError::incomplete(format!("{error}; fetch again"))
@@ -466,6 +467,15 @@ pub fn fetch_error(
         }
         _ => with_status(error.to_string(), kind, transport),
     }
+}
+
+/// The failure of a fetch that has happened but whose journal `fetch-pending` stayed
+/// ([`FetchError::JournalLeft`]): code 3, and the message names the journal.
+pub fn journal_left(source: &FetchJournalError) -> NetworkError {
+    NetworkError::incomplete(format!(
+        "the fetch has happened, but its journal `fetch-pending` stayed: {source}; the next \
+         fetch reads it"
+    ))
 }
 
 /// The remote references that a fetch moved, created, or deleted, from its entry.
@@ -939,15 +949,21 @@ pub struct FetchedFrom {
     pub remote: RemoteName,
     /// The entry, the received objects, the statements, and the purges of the hub.
     pub fetched: Fetched,
+    /// The failure of a step after the fetch had happened, which the caller reports after the
+    /// result with the code of [`FetchedFrom::code`] (ADR-034, decision 2): the journal
+    /// `fetch-pending` that could not be removed (STEMMA-485).
+    pub late: Option<NetworkError>,
 }
 
 /// Fetches from a remote (ADR-008, ADR-023): moves its remote references to the state of the
 /// hub, with one entry `fetch`. No local branch moves. A purge of `main` on the hub that the
-/// fetch could not judge is warned about on the standard error stream (STEMMA-466).
+/// fetch could not judge is warned about on the standard error stream (STEMMA-466). A fetch that
+/// has happened but whose journal stayed is a result with [`FetchedFrom::late`], code 3.
 ///
 /// # Errors
 ///
-/// [`Error::Open`] and [`Error::Network`].
+/// [`Error::Open`] and [`Error::Network`]. A failure after the entry that left no result of the
+/// core (a move that failed after its entry) is code 3 as well.
 pub fn fetch(request: &FetchRequest) -> Result<FetchedFrom, Error> {
     let repository = open(&request.repository)?;
     let config = repository
@@ -960,17 +976,33 @@ pub fn fetch(request: &FetchRequest) -> Result<FetchedFrom, Error> {
             ))
         })?;
     let mut transport = connect(&config, request.key.as_deref())?;
-    let fetched = repository
-        .fetch(&request.remote, &mut transport, &request.actor, &AllowAll)
-        .map_err(|error| fetch_error(error, &request.remote, &config.address, &transport))?;
+    let (fetched, late) =
+        match repository.fetch(&request.remote, &mut transport, &request.actor, &AllowAll) {
+            Ok(fetched) => (fetched, None),
+            // The fetch has happened: its entry and its references are the result (ADR-034).
+            Err(FetchError::JournalLeft { fetched, source }) => {
+                (*fetched, Some(journal_left(&source)))
+            }
+            Err(error) => {
+                return Err(fetch_error(error, &request.remote, &config.address, &transport).into())
+            }
+        };
     warn_unjudged(&request.remote, &fetched);
     Ok(FetchedFrom {
         remote: request.remote.clone(),
         fetched,
+        late,
     })
 }
 
 impl FetchedFrom {
+    /// The exit code of a fetch that has happened (ADR-034, decision 2): 3 if a step after it
+    /// failed ([`FetchedFrom::late`]), and 0 otherwise.
+    #[must_use]
+    pub fn code(&self) -> u8 {
+        self.late.as_ref().map_or(0, NetworkError::code)
+    }
+
     /// One JSON object and a newline (ADR-018); see [`fetched_json`].
     #[must_use]
     pub fn json(&self) -> String {
@@ -1000,16 +1032,25 @@ pub struct Cloned {
     pub directory: PathBuf,
     /// The name of the remote.
     pub remote: RemoteName,
-    /// Its configuration.
-    pub config: RemoteConfig,
-    /// The fingerprint of the pinned key of the hub.
-    pub fingerprint: KeyFingerprint,
+    /// The address of the repository on the hub, as the request gave it.
+    pub address: RemoteAddress,
+    /// The configuration of the remote, or `None` if it could not be read after the clone
+    /// ([`Cloned::late`]).
+    pub config: Option<RemoteConfig>,
+    /// The fingerprint of the pinned key of the hub, or `None` if the configuration could not be
+    /// read or holds no key ([`Cloned::late`]).
+    pub fingerprint: Option<KeyFingerprint>,
     /// Whether the key was checked against an expected fingerprint.
     pub expected: bool,
     /// What the fetch of the clone brought.
     pub fetched: Fetched,
-    /// The remote reference that `main` starts at, if the hub has `main`.
+    /// The remote reference that the branch `main` starts at, or `None` if the hub has no `main`
+    /// or the branch could not be made ([`Cloned::late`]).
     pub main: Option<RemoteRefName>,
+    /// The failure of a step after the clone was made, which the caller reports after the result
+    /// with the code of [`Cloned::code`] (ADR-034, decision 2): reading its remote, its key, or
+    /// its remote reference `main`, or making the branch `main` (STEMMA-485).
+    pub late: Option<NetworkError>,
 }
 
 impl Cloned {
@@ -1022,9 +1063,18 @@ impl Cloned {
         ))
     }
 
+    /// The exit code of a clone that is made (ADR-034, decision 2): 3 if a step after it failed
+    /// ([`Cloned::late`]), and 0 otherwise.
+    #[must_use]
+    pub fn code(&self) -> u8 {
+        self.late.as_ref().map_or(0, NetworkError::code)
+    }
+
     /// One JSON object and a newline (ADR-018): `directory`, `remote`, `address`, `repository`,
     /// `fingerprint`, `expected`, `references` (their number), `commits`, and `branch` (`main`,
-    /// or `null` if the hub has no `main`).
+    /// or `null` if the hub has no `main` or the branch could not be made). `repository` and
+    /// `fingerprint` are `null` if the configuration of the remote could not be read after the
+    /// clone.
     #[must_use]
     pub fn json(&self) -> String {
         format!(
@@ -1033,9 +1083,13 @@ impl Cloned {
              \"commits\":{},\"branch\":{}}}\n",
             quote(&self.directory.display().to_string()),
             quote(self.remote.as_str()),
-            quote(self.config.address.as_str()),
-            quote(&self.config.repository.to_string()),
-            quote(&self.fingerprint.to_string()),
+            quote(self.address.as_str()),
+            json_or_null(
+                self.config
+                    .as_ref()
+                    .map(|config| config.repository.to_string())
+            ),
+            json_or_null(self.fingerprint.map(|key| key.to_string())),
             self.expected,
             moved_refs(&self.fetched).len(),
             self.fetched.received.commits,
@@ -1049,11 +1103,13 @@ impl Cloned {
 
 /// Clones a repository of a hub (ADR-023, ADR-026): reads the list, pins the key of the hub,
 /// makes the repository with the remote, fetches, and makes the branch `main` at
-/// `remotes/<remote>/heads/main` with its files, if the hub has `main`.
+/// `remotes/<remote>/heads/main` with its files, if the hub has `main`. A step after the clone is
+/// made that fails is part of the result ([`Cloned::late`], code 3): the clone exists.
 ///
 /// # Errors
 ///
-/// [`Error::Network`]; its code is 3 if the clone is made and a later step failed.
+/// [`Error::Network`]; its code is 3 if the repository is made and its fetch failed, or if its
+/// directory could not be flushed.
 pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
     let directory = request
         .directory
@@ -1073,16 +1129,45 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
     )
     .map_err(|error| clone_error(error, &setup.address, &transport))?;
     warn_unjudged(&request.remote, &fetched);
-    let made = |what: String| Cloned::incomplete(&directory, &what);
+    let mut cloned = Cloned {
+        directory,
+        remote: request.remote.clone(),
+        address: setup.address.clone(),
+        config: None,
+        fingerprint: None,
+        expected: setup.expected.is_some(),
+        fetched,
+        main: None,
+        late: None,
+    };
+    cloned.late = finish_clone(&repository, &request.actor, &mut cloned).err();
+    Ok(cloned)
+}
+
+/// The steps of [`clone`] after the clone is made: reads its remote and the key of its hub into
+/// `cloned`, and makes the branch `main` if the hub has `main`. The first step that fails ends
+/// it with code 3.
+fn finish_clone(
+    repository: &Repository,
+    actor: &Actor,
+    cloned: &mut Cloned,
+) -> Result<(), NetworkError> {
+    let made = |what: String| Cloned::incomplete(&cloned.directory, &what);
+    let remote = &cloned.remote;
     let config = repository
-        .remote(&request.remote)
+        .remote(remote)
         .map_err(|error| made(format!("its remote cannot be read: {error}")))?
-        .ok_or_else(|| made(format!("its remote `{}` is gone", request.remote)))?;
-    let fingerprint = fingerprint_of(&config)
-        .ok_or_else(|| made(format!("its remote `{}` holds no key", request.remote)))?;
+        .ok_or_else(|| made(format!("its remote `{remote}` is gone")))?;
+    let fingerprint = fingerprint_of(&config);
+    let missing = fingerprint.is_none();
+    cloned.config = Some(config);
+    cloned.fingerprint = fingerprint;
+    if missing {
+        return Err(made(format!("its remote `{}` holds no key", cloned.remote)));
+    }
     let main = BranchName::try_new("main").expect("`main` is a branch name");
     let upstream = RemoteRefName {
-        remote: request.remote.clone(),
+        remote: cloned.remote.clone(),
         kind: RefKind::Branch,
         name: main.clone(),
     };
@@ -1104,22 +1189,92 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
         // The directory was empty, so the new repository has no change to carry; what the switch
         // did is what the output says.
         let _switched = repository
-            .switch(&target, Changes::Carry, &request.actor, &AllowAll)
+            .switch(&target, Changes::Carry, actor, &AllowAll)
             .map_err(|error| {
-                NetworkError::incomplete(format!(
-                    "the clone in `{}` is made, but the branch `main` could not be made at \
-                     `{upstream}`: {error}; run `switch -c main {upstream}` there",
-                    directory.display()
+                made(format!(
+                    "the branch `main` could not be made at `{upstream}`: {error}; run `switch \
+                     -c main {upstream}` there"
                 ))
             })?;
+        cloned.main = Some(upstream);
     }
-    Ok(Cloned {
-        directory,
-        remote: request.remote.clone(),
-        config,
-        fingerprint,
-        expected: setup.expected.is_some(),
-        fetched,
-        main: has_main.then_some(upstream),
-    })
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn origin() -> RemoteName {
+        RemoteName::try_new("origin").unwrap()
+    }
+
+    /// A fetch that has happened but whose journal stayed is a result with code 3 (ADR-034,
+    /// decision 2, STEMMA-485): the object is written, and the message names the journal.
+    #[test]
+    fn a_fetch_whose_journal_stayed_is_a_result_with_code_3() {
+        let source = FetchJournalError::Io {
+            operation: "remove the journal of the fetch",
+            path: PathBuf::from(".stemma/fetch-pending"),
+            source: io::Error::from(io::ErrorKind::PermissionDenied),
+        };
+        let late = journal_left(&source);
+        assert_eq!(late.code(), 3);
+        let text = late.to_string();
+        assert!(
+            text.starts_with("the fetch has happened, but its journal `fetch-pending` stayed")
+                && text.contains("`.stemma/fetch-pending`")
+                && text.ends_with("the next fetch reads it"),
+            "{text}"
+        );
+        let mut fetched = FetchedFrom {
+            remote: origin(),
+            fetched: Fetched::default(),
+            late: None,
+        };
+        assert_eq!(fetched.code(), 0);
+        fetched.late = Some(late);
+        assert_eq!(fetched.code(), 3);
+        let json = fetched.json();
+        assert_eq!(json.lines().count(), 1, "{json}");
+        assert!(json.contains("\"remote\":\"origin\""), "{json}");
+    }
+
+    /// A clone whose remote could not be read after it was made is a result with code 3, whose
+    /// JSON names what is unknown as `null` (STEMMA-485).
+    #[test]
+    fn a_clone_whose_later_step_failed_is_a_result_with_code_3() {
+        let address = RemoteAddress::try_new("https://hub.example/ns/project").unwrap();
+        let directory = PathBuf::from("project");
+        let mut cloned = Cloned {
+            directory: directory.clone(),
+            remote: origin(),
+            address,
+            config: None,
+            fingerprint: None,
+            expected: false,
+            fetched: Fetched::default(),
+            main: None,
+            late: None,
+        };
+        assert_eq!(cloned.code(), 0);
+        cloned.late = Some(Cloned::incomplete(
+            &directory,
+            "its remote `origin` is gone",
+        ));
+        assert_eq!(cloned.code(), 3);
+        assert_eq!(
+            cloned.late.as_ref().unwrap().to_string(),
+            "the clone in `project` is made, but its remote `origin` is gone"
+        );
+        let json = cloned.json();
+        assert_eq!(json.lines().count(), 1, "{json}");
+        assert!(
+            json.contains(
+                "\"address\":\"https://hub.example/ns/project\",\"repository\":null,\
+                 \"fingerprint\":null,\"expected\":false"
+            ) && json.ends_with("\"branch\":null}\n"),
+            "{json}"
+        );
+    }
 }

@@ -65,9 +65,12 @@ und gibt das Ergebnis zurück oder einen Fehlschlag mit seinem Exit-Code.
 als das JSON der Schicht.
 \stopitemize
 
-Ein Ergebnis, das besteht, aber nicht dauerhaft ist, gibt die Schicht als Ergebnis zurück,
+Ein Ergebnis, das besteht, aber nicht dauerhaft oder nicht abgeschlossen ist,
+gibt die Schicht als Ergebnis zurück
+und nennt dazu den Exit-Code 3:
 etwa einen Commit, dessen Verzeichnis nicht geschrieben werden konnte,
-und nennt dazu den Exit-Code 3.
+einen Fetch, dessen Journal liegen blieb,
+oder einen Klon, nach dem ein späterer Schritt scheiterte.
 Die Kommandozeile schreibt dann erst das Objekt und endet danach mit diesem Code.
 Ein Befehl mit einer Zeile je Eintrag, \type{log} und \type{op log},
 bekommt seine Einträge einzeln aus der Schicht.
