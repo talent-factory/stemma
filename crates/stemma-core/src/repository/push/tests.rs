@@ -1424,6 +1424,31 @@ fn a_remote_reference_beside_the_head_of_the_record_refuses_the_merge() {
 }
 
 #[test]
+fn a_merge_without_a_local_branch_whose_branch_the_hub_lacks_sends_nothing() {
+    let mut m = Merging::with_branch(false);
+    m.approve(true);
+    let target = PushTarget::new(name("heads/feature"), None);
+    m.f.push_by(&mia(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    assert_eq!(m.f.remote("heads/feature"), None);
+    let updates = m.f.hub().updates.get();
+
+    let error = m.merge().unwrap_err();
+
+    assert!(
+        matches!(&error, RemoteMergeError::Gate(gate)
+            if matches!(&**gate, GateError::Pull(crate::repository::PullError::NoSuchHead { remote: Some(r), .. })
+                if *r == origin())),
+        "{error:?}"
+    );
+    assert_eq!(m.f.hub().updates.get(), updates);
+    assert_eq!(m.f.hub().branch("main"), Some(m.root));
+    assert_eq!(m.f.local("main"), Some(m.root));
+    assert_eq!(m.pr_merges(), 0);
+}
+
+#[test]
 fn a_local_branch_comes_before_the_remote_reference_in_a_merge() {
     let mut m = Merging::new();
     m.approve(true);

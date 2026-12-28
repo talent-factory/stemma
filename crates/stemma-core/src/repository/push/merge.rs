@@ -134,7 +134,8 @@ impl Repository {
     /// while this clone
     /// has not followed it ([`GateError::Unfollowed`], ADR-025, also for a failed read of that
     /// guard), a head that is neither a local branch nor a remote reference of `remote`
-    /// ([`PullError::NoSuchHead`] in [`GateError::Pull`]), and a failure of the clone
+    /// ([`PullError::NoSuchHead`] in [`GateError::Pull`], or [`PullError::NoSuchBranch`] for a
+    /// pull request that names no repository of a hub), and a failure of the clone
     /// before anything was sent;
     /// [`RemoteMergeError::Diverged`] if the local `main` holds commits that `main` on the hub
     /// does not; [`RemoteMergeError::Fetch`] for a fetch that failed; [`RemoteMergeError::Push`]
