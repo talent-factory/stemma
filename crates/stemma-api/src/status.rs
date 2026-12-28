@@ -21,8 +21,8 @@ pub struct StatusRequest {
 }
 
 /// Saves the tracked files and reports the status. A snapshot that could not be flushed is part
-/// of the result (`Status::snapshot`): the status exists, and the caller reports it with code 3
-/// after the status (ADR-018).
+/// of the result (`Status::snapshot`): the status exists, and the caller reports it with the code
+/// of [`code`], 3, after the status (ADR-018).
 ///
 /// # Errors
 ///
@@ -35,6 +35,22 @@ pub fn status(request: &StatusRequest) -> Result<TakenOver<Status>, Error> {
             .status(&request.actor, &AllowAll)
             .map_err(Error::Status)
     })
+}
+
+/// The exit code of a status that was reported (ADR-018): 3 if the snapshot that it took could
+/// not be flushed (`Saved::late`), because its entry exists but may not survive a crash, and 0
+/// otherwise.
+#[must_use]
+pub fn code(status: &Status) -> u8 {
+    if status
+        .snapshot
+        .as_ref()
+        .is_some_and(|saved| saved.late.is_some())
+    {
+        3
+    } else {
+        0
+    }
 }
 
 /// The status as one JSON object and a newline (`schema`, ADR-018): `clean`, `conflicts` (a list

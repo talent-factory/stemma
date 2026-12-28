@@ -5830,6 +5830,8 @@ unbekannt.
 Eine Zeile je Repository, nach Namen geordnet: \type{<Name> <ID> public|private}, bei einem
 öffentlichen, das unter \quotation{nur privat} als privat gilt, gefolgt von
 \type{(acts as private: private only)}, bei einem eingefrorenen von \type{frozen: <Grund>}.
+Der Grund stammt vom Hub; die Textform maskiert seine Steuer- und Richtungszeichen
+wie die von \type{log}.
 Bleibt die Einstellung für einen angemeldeten Absender unbekannt, sagt eine letzte Zeile das.
 Eine leere Liste ergibt einen Satz, der das sagt.
 {\bf JSON-Form.}
@@ -5881,6 +5883,8 @@ den Namen seines Repositorys zu geben; er ändert nichts.
 Eine Zeile je Override, nach der ID des Repositorys und der Nummer geordnet:
 \type{<Repository> #<Nummer>: <Akteur> takes <Branch> from <Inhaber>: <Grund>}.
 Fehlt der Name, steht die ID.
+Alle Texte der Zeile stammen vom Hub; die Textform maskiert ihre Steuer- und Richtungszeichen
+wie die von \type{log}, die JSON-Form führt sie unverändert.
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{namespace} und \type{overrides}, eine Liste von Objekten mit
 \type{repository} (der ID), \type{name} (oder \type{null}), \type{number}, \type{branch},
@@ -5919,7 +5923,8 @@ Eine Zeile mit Name, ID und Hub, eine mit dem Fingerabdruck des Hubs, eine mit d
 Reservierung, der Zahl der Erklärungen und \quotation{private only}, dann
 \type{released <Name>} je freigegebenem alten Namen des Namespace,
 \type{grant <Konto> <Rechte>} je Konto und \type{repository <ID>} je Repository, das eine
-Erklärung nennt, mit seinem letzten neuen Namen, \type{deleted} und \type{frozen: <Grund>},
+Erklärung nennt, mit seinem letzten neuen Namen, \type{deleted} und \type{frozen: <Grund>}
+(der Grund maskiert wie bei \type{log}),
 gefolgt von \type{released <Name> of repository <ID>} je freigegebenem Namen des Repositorys.
 {\bf JSON-Form.}
 \type{schema}, \type{hub}, \type{hub_key}, \type{namespace}, \type{id}, \type{names},

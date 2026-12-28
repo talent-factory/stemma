@@ -23,8 +23,8 @@ pub struct CommitRequest {
 
 /// Names the working-copy commit and starts a new one. The core saves the tracked files first, so
 /// a change since the last command is part of the commit. A commit whose directory could not be
-/// flushed is a result (`Committed::late`), which the caller reports with code 3 after the
-/// object (ADR-018). `Committed::resumed` says that the call finished a commit that had stopped,
+/// flushed is a result (`Committed::late`), which the caller reports with the code of
+/// [`code`], 3, after the object (ADR-018). `Committed::resumed` says that the call finished a commit that had stopped,
 /// and that its message was not used.
 ///
 /// # Errors
@@ -39,6 +39,17 @@ pub fn commit(request: &CommitRequest) -> Result<TakenOver<Committed>, Error> {
             .commit(&request.message, &request.actor, &AllowAll)
             .map_err(Error::Commit)
     })
+}
+
+/// The exit code of a commit that was made (ADR-018): 3 if its directory could not be flushed
+/// (`Committed::late`), because the commit exists but may not survive a crash, and 0 otherwise.
+#[must_use]
+pub fn code(result: &Committed) -> u8 {
+    if result.late.is_some() {
+        3
+    } else {
+        0
+    }
 }
 
 /// The commit as one JSON object and a newline (`schema`, ADR-018): `commit`, `branch`, and

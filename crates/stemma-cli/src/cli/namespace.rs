@@ -536,7 +536,7 @@ fn list(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
                 text.push_str(" (acts as private: private only)");
             }
             if let Some(reason) = repository.frozen() {
-                text.push_str(&format!(" frozen: {}", reason.as_str()));
+                text.push_str(&format!(" frozen: {}", api::mask_controls(reason.as_str())));
             }
             text.push('\n');
         }
@@ -563,22 +563,25 @@ fn overrides(args: ReadArgs, out: &mut dyn Write) -> Result<(), CliError> {
             at.namespace, at.hub.address
         )
     } else {
-        held.overrides
-            .iter()
-            .map(|one| {
-                format!(
-                    "{} #{}: {} takes {} from {}: {}\n",
-                    one.name.as_deref().unwrap_or(&one.repository),
-                    one.number,
-                    one.actor,
-                    one.branch,
-                    one.holder,
-                    one.reason
-                )
-            })
-            .collect()
+        held.overrides.iter().map(override_line).collect()
     };
     write_out(out, &text)
+}
+
+/// One line of `namespace overrides`. Every text in it comes from the hub, so each is passed
+/// through [`api::mask_controls`]: a control character or a bidi override in a reason must not
+/// steer the terminal of the reader.
+fn override_line(one: &api::namespace::HeldOverride) -> String {
+    let mask = api::mask_controls;
+    format!(
+        "{} #{}: {} takes {} from {}: {}\n",
+        mask(one.name.as_deref().unwrap_or(&one.repository)),
+        one.number,
+        mask(&one.actor),
+        mask(&one.branch),
+        mask(&one.holder),
+        mask(&one.reason)
+    )
 }
 
 /// `namespace show`: the operation is [`api::namespace::show`].
@@ -628,7 +631,7 @@ fn state_text(at: &At, view: &NamespaceView) -> String {
             text.push_str(" deleted");
         }
         if let Some(reason) = repository.frozen() {
-            text.push_str(&format!(" frozen: {reason}"));
+            text.push_str(&format!(" frozen: {}", api::mask_controls(reason)));
         }
         text.push('\n');
         for name in repository.released() {
@@ -685,7 +688,10 @@ fn act_text(at: &At, acted: &api::namespace::Acted) -> String {
         ),
         Act::Deletion { .. } => format!("Deleted {repository}"),
         Act::Restoration { .. } => format!("Restored {repository}"),
-        Act::Freeze { reason, .. } => format!("Froze {repository}: {reason}"),
+        Act::Freeze { reason, .. } => format!(
+            "Froze {repository}: {}",
+            api::mask_controls(&reason.to_string())
+        ),
         Act::Lifting { .. } => format!("Lifted the freeze of {repository}"),
         Act::PrivateOnly { on } => format!(
             "Set private only in {namespace} to {}",
@@ -707,4 +713,29 @@ fn act_text(at: &At, acted: &api::namespace::Acted) -> String {
         "{what}\nHeld by {hub} as statement {}\n",
         acted.held.number()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reason that the hub holds may carry a bidi override; the line shows it as an escape, so
+    /// that the rest of the line reads as it is stored.
+    #[test]
+    fn an_override_line_masks_the_text_of_the_hub() {
+        let one = api::namespace::HeldOverride {
+            repository: "r1".to_owned(),
+            name: Some("app\u{202e}".to_owned()),
+            number: 7,
+            branch: "main".to_owned(),
+            holder: "agent a\u{2066}".to_owned(),
+            actor: "human daniel".to_owned(),
+            reason: "fix\u{202e}txt.exe\u{1b}[2J".to_owned(),
+        };
+        assert_eq!(
+            override_line(&one),
+            "app\\u{202e} #7: human daniel takes main from agent a\\u{2066}: \
+             fix\\u{202e}txt.exe\\u{1b}[2J\n"
+        );
+    }
 }

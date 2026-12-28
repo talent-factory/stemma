@@ -5135,6 +5135,7 @@ mod tests {
     #[test]
     fn a_commit_is_announced_with_the_commit_and_the_branch() {
         let (dir, result, _) = committed("commit-text");
+        assert_eq!(api::commit::code(&result), 0);
         let id = result.commit;
         let mut out = Vec::new();
         finish_commit(result, &mut out).unwrap();
@@ -5166,6 +5167,7 @@ mod tests {
     fn a_commit_that_is_not_durable_writes_the_result_first_and_ends_with_code_3() {
         let (dir, mut result, _) = committed("commit-late");
         result.late = Some(not_durable());
+        assert_eq!(api::commit::code(&result), 3);
         let id = result.commit;
         let mut out = Vec::new();
         let error = finish_commit(result, &mut out).unwrap_err();
@@ -5204,6 +5206,7 @@ mod tests {
     #[test]
     fn a_status_with_json_that_is_not_durable_writes_one_object_and_ends_with_code_3() {
         let (dir, status) = a_status_not_durable("status-late-json");
+        assert_eq!(api::status::code(&status), 3);
         let expected = status_json(&status);
         let mut out = Vec::new();
 
