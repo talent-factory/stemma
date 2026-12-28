@@ -119,6 +119,13 @@ impl Repository {
     /// [`follow_main`](Self::follow_main). The register of `mode` resolves the name of the pull
     /// request before the first fetch, and counts in an attempt only if `T` holds no register.
     ///
+    /// The head of the pull request is the tip of its branch in the clone. A reviewer who only
+    /// fetched it need not make that branch (STEMMA-464): without a local branch of that name,
+    /// the head is the remote reference `remotes/<remote>/heads/<branch>` of `remote`, as for
+    /// [`approve_pull_from`](Self::approve_pull_from). A local branch comes first. Either must
+    /// name the head of the record, after the fetch of the attempt and again under the lock of
+    /// a repair, or the merge is refused with [`GateError::BranchMoved`] and nothing is sent.
+    ///
     /// # Errors
     ///
     /// [`RemoteMergeError::Gate`] for a refusal of the authorizer, a register of `T` that cannot
@@ -126,7 +133,8 @@ impl Repository {
     /// verdict, a head or a local `main` that reaches commits that a purge of the hub removed
     /// while this clone
     /// has not followed it ([`GateError::Unfollowed`], ADR-025, also for a failed read of that
-    /// guard), and a failure of the clone
+    /// guard), a head that is neither a local branch nor a remote reference of `remote`
+    /// ([`PullError::NoSuchHead`] in [`GateError::Pull`]), and a failure of the clone
     /// before anything was sent;
     /// [`RemoteMergeError::Diverged`] if the local `main` holds commits that `main` on the hub
     /// does not; [`RemoteMergeError::Fetch`] for a fetch that failed; [`RemoteMergeError::Push`]
@@ -278,6 +286,7 @@ impl Repository {
                     return self
                         .record_remote_landed(
                             resolved,
+                            remote,
                             head,
                             tip,
                             local,
@@ -292,8 +301,10 @@ impl Repository {
             },
             Err(error) => return Err(gate(GateError::Pull(error))),
         };
+        // The head is the local branch, or without one the remote reference of the branch on the
+        // remote that the merge goes to (STEMMA-464), as `pr approve` reads it.
         let head = self
-            .branch_head(pull.branch())
+            .pull_head(pull, Some(remote))
             .map_err(|error| gate(GateError::Pull(error)))?;
         if head != *pull.head() {
             return Err(gate(GateError::BranchMoved { number }));
@@ -303,12 +314,15 @@ impl Repository {
         // fetch of this attempt, so only the head can reach a removed commit.
         self.refuse_unfollowed(&[head])
             .map_err(|error| gate(GateError::Unfollowed(error)))?;
-        let heads: BTreeMap<BranchName, CommitId> = self
+        let mut heads: BTreeMap<BranchName, CommitId> = self
             .refs()
             .branches()
             .map_err(|error| gate(GateError::Refs(error)))?
             .into_iter()
             .collect();
+        // The verdict finds the head among the branches; a head that only the remote reference
+        // gives joins them under the name of the branch of the pull request.
+        heads.entry(pull.branch().clone()).or_insert(head);
         let writers = match register {
             Some(_) => self
                 .pull_authors(&head, pull.repository().map(|id| (id, Some(remote))))
@@ -341,7 +355,7 @@ impl Repository {
             Ok(Verdict::Landed) => {
                 return self
                     .record_remote_landed(
-                        resolved, head, tip, local, register, actor, allowed, None,
+                        resolved, remote, head, tip, local, register, actor, allowed, None,
                     )
                     .map(Some)
             }
@@ -485,8 +499,9 @@ impl Repository {
     }
 
     /// The repair: the hub holds the change already. Under the lock, after the pull request is
-    /// found open and its branch unchanged once more, the local `main` moves from `local`, its
-    /// value when the attempt began, to the tip of the hub with an entry `gate-merge`, and then
+    /// found open and its head unchanged once more (its branch, or without one the remote
+    /// reference of the branch on `remote`), the local `main` moves from `local`, its value when
+    /// the attempt began, to the tip of the hub with an entry `gate-merge`, and then
     /// `pr-merge` is written. A local `main` that another writer moved in between keeps its
     /// value. With `recorded`, the entry `fetch` that names the merge already (STEMMA-325), the
     /// pull request is not asked for and no `pr-merge` is written; `recorded` is the entry of the
@@ -495,6 +510,7 @@ impl Repository {
     fn record_remote_landed(
         &self,
         resolved: Resolved,
+        remote: &RemoteName,
         head: CommitId,
         tip: CommitId,
         local: Option<CommitId>,
@@ -517,7 +533,7 @@ impl Repository {
             let pull = super::super::pull::open_pull_of(&pulls, resolved.name())
                 .map_err(|error| gate(GateError::Pull(error)))?;
             if self
-                .branch_head(pull.branch())
+                .pull_head(pull, Some(remote))
                 .map_err(|error| gate(GateError::Pull(error)))?
                 != head
             {
