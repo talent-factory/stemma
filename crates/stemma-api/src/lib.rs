@@ -4,7 +4,7 @@
 //! parsing, as a type), the call that runs the operation on the core, and the result (a type);
 //! for an operation that has `--json`, also the JSON of the result, which is the object that the
 //! command writes with `--json` (ADR-018). An operation without `--json` gets its object with the
-//! tool that offers it (ADR-034, decision 2). The crate also maps every failure of an operation to
+//! tool that offers it (ADR-035, consequences). The crate also maps every failure of an operation to
 //! its exit code ([`Error`]), the failures of the merge gate and the lease among them (ADR-039).
 //! The CLI and, later, the MCP adapter link it and call it in their own process; neither calls
 //! the core for an operation past it. The CLI keeps the parsing of the arguments, the text

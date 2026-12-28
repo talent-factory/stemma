@@ -10,7 +10,7 @@
 //! then `lease take` hold the branch without that entry ([`HOLD_WITHOUT_PROOF`]). Its key is
 //! tried against the register before anything is written, but a token key needs a second touch
 //! for the proof, which can be missing. None of these commands has `--json` yet: each has its
-//! result type (ADR-034, decision 2).
+//! result type, and its object comes with its tool (ADR-035, consequences).
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

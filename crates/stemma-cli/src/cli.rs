@@ -2968,10 +2968,10 @@ fn log_text(id: CommitId, commit: &AnyCommit, current: bool) -> String {
     text
 }
 
-/// Checks the hash chain of the whole log and the tip file (see `FsOpLog::verify`), and the
-/// anchor if one is given, the proofs of an enforcing repository, and the signed statements with
-/// the entries that name them (ADR-025, `Repository::verify_statements`), and prints the anchor
-/// of the last entry (ADR-011). The chain shows that
+/// Prints what [`api::verify::verify`] checked: the hash chain of the whole log and the tip file,
+/// the anchor if one is given, the proofs of an enforcing repository, the signed statements with
+/// the entries that name them (ADR-025), and with `--hub` the anchors of the hub, and then the
+/// anchor of the last entry (ADR-011). The chain shows that
 /// the entries agree with one another; whoever can write `.stemma` can compute it again, so only
 /// an anchor kept outside the repository shows that the log was not rewritten. It only reads, and
 /// a closed pipe is not a failure.

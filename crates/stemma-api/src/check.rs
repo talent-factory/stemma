@@ -4,7 +4,8 @@
 //! `check record` hands a signer to the core, which signs the statement of the check and checks
 //! the signature against the register before it writes anything; with `--remote` the statement
 //! goes to the hub after its entry ([`Delivery`](crate::pr::Delivery)). Neither command has
-//! `--json` yet: each has its result type (ADR-034, decision 2).
+//! `--json` yet: each has its result type, and its object comes with its tool (ADR-035,
+//! consequences).
 
 use std::path::{Path, PathBuf};
 
@@ -48,7 +49,7 @@ pub struct Recorded {
 }
 
 /// Writes the result of a check run for a commit, and submits its statement to the hub if
-/// `--remote` names one.
+/// `--remote` names one, unless `--offline` keeps it in the clone.
 ///
 /// # Errors
 ///

@@ -6,8 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# The API layer (ADR-034): the request, the result, the call into the core, and the JSON of every
-# operation that has `--json`, and the mapping of a failure to its exit code (ADR-018). It depends
+# The API layer (ADR-034): the request, the result, and the call into the core of every operation,
+# the JSON of every operation that has `--json`, and the mapping of a failure to its exit code
+# (ADR-018). It depends
 # on the core and on the HTTP client alone (decision 7): no JSON parser, no argument parser.
 [dependencies]
 stemma-core = { path = "../stemma-core" }

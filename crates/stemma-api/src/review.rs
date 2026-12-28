@@ -6,8 +6,9 @@
 //!
 //! The codes of the review path: 1 for a refusal, 5 for damage, 6 for a lock that is held or a
 //! `main` that moves while the gate works (try again), and 3 if an entry is written and the rest
-//! of the operation could not finish: a proof of `lease override` that is not written, a lease
-//! file that is not replaced, or a merge whose move is not flushed.
+//! of the operation could not finish: an entry of `pr` or `check` that is not known to be flushed,
+//! a proof of `lease override` that is not written, a lease file that is not replaced, a merge
+//! whose move is not flushed, or a worktree of `main` that did not follow the merge.
 
 use std::fmt;
 

@@ -89,8 +89,9 @@ fn on_repository<T>(
 ///
 /// # Errors
 ///
-/// [`Error::Open`] and [`Error::Switch`]; the code of the latter is 3 if a pointer moved, and
-/// [`stemma_core::repository::SwitchError::entry`] names the entry of a switch that was made.
+/// [`Error::Open`] and [`Error::Switch`]; the code of the latter is 3 if a pointer moved.
+/// [`stemma_core::repository::SwitchError::entry`] names the entry that the switch left in the
+/// log, if any, and [`stemma_core::repository::SwitchError::made`] says whether it took effect.
 pub fn switch(request: &SwitchRequest) -> Answer<Switched> {
     on_repository(&request.repository, request.take_over, |repository| {
         repository

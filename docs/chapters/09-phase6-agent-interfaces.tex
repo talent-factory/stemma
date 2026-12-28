@@ -43,7 +43,7 @@ Die Antwort ist eine Schicht, durch die beide gehen.
 
 Die Schicht ist eine eigene Crate, \type{stemma-api}.
 Sie hält für jede Operation der Kommandozeile die Anfrage als Typ, das Ergebnis als Typ,
-den Aufruf des Kerns und die JSON-Kodierung des Ergebnisses,
+den Aufruf des Kerns und, für die Befehle mit \type{--json}, die JSON-Kodierung des Ergebnisses,
 dazu die Abbildung eines Fehlschlags auf seinen Exit-Code nach \adr{018}.
 Die Kommandozeile behält, was eine Operation nur darstellt:
 das Lesen der Argumente, die Textausgabe, den Pager und die \gl{terminal-interface}.
@@ -94,7 +94,7 @@ auf die Standardfehlerausgabe, dorthin, wo die Kommandozeile ihre Meldungen schr
 Das JSON der API ist das JSON von \type{--json}, mit demselben Kodierer und demselben Feld
 \type{schema}.
 Ein Befehl, der noch kein \type{--json} hat, bekommt sein Objekt in dem Schritt,
-der ihn in die API bringt, und die Kommandozeile die Option im selben Schritt.
+der ihn als Werkzeug anbietet, und die Kommandozeile die Option im selben Schritt.
 So wächst der Vertrag auf beiden Seiten zugleich,
 und ein Aufrufer kann jede Antwort der API mit der Kommandozeile nachprüfen.
 

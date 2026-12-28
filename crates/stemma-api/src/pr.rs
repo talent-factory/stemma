@@ -11,7 +11,7 @@
 //! worktree that has `main` checked out is brought to the new tip afterwards (STEMMA-261).
 //!
 //! None of these commands has `--json` yet: each has its result type, and its object comes with
-//! the slice that offers its tool (ADR-034, decision 2).
+//! the slice that offers its tool (ADR-035, consequences).
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -70,6 +70,7 @@ pub enum Delivery {
 
 /// The entry of a command that makes a statement, and what became of its submission.
 #[derive(Debug)]
+#[must_use = "`failure` may hold a code 3 that the caller reports after the result"]
 pub struct Stated {
     /// The entry of the command. It counts in this clone, whatever became of the submission.
     pub entry: Entry,
@@ -282,7 +283,7 @@ fn stated(entry: Entry, submitted: Option<(Delivery, Option<Error>)>) -> Stated 
 }
 
 /// Opens a pull request that would merge `branch` into `main`, and submits its opening to the
-/// hub if `--remote` names one.
+/// hub if `--remote` names one, unless `--offline` keeps it in the clone.
 ///
 /// # Errors
 ///
@@ -522,6 +523,7 @@ pub enum Merge {
 /// The result of `pr merge`: the merge, and what became of the worktree that has `main` checked
 /// out.
 #[derive(Debug)]
+#[must_use = "`failure` may hold a code 3 that the caller reports after the result"]
 pub struct PrMerged {
     /// The number of the pull request in this clone.
     pub number: u64,

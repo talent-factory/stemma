@@ -13,8 +13,9 @@ Accepted by the author on 2026-12-27, with the first slice, STEMMA-475: it adds 
 `stemma-api` and moves into it every command that has `--json`, with the mapping of a failure to
 its code and the wiring of `stemma-remote`. The second slice, STEMMA-476, moves the commands
 without `--json` with their request and result types, and the mapping of the merge gate and the
-lease to their codes (ADR-039); their JSON comes with the tools that offer them. The MCP adapter
-(STEMMA-422) is not built yet.
+lease to their codes (ADR-039). Their JSON comes with the tools that offer them: decision 2
+counts a command as added to the API when a tool offers it, as ADR-035 reads it in its
+consequences. The MCP adapter (STEMMA-422) is not built yet.
 
 ## Context
 
