@@ -343,7 +343,10 @@ Ihre Schreibvorgänge stehen mit ihrem Akteur im Operation Log,
 und ihre lesenden Befehle haben keinen Akteur.
 
 \startitemize[n]
-\item Vor der Operation prüft der Server, dass das Protokoll einen Eintrag aufnehmen kann.
+\item Vor der Operation prüft der Server, dass das Protokoll einen Eintrag aufnehmen kann:
+Er nimmt die Sperre \type{calls.lock} kurz und gibt sie wieder frei,
+und er liest das Ende des Logs.
+Bleibt die Sperre gehalten, endet der Aufruf mit Exit-Code 6, bevor die Operation läuft.
 Eine Spitze vor dem Log oder ein gebrochenes Glied ist ein Schaden:
 Der Aufruf endet mit Exit-Code 5, und die Operation läuft nicht.
 \item Die Operation läuft.

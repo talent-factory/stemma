@@ -399,8 +399,8 @@ impl fmt::Display for Error {
             Self::CallLog(error) => error.fmt(f),
             Self::CallNotRecorded(error) => write!(
                 f,
-                "the operation ran and changed the repository, but its call was not recorded: \
-                 {error}"
+                "the operation ran and may have changed the repository or a hub, but its call was \
+                 not recorded: {error}"
             ),
             Self::OpLogUnchecked { number, reason } => write!(
                 f,

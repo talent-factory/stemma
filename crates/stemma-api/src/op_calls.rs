@@ -58,7 +58,15 @@ fn matches(entry: &CallEntry, request: &OpCallsRequest) -> bool {
     let (id, session) = match entry.actor().view() {
         ActorRef::Human { id } => (id, None),
         ActorRef::Agent { id, session, .. } => (id, Some(session)),
-        _ => return false,
+        // A kind of actor that this program does not know passes when no filter names an actor
+        // or a session, so that the listing without filters is the whole log.
+        _ => {
+            return request.actor.is_none()
+                && request.session.is_none()
+                && request
+                    .process
+                    .is_none_or(|wanted| wanted == entry.process())
+        }
     };
     request.actor.as_deref().is_none_or(|wanted| wanted == id)
         && request

@@ -42,7 +42,7 @@ use crate::failure::{Classify, FailureKind};
 use crate::fault;
 use crate::object::ObjectId;
 use crate::oplog::{parse_ranges, ranges_text, OperationName};
-use crate::refs::{lock_site, LockSite, RefError, SiteLock};
+use crate::refs::{lock_site, LockHolder, LockSite, RefError, SiteLock};
 use crate::store::{
     create_temp, remove_scratch_file, sync_directory, unique_temp_name, StoreError,
 };
@@ -642,8 +642,15 @@ impl CallEntry {
             duration_ms,
             oplog,
         };
+        // The line that the refusal of `linked` names: `number` for a number out of range, and
+        // `previous` for a link that does not fit the number.
+        let line = if (1..=MAX_NUMBER).contains(&number) {
+            5
+        } else {
+            2
+        };
         Self::linked(number, previous, record).map_err(|error| match error {
-            CallEntryError::Invalid { what } => CallEntryError::Malformed { line: 2, what },
+            CallEntryError::Invalid { what } => CallEntryError::Malformed { line, what },
             other => other,
         })
     }
@@ -908,7 +915,10 @@ impl FsCallLog {
     }
 
     /// Checks that the log can take an entry, before an operation of the agent interface runs
-    /// (ADR-037, decision 5), without the lock. The tip is read before the directory is listed,
+    /// (ADR-037, decision 5). It takes the lock of the call log for a moment and releases it, so
+    /// that a lock that stays held (left on another host, or in a form without a guard) refuses
+    /// the call before a write runs, and not only after it; it then reads without the lock, as
+    /// the writer may take it in between. The tip is read before the directory is listed,
     /// so a writer at work cannot make the tip look ahead. A tip that is missing or behind the
     /// last entry is no damage: a writer that stopped between its link and its tip leaves it so.
     /// The last entry has to link to the one before it, and the tip has to name the hash of its
@@ -916,9 +926,10 @@ impl FsCallLog {
     ///
     /// # Errors
     ///
-    /// The damage of [`CallLogError::is_damage`], and [`CallLogError::Io`] if a file cannot be
-    /// read.
+    /// [`CallLogError::Locked`] and [`CallLogError::Lock`] as for [`append`](Self::append), the
+    /// damage of [`CallLogError::is_damage`], and [`CallLogError::Io`] if a file cannot be read.
     pub fn check(&self) -> Result<(), CallLogError> {
+        drop(self.lock()?);
         self.end().map(drop)
     }
 
@@ -1051,6 +1062,13 @@ impl FsCallLog {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(CallLogError::io("create the directory", &dir)(error)),
             }
+        }
+        // A new directory is an entry of the metadata directory, which is flushed before the
+        // first entry can count as written.
+        if let Err(error) = sync_directory(&self.root) {
+            return Err(CallLogError::io("flush the directory", &self.root)(
+                store_io(error),
+            ));
         }
         // What a writer that stopped left; no other writer works while the lock is held.
         if let Ok(items) = fault::read_dir(&temp_dir) {
@@ -1343,7 +1361,7 @@ impl fmt::Display for CallLogError {
                 "the call log failed to {operation} `{}`: {source}",
                 shown(path)
             ),
-            Self::Locked(error) => write!(f, "the call log is locked: {error}"),
+            Self::Locked(error) => locked_text(f, error),
             Self::Lock(error) => write!(f, "the lock of the call log cannot be made: {error}"),
             Self::UnexpectedFile { path } => write!(
                 f,
@@ -1406,6 +1424,48 @@ impl fmt::Display for CallLogError {
                 shown(path)
             ),
         }
+    }
+}
+
+/// The message of a lock of the call log that stays held, in the words of the call log rather
+/// than of the references, whose lock code it shares.
+fn locked_text(f: &mut fmt::Formatter<'_>, error: &RefError) -> fmt::Result {
+    let RefError::Locked { path, holder } = error else {
+        return write!(f, "the call log is locked: {error}");
+    };
+    let path = path.display().to_string().escape_debug().to_string();
+    write!(f, "the call log is locked by `{path}`: ")?;
+    match holder {
+        LockHolder::Running {
+            process: Some(process),
+        } => write!(
+            f,
+            "another process ({process}) writes an entry and held the lock for longer than one \
+             second; try again"
+        ),
+        LockHolder::Running { process: None } => f.write_str(
+            "another process writes an entry and held the lock for longer than one second; try \
+             again",
+        ),
+        LockHolder::ThisProcess => f.write_str(
+            "another call of this process writes an entry and held the lock for longer than one \
+             second; try again",
+        ),
+        LockHolder::Elsewhere { host, process } => write!(
+            f,
+            "a process ({process}) on the host `{}` holds the lock, or left it from a crash; if \
+             none runs there, the file can be removed",
+            host.escape_debug()
+        ),
+        LockHolder::Unverified { reason } => write!(
+            f,
+            "the guard of the lock cannot be taken ({reason}), so it is not known whether its \
+             holder runs; if none does, the file can be removed"
+        ),
+        _ => f.write_str(
+            "no running process is known to hold it; if no call of the agent interface runs, \
+             the file is left from a crash and can be removed",
+        ),
     }
 }
 
@@ -1776,6 +1836,40 @@ mod tests {
         .unwrap();
         log.append(commit_record()).unwrap();
         assert!(!dir.path().join(LOCK_FILE).exists());
+    }
+
+    #[test]
+    fn a_stuck_lock_is_found_by_the_check_before_the_operation() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        log.append(commit_record()).unwrap();
+        // A lock in a form without a guard, as a crash of an older writer leaves it.
+        fs::write(dir.path().join(LOCK_FILE), "left").unwrap();
+        let error = log.check().unwrap_err();
+        assert!(matches!(error, CallLogError::Locked(_)), "{error}");
+        let message = error.to_string();
+        assert!(
+            message.starts_with("the call log is locked by `") && !message.contains("references"),
+            "{message}"
+        );
+        fs::remove_file(dir.path().join(LOCK_FILE)).unwrap();
+        log.check().unwrap();
+    }
+
+    #[test]
+    fn a_link_that_does_not_fit_the_number_names_the_line_previous() {
+        let entry = CallEntry::linked(1, None, commit_record()).unwrap();
+        let text = String::from_utf8(entry.encode()).unwrap();
+        let error = CallEntry::parse(text.replace("number 1\n", "number 7\n").as_bytes());
+        assert!(
+            matches!(error, Err(CallEntryError::Malformed { line: 5, .. })),
+            "{error:?}"
+        );
+        let error = CallEntry::parse(text.replace("number 1\n", "number 0\n").as_bytes());
+        assert!(
+            matches!(error, Err(CallEntryError::Malformed { line: 2, .. })),
+            "{error:?}"
+        );
     }
 
     #[test]

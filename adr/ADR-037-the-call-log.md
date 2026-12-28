@@ -20,7 +20,10 @@ statement sent to a hub), so a failed operation that wrote entries is answered w
 well; a tip behind by more than one entry is no damage either, as long as it names the hash of
 its entry, as for the operation log; and an entry that is in place but not known to be flushed
 counts as written. The time and the duration of an entry are taken under the lock of the call
-log, so a wait for it counts in the duration. It
+log, so a wait for it counts in the duration. The check before the operation takes the lock of
+the call log for a moment and releases it before it reads (decision 8 has it read without the
+lock): a lock that stays held, left on another host or in a form without a guard, then refuses
+the call before a write runs, with code 6, and not only after it. It
 answers the open item of ADR-034 on where the session of an agent comes from (decision 5 there),
 and the open item of ADR-011 on a view of what one session did, for the calls of the agent
 interface. It amends ADR-002 in one point, a second role fixed in the core (only a human
