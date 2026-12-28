@@ -3204,7 +3204,7 @@ fn reserved(prefix: &'static str, name: &BranchName) -> CliError {
 
 /// Creates the tag `NAME` at a commit, deletes it with `--delete`, or lists the tags if no name is
 /// given (ADR-008). Creating writes the operation `tag` and deleting the operation `untag` to the
-/// operation log (the core asks the authorizer for it, and the command passes `AllowAll` until the
+/// operation log (the core asks the authorizer for it, and the layer passes `AllowAll` until the
 /// policy of phase 4 exists); listing only reads. A tag that exists is refused, at this commit or
 /// at another, because a tag never moves: a tag that was set wrongly is deleted and set again.
 fn tag(args: TagArgs, out: &mut dyn Write) -> Result<(), CliError> {
@@ -3283,7 +3283,7 @@ fn list_tags(dir: &Path, json: bool, out: &mut dyn Write) -> Result<(), CliError
 /// Creates the branch `NAME` without switching to it, renames one with `--move`, deletes one with
 /// `--delete`, or lists the branches if no argument is given (ADR-008). Every change writes one
 /// entry with the operation `branch` to the operation log (the core asks the authorizer for it,
-/// and the command passes `AllowAll` until the policy of phase 4 exists); listing only reads.
+/// and the layer passes `AllowAll` until the policy of phase 4 exists); listing only reads.
 fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     if let Some(name) = args.delete {
         let deleted = api::branch::delete(&api::branch::DeleteRequest {
