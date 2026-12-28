@@ -3994,10 +3994,8 @@ Exit-Code 1, ohne dass etwas gesendet oder geschrieben ist:
 kein passendes Remote, ein fehlendes \type{--key} oder ein angegebenes \type{--level}.
 Exit-Code 1 auch, ohne dass ein Ref-Update gesendet ist,
 für ein lokales \type{main} mit Commits, die der Hub nicht hat,
-für einen Pull Request ohne lokalen Branch, dessen Branch auch der Hub nicht hat
-(\type{fetch it, or make the branch}),
 für einen lokalen Branch oder eine Remote-Referenz, die nicht den Kopf des Pull Request nennt,
-etwa weil ein Push den Branch auf dem Hub weiterbewegte
+etwa weil ein Push den Branch auf dem Hub weiterbewegte oder löschte
 (\type{has another head than its opening names}),
 für einen Kopf oder ein lokales \type{main}, das Commits erreicht, die ein Purge auf dem Hub
 entfernte, dem der Klon noch nicht gefolgt ist (statt der Meldung über ein lokales \type{main}

@@ -1436,10 +1436,11 @@ fn a_merge_without_a_local_branch_whose_branch_the_hub_lacks_sends_nothing() {
 
     let error = m.merge().unwrap_err();
 
+    // The fetch of the attempt found no branch on the hub: its head is not the one of the
+    // record, and the hub would refuse the merge.
     assert!(
         matches!(&error, RemoteMergeError::Gate(gate)
-            if matches!(&**gate, GateError::Pull(crate::repository::PullError::NoSuchHead { remote: Some(r), .. })
-                if *r == origin())),
+            if matches!(**gate, GateError::BranchMoved { number } if number == m.number)),
         "{error:?}"
     );
     assert_eq!(m.f.hub().updates.get(), updates);
@@ -1758,6 +1759,12 @@ const MAX: u32 = crate::repository::MAX_ATTEMPTS;
 /// The hub accepts the merge of `m`, and the clone stopped before its entries: the update is
 /// sent past the clone, as a call that stopped after the receipt leaves it. Returns `M`.
 fn landed_past_the_clone(m: &Merging) -> CommitId {
+    landed_with(m, Some(m.opening))
+}
+
+/// `main` on the hub moves to a commit with the tree of the change of `m`, with `evidence` as
+/// the evidence of the move. Returns that commit.
+fn landed_with(m: &Merging, evidence: Option<StatementHash>) -> CommitId {
     let tree =
         m.f.clone
             .objects()
@@ -1775,7 +1782,7 @@ fn landed_past_the_clone(m: &Merging) -> CommitId {
     )
     .unwrap();
     let landed = m.f.hub().repository.objects().put_commit(&commit).unwrap();
-    let moved = m.f.hub().move_of("heads/main", landed, Some(m.opening));
+    let moved = m.f.hub().move_of("heads/main", landed, evidence);
     let update =
         RefUpdatePayload::try_new(address(), repository_id(), vec![moved], daniel().public())
             .unwrap()
@@ -1809,7 +1816,7 @@ fn a_merge_whose_receipt_was_not_recorded_is_recorded_by_the_next_call() {
 }
 
 #[test]
-fn a_repair_without_a_local_branch_takes_the_head_from_the_remote_reference() {
+fn a_merge_that_the_fetch_records_needs_no_local_branch() {
     let mut m = Merging::with_branch(false);
     m.approve(true);
     let landed = landed_past_the_clone(&m);
@@ -1821,6 +1828,35 @@ fn a_repair_without_a_local_branch_takes_the_head_from_the_remote_reference() {
     assert_eq!(m.f.local("main"), Some(landed));
     assert_eq!(m.f.local("feature"), None);
     assert_eq!(m.merge_records(), 1);
+}
+
+#[test]
+fn a_landed_change_of_an_open_pull_request_without_a_local_branch_is_recorded() {
+    let mut m = Merging::with_branch(false);
+    m.approve(true);
+    // A second pull request of Mia with the same head, on the branch `copy`, lands on the hub
+    // first. The first pull request stays open, its verdict finds the change landed, and the
+    // repair reads its head from the remote reference under the lock.
+    let target = PushTarget::new(name("heads/copy"), Some(m.head));
+    m.f.push_by(&mia(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("copy"), m.head, vec![], None).unwrap();
+    let copy = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    m.f.hub().submit(&copy);
+    let approval = Approval::new(Some(repository_id()), copy.hash(), m.head);
+    m.f.hub()
+        .submit(&Statement::sign(Body::Approval(approval), &bot()).unwrap());
+    let landed = landed_with(&m, Some(copy.hash()));
+
+    let merged = m.merge().unwrap();
+
+    assert!(merged.repaired);
+    assert_eq!(merged.commit, landed);
+    assert_eq!(m.f.local("main"), Some(landed));
+    assert_eq!(m.f.local("feature"), None);
+    assert_eq!(m.pr_merges(), 1);
 }
 
 #[test]

@@ -124,7 +124,8 @@ impl Repository {
     /// the head is the remote reference `remotes/<remote>/heads/<branch>` of `remote`, as for
     /// [`approve_pull_from`](Self::approve_pull_from). A local branch comes first. Either must
     /// name the head of the record, after the fetch of the attempt and again under the lock of
-    /// a repair, or the merge is refused with [`GateError::BranchMoved`] and nothing is sent.
+    /// a repair, or the merge is refused with [`GateError::BranchMoved`] and nothing is sent; so
+    /// is a pull request whose branch the hub no longer has.
     ///
     /// # Errors
     ///
@@ -133,9 +134,10 @@ impl Repository {
     /// verdict, a head or a local `main` that reaches commits that a purge of the hub removed
     /// while this clone
     /// has not followed it ([`GateError::Unfollowed`], ADR-025, also for a failed read of that
-    /// guard), a head that is neither a local branch nor a remote reference of `remote`
-    /// ([`PullError::NoSuchHead`] in [`GateError::Pull`], or [`PullError::NoSuchBranch`] for a
-    /// pull request that names no repository of a hub), and a failure of the clone
+    /// guard), a head that differs from the one of the record ([`GateError::BranchMoved`], also
+    /// where neither a local branch nor the remote reference of `remote` names one),
+    /// [`PullError::NoSuchBranch`] in [`GateError::Pull`] for a pull request that names no
+    /// repository of a hub, and a failure of the clone
     /// before anything was sent;
     /// [`RemoteMergeError::Diverged`] if the local `main` holds commits that `main` on the hub
     /// does not; [`RemoteMergeError::Fetch`] for a fetch that failed; [`RemoteMergeError::Push`]
@@ -306,7 +308,7 @@ impl Repository {
         // remote that the merge goes to (STEMMA-464), as `pr approve` reads it.
         let head = self
             .pull_head(pull, Some(remote))
-            .map_err(|error| gate(GateError::Pull(error)))?;
+            .map_err(|error| head_error(error, number))?;
         if head != *pull.head() {
             return Err(gate(GateError::BranchMoved { number }));
         }
@@ -535,7 +537,7 @@ impl Repository {
                 .map_err(|error| gate(GateError::Pull(error)))?;
             if self
                 .pull_head(pull, Some(remote))
-                .map_err(|error| gate(GateError::Pull(error)))?
+                .map_err(|error| head_error(error, number))?
                 != head
             {
                 return Err(gate(GateError::BranchMoved { number }));
@@ -616,6 +618,18 @@ impl Repository {
             repaired: true,
         })
     }
+}
+
+/// A failure to read the head of the pull request `number` from its branch or from the remote
+/// reference of the remote of the merge. After the fetch of the attempt, a missing remote
+/// reference means that the hub no longer has the branch, so its head is no longer the one of
+/// the record: the hub would refuse the merge with `head`. That is
+/// [`GateError::BranchMoved`], not the advice of [`PullError::NoSuchHead`] to fetch.
+fn head_error(error: PullError, number: u64) -> RemoteMergeError {
+    RemoteMergeError::Gate(Box::new(match error {
+        PullError::NoSuchHead { .. } => GateError::BranchMoved { number },
+        other => GateError::Pull(other),
+    }))
 }
 
 /// The refusal of the authorizer as an error of the gate.
