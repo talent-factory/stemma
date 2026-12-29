@@ -35,7 +35,7 @@
 //! named the merge of the record for the pull request (STEMMA-325, ADR-011), that entry `fetch`
 //! records the merge, and the local `main` follows without a `pr-merge`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::io;
@@ -357,6 +357,7 @@ impl Repository {
             evidence: &evidence,
             writers: &writers,
             heads: &heads,
+            fetched: &BTreeSet::new(),
             register,
             proofs: &proofs,
             rules: Rules::Policies(&namespaces),

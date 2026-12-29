@@ -11,7 +11,7 @@
 //! objects treats as every object that no reference reaches (requirement 4 of STEMMA-278).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::statement::{gone, placed_in_order, Actors, Live, StatementError};
 use super::{AcceptError, Record};
@@ -299,6 +299,7 @@ impl Repository {
             evidence: &evidence,
             writers: &writers,
             heads: &heads,
+            fetched: &BTreeSet::new(),
             register: Some(state.register),
             proofs: &proofs,
             rules: Rules::Policies(state.policies),

@@ -1375,23 +1375,35 @@ fn a_merge_without_a_local_branch_takes_the_head_from_the_remote_reference() {
     assert_eq!(tree(&merged.commit), tree(&m.head));
 }
 
-/// Opens a second pull request of Mia on `other`, a change of level 2 that the hub holds, and
-/// gives it a reservation in the clone: three passing runs of Ana on other bases than the tip,
-/// the last one 1700 seconds after the one before it, so that its window lasts about 52 minutes
-/// past now. The clone has no local branch `other`, only the remote reference that the push
-/// left. Returns the head of `other` and the hash of its opening.
+/// Pushes a second change of Mia, of level 2, to `other` on the hub, and gives it a
+/// reservation in the clone ([`reserve`]). The clone has no local branch `other`, only the
+/// remote reference that the push left. Returns the head of `other` and the hash of its opening.
 fn reserve_other(m: &mut Merging) -> (CommitId, StatementHash) {
+    let other = other_change(m);
+    let target = PushTarget::new(name("heads/other"), Some(other));
+    m.f.push_by(&mia(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    (other, reserve(m, other, true))
+}
+
+/// A change of Mia on the root that touches `src/`, so of level 2.
+fn other_change(m: &Merging) -> CommitId {
     let register = register_of().encode();
     let files = [
         (register::FILE, register.as_str()),
         (policy::FILE_NAME, POLICY),
         ("src/lib.rs", "pub fn two() {}\n"),
     ];
-    let other = m.f.commit("mia", &files, vec![m.root]);
-    let target = PushTarget::new(name("heads/other"), Some(other));
-    m.f.push_by(&mia(), &[target], PIECE_BYTES)
-        .unwrap()
-        .unwrap();
+    m.f.commit("mia", &files, vec![m.root])
+}
+
+/// Opens a pull request of Mia on `other` with the head `other`, in the clone and, with
+/// `on_hub`, on the hub of `origin`, and gives it a reservation in the clone: three passing runs
+/// of Ana on other bases than the tip, the last one 1700 seconds after the one before it, so
+/// that its window lasts about 52 minutes past now. Returns the hash of the opening.
+fn reserve(m: &Merging, other: CommitId, on_hub: bool) -> StatementHash {
+    let register = register_of().encode();
     let opened = now() - 2_000;
     let opening =
         Opening::try_new(Some(repository_id()), branch("other"), other, vec![], None).unwrap();
@@ -1399,7 +1411,9 @@ fn reserve_other(m: &mut Merging) -> (CommitId, StatementHash) {
     let entry =
         PullEntry::open(opened, human("mia"), branch("other"), other, vec![], None).unwrap();
     by_hand::pull_naming(&m.f.clone, &human("mia"), entry, &statement);
-    m.f.hub().submit(&statement);
+    if on_hub {
+        m.f.hub().submit(&statement);
+    }
     let bases = [
         m.head,
         m.f.commit(
@@ -1428,7 +1442,7 @@ fn reserve_other(m: &mut Merging) -> (CommitId, StatementHash) {
             &check,
         );
     }
-    (other, statement.hash())
+    statement.hash()
 }
 
 #[test]
@@ -1511,6 +1525,154 @@ fn a_stale_local_branch_of_another_pull_request_holds_no_reservation() {
     assert_eq!(m.f.hub().branch("main"), Some(merged.commit));
     assert_eq!(m.f.local("main"), Some(merged.commit));
     assert_eq!(m.pr_merges(), 1);
+}
+
+/// Adds the remote `mirror` of the clone on a hub of its own with the same repository, and
+/// pushes `main` at the root and `other` at `other` there. Returns the name of the remote.
+fn mirror_with_other(m: &mut Merging, other: CommitId) -> RemoteName {
+    let mirror = RemoteName::try_new("mirror").unwrap();
+    let mut wire = MemoryTransport::new(Hub::new());
+    let setup = RemoteSetup::new(
+        RemoteAddress::try_new("https://hub.example/talent-factory/mirror").unwrap(),
+    );
+    m.f.clone
+        .add_remote(&mirror, &setup, &mut wire, &human("daniel"), &AllowAll)
+        .unwrap();
+    for (signer, reference, commit) in [
+        (daniel(), "heads/main", m.root),
+        (mia(), "heads/other", other),
+    ] {
+        let target = PushTarget::new(name(reference), Some(commit));
+        m.f.clone
+            .push_with(
+                &mirror,
+                &address(),
+                &[target],
+                &mut wire,
+                &signer,
+                &human("daniel"),
+                &AllowAll,
+                PIECE_BYTES,
+            )
+            .unwrap()
+            .unwrap();
+    }
+    let on_mirror = remote_ref_name(&mirror, &name("heads/other"));
+    let found = m.f.clone.refs().remote_ref(&on_mirror).unwrap().unwrap();
+    assert_eq!(found.commit, other);
+    mirror
+}
+
+#[test]
+fn a_branch_of_another_remote_holds_no_reservation_for_the_merge() {
+    // Only the hub `mirror` has `other` at the opening; the hub of `origin`, where the merge
+    // goes, has no such branch, so it counts no reservation, and neither does the clone.
+    let mut m = Merging::with_branch(false);
+    m.approve(true);
+    let other = other_change(&m);
+    mirror_with_other(&mut m, other);
+    reserve(&m, other, false);
+    assert_eq!(m.f.remote("heads/other"), None);
+
+    let merged = m.merge().unwrap();
+
+    assert_eq!(m.f.hub().branch("main"), Some(merged.commit));
+    assert_eq!(m.pr_merges(), 1);
+}
+
+/// Opens, checks and approves a pull request without a hub on the local branch `topic`, a
+/// change of level 0, so that only a bound holds back its merge with the local gate. Returns
+/// its number.
+fn local_pull(m: &Merging) -> u64 {
+    let register = register_of().encode();
+    let files = m.f.files_with(&register, &[("docs/t.md", "t\n")]);
+    let topic = m.f.commit("mia", &files, vec![m.root]);
+    m.f.set("topic", topic);
+    let opening = Opening::try_new(None, branch("topic"), topic, vec![], None).unwrap();
+    let statement = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let entry = PullEntry::open(now(), human("mia"), branch("topic"), topic, vec![], None).unwrap();
+    let number = by_hand::pull_naming(&m.f.clone, &human("mia"), entry, &statement).number();
+    let checked = Checked::try_new(None, topic, Some(m.root), CheckResult::Pass).unwrap();
+    let check = Statement::sign(Body::Check(checked), &ana()).unwrap();
+    by_hand::check_naming(
+        &m.f.clone,
+        &human("ana"),
+        now(),
+        (topic, Some(m.root), CheckResult::Pass),
+        &check,
+    );
+    let approval = Approval::new(None, statement.hash(), topic);
+    let approved = Statement::sign(Body::Approval(approval), &bot()).unwrap();
+    let entry = PullEntry::approve(now(), bot_actor(), number, topic).unwrap();
+    by_hand::pull_naming(&m.f.clone, &bot_actor(), entry, &approved);
+    number
+}
+
+/// The merge of the pull request `number` with the local gate.
+fn merge_locally(m: &Merging, number: u64) -> Result<crate::repository::GateMerge, GateError> {
+    let mode = Mode::Enforcing(register_of());
+    m.f.clone
+        .merge_gate_by_policy(number, &mode, &human("daniel"), &AllowAll)
+}
+
+fn reserved_by(error: &GateError, holder: StatementHash) -> bool {
+    matches!(error, GateError::Paused {
+        pause: crate::repository::Pause::Reserved { opening, .. },
+        ..
+    } if *opening == holder)
+}
+
+#[test]
+fn the_local_gate_counts_the_reservation_of_a_pull_request_that_the_clone_only_fetched() {
+    // A pull request without a hub merges with the local gate. The pull request of the hub on
+    // `other`, which the clone only fetched, holds its reservation there as well (STEMMA-486).
+    let mut m = Merging::with_branch(false);
+    let number = local_pull(&m);
+    let (_, holder) = reserve_other(&mut m);
+    assert_eq!(m.f.local("other"), None);
+
+    let error = merge_locally(&m, number).unwrap_err();
+
+    assert!(reserved_by(&error, holder), "{error:?}");
+    assert_eq!(m.f.local("main"), Some(m.root));
+}
+
+#[test]
+fn the_local_gate_reads_a_local_branch_of_another_pull_request_first() {
+    // The local gate has no hub to agree with: a local branch `other` that moved away from the
+    // opening comes before the remote reference, and the change holds no reservation here.
+    let mut m = Merging::with_branch(false);
+    let number = local_pull(&m);
+    let (other, _) = reserve_other(&mut m);
+    m.f.set("other", m.root);
+    assert_eq!(m.f.remote("heads/other").unwrap().commit, other);
+
+    let merged = merge_locally(&m, number).unwrap();
+
+    assert_eq!(m.f.local("main"), Some(merged.commit));
+}
+
+#[test]
+fn the_local_gate_counts_two_fetched_pull_requests_of_one_branch_name() {
+    // `origin` has `other` at the head of a pull request with a reservation, `mirror` has a
+    // branch of the same name at the head of a later pull request without one. Both count, so
+    // the later one does not hide the reservation of the first.
+    let mut m = Merging::with_branch(false);
+    let number = local_pull(&m);
+    let (first, holder) = reserve_other(&mut m);
+    let second = other_change(&m);
+    assert_ne!(first, second);
+    mirror_with_other(&mut m, second);
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("other"), second, vec![], None).unwrap();
+    let statement = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let entry =
+        PullEntry::open(now(), human("mia"), branch("other"), second, vec![], None).unwrap();
+    by_hand::pull_naming(&m.f.clone, &human("mia"), entry, &statement);
+
+    let error = merge_locally(&m, number).unwrap_err();
+
+    assert!(reserved_by(&error, holder), "{error:?}");
 }
 
 /// A commit of Mia on `feature` after `head`, pushed to the hub, so that the remote reference

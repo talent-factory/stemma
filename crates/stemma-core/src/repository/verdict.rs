@@ -92,6 +92,11 @@ pub(crate) struct Case<'a> {
     pub(crate) writers: &'a [Actor],
     /// The branches of the holder and their commits.
     pub(crate) heads: &'a BTreeMap<BranchName, CommitId>,
+    /// Further branches and heads of other pull requests for their reservations in the bounds,
+    /// beside [`heads`](Self::heads): those of the pull requests of a hub that the local gate
+    /// finds only by a remote reference (STEMMA-486). A set, as two of them may share the name
+    /// of a branch. Empty on a hub and for a merge through one.
+    pub(crate) fetched: &'a BTreeSet<(BranchName, CommitId)>,
     /// The register of `T`, or `None` in the open mode.
     pub(crate) register: Option<&'a Register>,
     /// How the holder judges a signature.

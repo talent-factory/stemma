@@ -18,7 +18,7 @@
 //! the pull request was opened for one ([`Repository::open_pull_for`], STEMMA-312): then its
 //! opening, its approvals, and its closing name that repository.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::error::Error;
 use std::fmt;
 
@@ -595,6 +595,54 @@ impl Repository {
                 heads: found,
             }),
         }
+    }
+
+    /// The branches and heads of the pull requests `pulls` that this clone only fetched, for the
+    /// reservations of the local gate (STEMMA-486); `heads` are the local branches. A pull request
+    /// that names the repository of a hub and has no local branch of its name counts with its
+    /// head where a remote reference `remotes/<remote>/heads/<branch>` of a remote with that
+    /// repository names it; one remote is enough, as the stricter reading only holds a merge
+    /// back. A local branch comes first, and without such a reference the pull request is left
+    /// out, as one without a local branch is. Two pull requests of the same branch name, on two
+    /// hubs, both count.
+    ///
+    /// # Errors
+    ///
+    /// [`PullError::Remote`] or [`PullError::Refs`] if the configuration of the remotes or the
+    /// references cannot be read: a reservation that vanishes with them would let a merge pass.
+    pub(super) fn fetched_heads(
+        &self,
+        pulls: &[PullRequest],
+        heads: &BTreeMap<BranchName, CommitId>,
+    ) -> Result<BTreeSet<(BranchName, CommitId)>, PullError> {
+        let mut found = BTreeSet::new();
+        let fetched: Vec<&PullRequest> = pulls
+            .iter()
+            .filter(|pull| pull.repository().is_some() && !heads.contains_key(pull.branch()))
+            .collect();
+        if fetched.is_empty() {
+            return Ok(found);
+        }
+        let remotes = self.remotes().map_err(PullError::Remote)?;
+        for pull in fetched {
+            let repository = pull.repository().expect("filtered on a repository");
+            for (remote, _) in remotes
+                .iter()
+                .filter(|(_, config)| config.repository == repository)
+            {
+                let name = RemoteRefName {
+                    remote: remote.clone(),
+                    kind: RefKind::Branch,
+                    name: pull.branch().clone(),
+                };
+                let value = self.refs().remote_ref(&name).map_err(PullError::Refs)?;
+                if value.is_some_and(|value| value.commit == *pull.head()) {
+                    found.insert((pull.branch().clone(), *pull.head()));
+                    break;
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// The remotes with the repository `repository`: `remote` alone if it is named and has that
