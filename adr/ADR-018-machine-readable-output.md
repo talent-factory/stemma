@@ -10,6 +10,9 @@ code 3: a call of the agent interface that changed something, but whose entry in
 could not be written (decision 5 there). ADR-039 (accepted on 2026-12-29) amends it in one point:
 a command with `--json` that fails with a cause writes it as its last line
 `{"schema":1,"cause":{...}}` on the standard output (decision 4 there).
+ADR-038 (accepted on 2026-12-29) amends it in one point, a further case of code 6: a call of the
+agent interface over a limit per actor, or a call to a hub that answered 429 (decisions 7 and 8
+there).
 
 ## Context
 

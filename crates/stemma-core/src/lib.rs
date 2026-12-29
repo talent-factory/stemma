@@ -62,6 +62,7 @@ pub mod history;
 pub mod ignore;
 pub mod index;
 pub mod lease;
+pub mod limit;
 pub mod merge;
 pub mod merge_base;
 pub mod moved;

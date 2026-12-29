@@ -1876,7 +1876,7 @@ mod tests {
     #[test]
     fn an_enforcing_repository_refuses_an_unreadable_or_unknown_policy() {
         for (text, reason) in [
-            ("stemma-policy 3\n", "unknown version"),
+            ("stemma-policy 4\n", "unknown version"),
             ("not a policy\n", "first line has to be"),
             ("", "no header"),
             ("stemma-policy 1\nlevel 9 x\n", "not a level"),
@@ -1921,7 +1921,7 @@ mod tests {
     #[test]
     fn a_policy_file_that_exists_but_is_invalid_also_refuses_in_the_open_mode() {
         let f = fixture("zero\n");
-        land_policy(&f, "stemma-policy 3\n");
+        land_policy(&f, "stemma-policy 4\n");
         f.check(f.main());
 
         let error = gate_by_policy(&f, &Mode::Open).unwrap_err();

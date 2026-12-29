@@ -48,6 +48,16 @@ pub struct NetworkError {
     code: u8,
     /// Boxed, so that the error stays small.
     cause: Option<Box<Cause>>,
+    /// The limit of the hub that answered with 429, for a failure of code 6 (ADR-038,
+    /// decision 8).
+    hub_limit: Option<HubLimit>,
+}
+
+/// A hub limited the requests and answered 429 (ADR-023, ADR-038, decision 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HubLimit {
+    /// The seconds of `Retry-After` as the hub gave them, `None` if it gave no number of seconds.
+    pub retry_after: Option<u64>,
 }
 
 impl NetworkError {
@@ -57,6 +67,7 @@ impl NetworkError {
             message: message.into(),
             code: 1,
             cause: None,
+            hub_limit: None,
         }
     }
 
@@ -66,6 +77,7 @@ impl NetworkError {
             message: message.into(),
             code: crate::by_kind(kind),
             cause: None,
+            hub_limit: None,
         }
     }
 
@@ -74,8 +86,7 @@ impl NetworkError {
     pub fn in_context(self, context: &str) -> Self {
         Self {
             message: format!("{context}: {}", self.message),
-            code: self.code,
-            cause: self.cause,
+            ..self
         }
     }
 
@@ -85,6 +96,7 @@ impl NetworkError {
             message: message.into(),
             code: 3,
             cause: None,
+            hub_limit: None,
         }
     }
 
@@ -107,6 +119,22 @@ impl NetworkError {
         }
     }
 
+    /// The same failure as the answer to a 429 of a hub, with the seconds of its `Retry-After`
+    /// (ADR-038, decision 8).
+    #[must_use]
+    pub(crate) fn with_hub_limit(self, retry_after: Option<u64>) -> Self {
+        Self {
+            hub_limit: Some(HubLimit { retry_after }),
+            ..self
+        }
+    }
+
+    /// The limit of the hub, if the failure is code 6 after a 429 (ADR-038, decision 8).
+    #[must_use]
+    pub fn hub_limit(&self) -> Option<&HubLimit> {
+        self.hub_limit.as_ref().filter(|_| self.code == 6)
+    }
+
     /// The cause of the failure, if it has one (ADR-039, decision 3).
     #[must_use]
     pub fn failure_cause(&self) -> Option<&Cause> {
@@ -119,8 +147,7 @@ impl NetworkError {
     pub fn reworded(self, message: impl FnOnce(&str) -> String) -> Self {
         Self {
             message: message(&self.message),
-            code: self.code,
-            cause: self.cause,
+            ..self
         }
     }
 }
@@ -307,13 +334,17 @@ pub fn read_public_key(key: &Path) -> Result<PublicKey, NetworkError> {
 pub fn with_status(message: String, kind: FailureKind, transport: &HttpTransport) -> NetworkError {
     // The message of the transport names the status, the wait, and the new address already.
     match transport.last_status() {
-        Some(Status::Busy(_) | Status::RateLimited(_) | Status::BadGateway)
+        Some(status @ (Status::Busy(_) | Status::RateLimited(_) | Status::BadGateway))
             if kind == FailureKind::Other =>
         {
-            NetworkError::of_kind(
+            let mut error = NetworkError::of_kind(
                 format!("{message}; a later call can succeed"),
                 FailureKind::Locked,
-            )
+            );
+            if let Status::RateLimited(wait) = status {
+                error = error.with_hub_limit(wait.map(|wait| wait.as_secs()));
+            }
+            error
         }
         Some(Status::Redirect(..)) => {
             NetworkError::refused(format!("{message}; check the address of the remote"))

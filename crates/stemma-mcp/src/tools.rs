@@ -29,13 +29,15 @@ const DEFAULT_LIMIT: usize = 50;
 /// The largest `limit` that a tool takes.
 const MAX_LIMIT: usize = 500;
 
-/// What every description of a tool says about the codes (ADR-035, decision 7).
+/// What every description of a tool says about the codes (ADR-035, decision 7; ADR-038,
+/// decision 7).
 const CODES: &str = "The answer is an envelope: `code` is the exit code of the command line \
      (0 success; 1 failure; 2 invalid arguments; 3 made, but not finished: read the message; 5 \
-     damage, do not retry; 6 a lock is held, retry later), `result` the object of `--json`, \
-     `message` what the command line writes to its error stream. A failure that has a cause \
-     carries `cause` as well, never inside `result`: its `kind` and the fields of that kind; for \
-     a kind you do not know, act on `code`.";
+     damage, do not retry; 6 a lock is held or a limit is reached, retry later), `result` the \
+     object of `--json`, `message` what the command line writes to its error stream, and \
+     `limit`, with code 6 only, the limit that was reached and `retry_after` in seconds. A \
+     failure that has a cause carries `cause` as well, never inside `result`: its `kind` and the \
+     fields of that kind; for a kind you do not know, act on `code`.";
 
 /// The next step for each kind of cause that the tools of this list can meet (ADR-039,
 /// decision 8): recommendations, not rules of the core.
@@ -246,7 +248,8 @@ impl Tool {
                 "type": "integer",
                 "description": "The exit code of the command line: 0 success; 1 failure; 2 \
                                 invalid arguments; 3 made, but not finished: read the message; \
-                                5 damage, do not retry; 6 a lock is held, retry later.",
+                                5 damage, do not retry; 6 a lock is held or a limit is reached, \
+                                retry later.",
             },
             "result": self.result_schema(),
             "message": {
@@ -265,6 +268,22 @@ impl Tool {
                      one and ends with the code of its kind. {CAUSE_STEPS}"
                 ),
             },
+        });
+        properties["limit"] = json!({
+            "type": "object",
+            "description": "The limit that was reached, with code 6 only: `scope` is `actor`, \
+                            `sponsor`, or `hub`; `class` (`calls` or `writes`), `allowed`, and \
+                            `window` in seconds name a limit of this server; `retry_after` is \
+                            the wait in seconds before a call can pass, absent if a hub named \
+                            none.",
+            "properties": {
+                "scope": { "type": "string", "enum": ["actor", "sponsor", "hub"] },
+                "class": { "type": "string", "enum": ["calls", "writes"] },
+                "allowed": { "type": "integer", "minimum": 1 },
+                "window": { "type": "integer", "enum": [60, 3600] },
+                "retry_after": { "type": "integer", "minimum": 0 },
+            },
+            "required": ["scope"],
         });
         if matches!(self, Self::Log | Self::OpLog) {
             properties["truncated"] = json!({
@@ -626,8 +645,10 @@ fn answer<T, E: Failure>(
         Ok(called) => called,
         // The log could not take the entry: the operation did not run, or a read is answered
         // without its result (ADR-037, decision 5).
+        // A limit refused the call, and the operation did not run (ADR-038, decision 7).
         Err(error) => {
             let mut envelope = Envelope::new(error.code());
+            envelope.limit(&error);
             envelope.fail(&error);
             return envelope;
         }
@@ -635,16 +656,22 @@ fn answer<T, E: Failure>(
     let mut envelope = Envelope::new(called.code(code));
     match &called.result {
         Ok(result) => success(result, &mut envelope),
-        Err(failure) => envelope.fail(failure.error()),
+        Err(failure) => {
+            envelope.limit(failure.error());
+            envelope.fail(failure.error());
+        }
     }
     if let Some(unrecorded) = &called.unrecorded {
         envelope.say(unrecorded);
     }
+    if let Some(warning) = &called.warning {
+        envelope.say(warning);
+    }
     envelope
 }
 
-/// The answer of a tool: `{"schema", "code", "result", "message", "truncated", "cause"}`
-/// (ADR-035, decision 6; ADR-039, decision 4).
+/// The answer of a tool: `{"schema", "code", "result", "message", "truncated", "cause",
+/// "limit"}` (ADR-035, decision 6; ADR-038, decision 7; ADR-039, decision 4).
 #[derive(Debug)]
 struct Envelope {
     code: u8,
@@ -653,6 +680,8 @@ struct Envelope {
     truncated: Option<bool>,
     /// The cause of the failure, next to `result` and never inside it.
     cause: Option<Value>,
+    /// The limit that the call met, with code 6 only (ADR-038, decision 7).
+    limit: Option<Value>,
 }
 
 impl Envelope {
@@ -663,6 +692,22 @@ impl Envelope {
             messages: Vec::new(),
             truncated: None,
             cause: None,
+            limit: None,
+        }
+    }
+
+    /// The field `limit` for a failure that met a limit: the local one or that of a hub. It
+    /// stands with code 6 only (ADR-038, decision 7): a call that changed something and whose
+    /// entry failed is code 3, and its envelope carries no `limit`.
+    fn limit(&mut self, error: &Error) {
+        if self.code != 6 {
+            return;
+        }
+        if let Some(limit) = error.limit() {
+            match serde_json::from_str(&limit.json()) {
+                Ok(value) => self.limit = Some(value),
+                Err(error) => self.unreadable(&error),
+            }
         }
     }
 
@@ -742,6 +787,9 @@ impl Envelope {
         if let Some(cause) = self.cause {
             envelope["cause"] = cause;
         }
+        if let Some(limit) = self.limit {
+            envelope["limit"] = limit;
+        }
         envelope
     }
 }
@@ -751,7 +799,7 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
 
-    use stemma_api::calls::Called;
+    use stemma_api::calls::{is_write, Called};
     use stemma_core::calls::CallLogError;
     use stemma_core::refs::{LockHolder, RefError};
     use stemma_core::repository::UpdateError;
@@ -763,6 +811,7 @@ mod tests {
         let called: Called<(), Error> = Called {
             result: Err(locked()),
             unrecorded: Some(unrecorded),
+            warning: None,
         };
         answer(Ok(called), plain_code, |(), _| {}).value()
     }
@@ -803,5 +852,22 @@ mod tests {
         assert_eq!(value["code"], json!(6), "{value}");
         assert_eq!(value["cause"]["kind"], json!("locked"), "{value}");
         assert!(value["message"].as_str().unwrap().starts_with("stemma: "));
+    }
+
+    #[test]
+    fn every_tool_is_counted_in_the_class_of_adr_038() {
+        for tool in Tool::ALL {
+            // `status` is a read of ADR-038, though it takes a snapshot and so has no
+            // `readOnlyHint`; `commit` is the one write among the tools.
+            assert_eq!(
+                is_write(tool.operation()),
+                tool == Tool::Commit,
+                "{}",
+                tool.name()
+            );
+            if tool.read_only() {
+                assert!(!is_write(tool.operation()), "{}", tool.name());
+            }
+        }
     }
 }

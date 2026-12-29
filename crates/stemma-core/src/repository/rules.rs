@@ -199,6 +199,27 @@ impl Repository {
         }
     }
 
+    /// The limits of the agent interface (ADR-038, decision 6): those of the policy of the tip of
+    /// `main`, the base commit, in both modes. Without `main` or without a policy file the
+    /// defaults hold ([`crate::limit::DEFAULTS`]), as a limit of an actor is never off; a namespace
+    /// policy is not read. It reads the object store only and takes no lock.
+    ///
+    /// # Errors
+    ///
+    /// [`PolicyError::NotAFile`], [`PolicyError::Invalid`] for a file that does not parse,
+    /// [`PolicyError::Unreadable`] if an object cannot be read, and [`PolicyError::Refs`] if
+    /// `main` cannot be read.
+    pub fn limits(&self) -> Result<crate::limit::Limits, PolicyError> {
+        let main = BranchName::try_new(TARGET).expect("`main` is a branch name");
+        let Some(tip) = self.refs().branch(&main).map_err(PolicyError::Refs)? else {
+            return Ok(crate::limit::Limits::default());
+        };
+        Ok(self
+            .policy_file_at(&tip, policy::FILE_NAME)?
+            .map(|policy| policy.limits())
+            .unwrap_or_default())
+    }
+
     /// The level of the change that turns the tree of `tip` into `result`: the highest level of
     /// every file that differs, by the policy. A file that is added, removed, or changed counts
     /// with its path; a move shows as a removal and an addition, so it touches both paths.
@@ -342,13 +363,18 @@ mod tests {
 
     /// Puts a commit with these files on `main`.
     fn land(repository: &Repository, files: &[(&str, &str)]) -> CommitId {
+        land_on(repository, "main", files)
+    }
+
+    /// Puts a commit with these files on the branch, after its tip or the working-copy commit.
+    fn land_on(repository: &Repository, branch: &str, files: &[(&str, &str)]) -> CommitId {
         let mut index = Index::new();
         for (path, text) in files {
             let blob = repository.objects().put_blob(&Blob::new(*text)).unwrap();
             index.insert(*path, FileMode::File, blob).unwrap();
         }
         let tree = index.write_tree(repository.objects()).unwrap();
-        let main = name("main");
+        let main = name(branch);
         let before = repository.refs().branch(&main).unwrap();
         let parent = before.unwrap_or_else(|| repository.refs().working_copy().unwrap());
         let commit = repository
@@ -376,6 +402,30 @@ mod tests {
             )
             .unwrap();
         commit
+    }
+
+    #[test]
+    fn the_limits_come_from_the_tip_of_main_alone() {
+        use crate::limit::{Limit, Limits};
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        // Without `main`, and without a policy file on it, the defaults hold.
+        assert_eq!(repository.limits().unwrap(), Limits::default());
+        land(&repository, &[("x.txt", "x\n")]);
+        assert_eq!(repository.limits().unwrap(), Limits::default());
+        let lowered = "stemma-policy 3\nlimit actor calls 5 minute\n";
+        land(&repository, &[(".stemma-policy", lowered)]);
+        let expected = Limits::with([Limit::parse("actor calls 5 minute").unwrap()]);
+        assert_eq!(repository.limits().unwrap(), expected);
+        // A raised limit on another branch or in the working directory counts for nothing: an
+        // agent cannot raise its own limit.
+        let raised = "stemma-policy 3\nlimit actor calls 9999 minute\n";
+        land_on(&repository, "feature", &[(".stemma-policy", raised)]);
+        std::fs::write(dir.path().join(".stemma-policy"), raised).unwrap();
+        assert_eq!(repository.limits().unwrap(), expected);
+        // A file on `main` that does not parse is an error, which the caller decides about.
+        land(&repository, &[(".stemma-policy", "stemma-policy 9\n")]);
+        assert!(matches!(repository.limits(), Err(PolicyError::Invalid(_))));
     }
 
     #[test]
@@ -475,7 +525,7 @@ mod tests {
     fn an_unusable_policy_refuses_the_lease_in_both_modes_and_writes_nothing() {
         for (files, reason) in [
             (
-                vec![("x.txt", "x\n"), (".stemma-policy", "stemma-policy 3\n")],
+                vec![("x.txt", "x\n"), (".stemma-policy", "stemma-policy 4\n")],
                 "unknown version",
             ),
             (

@@ -1154,16 +1154,18 @@ Der Entwurf der Policy dieses Repositorys verankert deshalb seine Muster:
 \type{/docs/} senkt nur das Verzeichnis der Wurzel.
 
 {\bf Die Zeilen.}
-Die erste Zeile, die weder leer noch ein Kommentar ist, ist der Kopf \type{stemma-policy 1}
-oder \type{stemma-policy 2}.
+Die erste Zeile, die weder leer noch ein Kommentar ist, ist der Kopf \type{stemma-policy 1},
+\type{stemma-policy 2} oder \type{stemma-policy 3}.
 Eine andere Version oder ein fehlender Kopf macht die Datei ungültig.
 Leere Zeilen und Kommentare mit \type{\#} sind erlaubt.
-Jede weitere Zeile hat eine der neun Formen von \in{Tabelle}[tab:policy-lines].
+Jede weitere Zeile hat eine der zehn Formen von \in{Tabelle}[tab:policy-lines].
 Version 2 fügt die Zeile \type{demand-namespace-owners} hinzu, die nur in einer
 \gl{namespace-policy} wirkt (\in{Abschnitt}[sec:namespaces]).
-In einer Datei der Version 1 ist sie ungültig, und ein Programm, das nur Version 1 kennt, lehnt
-schon den Kopf der Version 2 ab:
-Keine Datei mit der neuen Zeile wird je ohne sie gelesen.
+Version 3 fügt die Zeile \type{limit} hinzu, die das Limit der Aufrufe je Akteur
+an der Agentenschnittstelle setzt (\adr{038}, \in{Abschnitt}[sec:limit-per-actor]).
+Eine Zeile einer neueren Version ist in einer Datei einer älteren Version ungültig,
+und ein Programm, das nur die ältere Version kennt, lehnt schon den Kopf der neueren ab:
+Keine Datei mit einer neuen Zeile wird je ohne sie gelesen.
 
 \startplacetable[title={Die Zeilen einer Policy-Datei},reference=tab:policy-lines]
 \startxtable[frame=off,option=stretch]
@@ -1209,11 +1211,18 @@ Zusicherung; ein letzter Name, der mit \type{debug_} beginnt, zählt nur im Debu
 \startxcell Eine Änderung, die Tests abschwächt, hat mindestens Stufe \type{N} (2 oder 3).
 \stopxcell
 \stopxrow
-\startxrow[bottomframe=on]
+\startxrow
 \startxcell \type{demand-namespace-owners} \stopxcell
-\startxcell Nur Version 2: Das Register jedes Repositorys des \gl{namespace} führt die menschlichen
-Owner des \gl[namespace-repository]{Namespace-Repositorys} als Owner
+\startxcell Ab Version 2: Das Register jedes Repositorys des \gl{namespace} führt die
+menschlichen Owner des \gl[namespace-repository]{Namespace-Repositorys} als Owner
 (nur in einer Namespace-Policy wirksam). \stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{limit BEREICH KLASSE ANZAHL FENSTER} \stopxcell
+\startxcell Ab Version 3: Die Agentenschnittstelle lässt je \type{actor} oder \type{sponsor}
+höchstens \type{ANZAHL} Aufrufe der Klasse \type{calls} oder \type{writes} im Fenster
+\type{minute} oder \type{hour} zu (1 bis 10\,000 je Minute, 1 bis 100\,000 je Stunde;
+nur in der Policy des Repositorys wirksam). \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable
@@ -1222,7 +1231,11 @@ Das Muster hat die Sprache von \adr{012}, mit einer Ausnahme:
 Der Name \type{.stemmaignore} ist erlaubt, denn \adr{004} gibt der Datei die Stufe 2.
 \type{lease}, \type{reservation}, \type{max-unverified} und \type{weakened-level} stehen
 höchstens einmal, \type{approvals} einmal je Stufe,
-\type{operation} einmal je Name und \type{assertion} einmal je Pfad (höchstens 64 Zeilen).
+\type{operation} einmal je Name, \type{assertion} einmal je Pfad (höchstens 64 Zeilen)
+und \type{limit} einmal je Bereich, Klasse und Fenster.
+Eine Zeile \type{limit} ersetzt einen Standardwert des Kerns, etwa
+\type{limit actor writes 60 minute}; ein Limit eines Akteurs lässt sich nicht abschalten,
+denn die Anzahl ist mindestens 1.
 
 {\bf Welche Policy gilt.}
 Das Gate und die Lease lesen die Policy des Basis-Commits, also der Spitze von \type{main},
@@ -1256,6 +1269,9 @@ reparieren würde; einen eigenen Reparaturweg gibt es noch nicht.
 Dieselbe Policy liefert die Werte \type{reservation} und \type{max-unverified}, die das Gate als
 Schranken anwendet (\in{Abschnitt}[sec:merge-gate]), und in der Zeile \type{lease} die Dauer der
 Lease (im Code \type{claim_lease_by_policy}).
+Auch die Limite der Agentenschnittstelle stammen aus der Policy der Spitze von \type{main};
+dort fällt eine fehlende oder ungültige Datei aber auf die Standardwerte zurück,
+denn das Limit ist eine Bremse und kein Urteil (\in{Abschnitt}[sec:limit-per-actor]).
 
 Ein Auszug aus dem Entwurf der \type{.stemma-policy} dieses Repositorys
 (er folgt der Tabelle der Pfade von \adr{004}, den Regeln 7 und 8 und \adr{014};

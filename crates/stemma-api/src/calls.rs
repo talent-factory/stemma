@@ -8,20 +8,66 @@
 //! [`CallWriter::call`] checks the log before the operation, runs it, and writes the entry after
 //! it, before the answer (decision 5). The arguments of the entry come from the request through
 //! [`Recorded`], which gives each field a class (decision 6).
+//!
+//! After the check, and before the operation, the writer counts the calls of its actor in the
+//! call log against the limits of the policy (ADR-038): a call over a limit is refused with code
+//! 6 ([`Error::Limited`]), its operation does not run, and its entry carries the line `limited`.
+//! Which operation counts as a write is fixed here ([`is_write`], ADR-038, decision 3).
 
 use std::fmt::Display;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use stemma_core::calls::{
     Argument, Binding, CallEntry, CallEntryError, CallLogError, CallOrigin, CallRecord, FsCallLog,
     ProcessId,
 };
+use stemma_core::limit::{self, Class, Exceeded, Limited, Limits};
 use stemma_core::oplog::{capture_written, OperationName};
+use stemma_core::repository::Repository;
 use stemma_core::Actor;
 
-use crate::{discover, Error};
+use crate::error::LimitMet;
+use crate::{discover, Error, TakenOver};
+
+/// The operations of the layer that count as reads for the limits (ADR-038, decision 3): the
+/// tools of the group "Reads" of ADR-035, among them the two reads that take a snapshot,
+/// `status` and `diff-working-copy`. Every other operation counts as a write, also one that a
+/// later program adds and this one does not know, until its slice names its class here.
+const READS: [&str; 6] = [
+    "status",
+    "diff-working-copy",
+    "log",
+    "op-log",
+    "op-calls",
+    "pr-show",
+];
+
+/// Whether the operation of the layer counts as a write for the limits (ADR-038, decision 3).
+#[must_use]
+pub fn is_write(operation: &str) -> bool {
+    !READS.contains(&operation)
+}
+
+/// The failure of an operation, as far as its entry in the call log records it.
+pub trait Failed {
+    /// Whether a hub answered the call with 429 and the failure is code 6 (ADR-038, decision 8):
+    /// the entry carries the line `limited hub`.
+    fn hub_limited(&self) -> bool;
+}
+
+impl Failed for Error {
+    fn hub_limited(&self) -> bool {
+        matches!(self.limit(), Some(LimitMet::Hub(_)))
+    }
+}
+
+impl Failed for Box<TakenOver<Error>> {
+    fn hub_limited(&self) -> bool {
+        self.result.hub_limited()
+    }
+}
 
 /// A request whose call the call log records: the name of the operation of the layer and the
 /// class of every field (ADR-037, decision 6; ADR-038, decision 3).
@@ -123,6 +169,9 @@ pub struct Called<T, E> {
     /// changed nothing keeps its own code, and this is only part of its message
     /// ([`Error::CallLog`]), which the caller has to show with the failure.
     pub unrecorded: Option<Error>,
+    /// A warning that belongs to the answer: the limits of the policy could not be read, so the
+    /// defaults held for this call (ADR-038, decision 6). The caller shows it with the answer.
+    pub warning: Option<String>,
 }
 
 impl<T, E> Called<T, E> {
@@ -141,6 +190,8 @@ impl<T, E> Called<T, E> {
 pub struct CallWriter {
     log: FsCallLog,
     origin: CallOrigin,
+    /// The directory that the writer was opened for, from which the policy is read per call.
+    dir: PathBuf,
 }
 
 impl CallWriter {
@@ -166,6 +217,7 @@ impl CallWriter {
                 binding,
                 worktree: repository.worktree_name().map(str::to_owned),
             },
+            dir: dir.to_owned(),
         })
     }
 
@@ -176,10 +228,15 @@ impl CallWriter {
 
     /// Runs one call (ADR-037, decision 5). Before the operation runs, the log is checked: damage
     /// refuses the call with code 5, a failure of the storage with code 1, and the operation does
-    /// not run, also for a write. After the operation, and before the answer, the entry is written
-    /// with the arguments of the request, the code that `code` gives for the outcome, the
-    /// duration, and the numbers of the entries of the operation log that the operation wrote,
-    /// as the core reports them ([`capture_written`]).
+    /// not run, also for a write. Then the calls of the actor are counted against the limits
+    /// (ADR-038, decision 2): a call over a limit writes its entry with code 6 and the line
+    /// `limited`, and is refused with [`Error::Limited`] without running. Damage that the count
+    /// finds in the entries of the window refuses the call as well ([`Error::LimitCount`]).
+    ///
+    /// After the operation, and before the answer, the entry is written with the arguments of the
+    /// request, the code that `code` gives for the outcome, the duration, and the numbers of the
+    /// entries of the operation log that the operation wrote, as the core reports them
+    /// ([`capture_written`]).
     ///
     /// If the entry cannot be written although the check passed: an operation that changed
     /// something is answered with its result or failure and code 3 ([`Called::unrecorded`]); it
@@ -191,8 +248,10 @@ impl CallWriter {
     ///
     /// # Errors
     ///
-    /// [`Error::CallLog`] if the check fails, or if the entry of a read cannot be written.
-    pub fn call<R: Recorded, T, E>(
+    /// [`Error::CallLog`] if the check fails or the entry of a read cannot be written,
+    /// [`Error::LimitCount`] if the call log cannot be read for the count, and
+    /// [`Error::Limited`] for a call over a limit.
+    pub fn call<R: Recorded, T, E: Failed>(
         &self,
         request: &R,
         code: impl FnOnce(&Result<T, E>) -> u8,
@@ -200,18 +259,55 @@ impl CallWriter {
     ) -> Result<Called<T, E>, Error> {
         let start = Instant::now();
         self.log.check().map_err(Error::CallLog)?;
+        let (exceeded, warning) = self.exceeded(R::OPERATION)?;
+        if let Some(exceeded) = exceeded {
+            let limited = Some(Limited::Local(exceeded.limit()));
+            let recorded =
+                arguments_of(request)
+                    .map_err(CallLogError::Entry)
+                    .and_then(|arguments| {
+                        self.append(R::OPERATION, arguments, 6, limited, start, Vec::new())
+                    });
+            let unrecorded = match recorded {
+                Ok(_) => None,
+                Err(error @ CallLogError::NotFlushed { .. }) => {
+                    // A warning that cannot be written is dropped on purpose, as below.
+                    let _ = writeln!(io::stderr(), "stemma: warning: {error}");
+                    None
+                }
+                Err(error) => Some(error),
+            };
+            return Err(Error::Limited {
+                exceeded,
+                unrecorded,
+                warning,
+            });
+        }
         let (result, written) = capture_written(|| run(request));
         let answered = code(&result);
+        let limited = result
+            .as_ref()
+            .err()
+            .filter(|failure| failure.hub_limited())
+            .map(|_| Limited::Hub);
         let recorded = arguments_of(request)
             .map_err(CallLogError::Entry)
             .and_then(|arguments| {
-                self.append(R::OPERATION, arguments, answered, start, written.clone())
+                self.append(
+                    R::OPERATION,
+                    arguments,
+                    answered,
+                    limited,
+                    start,
+                    written.clone(),
+                )
             });
         let error = match recorded {
             Ok(_) => {
                 return Ok(Called {
                     result,
                     unrecorded: None,
+                    warning,
                 })
             }
             // The entry is in place, with the code of this answer; only its flush is not known.
@@ -224,6 +320,7 @@ impl CallWriter {
                 return Ok(Called {
                     result,
                     unrecorded: None,
+                    warning,
                 });
             }
             Err(error) => error,
@@ -232,6 +329,7 @@ impl CallWriter {
             return Ok(Called {
                 result,
                 unrecorded: Some(Error::CallNotRecorded(error)),
+                warning,
             });
         }
         match result {
@@ -239,6 +337,7 @@ impl CallWriter {
             Err(failure) => Ok(Called {
                 result: Err(failure),
                 unrecorded: Some(Error::CallLog(error)),
+                warning,
             }),
         }
     }
@@ -251,8 +350,55 @@ impl CallWriter {
     ///
     /// [`Error::CallLog`] if the entry cannot be written.
     pub fn unparsed(&self, operation: &str, start: Instant) -> Result<CallEntry, Error> {
-        self.append(operation, Vec::new(), 2, start, Vec::new())
+        self.append(operation, Vec::new(), 2, None, start, Vec::new())
             .map_err(Error::CallLog)
+    }
+
+    /// The limit that a call of `operation` by the actor of the writer would exceed now, counted
+    /// from the call log back to the start of the longest window (ADR-038, decision 2), and the
+    /// warning if the limits of the policy could not be read.
+    fn exceeded(&self, operation: &str) -> Result<(Option<Exceeded>, Option<String>), Error> {
+        let (limits, warning) = self.limits();
+        let now = now();
+        let after = now.saturating_sub(i64::from(limits.longest().seconds()));
+        let entries = match self.log.recent(after) {
+            Ok(entries) => entries,
+            Err(error) => return Err(Error::LimitCount { error, warning }),
+        };
+        let class = if is_write(operation) {
+            Class::Writes
+        } else {
+            Class::Calls
+        };
+        let exceeded = limit::exceeded(
+            &limits,
+            &self.origin.actor,
+            class,
+            now,
+            &entries,
+            |operation| is_write(operation.as_str()),
+        );
+        Ok((exceeded, warning))
+    }
+
+    /// The limits of the policy of the base commit, read for every call (ADR-038, decision 6). A
+    /// policy that cannot be read leaves the defaults in force, with a warning that the answer
+    /// carries: the limit of an actor is never off, and a read is not refused for a policy that
+    /// only the operations that it judges need.
+    fn limits(&self) -> (Limits, Option<String>) {
+        let read = Repository::discover(&self.dir)
+            .map_err(|error| error.to_string())
+            .and_then(|found| found.repository.limits().map_err(|error| error.to_string()));
+        match read {
+            Ok(limits) => (limits, None),
+            Err(error) => (
+                Limits::default(),
+                Some(format!(
+                    "warning: the limits of the policy cannot be read, so the defaults hold: \
+                     {error}"
+                )),
+            ),
+        }
     }
 
     fn append(
@@ -260,6 +406,7 @@ impl CallWriter {
         operation: &str,
         arguments: Vec<Argument>,
         code: u8,
+        limited: Option<Limited>,
         start: Instant,
         oplog: Vec<u64>,
     ) -> Result<CallEntry, CallLogError> {
@@ -281,6 +428,7 @@ impl CallWriter {
                 duration_ms,
                 oplog,
             )
+            .map(|record| record.with_limited(limited))
         })
     }
 }
@@ -868,6 +1016,230 @@ mod tests {
             remote: Some(origin()),
         };
         assert_eq!(listed(&show), expected);
+    }
+
+    #[test]
+    fn the_reads_of_adr_038_are_reads_and_every_other_operation_a_write() {
+        use crate::network::FetchRequest;
+        use crate::push::PushRequest;
+        use crate::statements::{PrShowRequest, PrSubmitRequest};
+        use crate::status::StatusRequest;
+        for read in [
+            StatusRequest::OPERATION,
+            LogRequest::OPERATION,
+            crate::op_log::OpLogRequest::OPERATION,
+            OpCallsRequest::OPERATION,
+            PrShowRequest::OPERATION,
+            "diff-working-copy",
+        ] {
+            assert!(!is_write(read), "{read}");
+        }
+        for write in [
+            CommitRequest::OPERATION,
+            PushRequest::OPERATION,
+            FetchRequest::OPERATION,
+            PrSubmitRequest::OPERATION,
+            "branch-create",
+            "a-tool-of-a-later-program",
+        ] {
+            assert!(is_write(write), "{write}");
+        }
+    }
+
+    #[test]
+    fn a_call_over_the_limit_does_not_run_and_writes_the_line_limited() {
+        let dir = repository();
+        let writer = writer(&dir);
+        // The default of 30 writes per minute, filled by calls of the same agent in another
+        // process; the entries of another actor do not count.
+        let log = FsCallLog::new(dir.0.join(".stemma"));
+        let other = CallOrigin {
+            process: ProcessId::from_bytes([9; 16]),
+            ..writer.origin().clone()
+        };
+        let stranger = CallOrigin {
+            actor: Actor::agent("codex-1", "gpt", "1", "daniel").unwrap(),
+            ..other.clone()
+        };
+        let record = |origin: &CallOrigin| {
+            CallRecord::new(
+                origin,
+                now(),
+                OperationName::try_new("commit").unwrap(),
+                Vec::new(),
+                0,
+                1,
+                Vec::new(),
+            )
+            .unwrap()
+        };
+        for _ in 0..29 {
+            log.append(record(&other)).unwrap();
+            log.append(record(&stranger)).unwrap();
+        }
+        let before = entries(&dir).len();
+        let called = writer
+            .call(&commit_request(&dir), commit_code, commit::commit)
+            .unwrap();
+        assert_eq!(called.code(commit_code), 0);
+        log.append(record(&other)).unwrap();
+        let refused = writer
+            .call(&commit_request(&dir), commit_code, commit::commit)
+            .unwrap_err();
+        assert_eq!(refused.code(), 6);
+        let Some(LimitMet::Local(exceeded)) = refused.limit() else {
+            panic!("{refused}");
+        };
+        assert_eq!(exceeded.limit().to_string(), "actor writes 30 minute");
+        assert!(
+            refused
+                .to_string()
+                .starts_with("limit reached: 30 writes per minute for agent claude-1; retry in "),
+            "{refused}"
+        );
+        let json = refused.limit().unwrap().json();
+        assert!(
+            json.starts_with(
+                r#"{"scope":"actor","class":"writes","allowed":30,"window":60,"retry_after":"#
+            ),
+            "{json}"
+        );
+        let all = entries(&dir);
+        assert_eq!(all.len(), before + 3);
+        let last = all.last().unwrap();
+        assert_eq!(last.code(), 6);
+        assert_eq!(
+            last.limited().map(|l| l.to_string()).as_deref(),
+            Some("actor writes 30 minute")
+        );
+        assert!(last.oplog().is_empty());
+        assert_eq!(last.arguments().len(), 1);
+        let line = op_calls::json(last);
+        assert!(
+            line.contains("\"code\":6,\"limited\":\"actor writes 30 minute\",\"duration_ms\":"),
+            "{line}"
+        );
+        let passed = op_calls::json(&all[all.len() - 2]);
+        assert!(passed.contains("\"limited\":null,"), "{passed}");
+        // A read passes: the writes do not limit it, and 120 calls are far.
+        let read = writer
+            .call(&log_request(&dir), plain, history::log)
+            .unwrap();
+        assert_eq!(read.code(plain), 0);
+    }
+
+    #[test]
+    fn damage_in_the_window_refuses_the_call_without_an_entry() {
+        let dir = repository();
+        let writer = writer(&dir);
+        for _ in 0..4 {
+            let read = writer
+                .call(&log_request(&dir), plain, history::log)
+                .unwrap();
+            assert_eq!(read.code(plain), 0);
+        }
+        // The second entry is changed; the check before the call reads the tip and its link to
+        // the third entry, so it passes, and only the count meets the broken link.
+        let path = dir
+            .0
+            .join(".stemma")
+            .join("calls")
+            .join(format!("{:012}", 2));
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replacen("operation log", "operation status", 1)).unwrap();
+        let calls = dir.0.join(".stemma").join("calls");
+        let files = || fs::read_dir(&calls).unwrap().count();
+        let before = (
+            files(),
+            format!("{:?}", history::log(&log_request(&dir)).unwrap()),
+        );
+        let refused = writer
+            .call(&commit_request(&dir), commit_code, commit::commit)
+            .unwrap_err();
+        assert!(matches!(refused, Error::LimitCount { .. }), "{refused}");
+        assert_eq!(refused.code(), 5);
+        assert_eq!(refused.limit(), None);
+        assert!(
+            refused.to_string().contains("stemma op prune-calls"),
+            "{refused}"
+        );
+        // No entry was written, and the operation did not run.
+        assert_eq!(
+            (
+                files(),
+                format!("{:?}", history::log(&log_request(&dir)).unwrap())
+            ),
+            before
+        );
+    }
+
+    fn plain<T>(result: &Result<T, Error>) -> u8 {
+        result.as_ref().map_or_else(Error::code, |_| 0)
+    }
+
+    #[test]
+    fn a_429_of_a_hub_writes_the_line_limited_hub_and_counts() {
+        let dir = repository();
+        let writer = writer(&dir);
+        let failed = writer
+            .call(&log_request(&dir), plain, |_| -> Result<(), Error> {
+                Err(crate::network::NetworkError::of_kind(
+                    "the hub limits the requests",
+                    stemma_core::failure::FailureKind::Locked,
+                )
+                .with_hub_limit(Some(12))
+                .into())
+            })
+            .unwrap();
+        let error = failed.result.as_ref().unwrap_err();
+        assert_eq!(error.code(), 6);
+        assert_eq!(
+            error.limit().unwrap().json(),
+            r#"{"scope":"hub","retry_after":12}"#
+        );
+        let last = entries(&dir).pop().unwrap();
+        assert_eq!(last.limited(), Some(Limited::Hub));
+        assert_eq!(last.code(), 6);
+        // Without `Retry-After`, the field has no wait; with another code, there is no limit.
+        let bare =
+            crate::network::NetworkError::of_kind("x", stemma_core::failure::FailureKind::Locked)
+                .with_hub_limit(None);
+        assert_eq!(
+            Error::from(bare).limit().unwrap().json(),
+            r#"{"scope":"hub"}"#
+        );
+        let damaged =
+            crate::network::NetworkError::of_kind("x", stemma_core::failure::FailureKind::Damaged)
+                .with_hub_limit(Some(3));
+        assert_eq!(Error::from(damaged).limit(), None);
+    }
+
+    #[test]
+    fn a_policy_that_cannot_be_read_leaves_the_defaults() {
+        let dir = repository();
+        let writer = writer(&dir);
+        assert_eq!(writer.limits(), (Limits::default(), None));
+        let repository = Repository::open(&dir.0).unwrap();
+        fs::write(
+            dir.0.join(".stemma-policy"),
+            "stemma-policy 3\nlimit actor calls 5 minute\n",
+        )
+        .unwrap();
+        repository
+            .track(&[".stemma-policy".to_owned()], &agent(), &AllowAll)
+            .unwrap();
+        let _policy = repository.commit("policy", &agent(), &AllowAll).unwrap();
+        // A changed limit acts from the next request.
+        let (limits, warning) = writer.limits();
+        assert_eq!(warning, None);
+        assert!(limits
+            .iter()
+            .any(|limit| limit.to_string() == "actor calls 5 minute"));
+        fs::write(dir.0.join(".stemma-policy"), "stemma-policy 9\n").unwrap();
+        let _broken = repository.commit("broken", &agent(), &AllowAll).unwrap();
+        let (limits, warning) = writer.limits();
+        assert_eq!(limits, Limits::default());
+        assert!(warning.is_some_and(|warning| warning.contains("the defaults hold")));
     }
 
     #[test]

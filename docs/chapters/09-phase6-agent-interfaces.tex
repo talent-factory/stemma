@@ -27,8 +27,9 @@ und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}),
 und aus \adr{039} die Ursachenangabe in der Schicht, mit \type{--json} in der Kommandozeile
 und im Umschlag des Servers.
 Gebaut ist der MCP-Server \type{stemma-mcp} mit seinen Prüfungen beim Start
-und den ersten fünf Werkzeugen (\adr{035}).
-Die übrigen Entscheidungen stehen in \adr{036}, \adr{038} und \adr{040}
+und den ersten fünf Werkzeugen (\adr{035}),
+und das Aufruflimit, das er vor jeder Operation aus dem Aufrufprotokoll zählt (\adr{038}).
+Die übrigen Entscheidungen stehen in \adr{036} und \adr{040}
 im Status \quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
 auch wo der Server eine Prüfung beim Start aus ihnen schon macht.
 Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
@@ -399,6 +400,10 @@ und er liest das Ende des Logs.
 Bleibt die Sperre gehalten, endet der Aufruf mit Exit-Code 6, bevor die Operation läuft.
 Eine Spitze vor dem Log oder ein gebrochenes Glied ist ein Schaden:
 Der Aufruf endet mit Exit-Code 5, und die Operation läuft nicht.
+\item Er zählt die Aufrufe des Akteurs gegen das Aufruflimit
+(\in{Abschnitt}[sec:limit-per-actor]).
+Ist ein Limit erreicht, schreibt er den Eintrag mit Exit-Code 6 und der Zeile \type{limited}
+und antwortet, ohne dass die Operation läuft.
 \item Die Operation läuft.
 \item Danach, vor der Antwort, schreibt der Server den Eintrag unter einer eigenen Sperre,
 \type{calls.lock}, nicht unter der Sperre der Referenzen.
@@ -410,7 +415,8 @@ oder ein gelungener Aufruf einer Operation, die auch ohne solchen Eintrag änder
 etwa eine Erklärung an einen Hub sendet.
 \stopitemize
 
-Das Protokoll nennt also nie eine Operation als gelaufen, die nicht lief,
+Das Protokoll nennt also nie eine Operation als gelaufen, die nicht lief
+(ein Eintrag mit \type{limited actor} oder \type{limited sponsor} sagt, dass sie nicht lief),
 ein Lesen wird erst beantwortet, wenn es festgehalten ist,
 und ein Prozess, der zwischen Operation und Eintrag stoppt, hinterlässt keinen Eintrag;
 ein Schreibvorgang steht dann noch im Operation Log.
@@ -442,6 +448,11 @@ code 0
 duration-ms 42
 oplog 418-419
 \stoptyping
+
+Nach \type{code} steht für einen Aufruf, der an ein Limit stiess, die Zeile \type{limited}:
+\type{limited actor writes 30 minute} für das Aufruflimit des Servers, das die Operation
+nicht laufen liess, und \type{limited hub} für einen Aufruf, den ein Hub mit 429 beantwortete
+(\in{Abschnitt}[sec:limit-per-actor]).
 
 Der Eintrag trennt, was der Server weiss, von dem, was der Agent angibt.
 Nummer, Zeit, Dauer, Operation, Exit-Code und die Nummern der Einträge des Operation Log,
@@ -517,7 +528,10 @@ bis ein Mensch es kürzt oder repariert; die Kommandozeile arbeitet weiter.
 
 \section[sec:limit-per-actor]{Das Aufruflimit}
 
-Dieser Abschnitt beschreibt einen Vorschlag (\adr{038}).
+Die Entscheidung ist angenommen (\adr{038}).
+Gebaut ist die Zählung im Schreiber des Aufrufprotokolls in \type{stemma-api},
+die Grenzen und Vorgaben im Kern (\type{limit.rs}) und das Feld \type{limit} im Umschlag
+des Servers.
 Ein lokales Limit kann einen Agenten nicht aufhalten, der Schaden will:
 Er läuft als der Betriebssystembenutzer, erreicht die Kommandozeile
 und kann den Server im offenen Modus unter einem anderen Namen starten.
@@ -527,15 +541,33 @@ oder einen Hub abfragt und so das Operation Log füllt und Kosten verursacht.
 Das Aufruflimit ist deshalb eine Bremse, keine Grenze.
 
 Der Server zählt aus dem Aufrufprotokoll und hält keinen eigenen Zähler.
-Vor einer Operation liest er die Einträge von der Spitze rückwärts,
-bis ihre Zeit vor dem längsten Fenster liegt, und zählt die Einträge des Akteurs
-in jedem Fenster.
+Ein Fenster von $w$ Sekunden enthält die Einträge, deren Zeit $t$ in $(\mathit{now}-w,
+\mathit{now}]$ liegt; ein Eintrag, der genau $w$ Sekunden alt ist, hat es verlassen.
+
+\startitemize[n]
+\item Nach der Prüfung des Protokolls liest der Server die \gl{policy} der Spitze von
+\type{main} und daraus die Limite;
+ohne Datei, ohne \type{main} oder bei einer ungültigen Datei gelten die Vorgaben,
+im letzten Fall mit einer Warnung in der Meldung der Antwort.
+\item Er liest die Einträge von der Spitze rückwärts,
+bis ihre Zeit vor dem längsten Fenster liegt, und prüft dabei jedes Glied der Kette.
+\item Er zählt in jedem Fenster die Einträge des Akteurs, nach Art und Kennung der Akteurszeile;
+Modell, Session und Sponsor trennen nicht.
+Ein Limit der Schreibvorgänge fragt er nur für einen Schreibvorgang.
+\item Ist die Zählung eines Limits so gross wie das Limit, weist er den Aufruf ab.
+\stopitemize
+
 Gezählt werden alle Aufrufe, auch gescheiterte, und darunter die schreibenden;
 \type{status} und \type{diff_working_copy} zählen als Lesen.
+Welche Operation ein Schreibvorgang ist, legt die Schicht fest;
+eine Operation, die sie nicht kennt, zählt als Schreibvorgang.
 Ein Aufruf, den das Limit selbst abgewiesen hat, zählt nicht,
 sonst würde ein Agent, der zu früh wiederholt, sein eigenes Fenster verschieben.
-Zwei Prozesse desselben Akteurs in zwei Worktrees zählen zusammen,
+Ein Aufruf, den ein Hub mit 429 abwies, zählt, denn er lief.
+Nichts bleibt im Prozess: Ein neu gestarteter Server zählt weiter,
+und zwei Prozesse desselben Akteurs in zwei Worktrees zählen zusammen,
 weil sie ein Aufrufprotokoll teilen.
+Ein geändertes Limit wirkt ab der nächsten Anfrage, deren Basis-Commit es enthält.
 
 \startplacetable[title={Die Vorgaben des Aufruflimits},reference=tab:limit-defaults]
 \startxtable[frame=off,option=stretch]
@@ -581,14 +613,28 @@ Der Umschlag bekommt dafür ein Feld \type{limit}:
            "retry_after": 12}}
 \stoptyping
 
-\type{retry_after} sind die Sekunden, bis die Zählung des Fensters wieder unter dem Limit liegt.
+\type{allowed} ist die Zahl, die das Limit im Fenster zulässt, \type{window} das Fenster in
+Sekunden.
+\type{retry_after} sind die ganzen Sekunden, mindestens eine,
+bis die Zählung des Fensters wieder unter dem Limit liegt:
+Zählt das Fenster $c$ Einträge bei einem Limit $a$, muss der Eintrag an der Stelle
+$c - a + 1$ vom ältesten her das Fenster verlassen; liegt er bei $t$,
+ist die Wartezeit $t + w - \mathit{now}$.
+Nach einer Überschreitung durch gleichzeitige Aufrufe
+ist das ein späterer Eintrag als der älteste.
+Sind mehrere Limite erreicht, nennt das Feld jenes mit der längsten Wartezeit,
+und die Meldung und die Zeile \type{limited} nennen dasselbe.
 Begrenzt ein Hub eine Anfrage mit dem HTTP-Status 429,
 antwortet ein Werkzeug in derselben Form, mit \type{"scope": "hub"}
-und den Sekunden aus \type{Retry-After}.
+und den Sekunden aus \type{Retry-After}, falls der Hub sie nennt;
+die anderen Felder fehlen, denn der Hub sagt nicht mehr.
+Ein Status 503 mit \type{Retry-After} ist ein beschäftigter Hub, kein Limit,
+und behält Exit-Code 6 ohne das Feld.
 Haben \type{pr_open}, \type{pr_approve}, \type{pr_close} oder \type{check_record}
 ihren Eintrag und ihre Erklärung vor dem Senden schon geschrieben,
 nennt \type{retry_tool} das Werkzeug \type{pr_submit},
-damit das Modell nicht einen zweiten Pull Request öffnet.
+damit das Modell nicht einen zweiten Pull Request öffnet;
+das Feld kommt mit diesen Werkzeugen.
 
 \startinfobox
 {\bf Wie weit das Limit trägt.}
@@ -599,7 +645,16 @@ Ein Eintrag mit einer Zeit nach der Prüfung, etwa nach einer zurückgestellten 
 zählt nicht.
 Die Kommandozeile hat kein Limit: Sie schreibt kein Aufrufprotokoll,
 und ein Mensch an der Kommandozeile ist nicht die Schleife, für die das Limit gedacht ist.
+Ein Aufruf, dessen Argumente nicht zum Werkzeug passen, schreibt seinen Eintrag mit Exit-Code 2
+und zählt, wird aber nicht gegen das Limit geprüft, denn er führt keine Operation aus.
 \stopinfobox
+
+{\bf Die Kosten der Zählung.}
+Ein Aufruf liest das Protokoll bis zum Beginn der letzten Stunde zurück,
+dazu das Verzeichnis \type{calls/}: $O(n + k)$ für $n$ Einträge im Verzeichnis und
+$k$ Einträge der letzten Stunde aller Akteure, jeder eine kleine Datei.
+\adr{038} hält die gemessenen Zeiten fest;
+ein eigener Zähler neben dem Protokoll ist der Auslöser, falls sie zu hoch werden.
 
 \section[sec:parallel-agents]{Parallele Agenten und ihre Konflikte}
 
@@ -795,7 +850,7 @@ Lesen und Vorschau schreiben nichts in die Aufzeichnung.
 \section[sec:phase6-open]{Offene Fragen}
 
 \startitemize
-\item Die Annahme von \adr{036}, \adr{038} und \adr{040}.
+\item Die Annahme von \adr{036} und \adr{040}.
 Bis dahin sind die Abschnitte zu ihnen ein Vorschlag.
 \item Die übrigen 23 Werkzeuge der ersten Liste, je mit dem Objekt ihres Befehls
 und, für eine Liste, mit \type{--limit} der Kommandozeile.

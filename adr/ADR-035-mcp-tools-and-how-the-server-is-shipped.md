@@ -23,6 +23,8 @@ and `remote_list` wait for the option `--limit` of their commands (decision 8). 
 (accepted on 2026-12-29) amends decision 6 in one point: the envelope of a failure that has a
 cause carries it in the field `cause`, next to `result` and never inside it (ADR-039, decisions
 3 and 4; STEMMA-489).
+ADR-038 (accepted on 2026-12-29) amends decision 6 in one point: the envelope gains the field
+`limit`, present only with code 6 after a limit per actor or a 429 of a hub.
 
 ## Context
 

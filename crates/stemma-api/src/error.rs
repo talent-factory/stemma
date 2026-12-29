@@ -13,6 +13,7 @@ use std::fmt;
 use stemma_core::calls::CallLogError;
 use stemma_core::failure::{Classify, FailureKind};
 use stemma_core::history::HistoryError;
+use stemma_core::limit::Exceeded;
 use stemma_core::oplog::{EntryHash, OpLogError};
 use stemma_core::refs::{BranchName, RefError};
 use stemma_core::repository::{
@@ -24,9 +25,10 @@ use stemma_core::ActorParseError;
 
 use crate::anchor::Anchor;
 use crate::cause::{self, Cause};
-use crate::network::NetworkError;
+use crate::network::{HubLimit, NetworkError};
 use crate::review::ReviewError;
 use crate::{escape_path, ACTOR_ENV};
+use stemma_core::limit::Limited;
 
 /// Why an operation fails.
 #[derive(Debug)]
@@ -186,6 +188,71 @@ pub enum Error {
     /// but the storage failed in a later step, 5 for damage (also after the start, as a second
     /// run does not repair it), 6 for a lock that stays held, and 1 otherwise.
     PruneCalls(CallLogError),
+    /// A limit of the agent interface is reached (ADR-038, decision 7): code 6, and the operation
+    /// did not run. The entry of the refused call carries the line `limited`; if it could not be
+    /// written, the failure of the call log is part of the message, and the code stays 6.
+    Limited {
+        /// The limit and when a later call can pass it.
+        exceeded: Exceeded,
+        /// The failure to write the entry of the refused call, if it failed.
+        unrecorded: Option<CallLogError>,
+        /// The warning that the limits of the policy could not be read, so the defaults held.
+        warning: Option<String>,
+    },
+    /// The call log could not be read to count the calls against the limits (ADR-038,
+    /// decision 2): code 5 for damage in the entries of the window, 1 otherwise. The operation
+    /// did not run.
+    LimitCount {
+        /// Why the call log could not be read.
+        error: CallLogError,
+        /// The warning that the limits of the policy could not be read, so the defaults held.
+        warning: Option<String>,
+    },
+}
+
+/// The limit that a call met, as [`Error::limit`] gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitMet<'a> {
+    /// The local limit refused the call before its operation (ADR-038, decision 7).
+    Local(&'a Exceeded),
+    /// A hub answered the call with 429 (ADR-038, decision 8).
+    Hub(&'a HubLimit),
+}
+
+impl LimitMet<'_> {
+    /// The limit as the line `limited` of the entry names it.
+    #[must_use]
+    pub fn limited(&self) -> Limited {
+        match self {
+            Self::Local(exceeded) => Limited::Local(exceeded.limit()),
+            Self::Hub(_) => Limited::Hub,
+        }
+    }
+
+    /// The field `limit` of the envelope of a tool (ADR-038, decisions 7 and 8): for the local
+    /// limit `scope`, `class`, `allowed`, `window` in seconds, and `retry_after`; for a hub
+    /// `scope` and, if the hub gave `Retry-After` in seconds, `retry_after`.
+    #[must_use]
+    pub fn json(&self) -> String {
+        match self {
+            Self::Local(exceeded) => {
+                let limit = exceeded.limit();
+                format!(
+                    "{{\"scope\":\"{}\",\"class\":\"{}\",\"allowed\":{},\"window\":{},\
+                     \"retry_after\":{}}}",
+                    limit.scope().word(),
+                    limit.class().word(),
+                    limit.count(),
+                    limit.window().seconds(),
+                    exceeded.retry_after()
+                )
+            }
+            Self::Hub(hub) => match hub.retry_after {
+                Some(seconds) => format!("{{\"scope\":\"hub\",\"retry_after\":{seconds}}}"),
+                None => "{\"scope\":\"hub\"}".to_owned(),
+            },
+        }
+    }
 }
 
 /// The exit code of a failure of the given kind (ADR-018): 6 if a lock is held, 5 if the repository
@@ -224,6 +291,18 @@ impl Error {
             | Self::Rebase(RebaseError::Snapshot(error))
             | Self::Merge(MergeBranchError::Snapshot(error))
             | Self::ApplyPurge(ApplyPurgeError::Snapshot(error)) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// The limit that the call met (ADR-038, decisions 7 and 8): the local one, which refused it
+    /// before its operation, or the one of a hub, which answered 429. `None` for every other
+    /// failure; a 429 of a hub is named only with code 6.
+    #[must_use]
+    pub fn limit(&self) -> Option<LimitMet<'_>> {
+        match self {
+            Self::Limited { exceeded, .. } => Some(LimitMet::Local(exceeded)),
+            Self::Network(error) => error.hub_limit().map(LimitMet::Hub),
             _ => None,
         }
     }
@@ -329,6 +408,8 @@ impl Error {
             Self::LogRefs(error) => by_kind(error.kind()),
             Self::OpLog(error) => by_kind(error.kind()),
             Self::CallLog(error) => by_kind(error.kind()),
+            Self::Limited { .. } => 6,
+            Self::LimitCount { error, .. } => by_kind(error.kind()),
             Self::PruneCalls(error) => by_kind(error.kind()),
             Self::OpLogUnchecked { .. } => by_kind(FailureKind::Damaged),
             Self::OpLogRefs(error) => by_kind(error.kind()),
@@ -438,6 +519,41 @@ impl fmt::Display for Error {
             Self::FollowPurge(error) => error.fmt(f),
             Self::OpLog(error) => error.fmt(f),
             Self::CallLog(error) | Self::PruneCalls(error) => error.fmt(f),
+            Self::Limited {
+                exceeded,
+                unrecorded,
+                warning,
+            } => {
+                exceeded.fmt(f)?;
+                if let Some(error) = unrecorded {
+                    write!(
+                        f,
+                        "; the refused call was not recorded in the call log: {error}"
+                    )?;
+                }
+                if let Some(warning) = warning {
+                    write!(f, "\nstemma: {warning}")?;
+                }
+                Ok(())
+            }
+            Self::LimitCount { error, warning } => {
+                write!(
+                    f,
+                    "the call log cannot be read to count the calls against the limit per actor \
+                     (ADR-038), so the call did not run: {error}"
+                )?;
+                if error.kind() == FailureKind::Damaged {
+                    write!(
+                        f,
+                        "; `stemma op calls` shows the damage, and a human repairs it or prunes \
+                         the log with `stemma op prune-calls`"
+                    )?;
+                }
+                if let Some(warning) = warning {
+                    write!(f, "\nstemma: {warning}")?;
+                }
+                Ok(())
+            }
             Self::CallNotRecorded(error) => write!(
                 f,
                 "the operation ran and may have changed the repository or a hub, but its call was \
