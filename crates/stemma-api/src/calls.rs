@@ -35,13 +35,23 @@ use crate::{discover, Error, TakenOver};
 /// tools of the group "Reads" of ADR-035, among them the two reads that take a snapshot,
 /// `status` and `diff-working-copy`. Every other operation counts as a write, also one that a
 /// later program adds and this one does not know, until its slice names its class here.
-const READS: [&str; 6] = [
+const READS: [&str; 15] = [
     "status",
     "diff-working-copy",
     "log",
     "op-log",
     "op-calls",
     "pr-show",
+    // The reads without a snapshot of STEMMA-137.
+    "op-verify",
+    "branch-list",
+    "tag-list",
+    "worktree-list",
+    "remote-list",
+    "lease-show",
+    "pr-list",
+    "check-list",
+    "diff-commits",
 ];
 
 /// Whether the operation of the layer counts as a write for the limits (ADR-038, decision 3).

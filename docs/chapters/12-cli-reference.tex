@@ -6731,7 +6731,7 @@ ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag 
 Limite der Policy der Spitze von \type{main} (\in{Abschnitt}[sec:limit-per-actor]).
 Ohne Zeile \type{limit} gelten 120 Aufrufe je Minute und 2400 je Stunde,
 davon 30 und 300 Schreibvorgänge, je Akteur;
-\type{log}, \type{op_log}, \type{status} und \type{pr_show} zählen als Lesen.
+Jedes Werkzeug ausser \type{commit} zählt als Lesen, auch \type{status}.
 Ein Aufruf über einem Limit läuft nicht, antwortet mit Code 6 und dem Feld \type{limit},
 und sein Eintrag trägt die Zeile \type{limited}:
 
