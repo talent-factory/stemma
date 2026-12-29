@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use stemma_core::calls::{Binding, ProcessId};
 use stemma_core::register::{Identity, Mode, ModeError};
+use stemma_core::signature::{prove_possession, PossessionError, SshKeygen};
 use stemma_core::{Actor, ActorRef};
 
 use crate::calls::CallWriter;
@@ -97,6 +98,16 @@ pub enum StartError {
         /// The SSH fingerprint of the key.
         fingerprint: String,
     },
+    /// In an enforcing repository, the server cannot prove that it holds the private part of the
+    /// key, for example because it was given only a `.pub` file (ADR-036, decision 8).
+    KeyNotHeld {
+        /// The actor.
+        actor: Box<Actor>,
+        /// The SSH fingerprint of the key.
+        fingerprint: String,
+        /// Why the probe failed.
+        reason: Box<PossessionError>,
+    },
     /// The owner of the working copy cannot be read.
     Owner(String),
     /// Another actor owns the working copy, and the server is not read-only (ADR-039, decision 2).
@@ -156,6 +167,17 @@ impl fmt::Display for StartError {
                 "the repository enforces its register, and the key {fingerprint} is no active \
                  key of `{actor}`"
             ),
+            Self::KeyNotHeld {
+                actor,
+                fingerprint,
+                reason,
+            } => write!(
+                f,
+                "the repository enforces its register, and the server cannot prove that it holds \
+                 the key {fingerprint} of `{actor}` ({reason}); a public key alone does not \
+                 prove it: give the private key file, or the public key of a key that the \
+                 ssh-agent holds"
+            ),
             Self::Owner(error) => {
                 write!(f, "the owner of the working copy cannot be read: {error}")
             }
@@ -184,7 +206,8 @@ impl std::error::Error for StartError {}
 /// hardware token is refused in any mode), the binding in an enforcing repository, and the owner
 /// of the working copy unless the process is read-only. In open mode the binding is a claim; in
 /// an enforcing repository it is the key, or the entry alone for a read-only server without a
-/// key.
+/// key. A key that the register lists as active binds only after it has signed a random nonce
+/// that verifies against it ([`prove_possession`]), so a `.pub` file alone does not bind.
 ///
 /// # Errors
 ///
@@ -207,7 +230,7 @@ pub fn start(request: &StartRequest) -> Result<Started, StartError> {
             if public.is_token_key() {
                 return Err(StartError::TokenKey { key: path.clone() });
             }
-            Some(public)
+            Some((path, public))
         }
     };
     let binding =
@@ -243,7 +266,7 @@ pub fn start(request: &StartRequest) -> Result<Started, StartError> {
                             actor: Box::new(actor.clone()),
                         })
                     }
-                    Some(key) => {
+                    Some((path, key)) => {
                         let fingerprint = key.fingerprint().to_string();
                         if !register.is_active_key(&identity, &key) {
                             return Err(StartError::KeyNotActive {
@@ -251,6 +274,16 @@ pub fn start(request: &StartRequest) -> Result<Started, StartError> {
                                 fingerprint,
                             });
                         }
+                        // The register holds every public key, so a copy of a line of it would
+                        // pass the check above: the key signs a nonce to prove that the server
+                        // holds it. The signature is not stored.
+                        prove_possession(&SshKeygen::new(path), &key).map_err(|reason| {
+                            StartError::KeyNotHeld {
+                                actor: Box::new(actor.clone()),
+                                fingerprint: fingerprint.clone(),
+                                reason: Box::new(reason),
+                            }
+                        })?;
                         Binding::key(fingerprint).map_err(|error| {
                             StartError::Key(Box::new(NetworkError::refused(format!(
                                 "the fingerprint of the key: {error}"
@@ -358,14 +391,15 @@ mod tests {
     /// An enforcing repository whose register has `daniel` as its owner with [`KEY`].
     fn enforcing() -> (Scratch, PathBuf) {
         let (scratch, dir) = repository();
-        let repository = Repository::open(&dir).unwrap();
-        let register = Register::with_owner(
-            Identity::human("daniel").unwrap(),
-            PublicKey::from_openssh(KEY).unwrap(),
-        )
-        .unwrap();
-        enter_enforcing(&repository, &register).unwrap();
+        enter(&dir, PublicKey::from_openssh(KEY).unwrap());
         (scratch, dir)
+    }
+
+    /// Makes the repository in `dir` enforcing, with `daniel` as its owner with `key`.
+    fn enter(dir: &Path, key: PublicKey) {
+        let repository = Repository::open(dir).unwrap();
+        let register = Register::with_owner(Identity::human("daniel").unwrap(), key).unwrap();
+        enter_enforcing(&repository, &register).unwrap();
     }
 
     fn request(dir: &Path, actor: Actor, key: Option<PathBuf>, read_only: bool) -> StartRequest {
@@ -413,14 +447,46 @@ mod tests {
 
     #[test]
     fn an_enforcing_repository_binds_the_key_of_the_entry() {
+        let (scratch, dir) = repository();
+        let (private, public) = key_pair(&scratch, "daniel");
+        enter(&dir, public.clone());
+        let fingerprint = public.fingerprint().to_string();
+        // The private key file, and the `.pub` beside it, through which `ssh-keygen` finds the
+        // private key.
+        let started = start(&request(&dir, daniel(), Some(private.clone()), false)).unwrap();
+        assert_eq!(started.binding(), &Binding::Key(fingerprint.clone()));
+        let beside = scratch.0.join("daniel.pub");
+        let started = start(&request(&dir, daniel(), Some(beside), true)).unwrap();
+        assert_eq!(started.binding(), &Binding::Key(fingerprint));
+    }
+
+    #[test]
+    fn an_enforcing_repository_refuses_a_public_key_alone() {
+        // The register holds every public key, so anyone can copy a line of it into a file.
         let (scratch, dir) = enforcing();
         let key = scratch.key("daniel", KEY);
-        let started = start(&request(&dir, daniel(), Some(key), false)).unwrap();
-        let fingerprint = PublicKey::from_openssh(KEY)
-            .unwrap()
-            .fingerprint()
-            .to_string();
-        assert_eq!(started.binding(), &Binding::Key(fingerprint));
+        for read_only in [false, true] {
+            let error = start(&request(&dir, daniel(), Some(key.clone()), read_only)).unwrap_err();
+            assert!(matches!(error, StartError::KeyNotHeld { .. }), "{error}");
+            assert_eq!(error.code(), 1);
+            let message = error.to_string();
+            assert!(
+                message.contains("cannot prove that it holds the key")
+                    && message.contains("a public key alone does not prove it"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_enforcing_repository_refuses_a_private_key_whose_pub_names_another_key() {
+        // The `.pub` beside the private key names the key of the entry, the private key is
+        // another one: the signature does not verify for the key of the entry.
+        let (scratch, dir) = enforcing();
+        let (private, _) = key_pair(&scratch, "other");
+        fs::write(scratch.0.join("other.pub"), format!("{KEY}\n")).unwrap();
+        let error = start(&request(&dir, daniel(), Some(private), true)).unwrap_err();
+        assert!(matches!(error, StartError::KeyNotHeld { .. }), "{error}");
     }
 
     #[test]

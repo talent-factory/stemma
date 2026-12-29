@@ -589,8 +589,6 @@ fn the_binding_of_an_enforcing_repository_stands_in_every_entry() {
     use stemma_core::register::{enter_enforcing, Identity, Register};
     use stemma_core::signature::PublicKey;
 
-    const KEY: &str =
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBukB1t3yeP7Ps3hXNr1Ih88EDc+Yj97Dh73Y2awr3E3";
     let daniel = "human daniel";
     let dir = Scratch::new();
     let repository = Repository::init(
@@ -600,13 +598,20 @@ fn the_binding_of_an_enforcing_repository_stands_in_every_entry() {
         &AllowAll,
     )
     .unwrap();
-    let public = PublicKey::from_openssh(KEY).unwrap();
+    // A key pair, so that the server can prove at its start that it holds the key.
+    let keys = Scratch::new();
+    let key = keys.path().join("daniel");
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "daniel", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let line = fs::read_to_string(keys.path().join("daniel.pub")).unwrap();
+    let public = PublicKey::from_openssh(line.trim()).unwrap();
     let register =
         Register::with_owner(Identity::human("daniel").unwrap(), public.clone()).unwrap();
     enter_enforcing(&repository, &register).unwrap();
-    let keys = Scratch::new();
-    let key = keys.path().join("daniel.pub");
-    fs::write(&key, format!("{KEY}\n")).unwrap();
     let log = || call(1, "log", json!({}));
     answers(&serve(
         dir.path(),
@@ -617,6 +622,19 @@ fn the_binding_of_an_enforcing_repository_stands_in_every_entry() {
     answers(&serve(dir.path(), daniel, &["--read-only"], &[log()]));
     let message = refused(&serve(dir.path(), daniel, &[], &[log()]));
     assert!(message.contains("--read-only"), "{message}");
+    // A copy of the line of the register is a public key alone: the server does not start, also
+    // when it is read-only (ADR-036, decision 8).
+    let copy = keys.path().join("copy.pub");
+    fs::write(&copy, &line).unwrap();
+    for extra in [&[][..], &["--read-only"][..]] {
+        let mut args = vec!["--key", copy.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let message = refused(&serve(dir.path(), daniel, &args, &[log()]));
+        assert!(
+            message.contains("cannot prove that it holds the key"),
+            "{message}"
+        );
+    }
     let bindings: Vec<Binding> = calls(dir.path())
         .iter()
         .map(|entry| entry.binding().clone())

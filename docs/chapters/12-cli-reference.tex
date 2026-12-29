@@ -6520,7 +6520,9 @@ Standard ist das aktuelle.
 \item {\bf \type{--actor} AKTEUR:} Der Akteur jedes Aufrufs, wie bei der Kommandozeile;
 ohne die Option gilt \type{STEMMA_ACTOR}. Ohne beides startet der Server nicht.
 \item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel, der für jeden Aufruf signiert und sich
-bei einem Hub anmeldet, etwa für \type{pr_show} mit \type{remote}.
+bei einem Hub anmeldet, etwa für \type{pr_show} mit \type{remote}:
+der private Schlüssel, dessen öffentlicher in \type{SCHLÜSSELDATEI.pub} liegt,
+oder der öffentliche, wenn \type{ssh-agent} den privaten hält.
 Ein Werkzeug nimmt keinen Schlüssel.
 \item {\bf \type{--read-only}:} Bietet nur die Werkzeuge an, die nichts ändern
 (\type{readOnlyHint}); der Server startet dann auch ohne Schlüssel
@@ -6538,6 +6540,11 @@ in jedem Modus: Der Server könnte die Berührung niemandem ankündigen.
 mit aktivem Schlüssel, und der Sponsor eines Agenten ist der Sponsor seines Eintrags.
 Ein Server ohne \type{--read-only} braucht zudem einen Schlüssel,
 und dieser ist ein aktiver Schlüssel des Eintrags (\adr{036}).
+Ist ein Schlüssel gegeben, auch mit \type{--read-only}, signiert der Server mit ihm
+eine Zufallszahl und prüft die Signatur gegen das Register.
+Eine Datei \type{.pub} allein, ohne privaten Schlüssel und ohne \type{ssh-agent},
+der ihn hält, besteht diese Probe nicht.
+Ein Schlüssel mit Passphrase gehört in \type{ssh-agent}: Ohne Terminal scheitert seine Probe.
 \item Ohne \type{--read-only} gehört die Arbeitskopie keinem anderen Akteur (\adr{039}).
 \stopitemize
 
@@ -6636,6 +6643,11 @@ $ stemma-mcp --read-only -C ~/work/agent-1 \
 $ STEMMA_ACTOR="agent a1 model=m1 session=https://x/1 sponsor=mia" stemma-mcp
 stemma-mcp: the session `https://x/1` of the actor contains `:` or `/`, so it may be a
 link to a transcript, which every commit would publish; use an identifier such as a UUID
+$ stemma-mcp --actor "human daniel" --key kopie.pub
+stemma-mcp: the repository enforces its register, and the server cannot prove that it
+holds the key SHA256:... of `human daniel` (the key cannot sign: ...); a public key
+alone does not prove it: give the private key file, or the public key of a key that
+the ssh-agent holds
 \stoptyping
 
 Der Umschlag eines \type{status}, während ein anderer Prozess die Sperre der Referenzen hält

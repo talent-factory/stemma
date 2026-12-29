@@ -309,7 +309,7 @@ es entscheiden der \gl{authorizer} und das Register.
 
 \section[sec:agent-auth]{Die Anmeldung eines Agenten}
 
-Dieser Abschnitt beschreibt einen Vorschlag (\adr{036}).
+Dieser Abschnitt beschreibt \adr{036}.
 Gebaut ist die Prüfung beim Start, wie sie unten steht.
 Bei Diensten im Netz weist sich ein Agent oft mit einem Bearer-Token aus,
 das eine Stunde bis ein Jahr gilt, manchmal ohne Ablauf.
@@ -339,7 +339,20 @@ oder wenn der \gl{sponsor} der Akteurszeile nicht der Sponsor des Eintrags ist.
 \item Ein Server, der nicht nur liest, startet zudem nicht ohne Schlüssel
 oder mit einem Schlüssel, der kein aktiver Schlüssel des Eintrags ist.
 \item Ein Server mit \type{--read-only} startet ohne Schlüssel, mit dem Akteur als Angabe.
+\item Einen Schlüssel, den das Register als aktiv führt, nimmt der Server erst als Bindung,
+wenn er beweist, dass er ihn hält.
+Er signiert dazu eine Zufallszahl von 32 Byte als Nutzlast einer eigenen Art,
+\type{server-start}, und prüft die Signatur gegen den öffentlichen Schlüssel des Registers.
 \stopitemize
+
+Den öffentlichen Schlüssel jedes Eintrags kann jeder aus dem Register abschreiben.
+Ein Vergleich mit dem Register allein liesse daher einen Server mit einer kopierten
+Datei \type{.pub} als diese Identität starten,
+und die Zeile \type{binding} des Aufrufprotokolls sähe bewiesen aus.
+Die Signatur der Probe legt der Server nirgends ab.
+Sie ist kein \gl{proof} über ein Repository und keine signierte Session:
+Sie sagt nichts über Modell und Session, und ihre eigene Art verhindert,
+dass sie als ein anderer Beweis gilt.
 
 Die Kommandozeile fragt nur bei den Befehlen, die signieren, nach einem Schlüssel.
 Der Server fragt beim Start, weil ein Modell einen fehlenden Schlüssel mitten in der Sitzung
@@ -850,16 +863,12 @@ Lesen und Vorschau schreiben nichts in die Aufzeichnung.
 \section[sec:phase6-open]{Offene Fragen}
 
 \startitemize
-\item Die Annahme von \adr{036} und \adr{040}.
-Bis dahin sind die Abschnitte zu ihnen ein Vorschlag.
+\item Die Annahme von \adr{040}.
+Bis dahin ist der Abschnitt zu ihm ein Vorschlag.
 \item Die übrigen 23 Werkzeuge der ersten Liste, je mit dem Objekt ihres Befehls
 und, für eine Liste, mit \type{--limit} der Kommandozeile.
 \item Ob die API eine eigene Leitung bekommt, etwa HTTP für viele Aufrufe in der Sekunde,
 und wie sich ein Aufrufer dort anmeldet.
-\item Ob der Server beim Start beweist, dass er den privaten Schlüssel hält (STEMMA-487).
-Heute vergleicht er nur den öffentlichen Schlüssel mit dem Register;
-eine kopierte Datei \type{.pub} lässt ihn als diese Identität starten,
-erst eine Signatur scheitert dann.
 \item Wie ein Server die Berührung eines Hardware-Tokens ankündigt,
 damit ein solcher Schlüssel zugelassen werden kann.
 \item Die Zahlen des Aufruflimits, gemessen mit einer echten Sitzung eines Agenten,
