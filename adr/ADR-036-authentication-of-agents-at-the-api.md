@@ -5,8 +5,9 @@
 **Amends:** ADR-034
 
 Proposed in STEMMA-423, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
-on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). It answers the second open question of chapter 9, the authentication and the expiry
-of access tokens for agents. STEMMA-423 adds a short note to chapter 9; the closing task of the
+on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420).
+It answers the second open question of chapter 9, the authentication and the expiry of access
+tokens for agents. STEMMA-423 adds a short note to chapter 9; the closing task of the
 map carries the decision fully into chapter 9 and creates the slices. It applies ADR-002,
 ADR-003, ADR-004, ADR-014 and ADR-024 to the server of ADR-034 and ADR-035. ADR-035 (decision 2)
 already moved the key to the start of the server. This ADR amends ADR-034, decision 5, in one

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use stemma_core::calls::{Binding, ProcessId};
 use stemma_core::register::{Identity, Mode, ModeError};
-use stemma_core::signature::{prove_possession, PossessionError, SshKeygen};
+use stemma_core::signature::{prove_possession, PossessionError, SignError, SshKeygen};
 use stemma_core::{Actor, ActorRef};
 
 use crate::calls::CallWriter;
@@ -171,13 +171,27 @@ impl fmt::Display for StartError {
                 actor,
                 fingerprint,
                 reason,
-            } => write!(
-                f,
-                "the repository enforces its register, and the server cannot prove that it holds \
-                 the key {fingerprint} of `{actor}` ({reason}); a public key alone does not \
-                 prove it: give the private key file, or the public key of a key that the \
-                 ssh-agent holds"
-            ),
+            } => {
+                write!(
+                    f,
+                    "the repository enforces its register, and the server cannot prove that it \
+                     holds the key {fingerprint} of `{actor}` ({reason})"
+                )?;
+                // The hint fits the cause: a failed `ssh-keygen` is a public key alone or a key
+                // with a passphrase that nobody can enter, a failed check another private key.
+                match reason.as_ref() {
+                    PossessionError::Sign(SignError::Failed { .. }) => f.write_str(
+                        "; a public key alone does not prove it, and a key with a passphrase \
+                         needs a terminal: give the private key file, or the public key of a key \
+                         that the ssh-agent holds",
+                    ),
+                    PossessionError::Verify(_) => f.write_str(
+                        "; the private key is not the key of the entry: give the key file whose \
+                         private key belongs to it",
+                    ),
+                    _ => Ok(()),
+                }
+            }
             Self::Owner(error) => {
                 write!(f, "the owner of the working copy cannot be read: {error}")
             }
@@ -462,12 +476,23 @@ mod tests {
 
     #[test]
     fn an_enforcing_repository_refuses_a_public_key_alone() {
-        // The register holds every public key, so anyone can copy a line of it into a file.
-        let (scratch, dir) = enforcing();
-        let key = scratch.key("daniel", KEY);
+        // The register holds every public key, so anyone can copy a line of it into a file. A
+        // fresh key whose private file is removed, so that no ssh-agent of the user holds it.
+        let (scratch, dir) = repository();
+        let (private, public) = key_pair(&scratch, "daniel");
+        enter(&dir, public);
+        fs::remove_file(&private).unwrap();
+        let key = scratch.0.join("daniel.pub");
         for read_only in [false, true] {
             let error = start(&request(&dir, daniel(), Some(key.clone()), read_only)).unwrap_err();
-            assert!(matches!(error, StartError::KeyNotHeld { .. }), "{error}");
+            assert!(
+                matches!(
+                    &error,
+                    StartError::KeyNotHeld { reason, .. }
+                        if matches!(**reason, PossessionError::Sign(SignError::Failed { .. }))
+                ),
+                "{error}"
+            );
             assert_eq!(error.code(), 1);
             let message = error.to_string();
             assert!(
@@ -481,12 +506,52 @@ mod tests {
     #[test]
     fn an_enforcing_repository_refuses_a_private_key_whose_pub_names_another_key() {
         // The `.pub` beside the private key names the key of the entry, the private key is
-        // another one: the signature does not verify for the key of the entry.
+        // another one: `ssh-keygen` refuses to sign, as the two do not match.
         let (scratch, dir) = enforcing();
         let (private, _) = key_pair(&scratch, "other");
         fs::write(scratch.0.join("other.pub"), format!("{KEY}\n")).unwrap();
         let error = start(&request(&dir, daniel(), Some(private), true)).unwrap_err();
-        assert!(matches!(error, StartError::KeyNotHeld { .. }), "{error}");
+        assert!(
+            matches!(
+                &error,
+                StartError::KeyNotHeld { reason, .. }
+                    if matches!(**reason, PossessionError::Sign(_))
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_message_of_a_key_that_is_not_held_fits_its_cause() {
+        use stemma_core::signature::VerifyError;
+
+        let message = |reason| {
+            StartError::KeyNotHeld {
+                actor: Box::new(daniel()),
+                fingerprint: "SHA256:x".to_owned(),
+                reason: Box::new(reason),
+            }
+            .to_string()
+        };
+        // `ssh-keygen` failed: a public key alone, or a passphrase without a terminal.
+        let failed = message(PossessionError::Sign(SignError::Failed {
+            status: "exit status: 255".to_owned(),
+            stderr: "incorrect passphrase supplied to decrypt private key".to_owned(),
+            token: false,
+        }));
+        assert!(
+            failed.contains("a public key alone does not prove it")
+                && failed.contains("passphrase needs a terminal")
+                && failed.contains("ssh-agent holds"),
+            "{failed}"
+        );
+        // Another private key signed.
+        let other = message(PossessionError::Verify(VerifyError::WrongKey));
+        assert!(other.contains("is not the key of the entry"), "{other}");
+        assert!(!other.contains("public key alone"), "{other}");
+        // A cause that no key file fixes gets no hint.
+        let random = message(PossessionError::Random(std::io::Error::other("no entropy")));
+        assert!(random.ends_with("(the operating system gives no random nonce: no entropy)"));
     }
 
     #[test]
