@@ -1375,6 +1375,110 @@ fn a_merge_without_a_local_branch_takes_the_head_from_the_remote_reference() {
     assert_eq!(tree(&merged.commit), tree(&m.head));
 }
 
+/// Opens a second pull request of Mia on `other`, a change of level 2 that the hub holds, and
+/// gives it a reservation in the clone: three passing runs of Ana on other bases than the tip,
+/// the last one 580 seconds after the one before it, so that its window lasts past now. With
+/// `local` the clone has a local branch `other` at `at`, else only the remote reference that the
+/// push left. Returns the hash of the opening.
+fn reserve_other(m: &mut Merging, local: Option<CommitId>) -> (CommitId, StatementHash) {
+    let register = register_of().encode();
+    let files = [
+        (register::FILE, register.as_str()),
+        (policy::FILE_NAME, POLICY),
+        ("src/lib.rs", "pub fn two() {}\n"),
+    ];
+    let other = m.f.commit("mia", &files, vec![m.root]);
+    let target = PushTarget::new(name("heads/other"), Some(other));
+    m.f.push_by(&mia(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    if let Some(at) = local {
+        m.f.set("other", at);
+    }
+    let opened = now() - 1_000;
+    let opening =
+        Opening::try_new(Some(repository_id()), branch("other"), other, vec![], None).unwrap();
+    let statement = Statement::sign(Body::Opening(opening), &mia()).unwrap();
+    let entry =
+        PullEntry::open(opened, human("mia"), branch("other"), other, vec![], None).unwrap();
+    by_hand::pull_naming(&m.f.clone, &human("mia"), entry, &statement);
+    m.f.hub().submit(&statement);
+    let bases = [
+        m.head,
+        m.f.commit(
+            "daniel",
+            &m.f.files_with(&register, &[("docs/x.md", "x\n")]),
+            vec![m.root],
+        ),
+        m.f.commit(
+            "daniel",
+            &m.f.files_with(&register, &[("docs/y.md", "y\n")]),
+            vec![m.root],
+        ),
+    ];
+    for (base, time) in bases
+        .into_iter()
+        .zip([opened + 10, opened + 20, opened + 600])
+    {
+        let checked =
+            Checked::try_new(Some(repository_id()), other, Some(base), CheckResult::Pass).unwrap();
+        let check = Statement::sign(Body::Check(checked), &ana()).unwrap();
+        by_hand::check_naming(
+            &m.f.clone,
+            &human("ana"),
+            time,
+            (other, Some(base), CheckResult::Pass),
+            &check,
+        );
+    }
+    (other, statement.hash())
+}
+
+#[test]
+fn a_reservation_of_a_pull_request_that_the_clone_only_fetched_holds_the_merge_back() {
+    let mut m = Merging::with_branch(false);
+    m.approve(true);
+    let (other, holder) = reserve_other(&mut m, None);
+    assert_eq!(m.f.local("other"), None);
+    assert_eq!(m.f.remote("heads/other").unwrap().commit, other);
+    let updates = m.f.hub().updates.get();
+
+    let error = m.merge().unwrap_err();
+
+    // The reservation counts by the remote reference of `other` (STEMMA-486), as the hub counts
+    // it by its branch, and the clone refuses before it sends anything.
+    assert!(
+        matches!(&error, RemoteMergeError::Gate(gate)
+            if matches!(**gate, GateError::Paused {
+                number,
+                pause: crate::repository::Pause::Reserved { opening, .. },
+            } if number == m.number && opening == holder)),
+        "{error:?}"
+    );
+    assert_eq!(m.f.hub().updates.get(), updates);
+    assert_eq!(m.f.hub().branch("main"), Some(m.root));
+    assert_eq!(m.f.local("main"), Some(m.root));
+    assert_eq!(m.pr_merges(), 0);
+}
+
+#[test]
+fn a_local_branch_of_another_pull_request_comes_before_its_remote_reference() {
+    // The local branch `other` has moved away from the opening: the change cannot land as it
+    // is in this clone, so it holds no reservation here, whatever the remote reference names.
+    let mut m = Merging::with_branch(false);
+    m.approve(true);
+    let root = m.root;
+    let (other, _) = reserve_other(&mut m, Some(root));
+    assert_eq!(m.f.local("other"), Some(m.root));
+    assert_eq!(m.f.remote("heads/other").unwrap().commit, other);
+
+    let merged = m.merge().unwrap();
+
+    assert_eq!(m.f.hub().branch("main"), Some(merged.commit));
+    assert_eq!(m.f.local("main"), Some(merged.commit));
+    assert_eq!(m.pr_merges(), 1);
+}
+
 /// A commit of Mia on `feature` after `head`, pushed to the hub, so that the remote reference
 /// of `feature` moves past the head of the record.
 fn push_later(m: &mut Merging) -> CommitId {

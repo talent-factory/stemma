@@ -1752,6 +1752,13 @@ Nennt der Kopf, den der Klon so liest, nicht den Kopf, den der Pull Request fest
 ein Push den Branch auf dem Hub weiterbewegt hat, lehnt der Kern ab, bevor er $M$ baut, und
 sendet nichts.
 Eine Reparatur prüft den Kopf unter der Sperre der Referenzen noch einmal.
+Ebenso liest das Gate im Klon die Köpfe der anderen offenen Pull Requests für die Reservierung:
+Zu einem Branch ohne lokalen Branch seines Namens zählt die Remote-Referenz
+\type{remotes/<Remote>/heads/<Branch>} des Remote, auf das der Merge geht,
+denn der Hub urteilt nach seinen eigenen Branches.
+Ein lokaler Branch geht auch hier vor.
+So meldet schon der Klon die Reservierung eines Pull Request, den er nur geholt hat,
+bevor er etwas sendet; fehlt auch die Remote-Referenz, zählt dieser Pull Request nicht.
 
 Das lokale \type{main} nennt so nie ein $M$, das der Hub nicht angenommen hat.
 Es bewegt sich nur, wenn es noch den Wert vom Beginn des Versuchs hat, und wie beim lokalen

@@ -125,7 +125,9 @@ impl Repository {
     /// [`approve_pull_from`](Self::approve_pull_from). A local branch comes first. Either must
     /// name the head of the record, after the fetch of the attempt and again under the lock of
     /// a repair, or the merge is refused with [`GateError::BranchMoved`] and nothing is sent; so
-    /// is a pull request whose branch the hub no longer has.
+    /// is a pull request whose branch the hub no longer has. The other open pull requests are
+    /// read the same way for the reservation of the bounds (STEMMA-486): a branch of `remote`
+    /// counts where the clone has no local branch of its name, as the hub counts its own.
     ///
     /// # Errors
     ///
@@ -326,6 +328,19 @@ impl Repository {
         // The verdict finds the head among the branches; a head that only the remote reference
         // gives joins them under the name of the branch of the pull request.
         heads.entry(pull.branch().clone()).or_insert(head);
+        // The other pull requests count by their heads as well: the reservation of one that the
+        // clone only fetched is held on the hub, which judges by its own branches (STEMMA-486).
+        // The branches of `remote` join under their names where the clone has no local branch of
+        // that name; a local branch comes first, as for the head of the pull request.
+        for (name, value) in self
+            .refs()
+            .remote_refs()
+            .map_err(|error| gate(GateError::Refs(error)))?
+        {
+            if name.remote == *remote && name.kind == RefKind::Branch {
+                heads.entry(name.name).or_insert(value.commit);
+            }
+        }
         let writers = match register {
             Some(_) => self
                 .pull_authors(&head, pull.repository().map(|id| (id, Some(remote))))
