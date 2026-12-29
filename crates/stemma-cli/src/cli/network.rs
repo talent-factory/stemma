@@ -23,9 +23,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 
 use stemma_api as api;
-pub(super) use stemma_api::network::{
-    connect, count, fetch_error, hub_address, hub_of, moved_refs, read_public_key, NetworkError,
-};
+pub(super) use stemma_api::network::{count, hub_of, moved_refs, NetworkError};
 use stemma_core::oplog::Entry;
 use stemma_core::refs::RefKind;
 use stemma_core::remote::{CaFile, RemoteAddress, RemoteName, RemoteRef};
@@ -580,7 +578,7 @@ pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError
 mod tests {
     use super::*;
     use std::process::ExitCode;
-    use stemma_api::network::{default_directory, fetched_json, unjudged_warning};
+    use stemma_api::network::{default_directory, fetched_json, read_public_key, unjudged_warning};
     use stemma_core::repository::UnjudgedPurge;
     use stemma_core::signature::PublicKey;
 

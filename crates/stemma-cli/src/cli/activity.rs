@@ -27,7 +27,7 @@ use stemma_core::repository::{KeyActivity, KeyMove};
 
 use super::network::{parse_remote_name, NetworkError};
 use super::statements::{kind_name, short_name, write_out};
-use super::{actor, mask_controls, read_public_key, short_id, CliError, ACTOR_ENV};
+use super::{actor, mask_controls, short_id, CliError, ACTOR_ENV};
 
 #[derive(Debug, Args)]
 pub(super) struct ActivityArgs {
@@ -84,7 +84,7 @@ pub(super) fn activity(args: ActivityArgs, out: &mut dyn Write) -> Result<(), Cl
             args.to.map_or_else(String::new, |to| format!(" --to {to}"))
         ))
     })?;
-    let public_key = read_public_key(&args.public_key)?;
+    let public_key = stemma_api::register::read_public_key(&args.public_key)?;
     let activity = stemma_api::activity::activity(&stemma_api::activity::ActivityRequest {
         actor: actor(args.actor)?,
         repository: args.repository,

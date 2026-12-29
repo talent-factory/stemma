@@ -1,37 +1,29 @@
 //! `stemma purge BLOB --remote <name>`: the purge of a hub from a clone (ADR-014, ADR-025,
 //! STEMMA-389).
 //!
-//! Without `--apply` the command shows the plan by the remote references that the last fetch
-//! or push left, and sends and writes nothing. With `--apply` the core fetches, plans again,
-//! purges `main` of the hub with a signed purge statement, records the entry `push`, and then
-//! purges the clone. The reason and the key are asked for only with `--apply`.
+//! The operation, its failures, and their exit codes are in the layer
+//! ([`stemma_api::purge_remote`]); this module builds the request and writes the plan or the
+//! result as text. Without `--apply` the command shows the plan by the remote references that
+//! the last fetch or push left, and sends and writes nothing. With `--apply` the core fetches,
+//! plans again, purges `main` of the hub with a signed purge statement, records the entry
+//! `push`, and then purges the clone. The reason and the key are asked for only with `--apply`.
 //!
 //! Exit codes (chapter 12): 1 for a refusal before the receipt, with no reference of the hub and
-//! no local branch moved (an agent, a tag, a reference of another remote, a reason that is not
-//! one line, a refused statement, a refusal of the hub, a stale update); 3 once the hub holds the
-//! purge, or may hold it, and the clone has not followed: the clone did not record the receipt,
-//! the outcome on the hub is not known, or the local purge failed or was held back; 5 for damage
-//! and 6 for a lock, or a hub that is busy, limits the requests, or fails as a gateway (502)
-//! before the update was sent; a 502 to the update itself is 3, as for `push`. The fetch before
-//! the purge keeps the codes of `fetch`, the submission of the statement those of `submit`, and
-//! the update those of `push`.
+//! no local branch moved; 3 once the hub holds the purge, or may hold it, and the clone has not
+//! followed, and also for a result that cannot be written once the hub holds the purge; 5 for
+//! damage and 6 for a lock, or a hub that is busy, limits the requests, or fails as a gateway
+//! (502) before the update was sent. The layer documents each case.
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 
-use stemma_core::failure::Classify;
+use stemma_api as api;
 use stemma_core::object::ObjectId;
 use stemma_core::remote::RemoteName;
-use stemma_core::repository::{
-    ApplyPurgeError, PushError, RemotePurge, RemotePurgeError, RemotePurged, Repository, TagPolicy,
-};
-use stemma_core::signature::SshKeygen;
-use stemma_core::{Actor, AllowAll};
+use stemma_core::repository::{RemotePurge, RemotePurged};
+use stemma_core::Actor;
 
-use stemma_core::remote::RemoteAddress;
-use stemma_remote::HttpTransport;
-
-use super::network::{connect, fetch_error, hub_address, NetworkError};
-use super::push::{push_failure, warn_anchor};
+use super::network::NetworkError;
 use super::{blobs_named, plan_lines, purged_text, short_id, warn_scratch_left, CliError};
 use crate::op_log::utc;
 
@@ -45,22 +37,23 @@ pub(super) struct RemoteArgs<'a> {
     pub(super) key: Option<&'a std::path::Path>,
 }
 
-/// Runs `purge BLOB --remote <name>`, or shows its plan.
+/// Runs `purge BLOB --remote <name>`, or shows its plan: the operation is
+/// [`api::purge_remote::purge_remote`] or [`api::purge_remote::plan_remote_purge`].
 pub(super) fn purge_remote(
-    repository: &Repository,
-    actor: &Actor,
+    repository: PathBuf,
+    actor: Actor,
     args: RemoteArgs<'_>,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let tags = if args.move_tags {
-        TagPolicy::Move
-    } else {
-        TagPolicy::Refuse
+    let request = api::purge_remote::RemotePurgeRequest {
+        repository,
+        actor,
+        blob: args.blob,
+        remote: args.remote,
+        move_tags: args.move_tags,
     };
     if !args.apply {
-        let purge = repository
-            .plan_remote_purge(args.blob, &args.remote, actor, &AllowAll, tags)
-            .map_err(|error| failure(error, &args.remote, args.blob, None))?;
+        let purge = api::purge_remote::plan_remote_purge(&request)?;
         let text = plan_text(&purge, args.move_tags);
         return match out.write_all(text.as_bytes()) {
             Ok(()) => Ok(()),
@@ -71,153 +64,35 @@ pub(super) fn purge_remote(
     let (Some(reason), Some(key)) = (args.reason, args.key) else {
         unreachable!("the caller asks for `--reason` and `--key` with `--apply`");
     };
-    let config = super::statements::named_remote(repository, &args.remote)?;
-    let hub = hub_address(&config)?;
-    let mut transport = connect(&config, Some(key))?;
-    let signer = SshKeygen::new(key);
-    let purged = repository
-        .purge_remote(
-            args.blob,
-            &args.remote,
-            &hub,
-            reason,
-            &mut transport,
-            &signer,
-            actor,
-            &AllowAll,
-            tags,
-        )
-        .map_err(|error| match error {
-            RemotePurgeError::Fetch(error) => {
-                fetch_error(error, &args.remote, &config.address, &transport)
-                    .in_context("the fetch before the purge failed, nothing of the purge was sent")
-                    .into()
-            }
-            other => failure(
-                other,
-                &args.remote,
-                args.blob,
-                Some((&config.address, &transport)),
-            ),
-        })?;
-    warn_anchor(&purged.anchor, "the purge of the hub");
+    let done = api::purge_remote::purge_remote(
+        &request,
+        &api::purge_remote::RemotePurgeApply {
+            reason: reason.to_owned(),
+            key: key.to_path_buf(),
+        },
+    )?;
+    let purged = &done.purged;
     if let Ok(local) = &purged.local {
         warn_scratch_left(local);
     }
-    let text = purged_remote_text(&purged, &args.remote);
+    let text = purged_remote_text(purged, &request.remote);
     let written = match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Some(error),
         _ => None,
     };
-    match (&purged.local, written) {
-        (Err(error), written) => Err(local_failure(error, &purged, args.blob, written)),
-        (Ok(_), Some(error)) => Err(NetworkError::incomplete(format!(
+    match (done.failure, written) {
+        // The failure of the local purge, which the hub holds already, comes first.
+        (Some(failure), Some(error)) => Err(failure
+            .reworded(|text| format!("{text}; the result could not be written either: {error}"))
+            .into()),
+        (Some(failure), None) => Err(failure.into()),
+        (None, Some(error)) => Err(NetworkError::incomplete(format!(
             "the hub holds the purge as record entry {} and this clone is purged, but the result \
              could not be written: {error}; `stemma op log` shows the entries",
             purged.receipt.number()
         ))
         .into()),
-        (Ok(_), None) => Ok(()),
-    }
-}
-
-/// The error of a purge that the hub holds while the clone has not followed: exit code 3, which
-/// has precedence over 5 and 6 once the hub holds the purge. A refusal of the plan, or a failure
-/// before the journal, also after a snapshot of the working copy, is finished by `purge BLOB
-/// --apply`; a journal names its own way on (`--resume`), which the error says. A purge that was
-/// made but not made durable is named as made. `written` is a failure to write the result.
-fn local_failure(
-    error: &ApplyPurgeError,
-    purged: &RemotePurged,
-    blob: ObjectId,
-    written: Option<io::Error>,
-) -> CliError {
-    let way = if before_journal(error) {
-        format!("; run `stemma purge {blob} --apply` once that is resolved")
-    } else {
-        String::new()
-    };
-    let unwritten = written.map_or_else(String::new, |error| {
-        format!("; the result could not be written either: {error}")
-    });
-    let state = if error.made() && !error.pending() {
-        "this clone is purged, but not durably"
-    } else {
-        "this clone is not purged yet"
-    };
-    NetworkError::incomplete(format!(
-        "the hub holds the purge as record entry {}, but {state}: {error}{way}{unwritten}",
-        purged.receipt.number()
-    ))
-    .into()
-}
-
-/// Whether the local purge failed before it wrote a journal, also after a snapshot of the working
-/// copy: `purge BLOB --apply` starts it again.
-fn before_journal(error: &ApplyPurgeError) -> bool {
-    match error {
-        ApplyPurgeError::Plan(_) | ApplyPurgeError::Snapshot(_) | ApplyPurgeError::Start(_) => true,
-        ApplyPurgeError::AfterSnapshot { source, .. } => before_journal(source),
-        _ => false,
-    }
-}
-
-/// The exit code and the words of a failed `purge --remote`. A refusal of the plan before the
-/// fetch keeps the words and the exit code of the local purge; a failure of the push keeps those
-/// of `push` ([`push_failure`]), with words of its own for a purge that the hub holds and for a
-/// stale update. `hub` is the address and the transport of the purge, `None` for the plan.
-fn failure(
-    error: RemotePurgeError,
-    remote: &RemoteName,
-    blob: ObjectId,
-    hub: Option<(&RemoteAddress, &HttpTransport)>,
-) -> CliError {
-    let message = error.to_string();
-    match error {
-        RemotePurgeError::Plan(inner) => stemma_api::Error::Purge(inner).into(),
-        RemotePurgeError::Planned { source, .. } => {
-            NetworkError::of_kind(message, source.kind()).into()
-        }
-        RemotePurgeError::Push(PushError::Unrecorded { .. }) => NetworkError::incomplete(format!(
-            "{message}; run `stemma fetch {remote}` and then `stemma purge {blob} --apply`"
-        ))
-        .into(),
-        RemotePurgeError::Push(PushError::Stale(_)) => NetworkError::refused(format!(
-            "{message}: the hub moved since the fetch, and the purge statement is bound to the \
-             old tip; run the command again to plan with the new state"
-        ))
-        .into(),
-        RemotePurgeError::Push(inner) => match hub {
-            Some((address, transport)) => {
-                let failed = push_failure(message, &inner, remote, address, transport);
-                if inner.outcome_unknown() {
-                    failed.reworded(|text| {
-                        format!(
-                            "{text}; if the hub holds the purge, the fetch records it, and \
-                             `stemma purge {blob} --apply` follows it"
-                        )
-                    })
-                } else {
-                    failed
-                }
-            }
-            None => NetworkError::refused(message),
-        }
-        .into(),
-        RemotePurgeError::Objects(inner) => NetworkError::of_kind(message, inner.kind()).into(),
-        // The words, the hints, and the exit code of `submit`: a busy hub is 6, damage 5.
-        RemotePurgeError::Statement(inner) => match hub {
-            Some((address, transport)) => super::statements::hub_error(
-                &inner,
-                remote,
-                address,
-                transport,
-                "nothing of the purge was sent",
-            ),
-            None => NetworkError::refused(message),
-        }
-        .into(),
-        _ => NetworkError::refused(message).into(),
+        (None, None) => Ok(()),
     }
 }
 
