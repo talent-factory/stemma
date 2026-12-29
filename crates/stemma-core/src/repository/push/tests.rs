@@ -1378,9 +1378,9 @@ fn a_merge_without_a_local_branch_takes_the_head_from_the_remote_reference() {
 /// Opens a second pull request of Mia on `other`, a change of level 2 that the hub holds, and
 /// gives it a reservation in the clone: three passing runs of Ana on other bases than the tip,
 /// the last one 1700 seconds after the one before it, so that its window lasts about 52 minutes
-/// past now. With `local` the clone has a local branch `other` at `at`, else only the remote
-/// reference that the push left. Returns the head of `other` and the hash of its opening.
-fn reserve_other(m: &mut Merging, local: Option<CommitId>) -> (CommitId, StatementHash) {
+/// past now. The clone has no local branch `other`, only the remote reference that the push
+/// left. Returns the head of `other` and the hash of its opening.
+fn reserve_other(m: &mut Merging) -> (CommitId, StatementHash) {
     let register = register_of().encode();
     let files = [
         (register::FILE, register.as_str()),
@@ -1392,9 +1392,6 @@ fn reserve_other(m: &mut Merging, local: Option<CommitId>) -> (CommitId, Stateme
     m.f.push_by(&mia(), &[target], PIECE_BYTES)
         .unwrap()
         .unwrap();
-    if let Some(at) = local {
-        m.f.set("other", at);
-    }
     let opened = now() - 2_000;
     let opening =
         Opening::try_new(Some(repository_id()), branch("other"), other, vec![], None).unwrap();
@@ -1438,7 +1435,7 @@ fn reserve_other(m: &mut Merging, local: Option<CommitId>) -> (CommitId, Stateme
 fn a_reservation_of_a_pull_request_that_the_clone_only_fetched_holds_the_merge_back() {
     let mut m = Merging::with_branch(false);
     m.approve(true);
-    let (other, holder) = reserve_other(&mut m, None);
+    let (other, holder) = reserve_other(&mut m);
     assert_eq!(m.f.local("other"), None);
     assert_eq!(m.f.remote("heads/other").unwrap().commit, other);
     let updates = m.f.hub().updates.get();
@@ -1462,15 +1459,52 @@ fn a_reservation_of_a_pull_request_that_the_clone_only_fetched_holds_the_merge_b
 }
 
 #[test]
-fn a_local_branch_of_another_pull_request_comes_before_its_remote_reference() {
-    // The local branch `other` has moved away from the opening: the change cannot land as it
-    // is in this clone, so it holds no reservation here, whatever the remote reference names.
+fn a_moved_local_branch_of_another_pull_request_does_not_hide_its_reservation() {
+    // The local branch `other` has moved away from the opening, while the hub still has `other`
+    // at it: the hub counts the reservation by its branch, and so does the clone (STEMMA-486).
     let mut m = Merging::with_branch(false);
     m.approve(true);
-    let root = m.root;
-    let (other, _) = reserve_other(&mut m, Some(root));
-    assert_eq!(m.f.local("other"), Some(m.root));
+    let (other, holder) = reserve_other(&mut m);
+    m.f.set("other", m.root);
     assert_eq!(m.f.remote("heads/other").unwrap().commit, other);
+    let updates = m.f.hub().updates.get();
+
+    let error = m.merge().unwrap_err();
+
+    assert!(
+        matches!(&error, RemoteMergeError::Gate(gate)
+            if matches!(**gate, GateError::Paused {
+                pause: crate::repository::Pause::Reserved { opening, .. },
+                ..
+            } if opening == holder)),
+        "{error:?}"
+    );
+    assert_eq!(m.f.hub().updates.get(), updates);
+    assert_eq!(m.f.hub().branch("main"), Some(m.root));
+}
+
+#[test]
+fn a_stale_local_branch_of_another_pull_request_holds_no_reservation() {
+    // The local branch `other` still names the opening, but Mia pushed past it, so the hub's
+    // `other` moved away from the opening: the change cannot land as it is, and the hub would
+    // accept the merge. The stale local branch must not hold it back in the clone (STEMMA-486).
+    let mut m = Merging::with_branch(false);
+    m.approve(true);
+    let (other, _) = reserve_other(&mut m);
+    m.f.set("other", other);
+    let register = register_of().encode();
+    let files = [
+        (register::FILE, register.as_str()),
+        (policy::FILE_NAME, POLICY),
+        ("src/lib.rs", "pub fn three() {}\n"),
+    ];
+    let later = m.f.commit("mia", &files, vec![other]);
+    let target = PushTarget::new(name("heads/other"), Some(later));
+    m.f.push_by(&mia(), &[target], PIECE_BYTES)
+        .unwrap()
+        .unwrap();
+    assert_eq!(m.f.local("other"), Some(other));
+    assert_eq!(m.f.remote("heads/other").unwrap().commit, later);
 
     let merged = m.merge().unwrap();
 
