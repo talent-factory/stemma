@@ -289,8 +289,9 @@ impl Tool {
             Err(problem) => {
                 let mut envelope = Envelope::new(2);
                 envelope.say(format!("invalid arguments: {problem}"));
+                // The call changed nothing, so it keeps its code 2 if its entry cannot be written,
+                // and the failure of the log is part of the message (ADR-037, decision 5).
                 if let Err(error) = server.writer.unparsed(self.operation(), start) {
-                    envelope.code = error.code();
                     envelope.say(error);
                 }
                 envelope.value()
@@ -653,7 +654,9 @@ impl Envelope {
         self.truncated = Some(truncated);
     }
 
-    /// The layer wrote an object that is not JSON, which is a fault of the program.
+    /// The layer wrote an object that is not JSON, which is a fault of the program: the layer
+    /// writes every object with its own encoder. The entry of the call is written by then and
+    /// keeps the code of the operation; the answer says code 1 at least and has no result.
     fn unreadable(&mut self, error: &serde_json::Error) {
         self.code = self.code.max(1);
         self.say(format!("the result of the operation is not JSON: {error}"));

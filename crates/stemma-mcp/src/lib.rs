@@ -73,10 +73,11 @@ impl Server {
     }
 
     /// Answers one line of the input: the answer as one line of JSON, or `None` for a
-    /// notification, which gets no answer.
+    /// notification, which gets no answer. A line that is not JSON, also one that is not UTF-8,
+    /// is answered with a parse error.
     #[must_use]
-    pub fn handle(&self, line: &str) -> Option<String> {
-        let answer = match serde_json::from_str::<Value>(line) {
+    pub fn handle(&self, line: &[u8]) -> Option<String> {
+        let answer = match serde_json::from_slice::<Value>(line) {
             Ok(message) => self.message(&message)?,
             Err(error) => failure(&Value::Null, PARSE_ERROR, &format!("parse error: {error}")),
         };
@@ -166,7 +167,13 @@ impl Server {
             return Err((INVALID_PARAMS, "`tools/call` needs a `name`".to_owned()));
         };
         let Some(tool) = self.tools().find(|tool| tool.name() == name) else {
-            return Err((INVALID_PARAMS, format!("the tool `{name}` is unknown")));
+            let hidden = Tool::ALL.iter().any(|tool| tool.name() == name);
+            let message = if hidden {
+                format!("the tool `{name}` is not offered by a server started with `--read-only`")
+            } else {
+                format!("the tool `{name}` is unknown")
+            };
+            return Err((INVALID_PARAMS, message));
         };
         let envelope = tool.call(self, params.get("arguments"));
         let text = envelope.to_string();

@@ -10,7 +10,6 @@ use std::path::PathBuf;
 
 use stemma_core::calls::{Binding, ProcessId};
 use stemma_core::register::{Identity, Mode, ModeError};
-use stemma_core::repository::{SnapshotError, TakeOverAdvice};
 use stemma_core::{Actor, ActorRef};
 
 use crate::calls::CallWriter;
@@ -101,7 +100,12 @@ pub enum StartError {
     /// The owner of the working copy cannot be read.
     Owner(String),
     /// Another actor owns the working copy, and the server is not read-only (ADR-039, decision 2).
-    NotOwner(Box<SnapshotError>),
+    NotOwner {
+        /// The owner of the working copy.
+        owner: Box<Actor>,
+        /// The actor of the server.
+        actor: Box<Actor>,
+    },
     /// The random source of the operating system gives no process identifier.
     Random(std::io::Error),
 }
@@ -155,10 +159,14 @@ impl fmt::Display for StartError {
             Self::Owner(error) => {
                 write!(f, "the owner of the working copy cannot be read: {error}")
             }
-            Self::NotOwner(error) => write!(
+            // The server has no `--take-over`, so the message of the core, which names it for a
+            // human, is not used.
+            Self::NotOwner { owner, actor } => write!(
                 f,
-                "{error}; an agent works in a working copy of its own, which the human who sets \
-                 up agents makes with `stemma worktree add`"
+                "the working copy belongs to `{owner}`, so `{actor}` may not work in it; an agent \
+                 stops and asks a human, for example its sponsor: an agent works in a working copy \
+                 of its own, which the human who sets up agents makes with `stemma worktree add`, \
+                 and `--read-only` starts a server that only reads"
             ),
             Self::Random(error) => write!(
                 f,
@@ -268,13 +276,10 @@ fn check_owner(
     actor: &Actor,
 ) -> Result<(), StartError> {
     match repository.refs().working_copy_owner() {
-        Ok(Some(owner)) if &owner != actor => {
-            Err(StartError::NotOwner(Box::new(SnapshotError::NotOwner {
-                owner: Box::new(owner),
-                actor: Box::new(actor.clone()),
-                advice: TakeOverAdvice::Option,
-            })))
-        }
+        Ok(Some(owner)) if &owner != actor => Err(StartError::NotOwner {
+            owner: Box::new(owner),
+            actor: Box::new(actor.clone()),
+        }),
         Ok(_) => Ok(()),
         Err(error) => Err(StartError::Owner(error.to_string())),
     }
@@ -453,7 +458,7 @@ mod tests {
             .track(&["a.txt".to_owned()], &daniel(), &AllowAll)
             .unwrap();
         let error = start(&request(&dir, agent("s1"), None, false)).unwrap_err();
-        assert!(matches!(error, StartError::NotOwner(_)), "{error}");
+        assert!(matches!(error, StartError::NotOwner { .. }), "{error}");
         let message = error.to_string();
         assert!(
             message.contains("belongs to `human daniel`")
@@ -463,6 +468,93 @@ mod tests {
         assert!(start(&request(&dir, agent("s1"), None, true)).is_ok());
         // The owner itself starts.
         assert!(start(&request(&dir, daniel(), None, false)).is_ok());
+    }
+
+    /// A key pair made by `ssh-keygen` in the scratch, and its public key.
+    fn key_pair(scratch: &Scratch, name: &str) -> (PathBuf, PublicKey) {
+        let private = scratch.0.join(name);
+        let made = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", name, "-f"])
+            .arg(&private)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let text = fs::read_to_string(scratch.0.join(format!("{name}.pub"))).unwrap();
+        let public = text
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        (private, PublicKey::from_openssh(&public).unwrap())
+    }
+
+    /// An enforcing repository whose register has `daniel` as its owner and the agent `claude-1`,
+    /// sponsored by `daniel`, each with a key of its own; returns the key file of the agent.
+    fn enforcing_with_agent() -> (Scratch, PathBuf, PathBuf) {
+        use stemma_core::register::{sponsorship_payload, Role};
+        use stemma_core::signature::{sign, PayloadKind, SshKeygen};
+
+        let (scratch, dir) = repository();
+        let (daniel_key, daniel_public) = key_pair(&scratch, "daniel");
+        let (agent_key, agent_public) = key_pair(&scratch, "agent");
+        let daniel = Identity::human("daniel").unwrap();
+        let agent = Identity::of(&agent("s1"));
+        let cosign = sign(
+            &SshKeygen::new(&daniel_key),
+            PayloadKind::Sponsorship,
+            &sponsorship_payload(&agent, Role::Member, &daniel),
+        )
+        .unwrap();
+        let mut register = Register::with_owner(daniel.clone(), daniel_public).unwrap();
+        register
+            .add_agent(agent, Role::Member, daniel, agent_public, cosign)
+            .unwrap();
+        enter_enforcing(&Repository::open(&dir).unwrap(), &register).unwrap();
+        (scratch, dir, agent_key)
+    }
+
+    #[test]
+    fn an_enforcing_repository_binds_an_agent_with_its_sponsor_and_refuses_another_sponsor() {
+        let (_scratch, dir, key) = enforcing_with_agent();
+        // Read-only, as the working copy belongs to `daniel`; the key is checked all the same.
+        let started = start(&request(&dir, agent("s1"), Some(key.clone()), true)).unwrap();
+        assert!(matches!(started.binding(), Binding::Key(_)));
+        let other = Actor::agent("claude-1", "claude-opus-5-5", "s1", "eve").unwrap();
+        let error = start(&request(&dir, other, Some(key), true)).unwrap_err();
+        assert!(matches!(error, StartError::WrongSponsor { .. }), "{error}");
+        assert!(error.to_string().contains("`daniel`"), "{error}");
+    }
+
+    #[test]
+    fn an_entry_without_an_active_key_is_refused_also_when_read_only() {
+        let (_scratch, dir) = repository();
+        let repository = Repository::open(&dir).unwrap();
+        // The owner keeps an active key, which a register needs; `eve` loses her only one.
+        let owner = Identity::human("daniel").unwrap();
+        let eve = Identity::human("eve").unwrap();
+        let key = PublicKey::from_openssh(OTHER_KEY).unwrap();
+        let mut register =
+            Register::with_owner(owner, PublicKey::from_openssh(KEY).unwrap()).unwrap();
+        register
+            .add_human(
+                eve.clone(),
+                stemma_core::register::Role::Member,
+                key.clone(),
+            )
+            .unwrap();
+        register.revoke(&eve, &key, 1).unwrap();
+        enter_enforcing(&repository, &register).unwrap();
+        let eve = Actor::human("eve").unwrap();
+        let error = start(&request(&dir, eve, None, true)).unwrap_err();
+        assert!(matches!(error, StartError::NotRegistered { .. }), "{error}");
+    }
+
+    #[test]
+    fn a_key_on_a_hardware_token_is_refused_before_the_binding() {
+        let (scratch, dir) = enforcing();
+        let token = scratch.key("token", TOKEN_KEY);
+        let error = start(&request(&dir, daniel(), Some(token), false)).unwrap_err();
+        assert!(matches!(error, StartError::TokenKey { .. }), "{error}");
     }
 
     #[test]

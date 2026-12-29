@@ -6554,9 +6554,12 @@ des Clients.
 Der Server beantwortet \type{server/discover}, \type{tools/list}, \type{tools/call}
 und \type{ping}.
 Ein Fehler des Protokolls ist eine Antwort von JSON-RPC mit Fehlercode:
-eine Zeile, die kein JSON ist ($-32700$), eine Nachricht ohne die Form einer Anfrage ($-32600$),
+eine Zeile, die kein JSON oder kein UTF-8 ist ($-32700$),
+eine Nachricht ohne die Form einer Anfrage ($-32600$),
 eine unbekannte Methode ($-32601$), eine Anfrage ohne diese Felder oder ein unbekanntes
 Werkzeug ($-32602$) und eine andere Version ($-32022$).
+Ein Werkzeug, das \type{--read-only} ausblendet, gilt als unbekannt;
+die Meldung nennt dann die Option.
 Eine Benachrichtigung bekommt keine Antwort.
 
 {\bf Werkzeuge.} Die Liste steht beim Start fest:
@@ -6582,8 +6585,11 @@ und bei einer Liste \type{truncated}, ob es mehr Einträge als \type{limit} gibt
 \type{isError} ist wahr, wenn \type{code} nicht 0 ist.
 Argumente, die nicht zum Werkzeug passen, sind Code 2 mit einer Meldung.
 Jeder Aufruf eines bekannten Werkzeugs schreibt einen Eintrag ins Aufrufprotokoll,
-auch einer mit Code 2; kann das Protokoll ihn nicht nehmen, antwortet der Server mit
-dessen Fehlschlag, Code 5 bei Schaden, sonst 1 (\in{Abschnitt}[sec:call-log]).
+auch einer mit Code 2.
+Kann das Protokoll den Eintrag vor der Operation nicht nehmen, läuft sie nicht,
+und der Server antwortet mit dessen Fehlschlag, Code 5 bei Schaden, sonst 1;
+ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag des Protokolls
+(\in{Abschnitt}[sec:call-log]).
 
 {\bf Exit-Codes.} 0, wenn die Eingabe endet.
 1, wenn eine Prüfung beim Start scheitert oder der Akteur fehlt,

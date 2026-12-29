@@ -406,9 +406,93 @@ fn the_start_refuses_another_owner_unless_read_only() {
         message.contains("belongs to") && message.contains("stemma worktree add"),
         "{message}"
     );
+    // A read-only server starts there, offers no tool that takes a snapshot, and refuses one by
+    // name, without an entry in the call log.
     let list = request(1, "tools/list", json!({}));
-    let answers = answers(&serve(dir.path(), other, &["--read-only"], &[list]));
-    assert_eq!(answers.len(), 1);
+    let answers = answers(&serve(
+        dir.path(),
+        other,
+        &["--read-only"],
+        &[list, call(2, "status", json!({}))],
+    ));
+    assert_eq!(tool_names(&answers[0]), ["log", "op_log", "pr_show"]);
+    assert_eq!(answers[1]["error"]["code"], json!(-32602));
+    assert!(answers[1]["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("--read-only"));
+    assert!(calls(dir.path()).is_empty());
+}
+
+#[test]
+fn the_binding_of_an_enforcing_repository_stands_in_every_entry() {
+    use stemma_core::calls::Binding;
+    use stemma_core::register::{enter_enforcing, Identity, Register};
+    use stemma_core::signature::PublicKey;
+
+    const KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBukB1t3yeP7Ps3hXNr1Ih88EDc+Yj97Dh73Y2awr3E3";
+    let daniel = "human daniel";
+    let dir = Scratch::new();
+    let repository = Repository::init(
+        dir.path(),
+        &InitOptions::default(),
+        &daniel.parse().unwrap(),
+        &AllowAll,
+    )
+    .unwrap();
+    let public = PublicKey::from_openssh(KEY).unwrap();
+    let register =
+        Register::with_owner(Identity::human("daniel").unwrap(), public.clone()).unwrap();
+    enter_enforcing(&repository, &register).unwrap();
+    let keys = Scratch::new();
+    let key = keys.path().join("daniel.pub");
+    fs::write(&key, format!("{KEY}\n")).unwrap();
+    let log = || call(1, "log", json!({}));
+    answers(&serve(
+        dir.path(),
+        daniel,
+        &["--key", key.to_str().unwrap()],
+        &[log()],
+    ));
+    answers(&serve(dir.path(), daniel, &["--read-only"], &[log()]));
+    let message = refused(&serve(dir.path(), daniel, &[], &[log()]));
+    assert!(message.contains("--read-only"), "{message}");
+    let bindings: Vec<Binding> = calls(dir.path())
+        .iter()
+        .map(|entry| entry.binding().clone())
+        .collect();
+    assert_eq!(
+        bindings,
+        [
+            Binding::Key(public.fingerprint().to_string()),
+            Binding::Entry
+        ]
+    );
+}
+
+#[test]
+fn a_line_that_is_not_utf_8_gets_a_parse_error_and_the_server_goes_on() {
+    let dir = repository();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))
+        .current_dir(dir.path())
+        .env("STEMMA_ACTOR", AGENT)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"\xff\"}\n")
+            .unwrap();
+        writeln!(stdin, "{}", request(2, "ping", json!({}))).unwrap();
+    }
+    let answers = answers(&child.wait_with_output().unwrap());
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[0]["error"]["code"], json!(-32700));
+    assert_eq!(answers[1]["id"], json!(2));
 }
 
 #[test]

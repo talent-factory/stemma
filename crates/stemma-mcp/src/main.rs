@@ -74,14 +74,19 @@ fn main() -> ExitCode {
         args.read_only,
         started.writer,
     );
-    let stdin = io::stdin().lock();
+    let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
-    for line in stdin.lines() {
-        let line = match line {
-            Ok(line) => line,
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        // Bytes, not a `String`: a line that is not UTF-8 is a malformed message, which gets a
+        // parse error and does not end the server.
+        match stdin.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
             Err(error) => return fail(&format!("cannot read the input: {error}"), 1),
-        };
-        if line.trim().is_empty() {
+        }
+        if line.trim_ascii().is_empty() {
             continue;
         }
         if let Some(answer) = server.handle(&line) {
