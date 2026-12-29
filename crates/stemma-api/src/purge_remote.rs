@@ -207,17 +207,16 @@ fn failure(
             "{message}; run `stemma fetch {remote}` and then `stemma purge {blob} --apply`"
         ))
         .into(),
-        RemotePurgeError::Push(PushError::Stale(_)) => NetworkError::refused(format!(
+        RemotePurgeError::Push(inner @ PushError::Stale { .. }) => NetworkError::refused(format!(
             "{message}: the hub moved since the fetch, and the purge statement is bound to the \
              old tip; run the command again to plan with the new state"
         ))
+        .with_cause(of_push(&inner, remote))
         .into(),
         RemotePurgeError::Push(inner) => match hub {
             Some((address, transport)) => {
-                // The purge fetched before its push: a stale answer has no cause (`of_push`
-                // without `sent`), as for `pr merge` through a hub.
                 let failed = push_failure(message, &inner, remote, address, transport)
-                    .with_cause(of_push(&inner, None, remote));
+                    .with_cause(of_push(&inner, remote));
                 if inner.outcome_unknown() {
                     failed.reworded(|text| {
                         format!(
@@ -246,5 +245,35 @@ fn failure(
         }
         .into(),
         _ => NetworkError::refused(message).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cause::tests::{commit, hash, stale_json, stale_push};
+
+    /// A stale answer to the update of the purge names what the update sent, as for `push`.
+    #[test]
+    fn a_stale_purge_names_what_its_update_sent() {
+        let origin = RemoteName::try_new("origin").unwrap();
+        let blob: ObjectId = format!("b3:{}", "ef".repeat(32)).parse().unwrap();
+        let (old, found) = (commit(1), commit(2));
+        let (previous, entry) = (hash("ab"), hash("cd"));
+        let error = failure(
+            RemotePurgeError::Push(stale_push(old, previous, found, entry)),
+            &origin,
+            blob,
+            None,
+        );
+        assert_eq!(error.code(), 1);
+        assert!(
+            error.to_string().contains("run the command again"),
+            "{error}"
+        );
+        assert_eq!(
+            error.failure_cause().unwrap().json(),
+            stale_json(old, previous, found, entry)
+        );
     }
 }

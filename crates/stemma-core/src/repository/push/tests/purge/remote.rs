@@ -283,7 +283,7 @@ fn a_stale_update_ends_the_command_and_is_not_repeated() {
     let error = p.purge_remote().unwrap_err();
 
     assert!(
-        matches!(error, RemotePurgeError::Push(PushError::Stale(_))),
+        matches!(error, RemotePurgeError::Push(PushError::Stale { .. })),
         "{error:?}"
     );
     assert_eq!(p.hub().updates.get(), updates + 1, "sent once");

@@ -1011,7 +1011,7 @@ fn a_stale_push_moves_nothing_names_the_state_on_the_hub_and_is_not_repeated() {
 
     let error = f.push("heads/feature", root).unwrap_err();
 
-    let PushError::Stale(stale) = &error else {
+    let PushError::Stale { stale, sent } = &error else {
         panic!("{error:?}");
     };
     assert_eq!(
@@ -1022,10 +1022,84 @@ fn a_stale_push_moves_nothing_names_the_state_on_the_hub_and_is_not_repeated() {
             commit: Some(other),
         }]
     );
+    // The update expected `feature` to be absent on the hub.
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].name(), &name("heads/feature"));
+    assert_eq!(sent[0].old_commit(), None);
+    assert_eq!(sent[0].previous(), None);
     // One update, and nothing moved on either side.
     assert_eq!(f.hub().updates.get(), updates + 1);
     assert_eq!(f.hub().branch("feature"), Some(other));
     assert_eq!(f.remote("heads/feature"), None);
+}
+
+#[test]
+fn a_stale_push_names_what_it_sent_when_a_fetch_moved_the_remote_reference_meanwhile() {
+    let mut f = Fixture::new();
+    let root = f.root();
+    f.push("heads/main", root).unwrap().unwrap();
+    let pushed = f.push("heads/feature", root).unwrap().unwrap();
+    let sent_entry = pushed.receipt.hash();
+    // Another process of the same writer moves `feature` on the hub (the lease of the first push
+    // keeps others out), and the clone has not fetched it.
+    let other = line(&f, root, 1)[0];
+    let stream = {
+        let tips = [other].into_iter().collect();
+        let had = [root].into_iter().collect();
+        let mut upload = f.clone.upload_of(&tips, &had).unwrap();
+        upload.next_piece(PIECE_BYTES).unwrap().unwrap().bytes
+    };
+    f.hub()
+        .repository
+        .receive_objects(stream.as_slice(), Bounds::default())
+        .unwrap();
+    let moved = f.hub().move_of("heads/feature", other, None);
+    let update =
+        RefUpdatePayload::try_new(address(), repository_id(), vec![moved], daniel().public())
+            .unwrap()
+            .sign(&daniel())
+            .unwrap();
+    let theirs = f.hub().accept(&update).unwrap();
+    let mine = line(&f, root, 2)[0];
+    // A fetch of another process of the clone moves the remote reference after the update was
+    // built and before the clone reads the stale answer.
+    let clone = &f.clone;
+    let mut after = After::new(&mut f.wire, |wire: &mut Wire| {
+        clone
+            .fetch(&origin(), wire, &human("daniel"), &AllowAll)
+            .unwrap();
+    });
+
+    let target = PushTarget::new(name("heads/feature"), Some(mine));
+    let error = clone
+        .push_with(
+            &origin(),
+            &address(),
+            &[target],
+            &mut after,
+            &daniel(),
+            &human("daniel"),
+            &AllowAll,
+            PIECE_BYTES,
+        )
+        .unwrap_err();
+    drop(after);
+
+    let PushError::Stale { stale, sent } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(stale.references()[0].entry, Some(theirs.hash()));
+    // The moves are those that the update sent, not the remote reference that the fetch moved.
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].old_commit(), Some(root));
+    assert_eq!(sent[0].previous(), Some(sent_entry));
+    assert_eq!(
+        f.remote("heads/feature"),
+        Some(RemoteRef {
+            commit: other,
+            entry: theirs.hash()
+        })
+    );
 }
 
 #[test]
