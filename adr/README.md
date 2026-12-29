@@ -63,7 +63,7 @@ ADR itself.
 | [ADR-032](ADR-032-sub-keys-of-derived-data.md) | Sub-keys of derived data | Implemented |
 | [ADR-033](ADR-033-generation-numbers-for-the-merge-base.md) | Generation numbers for the merge base | Implemented |
 | [ADR-034](ADR-034-the-api-layer-and-where-it-runs.md) | The API layer and where it runs | Accepted |
-| [ADR-035](ADR-035-mcp-tools-and-how-the-server-is-shipped.md) | The tools of the MCP server and how it is shipped | Proposed |
+| [ADR-035](ADR-035-mcp-tools-and-how-the-server-is-shipped.md) | The tools of the MCP server and how it is shipped | Accepted |
 | [ADR-036](ADR-036-authentication-of-agents-at-the-api.md) | Authentication of agents at the API | Proposed |
 | [ADR-037](ADR-037-the-call-log.md) | The call log | Accepted |
 | [ADR-038](ADR-038-the-limit-per-actor.md) | The limit per actor | Proposed |

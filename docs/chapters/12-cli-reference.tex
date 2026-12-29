@@ -4,6 +4,8 @@ Dieser Anhang beschreibt die Kommandozeile \type{stemma}, so wie sie heute vorli
 Die Ausgabe von \type{stemma --help} und
 \type{stemma <Befehl> --help} ist die maschinelle Quelle, dieser Anhang erklärt Zweck,
 Verhalten und Fehlerfälle. Wo beide abweichen, gilt das Programm.
+Der letzte Abschnitt beschreibt das zweite Programm, den MCP-Server \type{stemma-mcp}
+(\in{Abschnitt}[sec:cli-mcp]).
 
 Die Übersicht (\in{Abbildung}[fig:commands]) zeigt auf einen Blick, welche Zone von Stemma
 ein Befehl berührt: das \gl{working-directory}, den \gl{working-copy-commit},
@@ -3163,10 +3165,9 @@ stemma op log --json | head -1
 \section{op calls}
 
 Zeigt das \gl{call-log} der Agenten-Schnittstelle (\adr{037}), die neuesten Einträge zuerst.
-Einen Eintrag schreibt nur der MCP-Server, für jeden Aufruf eines Werkzeugs;
+Einen Eintrag schreibt nur der MCP-Server, für jeden Aufruf eines Werkzeugs
+(\in{Abschnitt}[sec:cli-mcp]);
 die Kommandozeile schreibt keinen, auch nicht für diesen Befehl.
-Solange der Server nicht gebaut ist, ist das Log leer
-(\in{Abschnitt}[sec:call-log]).
 
 \starttyping
 stemma op calls [-C VERZEICHNIS] [-n ANZAHL] [--session SESSION] [--actor ID]
@@ -6496,4 +6497,113 @@ $ stemma namespace private-only https://hub.example course on \
     --key ~/.ssh/id_ed25519
 Set private only in course to on
 Held by https://hub.example as statement 7
+\stoptyping
+
+\section[sec:cli-mcp]{stemma-mcp}
+
+Der MCP-Server (\adr{035}): ein eigenes Programm, das die Operationen einer Arbeitskopie
+einem Agenten als Werkzeuge anbietet, über die Standardein- und -ausgabe,
+in der Revision 2026-07-28 von MCP.
+Eine Umgebung startet ihn aus ihrer Konfiguration, einen Prozess je Arbeitskopie und Akteur
+(\in{Abschnitt}[sec:mcp-tools]).
+Er wird mit \type{cargo install --path crates/stemma-mcp} installiert.
+
+\starttyping
+stemma-mcp [-C VERZEICHNIS] [--actor AKTEUR] [--key SCHLÜSSELDATEI] [--read-only]
+\stoptyping
+
+\startitemize
+\item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Die Arbeitskopie, an die der Prozess
+gebunden ist: das Verzeichnis, welches \type{.stemma} enthält, oder eines darunter.
+Standard ist das aktuelle.
+\item {\bf \type{--actor} AKTEUR:} Der Akteur jedes Aufrufs, wie bei der Kommandozeile;
+ohne die Option gilt \type{STEMMA_ACTOR}. Ohne beides startet der Server nicht.
+\item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel, der für jeden Aufruf signiert und sich
+bei einem Hub anmeldet, etwa für \type{pr_show} mit \type{remote}.
+Ein Werkzeug nimmt keinen Schlüssel.
+\item {\bf \type{--read-only}:} Bietet nur die Werkzeuge an, die nichts ändern
+(\type{readOnlyHint}); der Server startet dann auch ohne Schlüssel
+und auf der Arbeitskopie eines anderen Eigentümers.
+\stopitemize
+
+{\bf Prüfungen beim Start.} Bevor er eine Nachricht liest, prüft der Server der Reihe nach:
+
+\startitemize[n]
+\item Die Session eines Agenten enthält weder \type{:} noch \type{/};
+sonst könnte sie ein Link auf das Protokoll einer Sitzung sein (\adr{037}).
+\item Der Schlüssel liegt nicht auf einem Hardware-Token (\type{sk-ssh-ed25519}),
+in jedem Modus: Der Server könnte die Berührung niemandem ankündigen.
+\item In einem durchsetzenden Repository nennt der Akteur einen Eintrag des Registers
+mit aktivem Schlüssel, und der Sponsor eines Agenten ist der Sponsor seines Eintrags.
+Ein Server ohne \type{--read-only} braucht zudem einen Schlüssel,
+und dieser ist ein aktiver Schlüssel des Eintrags (\adr{036}).
+\item Ohne \type{--read-only} gehört die Arbeitskopie keinem anderen Akteur (\adr{039}).
+\stopitemize
+
+Die Bindung, die der Start gefunden hat, steht in jedem Eintrag des Aufrufprotokolls:
+\type{key} mit dem Fingerabdruck des Schlüssels, \type{entry} für einen Server mit
+\type{--read-only} ohne Schlüssel in einem durchsetzenden Repository,
+\type{claim} im offenen Modus.
+Dazu zieht der Server eine Prozesskennung aus 128 Zufallsbits.
+
+{\bf Nachrichten.} Der Server liest eine Nachricht von JSON-RPC 2.0 je Zeile
+und schreibt jede Antwort als eine Zeile; die Standardausgabe trägt nichts anderes.
+Warnungen gehen auf die Standardfehlerausgabe, das Log der Umgebung.
+Jede Anfrage nennt in \type{_meta} die Version \type{2026-07-28} und die Fähigkeiten
+des Clients.
+Der Server beantwortet \type{server/discover}, \type{tools/list}, \type{tools/call}
+und \type{ping}.
+Ein Fehler des Protokolls ist eine Antwort von JSON-RPC mit Fehlercode:
+eine Zeile, die kein JSON oder kein UTF-8 ist ($-32700$),
+eine Nachricht ohne die Form einer Anfrage ($-32600$),
+eine unbekannte Methode ($-32601$), eine Anfrage ohne diese Felder oder ein unbekanntes
+Werkzeug ($-32602$) und eine andere Version ($-32022$).
+Ein Werkzeug, das \type{--read-only} ausblendet, gilt als unbekannt;
+die Meldung nennt dann die Option.
+Eine Benachrichtigung bekommt keine Antwort.
+
+{\bf Werkzeuge.} Die Liste steht beim Start fest:
+
+\startitemize
+\item \type{log} mit \type{limit} und \type{first_parent}: die Commits wie \type{log --json}.
+\item \type{op_log} mit \type{limit}: die neuesten Einträge wie \type{op log --json}.
+\item \type{status}: wie \type{status --json}; nimmt einen Snapshot, liest also nicht nur.
+\item \type{commit} mit \type{message}: wie \type{commit --json}.
+\item \type{pr_show} mit \type{pull} und \type{remote}: wie \type{pr show --json};
+mit \type{remote} liest es den Hub und nimmt den Schlüssel des Servers.
+\stopitemize
+
+\type{limit} ist eine Zahl von 1 bis 500, Standard 50.
+Mit \type{--read-only} fehlen \type{status} und \type{commit}.
+
+{\bf Antwort.} Das Ergebnis eines Werkzeugs trägt den Umschlag in \type{structuredContent}
+und denselben Text als Inhalt:
+\type{schema}, \type{code} (der Exit-Code, mit dem die Kommandozeile enden würde),
+\type{result} (das Objekt von \type{--json} oder bei \type{log} und \type{op_log} die Liste
+der Objekte), \type{message} (was die Kommandozeile auf die Standardfehlerausgabe schreibt)
+und bei einer Liste \type{truncated}, ob es mehr Einträge als \type{limit} gibt.
+\type{isError} ist wahr, wenn \type{code} nicht 0 ist.
+Argumente, die nicht zum Werkzeug passen, sind Code 2 mit einer Meldung.
+Jeder Aufruf eines bekannten Werkzeugs schreibt einen Eintrag ins Aufrufprotokoll,
+auch einer mit Code 2.
+Kann das Protokoll den Eintrag vor der Operation nicht nehmen, läuft sie nicht,
+und der Server antwortet mit dessen Fehlschlag, Code 5 bei Schaden, sonst 1;
+ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag des Protokolls
+(\in{Abschnitt}[sec:call-log]).
+
+{\bf Exit-Codes.} 0, wenn die Eingabe endet.
+1, wenn eine Prüfung beim Start scheitert oder der Akteur fehlt,
+wenn das Repository nicht geöffnet werden kann,
+oder wenn die Eingabe nicht gelesen oder eine Antwort nicht geschrieben werden kann.
+Die Meldung beginnt mit \type{stemma-mcp:} und nennt den Fall.
+2 für einen Aufruffehler der Optionen.
+
+{\bf Beispiele.}
+
+\starttyping
+$ stemma-mcp --read-only -C ~/work/agent-1 \
+    --actor "agent a1 model=m1 session=0d6f3c8e sponsor=mia"
+$ STEMMA_ACTOR="agent a1 model=m1 session=https://x/1 sponsor=mia" stemma-mcp
+stemma-mcp: the session `https://x/1` of the actor contains `:` or `/`, so it may be a
+link to a transcript, which every commit would publish; use an identifier such as a UUID
 \stoptyping

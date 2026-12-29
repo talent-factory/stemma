@@ -1556,6 +1556,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stemma-mcp"
+version = "0.5.0"
+dependencies = [
+ "clap",
+ "serde_json",
+ "stemma-api",
+ "stemma-core",
+]
+
+[[package]]
 name = "stemma-remote"
 version = "0.5.0"
 dependencies = [

@@ -25,9 +25,11 @@ ein JSON-Objekt haben in ihr die Befehle, die \type{--json} haben.
 Gebaut ist auch das Aufrufprotokoll mit seinem Schreiber, \type{stemma op calls}
 und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}),
 und aus \adr{039} die Ursachenangabe in der Schicht und mit \type{--json} in der Kommandozeile.
-Die übrigen Entscheidungen stehen in \adr{035}, \adr{036} und \adr{038} bis \adr{040}
+Gebaut ist der MCP-Server \type{stemma-mcp} mit seinen Prüfungen beim Start
+und den ersten fünf Werkzeugen (\adr{035}).
+Die übrigen Entscheidungen stehen in \adr{036} und \adr{038} bis \adr{040}
 im Status \quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
-und der Server, der die Schicht einem Agenten anbietet, ist noch nicht gebaut.
+auch wo der Server eine Prüfung beim Start aus ihnen schon macht.
 Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
 und die Befehle kommen mit ihrer Umsetzung in \in{Anhang}[chap:cli].
 Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone} baut Phase 6 nicht
@@ -36,8 +38,8 @@ Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone} baut Phase 6 nicht
 \section[sec:api-layer]{Die API-Schicht und wo sie läuft}
 
 Die Entscheidung ist angenommen (\adr{034}).
-Gebaut ist die Schicht für alle Befehle der Kommandozeile;
-wie der Server läuft, der sie anbietet, beschreibt der zweite Teil des Abschnitts als Plan.
+Gebaut ist die Schicht für alle Befehle der Kommandozeile
+und der Server, der sie anbietet, wie es der zweite Teil des Abschnitts beschreibt.
 Ein Agent soll dieselben Operationen haben wie ein Mensch an der Kommandozeile,
 mit denselben Prüfungen und denselben Ergebnissen.
 Gäbe es eine Funktion nur in der Kommandozeile oder nur in der API,
@@ -140,7 +142,10 @@ und bekommt dieselben Objekte und Exit-Codes.
 
 \section[sec:mcp-tools]{Die Werkzeuge des MCP-Servers}
 
-Dieser Abschnitt beschreibt einen Vorschlag (\adr{035}).
+Die Entscheidung ist angenommen (\adr{035}).
+Gebaut sind der Server und die ersten fünf Werkzeuge:
+\type{log}, \type{op_log}, \type{status}, \type{commit} und \type{pr_show}.
+Die übrigen Werkzeuge der Tabelle kommen mit ihren Befehlen.
 Das Model Context Protocol (MCP) bietet einem Sprachmodell Werkzeuge an:
 Jedes hat einen Namen, ein Schema seiner Argumente und Hinweise,
 etwa ob es nur liest.
@@ -149,7 +154,7 @@ Ein Werkzeug für eine ganze Aufgabe, etwa \quotation{diese Änderung committen 
 \gl{pull-request} öffnen}, verbirgt mehrere Operationen, Einträge und Fehlschläge
 hinter einem Ergebnis.
 
-Der Vorschlag ist ein Werkzeug je Operation der Schicht, getrennt nach dem,
+Entschieden ist ein Werkzeug je Operation der Schicht, getrennt nach dem,
 was es mit dem Repository tut.
 Ein Befehl, dessen Formen lesen und schreiben, wird zu mehreren Werkzeugen:
 \type{branch} zu \type{branch_list} und \type{branch_create},
@@ -254,9 +259,39 @@ Mit \type{--read-only} bietet der Server nur die Werkzeuge an, die nichts änder
 \type{status} und \type{diff_working_copy} fehlen dann, weil sie einen \gl{snapshot} nehmen.
 Der MCP-Server ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
 damit die Kommandozeile keine Abhängigkeit von MCP bekommt.
-Eine Umgebung startet ihn aus ihrer Konfiguration,
-etwa mit \type{stemma-mcp --actor "agent ..."} in der Arbeitskopie des Agenten,
+Er spricht die Revision 2026-07-28 von MCP, die keine Sitzung und keinen Handschlag kennt:
+Jede Anfrage nennt ihre Version selbst.
+Statt einer Bibliothek für MCP liest und schreibt er JSON-RPC selbst,
+eine Nachricht je Zeile, mit \type{serde_json};
+einen HTTP-Server braucht er nicht.
+
+Eine Umgebung startet ihn aus ihrer Konfiguration
 und braucht einen solchen Eintrag je Arbeitskopie und Akteur.
+Installiert wird er, solange die Crates nicht veröffentlicht sind,
+mit \type{cargo install --path crates/stemma-mcp}.
+Ein Eintrag in der üblichen Form der Umgebungen sieht so aus:
+
+\starttyping
+{
+  "mcpServers": {
+    "stemma": {
+      "command": "stemma-mcp",
+      "args": ["-C", "/home/mia/work/agent-1", "--key", "/home/mia/.ssh/agent-1"],
+      "env": {
+        "STEMMA_ACTOR": "agent a1 model=m1 session=0d6f3c8e sponsor=mia"
+      }
+    }
+  }
+}
+\stoptyping
+
+Der Akteur steht im Eintrag fest.
+Wer je Gespräch eine eigene Session braucht, startet den Server über ein kleines Programm,
+das \type{STEMMA_ACTOR} mit der Session der Umgebung setzt.
+Scheitert eine Prüfung beim Start, endet der Server mit Exit-Code 1 und einer Meldung
+auf der Standardfehlerausgabe, die die Umgebung in ihr Log schreibt;
+das Modell sieht dann keine Werkzeuge.
+Die Optionen und Prüfungen stehen in \in{Abschnitt}[sec:cli-mcp].
 
 \startinfobox
 {\bf Die Liste der Werkzeuge ist Teil des Vertrags.}
@@ -271,6 +306,7 @@ es entscheiden der \gl{authorizer} und das Register.
 \section[sec:agent-auth]{Die Anmeldung eines Agenten}
 
 Dieser Abschnitt beschreibt einen Vorschlag (\adr{036}).
+Gebaut ist die Prüfung beim Start, wie sie unten steht.
 Bei Diensten im Netz weist sich ein Agent oft mit einem Bearer-Token aus,
 das eine Stunde bis ein Jahr gilt, manchmal ohne Ablauf.
 Ein solches Token ist ein zweites Geheimnis, das man ausgeben, ablegen, ablaufen lassen
@@ -335,8 +371,8 @@ in den Händen der Umgebung eines Agenten.
 Die Entscheidung ist angenommen (\adr{037}).
 Gebaut sind das Log im Kern, sein Schreiber in der API-Schicht, \type{stemma op calls}
 und das Kürzen mit \type{stemma op prune-calls}.
-Der MCP-Server, der den Schreiber öffnet, und die Prüfung der Session bei seinem Start folgen;
-bis dahin schreibt kein Programm einen Eintrag, und \type{op calls} zeigt ein leeres Log.
+Gebaut sind auch der MCP-Server, der den Schreiber öffnet,
+und die Prüfung der Session bei seinem Start.
 Das Operation Log hält jede Zeigerbewegung fest, aber nichts, was nur gelesen wurde.
 Für einen Agenten ist gerade das Lesen die neue Information,
 etwa wenn er eine Datei liest, die er nicht lesen soll.
@@ -567,7 +603,8 @@ und ein Mensch an der Kommandozeile ist nicht die Schleife, für die das Limit g
 Dieser Abschnitt beschreibt einen Vorschlag (\adr{039}).
 Gebaut ist die Ursachenangabe: Die API-Schicht bildet die Fehler des Kerns auf sie ab,
 und die Kommandozeile schreibt sie mit \type{--json};
-der Umschlag und die Beschreibungen der Werkzeuge kommen mit dem Server.
+der Umschlag des Servers und die Beschreibungen seiner Werkzeuge tragen sie noch nicht.
+Gebaut ist auch die Abweisung eines anderen Eigentümers der Arbeitskopie beim Start des Servers.
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
 an der Sperre der Referenzen, an einem \gl{pointer}, den ein anderer bewegt hat,
 an einem Branch, den ein anderer \gl{worktree} ausgecheckt hat, an der \gl{lease} eines anderen
@@ -752,10 +789,16 @@ Lesen und Vorschau schreiben nichts in die Aufzeichnung.
 \section[sec:phase6-open]{Offene Fragen}
 
 \startitemize
-\item Die Annahme von \adr{035}, \adr{036} und \adr{038} bis \adr{040}.
-Bis dahin ist jeder Abschnitt dieses Kapitels ein Vorschlag.
+\item Die Annahme von \adr{036} und \adr{038} bis \adr{040}.
+Bis dahin sind die Abschnitte zu ihnen ein Vorschlag.
+\item Die übrigen 23 Werkzeuge der ersten Liste, je mit dem Objekt ihres Befehls
+und, für eine Liste, mit \type{--limit} der Kommandozeile.
 \item Ob die API eine eigene Leitung bekommt, etwa HTTP für viele Aufrufe in der Sekunde,
 und wie sich ein Aufrufer dort anmeldet.
+\item Ob der Server beim Start beweist, dass er den privaten Schlüssel hält (STEMMA-487).
+Heute vergleicht er nur den öffentlichen Schlüssel mit dem Register;
+eine kopierte Datei \type{.pub} lässt ihn als diese Identität starten,
+erst eine Signatur scheitert dann.
 \item Wie ein Server die Berührung eines Hardware-Tokens ankündigt,
 damit ein solcher Schlüssel zugelassen werden kann.
 \item Die Zahlen des Aufruflimits, gemessen mit einer echten Sitzung eines Agenten,
