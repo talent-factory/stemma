@@ -849,6 +849,12 @@ Die Dauer eines Laufs steht nicht im Log; das Gate nimmt die Zeit seit dem Eintr
 Ein erfolgreicher Lauf zählt nur von einem unabhängigen Schreiber, ein fehlgeschlagener von jedem.
 Die Zeit eines Eintrags ist die Angabe des Schreibers, deshalb dauert eine Reservierung höchstens
 eine Stunde, und eine, die in der Zukunft beginnt, hält noch nichts.
+Eine andere Änderung zählt nur, solange ihr Branch den Kopf ihrer Eröffnung nennt.
+Das lokale Gate liest dafür den lokalen Branch.
+Fehlt er bei einem Pull Request eines Hubs, den der Klon nur geholt hat, genügt eine
+Remote-Referenz \type{remotes/<Remote>/heads/<Branch>} eines Remote mit seinem Repository,
+die diesen Kopf nennt.
+Ein Merge über einen Hub zählt dagegen nur dessen Branches (\in{Abschnitt}[sec:main-moves]).
 
 {\bf Wer die Werte ändert.}
 \type{reservation} und \type{max-unverified} stehen in der Policy-Datei; sie zu ändern ist Stufe 3,

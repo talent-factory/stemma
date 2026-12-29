@@ -35,7 +35,7 @@
 //! named the merge of the record for the pull request (STEMMA-325, ADR-011), that entry `fetch`
 //! records the merge, and the local `main` follows without a `pr-merge`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::io;
@@ -125,7 +125,10 @@ impl Repository {
     /// [`approve_pull_from`](Self::approve_pull_from). A local branch comes first. Either must
     /// name the head of the record, after the fetch of the attempt and again under the lock of
     /// a repair, or the merge is refused with [`GateError::BranchMoved`] and nothing is sent; so
-    /// is a pull request whose branch the hub no longer has.
+    /// is a pull request whose branch the hub no longer has. The heads of the other open pull
+    /// requests, which decide their reservations in the bounds, are the remote references of
+    /// `remote` alone, as the hub judges by its own branches (STEMMA-486): a local branch of the
+    /// same name does not count, and a pull request whose branch the hub lacks holds none.
     ///
     /// # Errors
     ///
@@ -317,15 +320,21 @@ impl Repository {
         // fetch of this attempt, so only the head can reach a removed commit.
         self.refuse_unfollowed(&[head])
             .map_err(|error| gate(GateError::Unfollowed(error)))?;
+        // The heads are those of the hub (STEMMA-486): it judges the reservations of the other
+        // pull requests by its own branches, and the remote references of `remote` name them as
+        // the fetch of this attempt found them. A local branch does not count for another pull
+        // request, so neither a stale nor a moved one makes this verdict differ from the hub's.
         let mut heads: BTreeMap<BranchName, CommitId> = self
             .refs()
-            .branches()
+            .remote_refs()
             .map_err(|error| gate(GateError::Refs(error)))?
             .into_iter()
+            .filter(|(name, _)| name.remote == *remote && name.kind == RefKind::Branch)
+            .map(|(name, value)| (name.name, value.commit))
             .collect();
-        // The verdict finds the head among the branches; a head that only the remote reference
-        // gives joins them under the name of the branch of the pull request.
-        heads.entry(pull.branch().clone()).or_insert(head);
+        // The head of the pull request itself is the one read above, a local branch first, which
+        // names the head of the record.
+        heads.insert(pull.branch().clone(), head);
         let writers = match register {
             Some(_) => self
                 .pull_authors(&head, pull.repository().map(|id| (id, Some(remote))))
@@ -348,6 +357,7 @@ impl Repository {
             evidence: &evidence,
             writers: &writers,
             heads: &heads,
+            fetched: &BTreeSet::new(),
             register,
             proofs: &proofs,
             rules: Rules::Policies(&namespaces),

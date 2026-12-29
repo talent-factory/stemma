@@ -212,7 +212,7 @@ impl Repository {
             let level = if own {
                 Some(subject.level)
             } else {
-                self.level_of_other(policies, &tip, other, case.heads)?
+                self.level_of_other(policies, &tip, other, case)?
             };
             if level.is_some_and(|level| level >= RiskLevel::Two) {
                 candidates.push((other.number(), other.opened(), window));
@@ -332,9 +332,13 @@ impl Repository {
         policies: &[Policy],
         tip: &CommitId,
         other: &PullRequest,
-        heads: &BTreeMap<BranchName, CommitId>,
+        case: &Case<'_>,
     ) -> Result<Option<RiskLevel>, GateError> {
-        if heads.get(other.branch()) != Some(other.head()) {
+        let named = case.heads.get(other.branch()) == Some(other.head())
+            || case
+                .fetched
+                .contains(&(other.branch().clone(), *other.head()));
+        if !named {
             return Ok(None);
         }
         let sum = merge_commits(self.objects(), *tip, *other.head())?.simplify();

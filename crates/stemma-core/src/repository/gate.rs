@@ -25,7 +25,7 @@
 //! on the old tip until [`follow_main`](Repository::follow_main) brings it along, which the
 //! command calls after the gate (STEMMA-261).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
@@ -705,6 +705,13 @@ impl Repository {
         self.refuse_unfollowed(&[head, tip])
             .map_err(GateError::Unfollowed)?;
         let heads: BTreeMap<BranchName, CommitId> = self.refs().branches()?.into_iter().collect();
+        // A pull request of a hub that this clone only fetched holds its reservation here as
+        // well, by the remote reference of its branch (STEMMA-486). A fixed level applies no
+        // reservation, so the remotes are not read for it.
+        let fetched = match fixed {
+            Some(_) => BTreeSet::new(),
+            None => self.fetched_heads(&evidence.pulls, &heads)?,
+        };
         // The writers are read for the ban on self-approval, which only a register and a policy
         // ask for. This gate merges into the local `main`, so only that `main` is known.
         let writers = match (fixed, register) {
@@ -730,6 +737,7 @@ impl Repository {
             evidence: &evidence,
             writers: &writers,
             heads: &heads,
+            fetched: &fetched,
             register,
             proofs: &proofs,
             rules: match fixed {
