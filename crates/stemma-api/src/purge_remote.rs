@@ -28,6 +28,7 @@ use stemma_core::signature::SshKeygen;
 use stemma_core::{Actor, AllowAll};
 use stemma_remote::HttpTransport;
 
+use crate::cause::of_push;
 use crate::network::{connect, fetch_error, hub_address, NetworkError};
 use crate::push::{push_failure, warn_anchor};
 use crate::statements::{hub_error, named_remote};
@@ -213,7 +214,10 @@ fn failure(
         .into(),
         RemotePurgeError::Push(inner) => match hub {
             Some((address, transport)) => {
-                let failed = push_failure(message, &inner, remote, address, transport);
+                // The purge fetched before its push: a stale answer has no cause (`of_push`
+                // without `sent`), as for `pr merge` through a hub.
+                let failed = push_failure(message, &inner, remote, address, transport)
+                    .with_cause(of_push(&inner, None, remote));
                 if inner.outcome_unknown() {
                     failed.reworded(|text| {
                         format!(

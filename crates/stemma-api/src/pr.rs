@@ -31,6 +31,7 @@ use stemma_core::signature::SshKeygen;
 use stemma_core::{Actor, AllowAll};
 use stemma_remote::HttpTransport;
 
+use crate::cause::of_push;
 use crate::network::{connect, fetch_error, hub_address, read_public_key, NetworkError};
 use crate::push::{busy, push_failure, warn_anchor};
 use crate::review::{
@@ -728,9 +729,11 @@ pub fn remote_merge_error(
         RemoteMergeError::Fetch(inner) => fetch_error(*inner, remote, address, transport)
             .reworded(|text| format!("the fetch before the merge failed: {text}"))
             .into(),
-        RemoteMergeError::Push(inner) => {
-            push_failure(message, &inner, remote, address, transport).into()
-        }
+        // The gate fetched before its push, so the remote references are no longer those of
+        // a read before it: a stale answer has no cause here (`of_push` without `sent`).
+        RemoteMergeError::Push(inner) => push_failure(message, &inner, remote, address, transport)
+            .with_cause(of_push(&inner, None, remote))
+            .into(),
         RemoteMergeError::Unknown(_) if busy(transport) => NetworkError::of_kind(
             format!(
                 "{message}; the hub is busy, and a later call can succeed and records the merge \
@@ -849,6 +852,52 @@ mod tests {
         PushError::Transport(TransportError::NoAnswer {
             detail: "the connection closed".to_owned(),
         })
+    }
+
+    /// A refusal of the hub keeps its cause through the merge; a stale answer has none, as the
+    /// gate fetched before it pushed.
+    #[test]
+    fn a_refused_push_of_a_merge_with_a_hub_keeps_its_cause() {
+        use stemma_core::protocol::record::{Stale, StaleReference};
+        use stemma_core::protocol::refusal::{
+            RefusalReason, Refused, RefusedReference, RefusedReferences,
+        };
+        use stemma_core::protocol::ErrorMessage;
+        use stemma_core::register::Identity;
+
+        let merge = |error: PushError| {
+            remote_merge_error(
+                RemoteMergeError::Push(Box::new(error)),
+                9,
+                &origin(),
+                &address(),
+                &transport(),
+            )
+        };
+        let leased = RefusedReferences::try_new(vec![RefusedReference::try_new(
+            "heads/feat".parse().unwrap(),
+            RefusalReason::Leased {
+                holder: Identity::human("alice").unwrap(),
+                expires: 1_700_000_000,
+            },
+        )
+        .unwrap()])
+        .unwrap();
+        let refused = merge(PushError::Refused(ErrorMessage::Refused(
+            Refused::References(leased),
+        )));
+        assert_eq!(refused.code(), 1);
+        assert_eq!(
+            refused.failure_cause().map(|cause| cause.kind()),
+            Some("lease-held")
+        );
+        let stale = Stale::try_new(vec![StaleReference {
+            name: "heads/main".parse().unwrap(),
+            entry: None,
+            commit: None,
+        }])
+        .unwrap();
+        assert_eq!(merge(PushError::Stale(stale)).failure_cause(), None);
     }
 
     #[test]

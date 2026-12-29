@@ -4276,7 +4276,8 @@ pub fn main() -> ExitCode {
     // `Cli::parse` does.
     let matches = Cli::command().get_matches();
     let json = json_given(&matches);
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    let cli = Cli::from_arg_matches(&matches)
+        .unwrap_or_else(|error| error.format(&mut Cli::command()).exit());
     match run(cli, &mut io::stdout().lock()) {
         Ok(code) => code,
         Err(error) => {

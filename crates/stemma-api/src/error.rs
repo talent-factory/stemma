@@ -253,7 +253,10 @@ impl Error {
                 cause::of_ref(error)
             }
             Self::OpLog(error) => cause::of_log(error),
-            Self::ApplyPurge(ApplyPurgeError::Snapshot(error)) => cause::of_snapshot(error),
+            Self::Purge(error) => cause::of_purge(error),
+            Self::ApplyPurge(error) => cause::of_apply_purge(error),
+            Self::FollowPurge(error) => cause::of_follow_purge(error),
+            Self::LogId(error) => cause::of_log_anchor(error),
             _ => None,
         }?;
         (cause.code() == self.code()).then_some(cause)

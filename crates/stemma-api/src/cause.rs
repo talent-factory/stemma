@@ -44,10 +44,11 @@ use stemma_core::refs::{BranchName, Head, RefError};
 use stemma_core::register::{Identity, IdentityKind};
 use stemma_core::remote::{RemoteName, RemoteRef, RemoteRefName};
 use stemma_core::repository::{
-    AnchorFailure, CheckError, CheckoutError, CommitError, DiffError, FetchError, GateError,
-    HubCheckError, LeaseError, LogAnchorError, MergeBranchError, PinError, PullError, PushError,
-    RebaseError, RemoteConfigError, Repository, RestoreError, RewriteError, SnapshotError,
-    StatusError, SwitchError, TrackError, UnfollowedError, UpdateError, WorktreeError,
+    AnchorFailure, ApplyPurgeError, CheckError, CheckoutError, CommitError, DiffError, FetchError,
+    FollowPurgeError, GateError, HubCheckError, LeaseError, LogAnchorError, MergeBranchError,
+    PinError, PullError, PurgeError, PushError, RebaseError, RemoteConfigError, Repository,
+    RestoreError, RewriteError, SnapshotError, StatusError, SwitchError, TrackError,
+    UnfollowedError, UpdateError, WorktreeError,
 };
 use stemma_core::Actor;
 
@@ -147,7 +148,8 @@ pub enum Holder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StaleRef {
-    /// `heads/<name>`, `tags/<name>`, `HEAD`, or `working-copy`.
+    /// `heads/<name>`, `HEAD`, or `working-copy`; for a hub `heads/<name>` or `tags/<name>`. A
+    /// local tag that moved (`RefError::StaleTag`) is no case of ADR-039 and has no cause.
     pub reference: String,
     /// What the caller expected.
     pub expected: RefValue,
@@ -570,6 +572,39 @@ pub(crate) fn of_worktree(error: &WorktreeError) -> Option<Cause> {
     }
 }
 
+/// The cause of a purge that was refused or could not be planned: the lock of the references,
+/// the log, or a move.
+#[must_use]
+pub(crate) fn of_purge(error: &PurgeError) -> Option<Cause> {
+    match error {
+        PurgeError::Update(error) => of_update(error),
+        PurgeError::Refs(error) => of_ref(error),
+        PurgeError::Log(error) => of_log(error),
+        PurgeError::Read(error) => of_snapshot(error),
+        _ => None,
+    }
+}
+
+/// The cause of a failed `purge --apply`, `--resume`, or `--abort`.
+#[must_use]
+pub(crate) fn of_apply_purge(error: &ApplyPurgeError) -> Option<Cause> {
+    match error {
+        ApplyPurgeError::Plan(error) => of_purge(error),
+        ApplyPurgeError::Snapshot(error) => of_snapshot(error),
+        ApplyPurgeError::AfterSnapshot { source, .. } => of_apply_purge(source),
+        _ => None,
+    }
+}
+
+/// The cause of a failed `purge --follow`.
+#[must_use]
+pub(crate) fn of_follow_purge(error: &FollowPurgeError) -> Option<Cause> {
+    match error {
+        FollowPurgeError::Plan(error) => of_purge(error),
+        _ => None,
+    }
+}
+
 /// The cause of a failed operation on a lease: `lease-held` for a lease that another actor
 /// holds, or the cause of the references or the log.
 #[must_use]
@@ -678,7 +713,10 @@ pub(crate) fn of_pin(error: &PinError) -> Option<Cause> {
     }
 }
 
-fn of_log_anchor(error: &LogAnchorError) -> Option<Cause> {
+/// The cause of a failed reading or making of the ID of the log, which takes the lock of the
+/// references when the file does not exist yet.
+#[must_use]
+pub(crate) fn of_log_anchor(error: &LogAnchorError) -> Option<Cause> {
     match error {
         LogAnchorError::Refs(error) => of_ref(error),
         LogAnchorError::OpLog(error) => of_log(error),
@@ -764,6 +802,7 @@ pub(crate) fn of_push(
         PushError::Refs(error) => of_ref(error),
         PushError::Update(error) => of_update(error),
         PushError::Unrecorded { source, .. } => of_push(source, sent, remote),
+        PushError::Unfollowed(error) => of_unfollowed(error),
         _ => None,
     }
 }
@@ -884,6 +923,12 @@ mod tests {
             Error::Branch(update()),
             Error::BranchRefs(locked()),
             Error::OpLog(OpLogError::Contended { attempts: 3 }),
+            Error::Purge(PurgeError::Refs(locked())),
+            Error::ApplyPurge(ApplyPurgeError::Plan(PurgeError::Update(update()))),
+            Error::FollowPurge(FollowPurgeError::Plan(PurgeError::Log(
+                OpLogError::Contended { attempts: 3 },
+            ))),
+            Error::LogId(LogAnchorError::Refs(Box::new(locked()))),
         ];
         for error in errors {
             assert_eq!(error.code(), 6, "{error}");
