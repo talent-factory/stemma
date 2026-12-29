@@ -67,7 +67,7 @@ ADR itself.
 | [ADR-036](ADR-036-authentication-of-agents-at-the-api.md) | Authentication of agents at the API | Proposed |
 | [ADR-037](ADR-037-the-call-log.md) | The call log | Accepted |
 | [ADR-038](ADR-038-the-limit-per-actor.md) | The limit per actor | Proposed |
-| [ADR-039](ADR-039-parallel-agents-and-their-conflicts.md) | Parallel agents and their conflicts | Proposed |
+| [ADR-039](ADR-039-parallel-agents-and-their-conflicts.md) | Parallel agents and their conflicts | Accepted |
 | [ADR-040](ADR-040-agents-without-a-clone.md) | Agents without a clone | Proposed |
 
 The decisions about the internals of the hub are the HUB-ADRs in `adr/` of the separate project

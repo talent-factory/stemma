@@ -19,7 +19,10 @@ checks (`crates/stemma-api/src/agent.rs`: the session, a key on a hardware token
 ADR-036, decision 8, and the owner of ADR-039, decision 2), the envelope with its `outputSchema`
 (decision 6), and the first five tools `log`, `op_log`, `status`, `commit`, and `pr_show`, whose
 commands have `--json` already. The other tools of decision 3 come with their commands; `tag_list`
-and `remote_list` wait for the option `--limit` of their commands (decision 8).
+and `remote_list` wait for the option `--limit` of their commands (decision 8). ADR-039
+(accepted on 2026-12-29) amends decision 6 in one point: the envelope of a failure that has a
+cause carries it in the field `cause`, next to `result` and never inside it (ADR-039, decisions
+3 and 4; STEMMA-489).
 
 ## Context
 
