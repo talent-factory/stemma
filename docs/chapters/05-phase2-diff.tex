@@ -419,7 +419,8 @@ wenn der Working-Copy-Commit keinen Elternteil hat.
 \item \type{entry}: die Nummer des Eintrags, den der Snapshot schrieb, sonst \type{null}.
 \item \type{differs} und \type{files}: ob sich eine Datei unterscheidet,
 und die Dateien nach Pfad sortiert, je mit \type{path}, \type{old_exists}, \type{new_exists},
-\type{conflict}, \type{content} (\type{text}, \type{binary} oder \type{too_large})
+\type{conflict}, \type{content} (\type{text}, \type{binary} oder \type{too_large},
+dazu \type{other} für eine Art, die erst eine spätere Version kennt)
 und \type{hunks}, die nur bei \type{text} Einträge haben.
 \item Ein Hunk trägt \type{old_start} und \type{new_start}, den Index seiner ersten Zeile
 ab 0 wie im Kern, \type{old_len} und \type{new_len}, und \type{lines} in ihrer Reihenfolge.

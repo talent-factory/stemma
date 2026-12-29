@@ -2198,7 +2198,8 @@ steht auf der Standardausgabe, Warnungen und der Hinweis zum Pager auf der Fehle
 wenn der Working-Copy-Commit keinen Elternteil hat), \type{entry} (der Eintrag des Snapshots
 oder \type{null}), \type{differs} (ob sich eine Datei unterscheidet) und \type{files}.
 Eine Datei hat \type{path}, \type{old_exists}, \type{new_exists}, \type{conflict},
-\type{content} (\type{text}, \type{binary}, \type{too_large}) und \type{hunks};
+\type{content} (\type{text}, \type{binary}, \type{too_large}, \type{other} für eine Art,
+die erst eine spätere Version kennt) und \type{hunks};
 ein Hunk \type{old_start} und \type{new_start} (der Index ab 0), \type{old_len}, \type{new_len}
 und \type{lines}; eine Zeile \type{kind} (\type{context}, \type{delete}, \type{insert}),
 \type{old} und \type{new} (die Zeilennummern ab 1 oder \type{null}) und \type{text},
@@ -2704,7 +2705,8 @@ linked  /home/daniel/linked    feature  human anna
 \stoptyping
 
 {\bf JSON-Form.} Je Zeile die Felder \type{schema} (heute 1), \type{worktree} (der Name),
-\type{path}, \type{branch} (\type{null} bei einem abgekoppelten HEAD), \type{detached}
+\type{path} (ein Name, der kein UTF-8 ist, trägt wie im Text U+FFFD für die ungültigen Bytes),
+\type{branch} (\type{null} bei einem abgekoppelten HEAD), \type{detached}
 (der Commit eines abgekoppelten HEAD, sonst \type{null}) und \type{owner}
 (die Akteurszeile, \type{null} ohne Eigentümer).
 
@@ -6680,6 +6682,8 @@ je mit \type{limit}: die Listen wie \type{branch --json}, \type{tag --json},
 \item \type{lease_show} mit \type{branch}: wie \type{lease show --json}.
 \item \type{pr_list} und \type{check_list} mit \type{limit}: wie \type{pr list --json}
 und \type{check list --json}.
+Lassen sich die Freigaben eines Pull Requests nicht zählen, bleibt der Code 0;
+\type{pr_list} nennt den Pull Request und den Grund dann zusätzlich in \type{message}.
 \item \type{pr_show} mit \type{pull} und \type{remote}: wie \type{pr show --json};
 mit \type{remote} liest es den Hub und nimmt den Schlüssel des Servers.
 \item \type{diff_commits} mit \type{commits} (genau zwei Kennungen) und \type{paths}:

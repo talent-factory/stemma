@@ -149,10 +149,25 @@ impl Tool {
     }
 
     /// `readOnlyHint`: whether the tool changes nothing. `status` takes a snapshot, so it is not
-    /// read-only (ADR-035, decision 3); `diff_commits` compares two commits and takes none.
+    /// read-only (ADR-035, decision 3); `diff_commits` compares two commits and takes none. The
+    /// match names every tool, so that a new one is not offered by `--read-only` by default.
     #[must_use]
     pub fn read_only(self) -> bool {
-        !matches!(self, Self::Status | Self::Commit)
+        match self {
+            Self::Log
+            | Self::OpLog
+            | Self::OpVerify
+            | Self::BranchList
+            | Self::TagList
+            | Self::WorktreeList
+            | Self::RemoteList
+            | Self::LeaseShow
+            | Self::PrList
+            | Self::PrShow
+            | Self::CheckList
+            | Self::DiffCommits => true,
+            Self::Status | Self::Commit => false,
+        }
     }
 
     /// Whether the result is a list, bounded by `limit`, with `truncated` (decision 8).
@@ -239,8 +254,9 @@ impl Tool {
             }
             Self::PrList => {
                 "The pull requests of this clone in the order of their openings, with the \
-                 approvals that count for the head of each open one, as `stemma pr list --json`. \
-                 `limit` bounds the list (default 50, at most 500) to the newest ones, still in \
+                 approvals that count for the head of each open one, as `stemma pr list --json`; \
+                 a recount that fails leaves the numbers `null`, names the failure in \
+                 `approvals.error`, and adds a line to `message`. `limit` bounds the list (default 50, at most 500) to the newest ones, still in \
                  their order, and `truncated` says whether older ones exist."
             }
             Self::CheckList => {
@@ -784,9 +800,9 @@ impl OpLogCall {
     }
 }
 
-/// The call of a list tool whose layer returns the whole list: the adapter bounds it as the
-/// option `--limit` of its command does (ADR-035, decision 8), and the call log records the
-/// `limit` of the call.
+/// The call of a list tool whose layer returns the whole list: the adapter bounds it at the end
+/// that the option `--limit` of its command keeps (ADR-035, decision 8), with the default bound
+/// of the tool, and the call log records the `limit` of the call.
 macro_rules! list_call {
     ($(#[$doc:meta])* $name:ident, $operation:literal) => {
         $(#[$doc])*
@@ -1023,7 +1039,10 @@ impl Request {
                 listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
             }
             Self::PrList(call) => {
-                listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
+                let mut envelope =
+                    listed(writer.call(call, plain_code, |call| call.run(&server.repository)));
+                envelope.unknown_approvals();
+                envelope
             }
             Self::CheckList(call) => {
                 listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
@@ -1275,6 +1294,25 @@ impl Envelope {
         }
         self.result = Some(Value::Array(items));
         self.truncated = Some(bounded.truncated);
+    }
+
+    /// A line of the message for each pull request of the result whose approvals could not be
+    /// counted: the list still answers with code 0, as `stemma pr list` does, but the failure
+    /// is not left to a field of one item.
+    fn unknown_approvals(&mut self) {
+        let failures: Vec<String> = self
+            .result
+            .iter()
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(|pull| {
+                let error = pull["approvals"]["error"].as_str()?;
+                Some(format!("pull {}: approvals unknown: {error}", pull["pull"]))
+            })
+            .collect();
+        for failure in failures {
+            self.say(failure);
+        }
     }
 
     /// The layer wrote an object that is not JSON, which is a fault of the program: the layer

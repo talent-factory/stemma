@@ -3175,7 +3175,10 @@ fn verify_op_log(args: OpVerifyArgs, out: &mut dyn Write) -> Result<(), CliError
         key: args.key,
     })?;
     if args.json {
-        return match out.write_all(verified.json().as_bytes()) {
+        return match out
+            .write_all(verified.json().as_bytes())
+            .and_then(|()| out.flush())
+        {
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
             Err(source) => Err(CliError::VerifyOutput(source)),
             Ok(()) => Ok(()),

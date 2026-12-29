@@ -616,7 +616,12 @@ mod classes {
                 repository: _,
                 branch,
             } = self;
-            arguments.value("branch", branch);
+            // The branch as given: a name of a branch is recordable, any other text is not.
+            if crate::review::branch_name(branch).is_ok() {
+                arguments.value("branch", branch);
+            } else {
+                arguments.withheld("branch");
+            }
         }
     }
 
@@ -1060,10 +1065,16 @@ mod tests {
             vec![withheld("anchor"), value("hub", "origin"), withheld("key")]
         );
         let lease = crate::lease::LeaseShowRequest {
-            repository: dir,
+            repository: dir.clone(),
             branch: "main".to_owned(),
         };
         assert_eq!(listed(&lease), vec![value("branch", "main")]);
+        // Text that names no branch is withheld, although the call fails anyway.
+        let lease = crate::lease::LeaseShowRequest {
+            repository: dir,
+            branch: format!("not a branch: {SECRET}"),
+        };
+        assert_eq!(listed(&lease), vec![withheld("branch")]);
     }
 
     #[test]

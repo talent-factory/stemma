@@ -6,7 +6,8 @@ use std::num::NonZeroUsize;
 /// Which end of a list a bound keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keep {
-    /// The first items: for a list by name (`branch`, `tag`, `worktree list`, `remote list`).
+    /// The first items: for a list sorted by name (`branch`, `tag`, `worktree list`,
+    /// `remote list`), whose first item may be a detached HEAD or the main worktree.
     First,
     /// The last items, in their order: for a list in the order of its entries (`pr list`,
     /// `check list`), so that the newest item is never cut off.

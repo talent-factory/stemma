@@ -126,7 +126,8 @@ pub fn diff(request: &DiffRequest<'_>) -> Answer<Diff> {
 ///
 /// - `old` and `new`: the sides, each an object with `commit` and `working_copy` (true for the
 ///   working-copy commit); `old` is `null` when the working-copy commit has no parent.
-/// - `entry`: the entry of the snapshot that the diff saved first, or `null`.
+/// - `entry`: the entry of the snapshot that the diff took of the working copy before it
+///   compared, or `null` (always for two commits).
 /// - `differs`: whether a file differs, the condition of `--exit-code`.
 /// - `files`: the files that differ, sorted by path, each with `path`, `old_exists`,
 ///   `new_exists`, `conflict`, `content` (`text`, `binary`, `too_large`, or `other` for a kind

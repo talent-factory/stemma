@@ -195,3 +195,87 @@ fn diff_writes_its_hunks_as_one_object() {
         "{clean}"
     );
 }
+
+/// The number of the pull request that a line of `pr list --json` names.
+fn pull_number(line: &str) -> String {
+    let rest = line
+        .split("\"pull\":")
+        .nth(1)
+        .expect("the line names the pull request");
+    rest.split(',').next().unwrap().to_owned()
+}
+
+#[test]
+fn pr_list_keeps_the_newest_and_an_ended_pull_request_has_no_approvals() {
+    let (dir, _, second) = fixture();
+    let path = dir.path();
+    ok(path, &["branch", "gamma", &second, "--actor", ACTOR]);
+    ok(path, &["pr", "open", "gamma", "--actor", ACTOR]);
+    let before = ok(path, &["pr", "list", "--json"]).stdout;
+    let feature = pull_number(before.lines().next().unwrap());
+    ok(path, &["pr", "close", &feature, "--actor", ACTOR]);
+
+    let all = ok(path, &["pr", "list", "--json"]).stdout;
+    let lines: Vec<&str> = all.lines().collect();
+    assert_eq!(lines.len(), 2, "{all}");
+    assert!(
+        lines[0].contains("\"branch\":\"feature\"")
+            && lines[0].contains("\"state\":\"closed\"")
+            && lines[0].ends_with(",\"approvals\":null}"),
+        "{all}"
+    );
+    assert!(
+        lines[1].contains("\"branch\":\"gamma\"")
+            && lines[1].contains("\"state\":\"open\"")
+            && lines[1].ends_with(
+                ",\"approvals\":{\"count\":0,\"void\":0,\"other_head\":0,\"error\":null}}"
+            ),
+        "{all}"
+    );
+    // The newest one, not the first.
+    let newest = ok(path, &["pr", "list", "--json", "-n", "1"]).stdout;
+    assert_eq!(newest, format!("{}\n", lines[1]));
+}
+
+#[test]
+fn diff_json_names_added_deleted_and_binary_files_and_keeps_to_its_paths() {
+    let (dir, _, second) = fixture();
+    let path = dir.path();
+    std::fs::remove_file(path.join("a.txt")).unwrap();
+    std::fs::write(path.join("b.bin"), b"a\0b").unwrap();
+    write(path, "n.txt", "x\n");
+    track_ok(path, "b.bin");
+    track_ok(path, "n.txt");
+    let third = committed(&ok(path, &["commit", "--actor", ACTOR, "-m", "third"]).stdout);
+
+    let diff = ok(path, &["diff", "--json", "--actor", ACTOR, &second, &third]).stdout;
+    let deleted = "{\"path\":\"a.txt\",\"old_exists\":true,\"new_exists\":false,\
+         \"conflict\":false,\"content\":\"text\",\"hunks\":[{\"old_start\":0,\"old_len\":3,\
+         \"new_start\":0,\"new_len\":0,\"lines\":[\
+         {\"kind\":\"delete\",\"old\":1,\"new\":null,\"text\":\"a\\u000a\"},\
+         {\"kind\":\"delete\",\"old\":2,\"new\":null,\"text\":\"B\\u000a\"},\
+         {\"kind\":\"delete\",\"old\":3,\"new\":null,\"text\":\"c\\u000a\"}]}]}";
+    let binary = "{\"path\":\"b.bin\",\"old_exists\":false,\"new_exists\":true,\
+         \"conflict\":false,\"content\":\"binary\",\"hunks\":[]}";
+    let added = "{\"path\":\"n.txt\",\"old_exists\":false,\"new_exists\":true,\
+         \"conflict\":false,\"content\":\"text\",\"hunks\":[{\"old_start\":0,\"old_len\":0,\
+         \"new_start\":0,\"new_len\":1,\"lines\":[\
+         {\"kind\":\"insert\",\"old\":null,\"new\":1,\"text\":\"x\\u000a\"}]}]}";
+    assert!(
+        diff.ends_with(&format!(
+            ",\"differs\":true,\"files\":[{deleted},{binary},{added}]}}\n"
+        )),
+        "{diff}"
+    );
+    let only = ok(
+        path,
+        &[
+            "diff", "--json", "--actor", ACTOR, &second, &third, "--", "n.txt",
+        ],
+    )
+    .stdout;
+    assert!(
+        only.ends_with(&format!(",\"differs\":true,\"files\":[{added}]}}\n")),
+        "{only}"
+    );
+}

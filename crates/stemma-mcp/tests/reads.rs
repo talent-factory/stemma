@@ -363,6 +363,26 @@ fn every_read_answers_with_the_objects_of_json() {
 fn a_bound_keeps_the_first_items_by_name_and_the_newest_entries() {
     let fixture = fixture();
     let expected = expected(&fixture);
+    // A second pull request, of `gamma` at the second commit, opened after the one of `feature`.
+    let path = fixture.dir.path().to_owned();
+    branch::create(&branch::BranchRequest {
+        repository: path.clone(),
+        actor: agent(),
+        name: name("gamma"),
+        start: Some(Revision::Commit(fixture.second.object_id())),
+    })
+    .unwrap();
+    let _opened = pr::pr_open(&PrOpenRequest {
+        repository: path,
+        actor: agent(),
+        key: None,
+        branch: "gamma".to_owned(),
+        reviewers: Vec::new(),
+        repairs: None,
+        submitting: Submitting::default(),
+    })
+    .unwrap();
+    let (first, second) = (fixture.first.to_string(), fixture.second.to_string());
     let answers = serve(
         fixture.dir.path(),
         &[],
@@ -372,6 +392,12 @@ fn a_bound_keeps_the_first_items_by_name_and_the_newest_entries() {
             call(3, "tag_list", json!({ "limit": 1 })),
             call(4, "pr_list", json!({ "limit": 500 })),
             call(5, "check_list", json!({ "limit": 501 })),
+            call(6, "pr_list", json!({ "limit": 1 })),
+            call(
+                7,
+                "diff_commits",
+                json!({ "commits": [first, second], "paths": ["a.txt"] }),
+            ),
         ],
     );
     let branches = envelope(&answers[0]);
@@ -387,6 +413,14 @@ fn a_bound_keeps_the_first_items_by_name_and_the_newest_entries() {
     assert_eq!(tags["truncated"], json!(false));
     assert_eq!(envelope(&answers[3])["truncated"], json!(false));
     assert_eq!(envelope(&answers[4])["code"], json!(2));
+    // The newest pull request, not the first.
+    let pulls = envelope(&answers[5]);
+    assert_eq!(pulls["result"].as_array().unwrap().len(), 1, "{pulls}");
+    assert_eq!(pulls["result"][0]["branch"], json!("gamma"));
+    assert_eq!(pulls["truncated"], json!(true));
+    let diff = envelope(&answers[6]);
+    assert_eq!(diff["result"]["files"][0]["path"], json!("a.txt"), "{diff}");
+    assert_eq!(diff["result"]["differs"], json!(true));
 }
 
 #[test]
