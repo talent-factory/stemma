@@ -1377,9 +1377,9 @@ fn a_merge_without_a_local_branch_takes_the_head_from_the_remote_reference() {
 
 /// Opens a second pull request of Mia on `other`, a change of level 2 that the hub holds, and
 /// gives it a reservation in the clone: three passing runs of Ana on other bases than the tip,
-/// the last one 580 seconds after the one before it, so that its window lasts past now. With
-/// `local` the clone has a local branch `other` at `at`, else only the remote reference that the
-/// push left. Returns the hash of the opening.
+/// the last one 1700 seconds after the one before it, so that its window lasts about 52 minutes
+/// past now. With `local` the clone has a local branch `other` at `at`, else only the remote
+/// reference that the push left. Returns the head of `other` and the hash of its opening.
 fn reserve_other(m: &mut Merging, local: Option<CommitId>) -> (CommitId, StatementHash) {
     let register = register_of().encode();
     let files = [
@@ -1395,7 +1395,7 @@ fn reserve_other(m: &mut Merging, local: Option<CommitId>) -> (CommitId, Stateme
     if let Some(at) = local {
         m.f.set("other", at);
     }
-    let opened = now() - 1_000;
+    let opened = now() - 2_000;
     let opening =
         Opening::try_new(Some(repository_id()), branch("other"), other, vec![], None).unwrap();
     let statement = Statement::sign(Body::Opening(opening), &mia()).unwrap();
@@ -1418,7 +1418,7 @@ fn reserve_other(m: &mut Merging, local: Option<CommitId>) -> (CommitId, Stateme
     ];
     for (base, time) in bases
         .into_iter()
-        .zip([opened + 10, opened + 20, opened + 600])
+        .zip([opened + 10, opened + 20, opened + 1_720])
     {
         let checked =
             Checked::try_new(Some(repository_id()), other, Some(base), CheckResult::Pass).unwrap();
