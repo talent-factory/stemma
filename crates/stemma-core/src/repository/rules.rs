@@ -199,6 +199,27 @@ impl Repository {
         }
     }
 
+    /// The limits of the agent interface (ADR-038, decision 6): those of the policy of the tip of
+    /// `main`, the base commit, in both modes. Without `main` or without a policy file the
+    /// defaults hold ([`crate::limit::DEFAULTS`]), as a limit of an actor is never off; a namespace
+    /// policy is not read. It reads the object store only and takes no lock.
+    ///
+    /// # Errors
+    ///
+    /// [`PolicyError::NotAFile`], [`PolicyError::Invalid`] for a file that does not parse,
+    /// [`PolicyError::Unreadable`] if an object cannot be read, and [`PolicyError::Refs`] if
+    /// `main` cannot be read.
+    pub fn limits(&self) -> Result<crate::limit::Limits, PolicyError> {
+        let main = BranchName::try_new(TARGET).expect("`main` is a branch name");
+        let Some(tip) = self.refs().branch(&main).map_err(PolicyError::Refs)? else {
+            return Ok(crate::limit::Limits::default());
+        };
+        Ok(self
+            .policy_file_at(&tip, policy::FILE_NAME)?
+            .map(|policy| policy.limits())
+            .unwrap_or_default())
+    }
+
     /// The level of the change that turns the tree of `tip` into `result`: the highest level of
     /// every file that differs, by the policy. A file that is added, removed, or changed counts
     /// with its path; a move shows as a removal and an addition, so it touches both paths.
@@ -475,7 +496,7 @@ mod tests {
     fn an_unusable_policy_refuses_the_lease_in_both_modes_and_writes_nothing() {
         for (files, reason) in [
             (
-                vec![("x.txt", "x\n"), (".stemma-policy", "stemma-policy 3\n")],
+                vec![("x.txt", "x\n"), (".stemma-policy", "stemma-policy 4\n")],
                 "unknown version",
             ),
             (

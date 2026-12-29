@@ -34,6 +34,12 @@ ADR-035 (one tool per operation, the key fixed at the start of the server) and t
 authentication from ADR-036 (no token of the local server, no signature per call, a check of
 the binding at the start), and answers the question that ADR-036 leaves to it: what an entry
 records of that check (decision 4).
+ADR-038 (accepted on 2026-12-29) amends it in three points: the line `operation` names the
+operation of the layer, one per tool (decision 3 there; the tools built so far name it so
+already); an entry gains the line `limited` after `code` (decisions 7 and 8 there); and an
+entry with `limited actor` or `limited sponsor` names an operation that did not run, so the call
+log never names an operation as run that did not run (decision 5 here), where `limited hub`
+marks a call that ran.
 
 ## Context
 

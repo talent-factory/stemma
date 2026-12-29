@@ -66,7 +66,7 @@ ADR itself.
 | [ADR-035](ADR-035-mcp-tools-and-how-the-server-is-shipped.md) | The tools of the MCP server and how it is shipped | Accepted |
 | [ADR-036](ADR-036-authentication-of-agents-at-the-api.md) | Authentication of agents at the API | Proposed |
 | [ADR-037](ADR-037-the-call-log.md) | The call log | Accepted |
-| [ADR-038](ADR-038-the-limit-per-actor.md) | The limit per actor | Proposed |
+| [ADR-038](ADR-038-the-limit-per-actor.md) | The limit per actor | Accepted |
 | [ADR-039](ADR-039-parallel-agents-and-their-conflicts.md) | Parallel agents and their conflicts | Accepted |
 | [ADR-040](ADR-040-agents-without-a-clone.md) | Agents without a clone | Proposed |
 

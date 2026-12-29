@@ -1217,7 +1217,7 @@ fn a_link_is_no_marker_and_no_free_place_for_a_bare_repository() {
 
 /// The public methods of `Repository` that run on a bare repository, or that make or open a
 /// repository. Every other public method starts with the check of the bare repository.
-const WITHOUT_CHECK: [&str; 36] = [
+const WITHOUT_CHECK: [&str; 37] = [
     "init",
     "init_bare",
     "open",
@@ -1236,6 +1236,8 @@ const WITHOUT_CHECK: [&str; 36] = [
     "taking_over",
     "taken_over",
     "policy_of",
+    // Reads `main` and the store only, as `policy_of` does (ADR-038).
+    "limits",
     "level_of_change",
     "remote",
     "remotes",

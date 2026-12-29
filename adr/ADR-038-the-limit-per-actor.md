@@ -1,6 +1,6 @@
 # ADR-038: The limit per actor
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Amends:** ADR-004, ADR-018, ADR-035, ADR-037
 
@@ -20,6 +20,26 @@ ADR is accepted:
   entry gains the line `limited` (decisions 7 and 8); and an entry with `limited actor` or
   `limited sponsor` names an operation that did not run (decision 7), where `limited hub` marks
   a call that ran (decision 8).
+
+Accepted by the author on 2026-12-29, with its slice, STEMMA-481: the limits, their defaults and
+bounds, and the count in `stemma-core` (`crates/stemma-core/src/limit.rs`), version 3 of the
+policy format (`policy.rs`), the line `limited` of the call log and the reading from the tip
+backwards (`calls.rs`, `FsCallLog::recent`), the classes of the operations and the check in the
+writer of the call log in `stemma-api` (`crates/stemma-api/src/calls.rs`), and the field `limit` in
+the envelope of `stemma-mcp`. The slice reads four points more closely:
+
+- The line `limited` stays in version 1 of the encoding of an entry (`stemma-call 1`), as this ADR
+  adds it before a release carried the call log; no released program reads an entry.
+- The policy is the file of the tip of `main`, in both modes. Without `main`, without a file, or
+  with a file that cannot be read or does not parse, the defaults hold; in the last case the
+  server writes a warning on its standard error stream. A read is not refused for a policy that
+  only the operations it judges need, and the limit of an actor is never off.
+- A call whose arguments do not match its tool (code 2) writes its entry, which counts, but is
+  not checked against the limit, as it runs no operation.
+- `retry_tool` comes with the tools of a pull request (STEMMA-483); the one tool that reaches a
+  hub today, `pr_show`, writes nothing before it sends, so the call to retry is the same one.
+
+The cost of the count was measured on the slice (see "Consequences").
 
 ## Context
 
@@ -240,7 +260,14 @@ operation log, runs up the cost of its host, and sends a hub requests that no pe
 - A call costs one more read of the call log, back to the start of the longest window. With the
   defaults this is up to 2,400 counted entries of one actor and the entries of all other actors
   of the repository in the same hour, each a small file, plus every refused entry of that hour.
-  The cost is to be measured with the slice.
+  Measured on the slice (release build, an APFS volume of a laptop, the best of five runs of the
+  check, the reading back to the start of the hour, and the count): 18 ms on an empty log, most
+  of it the lock and its guard of the check of ADR-037; 45 ms with 300 entries in the hour;
+  186 ms with 2,400; and 311 ms with 4,800, the default of one actor and as many of others. A
+  call thus costs about 60 µs more per entry of the last hour. An agent that calls at the limit
+  of 2,400 an hour, over an hour that is full already, spends about 2,400 × 186 ms, some 12 % of
+  the hour, on the count; that is the cost that "Alternatives" names as the trigger to keep a
+  summary of counts next to the log.
 - The limit bounds the operations of a loop, not its entries. An agent that ignores
   `retry_after` and calls at once again runs no operation, but each refused call still writes
   an entry of a few hundred bytes and reads the window. Such a client is the trigger to keep a

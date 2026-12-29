@@ -27,11 +27,14 @@
 //! | `max-unverified COUNT` | Merges wait when `COUNT` commits lie after the latest verified tip (1 to 1,000, ADR-019). |
 //! | `assertion PATH` | The macro `PATH` (`pretty_assertions::assert_eq`) counts as an assertion; a last name that starts with `debug_` counts as a debug assertion. |
 //! | `weakened-level N` | A change that weakens tests has level `N` (2 or 3) at least. |
+//! | `demand-namespace-owners` | A namespace policy demands the owners of the namespace (version 2, ADR-027). |
+//! | `limit SCOPE CLASS COUNT WINDOW` | The agent interface allows `COUNT` calls of `CLASS` (`calls` or `writes`) per `WINDOW` (`minute` or `hour`) and `SCOPE` (`actor` or `sponsor`); 1 to 10,000 per minute, 1 to 100,000 per hour (version 3, ADR-038). |
 //!
 //! The pattern is the pattern language of ADR-012, with one difference: the name `.stemmaignore`
 //! is allowed, since the policy gives it level 2. `lease`, `reservation`, and `max-unverified`
 //! stand at most once, `approvals` once for each level, and `operation` once for each name.
-//! `weakened-level` stands at most once, and `assertion` once for each path.
+//! `weakened-level` stands at most once, and `assertion` once for each path. `limit` stands once
+//! for each scope, class, and window.
 //!
 //! # Rules
 //!
@@ -65,6 +68,11 @@
 //!   `weakened-level` below 2 makes the policy invalid.
 //! - The lease has bounds that the code fixes ([`MIN_LEASE_MINUTES`], [`MAX_LEASE_MINUTES`]); a
 //!   policy may change the lease only inside them.
+//! - A `limit` line replaces one default of [`crate::limit::DEFAULTS`] within the bounds of the
+//!   code ([`crate::limit::MAX_PER_MINUTE`], [`crate::limit::MAX_PER_HOUR`]); the count is at least
+//!   1, so a limit of an actor cannot be switched off. The limits count with the policy of the
+//!   repository only: a `limit` line of a namespace policy is read and has no effect, as the lease
+//!   of a namespace policy has none (ADR-027, ADR-038).
 //!
 //! The register has no layout yet (STEMMA-221, STEMMA-222), so [`REGISTER_DIR`] is the directory
 //! in which its files will reside. The slice that defines the layout adjusts it.
@@ -76,6 +84,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use crate::ignore::{parse_pattern, scan_lines, FileProblem, LineProblem, Pattern, ScanError};
+use crate::limit::{Class, Limit, Limits, Scope, Window};
 use crate::object::{name_problem, NameProblem};
 use crate::oplog::{OperationName, OperationNameError};
 use crate::weakened::{self, FileChange, Reason};
@@ -96,13 +105,20 @@ pub const REGISTER_DIR: &str = ".stemma-actors";
 const HEADER: &str = "stemma-policy";
 
 /// The newest version of the format, which this reader knows with every older one
-/// ([`VERSIONS`]). Version 2 adds the line `demand-namespace-owners` (ADR-027, STEMMA-311).
-const VERSION: &str = "2";
+/// ([`VERSIONS`]). Version 2 adds the line `demand-namespace-owners` (ADR-027, STEMMA-311), and
+/// version 3 the line `limit` (ADR-038).
+const VERSION: &str = "3";
 
 /// The versions of the format that this reader knows, from the oldest. A line that a version
 /// added is refused in a file of an older version, so a program that knows only the older one
 /// refuses the file by its header and never reads it without the line.
-const VERSIONS: [&str; 2] = ["1", VERSION];
+const VERSIONS: [&str; 3] = ["1", "2", VERSION];
+
+/// The keyword of the line that sets a limit of the agent interface (version 3).
+const LIMIT: &str = "limit";
+
+/// The form of the line `limit`, as a refusal names it.
+const LIMIT_FORM: &str = "limit actor|sponsor calls|writes COUNT minute|hour";
 
 /// The keyword of the line that demands the owners of the namespace (version 2).
 const DEMAND_OWNERS: &str = "demand-namespace-owners";
@@ -299,6 +315,8 @@ pub struct Policy {
     version: usize,
     /// The line `demand-namespace-owners` (version 2).
     demand_owners: bool,
+    /// The `limit` lines (version 3), by scope, class, and window.
+    limits: BTreeMap<(Scope, Class, Window), Limit>,
 }
 
 /// A `level` line. Equal if the level and the pattern text are, whatever the line it stood on.
@@ -519,6 +537,34 @@ impl Policy {
                 once(DEMAND_OWNERS.to_owned())?;
                 self.demand_owners = true;
             }
+            LIMIT => {
+                let [_, scope, class, count, window] = fields[..] else {
+                    return Err(PolicyProblem::Usage(LIMIT_FORM));
+                };
+                let (Some(scope), Some(class), Some(window)) = (
+                    Scope::of_word(scope),
+                    Class::of_word(class),
+                    Window::of_word(window),
+                ) else {
+                    return Err(PolicyProblem::Usage(LIMIT_FORM));
+                };
+                let count = read_number(count).ok_or(PolicyProblem::BadNumber(count.to_owned()))?;
+                let limit = Limit::new(scope, class, count, window)
+                    .ok_or(PolicyProblem::LimitOutOfBounds { count, window })?;
+                if self.version < 2 {
+                    return Err(PolicyProblem::NeedsVersion {
+                        line: LIMIT,
+                        version: VERSIONS[2],
+                    });
+                }
+                once(format!(
+                    "limit {} {} {}",
+                    scope.word(),
+                    class.word(),
+                    window.word()
+                ))?;
+                self.limits.insert((scope, class, window), limit);
+            }
             HEADER => return Err(PolicyProblem::SecondHeader),
             other => return Err(PolicyProblem::UnknownLine(other.to_owned())),
         }
@@ -556,6 +602,9 @@ impl Policy {
         }
         if self.demand_owners {
             text.push_str(&format!("{DEMAND_OWNERS}\n"));
+        }
+        for limit in self.limits.values() {
+            text.push_str(&format!("{LIMIT} {limit}\n"));
         }
         for rule in &self.paths {
             text.push_str(&format!("level {} {}\n", rule.level, rule.text));
@@ -673,6 +722,13 @@ impl Policy {
     /// wait. The line `max-unverified`, or [`DEFAULT_MAX_UNVERIFIED`].
     pub fn max_unverified(&self) -> u32 {
         self.max_unverified.unwrap_or(DEFAULT_MAX_UNVERIFIED)
+    }
+
+    /// The limits of the agent interface (ADR-038): the defaults of the core, each replaced by the
+    /// `limit` line of its scope, class, and window. They count with the policy of the
+    /// repository only, never with a namespace policy.
+    pub fn limits(&self) -> Limits {
+        Limits::with(self.limits.values().copied())
     }
 
     /// Whether the policy has the line `demand-namespace-owners`: as a namespace policy, it
@@ -982,7 +1038,7 @@ pub enum PolicyProblem {
     /// A second header line.
     SecondHeader,
     /// The first word is not one of `level`, `operation`, `approvals`, `lease`, `reservation`,
-    /// `max-unverified`, `assertion`, and `weakened-level`.
+    /// `max-unverified`, `assertion`, `weakened-level`, `demand-namespace-owners`, and `limit`.
     UnknownLine(String),
     /// The line does not have the fields of its form. Carries the form.
     Usage(&'static str),
@@ -1051,6 +1107,13 @@ pub enum PolicyProblem {
         /// The level as written.
         level: RiskLevel,
     },
+    /// The count of a `limit` line outside of the bounds of its window.
+    LimitOutOfBounds {
+        /// The count as written.
+        count: u32,
+        /// The window of the line.
+        window: Window,
+    },
     /// A line that a later version of the format added stands in a file of an older version.
     NeedsVersion {
         /// The keyword of the line.
@@ -1084,15 +1147,16 @@ impl fmt::Display for PolicyProblem {
             ),
             Self::UnknownVersion(version) => write!(
                 f,
-                "unknown version `{}`; this reader knows {}",
+                "unknown version `{}`; this reader knows {}, and {}",
                 version.escape_debug(),
-                VERSIONS.join(" and ")
+                VERSIONS[..VERSIONS.len() - 1].join(", "),
+                VERSIONS[VERSIONS.len() - 1]
             ),
             Self::SecondHeader => f.write_str("the header stands once, in the first line"),
             Self::UnknownLine(word) => write!(
                 f,
                 "unknown line `{}`; expected `level`, `operation`, `approvals`, `lease`, `reservation`, \
-                 `max-unverified`, `assertion`, `weakened-level`, or `{DEMAND_OWNERS}`",
+                 `max-unverified`, `assertion`, `weakened-level`, `{DEMAND_OWNERS}`, or `{LIMIT}`",
                 word.escape_debug()
             ),
             Self::Usage(form) => write!(f, "expected `{form}`"),
@@ -1153,6 +1217,13 @@ impl fmt::Display for PolicyProblem {
                 f,
                 "`weakened-level {level}`: a change that weakens tests has level {WEAKENED_LEVEL} \
                  at least, and a policy cannot lower that"
+            ),
+            Self::LimitOutOfBounds { count, window } => write!(
+                f,
+                "`{count}` calls per {}: a limit is 1 to {} per {}",
+                window.word(),
+                window.max_count(),
+                window.word()
             ),
             Self::NeedsVersion { line, version } => write!(
                 f,
@@ -1770,8 +1841,8 @@ mod tests {
     #[test]
     fn an_unknown_version_or_line_is_an_error() {
         assert_eq!(
-            message("stemma-policy 3\n"),
-            "line 1: unknown version `3`; this reader knows 1 and 2"
+            message("stemma-policy 4\n"),
+            "line 1: unknown version `4`; this reader knows 1, 2, and 3"
         );
         assert!(message("stemma-policy 1.0\n").contains("unknown version"));
         assert!(message("stemma-policy\n").contains("first line has to be"));
@@ -1784,7 +1855,7 @@ mod tests {
         assert_eq!(
             message("stemma-policy 1\nowner alice\n"),
             "line 2: unknown line `owner`; expected `level`, `operation`, `approvals`, `lease`, `reservation`, \
-             `max-unverified`, `assertion`, `weakened-level`, or `demand-namespace-owners`"
+             `max-unverified`, `assertion`, `weakened-level`, `demand-namespace-owners`, or `limit`"
         );
         assert!(message("stemma-policy 1\nLevel 1 a\n").contains("unknown line `Level`"));
         assert_eq!(
@@ -2205,6 +2276,91 @@ mod tests {
             ),
             "line 4: repeats line 2"
         );
+    }
+
+    #[test]
+    fn version_3_sets_the_limits_within_the_bounds_of_the_code() {
+        let p = policy(
+            "stemma-policy 3\nlimit actor writes 60 minute\nlimit sponsor calls 5000 hour\n\
+             limit actor calls 10000 minute\nlimit actor calls 100000 hour\n",
+        );
+        let lines: Vec<String> = p.limits().iter().map(ToString::to_string).collect();
+        assert_eq!(
+            lines,
+            [
+                "actor calls 10000 minute",
+                "actor calls 100000 hour",
+                "actor writes 60 minute",
+                "actor writes 300 hour",
+                "sponsor calls 5000 hour",
+            ]
+        );
+        // The canonical form orders the lines by scope, class, and window.
+        assert_eq!(
+            p.encode(),
+            "stemma-policy 3\nlimit actor calls 10000 minute\nlimit actor calls 100000 hour\n\
+             limit actor writes 60 minute\nlimit sponsor calls 5000 hour\n"
+        );
+        assert_eq!(policy(&p.encode()), p);
+        // Without a line, the defaults hold.
+        assert_eq!(Policy::default().limits(), crate::limit::Limits::default());
+        assert_eq!(
+            policy("stemma-policy 3\n").limits(),
+            crate::limit::Limits::default()
+        );
+        // A value per hour below the one per minute is allowed.
+        policy("stemma-policy 3\nlimit actor writes 50 minute\nlimit actor writes 10 hour\n");
+    }
+
+    #[test]
+    fn a_limit_line_outside_its_bounds_or_form_is_refused() {
+        assert_eq!(
+            message("stemma-policy 3\nlimit actor writes 0 minute\n"),
+            "line 2: `0` calls per minute: a limit is 1 to 10000 per minute"
+        );
+        assert_eq!(
+            message("stemma-policy 3\nlimit actor calls 10001 minute\n"),
+            "line 2: `10001` calls per minute: a limit is 1 to 10000 per minute"
+        );
+        assert_eq!(
+            message("stemma-policy 3\nlimit sponsor writes 100001 hour\n"),
+            "line 2: `100001` calls per hour: a limit is 1 to 100000 per hour"
+        );
+        for line in [
+            "limit actor writes 30",
+            "limit actor writes 30 day",
+            "limit actor reads 30 minute",
+            "limit team writes 30 minute",
+            "limit actor writes 30 minute now",
+        ] {
+            assert_eq!(
+                message(&format!("stemma-policy 3\n{line}\n")),
+                "line 2: expected `limit actor|sponsor calls|writes COUNT minute|hour`",
+                "{line}"
+            );
+        }
+        assert!(
+            message("stemma-policy 3\nlimit actor writes 030 minute\n").contains("not a number")
+        );
+        assert!(message("stemma-policy 3\nlimit actor writes -1 minute\n").contains("not a number"));
+        assert_eq!(
+            message(
+                "stemma-policy 3\nlimit actor writes 30 minute\nlimit actor writes 40 minute\n"
+            ),
+            "line 3: `limit actor writes minute` is set again; first in line 2"
+        );
+    }
+
+    #[test]
+    fn the_line_of_version_3_is_refused_in_a_file_of_an_older_version() {
+        for version in ["1", "2"] {
+            assert_eq!(
+                message(&format!(
+                    "stemma-policy {version}\nlimit actor writes 30 minute\n"
+                )),
+                "line 2: the line `limit` needs the header `stemma-policy 3`"
+            );
+        }
     }
 
     #[test]

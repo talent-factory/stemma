@@ -120,8 +120,10 @@ impl OpCalls {
 /// since the Unix epoch), `actor`, `previous` (the hash of the entry before it, `null` for entry
 /// 1), `process`, `binding` (`key <fingerprint>`, `entry`, or `claim`), `worktree` (`null` for
 /// the main one), `operation`, `arguments` (a list of objects with `name` and `value`, which is
-/// `null` for a value that is not recorded), `code`, `duration_ms`, and `oplog` (a list of ranges
-/// of the numbers of the operation log, each a list of the first and the last number).
+/// `null` for a value that is not recorded), `code`, `limited` (the limit that the call met as the
+/// line `limited` names it, such as `actor writes 30 minute` or `hub`, and `null` for none,
+/// ADR-038), `duration_ms`, and `oplog` (a list of ranges of the numbers of the operation log,
+/// each a list of the first and the last number).
 #[must_use]
 pub fn json(entry: &CallEntry) -> String {
     let arguments: Vec<String> = entry
@@ -143,7 +145,7 @@ pub fn json(entry: &CallEntry) -> String {
     format!(
         "{{\"schema\":{JSON_SCHEMA},\"number\":{},\"time\":{},\"actor\":{},\"previous\":{},\
          \"process\":{},\"binding\":{},\"worktree\":{},\"operation\":{},\"arguments\":[{}],\
-         \"code\":{},\"duration_ms\":{},\"oplog\":[{}]}}\n",
+         \"code\":{},\"limited\":{},\"duration_ms\":{},\"oplog\":[{}]}}\n",
         entry.number(),
         entry.time(),
         quote(&entry.actor().to_string()),
@@ -154,6 +156,7 @@ pub fn json(entry: &CallEntry) -> String {
         quote(entry.operation().as_str()),
         arguments.join(","),
         entry.code(),
+        json_or_null(entry.limited().map(|limited| limited.to_string())),
         entry.duration_ms(),
         oplog.join(",")
     )

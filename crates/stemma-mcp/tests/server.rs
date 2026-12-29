@@ -686,3 +686,141 @@ fn the_start_needs_an_actor() {
     let message = refused(&output);
     assert!(message.contains("actor"), "{message}");
 }
+
+/// Lands `policy` as the policy file on `main`, the base commit of the limits.
+fn land_policy(dir: &Path, policy: &str) {
+    let repository = Repository::open(dir).unwrap();
+    fs::write(dir.join(".stemma-policy"), policy).unwrap();
+    repository
+        .track(&[".stemma-policy".to_owned()], &agent(), &AllowAll)
+        .unwrap();
+    let _policy = repository.commit("policy", &agent(), &AllowAll).unwrap();
+}
+
+#[test]
+fn a_call_over_the_limit_is_code_6_with_the_field_limit_and_two_processes_count_together() {
+    let dir = repository();
+    land_policy(dir.path(), "stemma-policy 3\nlimit actor calls 3 minute\n");
+    // Two calls in the first process, then the process ends.
+    let first = answers(&serve(
+        dir.path(),
+        AGENT,
+        &[],
+        &[call(1, "log", json!({})), call(2, "op_log", json!({}))],
+    ));
+    assert!(first
+        .iter()
+        .all(|answer| envelope(answer)["code"] == json!(0)));
+    // A second process of the same actor counts on: the third call passes, the fourth and the
+    // fifth are refused, and the refused ones do not count.
+    let second = answers(&serve(
+        dir.path(),
+        AGENT,
+        &[],
+        &[
+            call(1, "log", json!({})),
+            call(2, "commit", json!({ "message": "more" })),
+            call(3, "log", json!({})),
+        ],
+    ));
+    assert_eq!(envelope(&second[0])["code"], json!(0));
+    for answer in &second[1..] {
+        let envelope = envelope(answer);
+        assert_eq!(envelope["code"], json!(6), "{envelope}");
+        assert!(envelope.get("result").is_none(), "{envelope}");
+        let limit = &envelope["limit"];
+        assert_eq!(limit["scope"], json!("actor"), "{envelope}");
+        assert_eq!(limit["class"], json!("calls"), "{envelope}");
+        assert_eq!(limit["allowed"], json!(3), "{envelope}");
+        assert_eq!(limit["window"], json!(60), "{envelope}");
+        let wait = limit["retry_after"].as_u64().unwrap();
+        assert!((1..=60).contains(&wait), "{envelope}");
+        let message = envelope["message"].as_str().unwrap();
+        assert!(
+            message.starts_with(
+                "stemma: limit reached: 3 calls per minute for agent claude-1; retry in "
+            ),
+            "{message}"
+        );
+    }
+    let entries = calls(dir.path());
+    let summary: Vec<(String, u8, Option<String>)> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.operation().as_str().to_owned(),
+                entry.code(),
+                entry.limited().map(|limited| limited.to_string()),
+            )
+        })
+        .collect();
+    let limited = Some("actor calls 3 minute".to_owned());
+    assert_eq!(
+        summary,
+        [
+            ("log".to_owned(), 0, None),
+            ("op-log".to_owned(), 0, None),
+            ("log".to_owned(), 0, None),
+            ("commit".to_owned(), 6, limited.clone()),
+            ("log".to_owned(), 6, limited),
+        ]
+    );
+    // The refused commit did not run: the operation log has no entry of it.
+    assert!(entries[3].oplog().is_empty());
+    let history = log::log(&log::LogRequest {
+        repository: dir.path().to_owned(),
+        limit: None,
+        first_parent: false,
+    })
+    .unwrap();
+    assert!(history
+        .items()
+        .all(|item| !item.json().contains("\"more\"")));
+}
+
+#[test]
+fn a_write_meets_the_limit_of_writes_and_a_read_passes() {
+    let dir = repository();
+    land_policy(dir.path(), "stemma-policy 3\nlimit actor writes 1 minute\n");
+    fs::write(dir.path().join("a.txt"), "changed\n").unwrap();
+    let answers = answers(&serve(
+        dir.path(),
+        AGENT,
+        &[],
+        &[
+            call(1, "commit", json!({ "message": "one" })),
+            call(2, "commit", json!({ "message": "two" })),
+            // `status` takes a snapshot, and counts as a read.
+            call(3, "status", json!({})),
+            call(4, "log", json!({})),
+        ],
+    ));
+    assert_eq!(envelope(&answers[0])["code"], json!(0));
+    let refused = envelope(&answers[1]);
+    assert_eq!(refused["code"], json!(6), "{refused}");
+    assert_eq!(refused["limit"]["class"], json!("writes"), "{refused}");
+    assert_eq!(refused["limit"]["allowed"], json!(1), "{refused}");
+    for answer in &answers[2..] {
+        let envelope = envelope(answer);
+        assert_eq!(envelope["code"], json!(0), "{envelope}");
+        assert!(envelope.get("limit").is_none(), "{envelope}");
+    }
+}
+
+#[test]
+fn the_tools_name_the_field_limit_in_their_schema() {
+    let answers = answers(&serve(
+        repository().path(),
+        AGENT,
+        &[],
+        &[request(1, "tools/list", json!({}))],
+    ));
+    for tool in answers[0]["result"]["tools"].as_array().unwrap() {
+        let limit = &tool["outputSchema"]["properties"]["limit"];
+        assert_eq!(limit["required"], json!(["scope"]), "{tool}");
+        assert!(tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("a limit is reached"));
+    }
+}

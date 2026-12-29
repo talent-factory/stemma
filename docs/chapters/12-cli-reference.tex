@@ -2017,8 +2017,7 @@ diff a.txt (conflict)
 --- b3:4f2a0c… a.txt
 +++ working-copy b3:9c1e7d… a.txt
 @@ -1 +1,8 @@
-+<<<<<<< conflict
-++++++++ side 1
++++++++++ side 1
 +one
 +------- base 1
  base
@@ -3200,7 +3199,9 @@ Ein Repository ohne Aufrufprotokoll hat keine Einträge, und der Befehl gibt nic
 Exit-Code der Antwort und Dauer.
 Eine eingerückte Zeile nennt den Prozess, die Bindung beim Start
 (\type{key} mit dem Fingerabdruck des Schlüssels, \type{entry} oder \type{claim})
-und, bei einem verknüpften Worktree, dessen Namen.
+und, bei einem verknüpften Worktree, dessen Namen,
+dazu für einen Aufruf, der an ein Limit stiess, \type{limited} mit dem Limit
+(etwa \type{limited actor writes 30 minute} oder \type{limited hub}, \adr{038}).
 Es folgen die Argumente, die angegeben wurden, ein Wert, der nicht festgehalten wird,
 als \type{-}, und die Nummern der Einträge des Operation Log, die der Aufruf schrieb.
 Die letzten beiden Zeilen fehlen, wenn sie leer wären.
@@ -3220,6 +3221,7 @@ Die letzten beiden Zeilen fehlen, wenn sie leer wären.
 \type{null} bei Eintrag~1), \type{process}, \type{binding}, \type{worktree} (\type{null} für die
 Wurzel), \type{operation}, \type{arguments} (eine Liste von Objekten mit \type{name} und
 \type{value}, \type{null} für einen Wert, der nicht festgehalten wird), \type{code},
+\type{limited} (das Limit wie in der Zeile \type{limited}, \type{null} ohne),
 \type{duration_ms} und \type{oplog} (eine Liste von Bereichen, je erste und letzte Nummer).
 
 {\bf Exit-Codes.} 0, wenn der Befehl die Einträge gezeigt hat, auch keine.
@@ -6581,6 +6583,7 @@ und denselben Text als Inhalt:
 \type{result} (das Objekt von \type{--json} oder bei \type{log} und \type{op_log} die Liste
 der Objekte), \type{message} (was die Kommandozeile auf die Standardfehlerausgabe schreibt)
 und bei einer Liste \type{truncated}, ob es mehr Einträge als \type{limit} gibt.
+<<<<<<< HEAD
 Ein Fehlschlag mit einer \gl{cause} trägt sie zudem im Feld \type{cause},
 neben \type{result} und nie darin (\adr{039}, Entscheidung 4):
 dasselbe Objekt, das die Kommandozeile mit \type{--json} in ihrer Zeile
@@ -6588,6 +6591,13 @@ dasselbe Objekt, das die Kommandozeile mit \type{--json} in ihrer Zeile
 Ein erfolgreicher Aufruf und ein Fehlschlag ohne Ursachenangabe haben kein Feld \type{cause},
 ebenso jeder Aufruf, der mit Code 3 oder 5 endet,
 etwa weil sein Eintrag nicht geschrieben werden konnte.
+Nur mit Code 6 nach einem Limit steht \type{limit} im Umschlag:
+\type{scope} (\type{actor}, \type{sponsor} oder \type{hub}),
+für ein Limit des Servers \type{class} (\type{calls} oder \type{writes}),
+\type{allowed} und \type{window} in Sekunden,
+und \type{retry_after}, die Sekunden bis zu einem Aufruf, der durchgeht;
+nach einem Status 429 eines Hubs stehen nur \type{scope} und, wenn der Hub sie nennt,
+die Sekunden von \type{Retry-After}.
 \type{isError} ist wahr, wenn \type{code} nicht 0 ist.
 Argumente, die nicht zum Werkzeug passen, sind Code 2 mit einer Meldung.
 Jeder Aufruf eines bekannten Werkzeugs schreibt einen Eintrag ins Aufrufprotokoll,
@@ -6596,6 +6606,20 @@ Kann das Protokoll den Eintrag vor der Operation nicht nehmen, läuft sie nicht,
 und der Server antwortet mit dessen Fehlschlag, Code 5 bei Schaden, sonst 1;
 ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag des Protokolls
 (\in{Abschnitt}[sec:call-log]).
+
+{\bf Aufruflimit.} Danach zählt der Server die Aufrufe des Akteurs im Aufrufprotokoll gegen die
+Limite der Policy der Spitze von \type{main} (\in{Abschnitt}[sec:limit-per-actor]).
+Ohne Zeile \type{limit} gelten 120 Aufrufe je Minute und 2400 je Stunde,
+davon 30 und 300 Schreibvorgänge, je Akteur;
+\type{log}, \type{op_log}, \type{status} und \type{pr_show} zählen als Lesen.
+Ein Aufruf über einem Limit läuft nicht, antwortet mit Code 6 und dem Feld \type{limit},
+und sein Eintrag trägt die Zeile \type{limited}:
+
+\starttyping
+{"schema":1,"code":6,"message":"stemma: limit reached: 30 writes per minute for agent
+a1; retry in 12 s","limit":{"scope":"actor","class":"writes","allowed":30,"window":60,
+"retry_after":12}}
+\stoptyping
 
 {\bf Exit-Codes.} 0, wenn die Eingabe endet.
 1, wenn eine Prüfung beim Start scheitert oder der Akteur fehlt,

@@ -48,6 +48,7 @@ use std::time::{Duration, Instant};
 
 use crate::failure::{Classify, FailureKind};
 use crate::fault;
+use crate::limit::Limited;
 use crate::object::ObjectId;
 use crate::oplog::{parse_ranges, ranges_text, OperationName};
 use crate::refs::{lock_site, LockHolder, LockSite, RefError, SiteLock};
@@ -331,6 +332,7 @@ pub struct CallRecord {
     operation: OperationName,
     arguments: Vec<Argument>,
     code: u8,
+    limited: Option<Limited>,
     duration_ms: u64,
     oplog: Vec<(u64, u64)>,
 }
@@ -401,9 +403,17 @@ impl CallRecord {
             operation,
             arguments,
             code,
+            limited: None,
             duration_ms,
             oplog: to_ranges(&oplog),
         })
+    }
+
+    /// The record with the line `limited` (ADR-038, decisions 7 and 8): a call that the local
+    /// limit refused, whose operation did not run, or a call that a hub answered with 429.
+    #[must_use]
+    pub fn with_limited(self, limited: Option<Limited>) -> Self {
+        Self { limited, ..self }
     }
 }
 
@@ -512,6 +522,12 @@ impl CallEntry {
         self.record.code
     }
 
+    /// The limit that the call met: the local one, which refused it before its operation, or the
+    /// one of a hub; `None` for a call that met none (ADR-038).
+    pub fn limited(&self) -> Option<Limited> {
+        self.record.limited
+    }
+
     /// The duration of the call in milliseconds.
     pub fn duration_ms(&self) -> u64 {
         self.record.duration_ms
@@ -545,10 +561,11 @@ impl CallEntry {
                 argument.value.as_deref().unwrap_or("-")
             ));
         }
-        text.push_str(&format!(
-            "code {}\nduration-ms {}\n",
-            record.code, record.duration_ms
-        ));
+        text.push_str(&format!("code {}\n", record.code));
+        if let Some(limited) = &record.limited {
+            text.push_str(&format!("limited {limited}\n"));
+        }
+        text.push_str(&format!("duration-ms {}\n", record.duration_ms));
         if !record.oplog.is_empty() {
             text.push_str(&format!("oplog {}\n", ranges_text(&record.oplog)));
         }
@@ -557,9 +574,9 @@ impl CallEntry {
 
     /// The entry as the file holds it: the lines `stemma-call 1`, `number`, `time`, `actor`,
     /// `previous`, `process`, `binding`, `worktree` (for a linked worktree only), `operation`,
-    /// one `argument` for each argument given, sorted by name, `code`, `duration-ms`, and `oplog`
-    /// (only if the call wrote entries of the operation log), in this order, each ended by a
-    /// newline.
+    /// one `argument` for each argument given, sorted by name, `code`, `limited` (only for a call
+    /// that met a limit, ADR-038), `duration-ms`, and `oplog` (only if the call wrote entries of
+    /// the operation log), in this order, each ended by a newline.
     pub fn encode(&self) -> Vec<u8> {
         self.text().into_bytes()
     }
@@ -630,6 +647,7 @@ impl CallEntry {
             arguments.push(argument);
         }
         let code = reader.field("code", |text| parse_number(text)?.try_into().ok())?;
+        let limited = reader.optional("limited", Limited::parse)?;
         let duration_ms = reader.field("duration-ms", parse_number)?;
         let oplog = reader
             .optional("oplog", |text| {
@@ -658,6 +676,7 @@ impl CallEntry {
             operation,
             arguments,
             code,
+            limited,
             duration_ms,
             oplog,
         };
@@ -1262,6 +1281,51 @@ impl FsCallLog {
                     path: self.tip_path(),
                     number: tip.number,
                 });
+            }
+        }
+        Ok(entries)
+    }
+
+    /// The entries from the last one backwards, newest first, down to the first entry whose time
+    /// is `after` or earlier, which is read but not returned: the entries that a limit counts
+    /// (ADR-038, decision 2), with `after` the start of its longest window. An entry whose time
+    /// lies after a later one, as after a clock that was set back, does not end the reading. Each
+    /// entry read has to link to the one before it, as for [`entries`](Self::entries); the
+    /// reading ends at the first entry of the log. It takes no lock, and it reads the log once
+    /// more if it finds damage, as a prune may remove entries while it reads.
+    ///
+    /// # Errors
+    ///
+    /// The damage of [`CallLogError::is_damage`], and [`CallLogError::Io`] if a file cannot be
+    /// read.
+    pub fn recent(&self, after: i64) -> Result<Vec<CallEntry>, CallLogError> {
+        self.read_twice(|log| log.recent_once(after))
+    }
+
+    fn recent_once(&self, after: i64) -> Result<Vec<CallEntry>, CallLogError> {
+        let Layout { start, numbers } = self.layout()?;
+        let mut entries: Vec<CallEntry> = Vec::new();
+        let mut later: Option<CallEntry> = None;
+        for &number in numbers.iter().rev() {
+            let entry = self.read(number)?;
+            if let Some(later) = &later {
+                if later.previous != Some(entry.hash()) {
+                    return Err(CallLogError::BrokenLink {
+                        path: self.path_of(later.number),
+                        number: later.number,
+                    });
+                }
+            }
+            if entry.time() <= after {
+                return Ok(entries);
+            }
+            later = Some(entry.clone());
+            entries.push(entry);
+        }
+        // The reading reached the first entry of the log.
+        if let (Some(start), Some(first)) = (&start, entries.last()) {
+            if first.hash() != start.hash {
+                return Err(self.start_mismatch(first.number));
             }
         }
         Ok(entries)
@@ -2142,6 +2206,105 @@ mod tests {
             Vec::new(),
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn the_line_limited_follows_the_code() {
+        use crate::limit::{Limit, Limited};
+        let limit = Limit::parse("actor writes 30 minute").unwrap();
+        for (limited, line) in [
+            (Limited::Local(limit), "limited actor writes 30 minute\n"),
+            (Limited::Hub, "limited hub\n"),
+        ] {
+            let entry = CallEntry::linked(
+                1,
+                None,
+                record("commit", Vec::new(), Vec::new()).with_limited(Some(limited)),
+            )
+            .unwrap();
+            let text = String::from_utf8(entry.encode()).unwrap();
+            assert!(
+                text.contains(&format!("code 0\n{line}duration-ms 42\n")),
+                "{text}"
+            );
+            let parsed = CallEntry::parse(text.as_bytes()).unwrap();
+            assert_eq!(parsed.limited(), Some(limited));
+            assert_eq!(parsed, entry);
+        }
+        let plain = CallEntry::linked(1, None, commit_record()).unwrap();
+        let text = String::from_utf8(plain.encode()).unwrap();
+        for bad in [
+            "limited actor writes 0 minute\n",
+            "limited actor writes 30\n",
+            "limited local\n",
+            "limited \n",
+        ] {
+            let changed = text.replace("code 0\n", &format!("code 0\n{bad}"));
+            assert!(CallEntry::parse(changed.as_bytes()).is_err(), "{bad}");
+        }
+        // The line stands after `code`, not before it.
+        let before = text.replace("code 0\n", "limited hub\ncode 0\n");
+        assert!(CallEntry::parse(before.as_bytes()).is_err());
+    }
+
+    /// A record of `log` at the time.
+    fn at(time: i64) -> CallRecord {
+        CallRecord::new(
+            &origin(),
+            time,
+            OperationName::try_new("log").unwrap(),
+            Vec::new(),
+            0,
+            1,
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn recent_reads_backwards_to_the_start_of_the_window() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        assert!(log.recent(0).unwrap().is_empty());
+        for time in [100, 200, 300, 250, 400] {
+            log.append(at(time)).unwrap();
+        }
+        let times = |after| -> Vec<i64> {
+            log.recent(after)
+                .unwrap()
+                .iter()
+                .map(CallEntry::time)
+                .collect()
+        };
+        // Newest first; the entry at 200 ends the reading and is not returned.
+        assert_eq!(times(200), [400, 250, 300]);
+        // An entry earlier than a later one (250 after 300) does not end the reading.
+        assert_eq!(times(260), [400]);
+        assert_eq!(times(0), [400, 250, 300, 200, 100]);
+        // After a prune, the reading ends at the first kept entry.
+        log.prune(3, &Actor::human("daniel").unwrap(), &AllowAll, 500)
+            .unwrap();
+        assert_eq!(times(0), [400, 250, 300]);
+    }
+
+    #[test]
+    fn recent_finds_a_broken_link() {
+        let dir = TempDir::new();
+        let log = FsCallLog::new(dir.path());
+        for time in [100, 200, 300] {
+            log.append(at(time)).unwrap();
+        }
+        let path = dir.path().join(DIR).join(format!("{:012}", 2));
+        let changed = fs::read_to_string(&path)
+            .unwrap()
+            .replace("time 200", "time 201");
+        fs::write(&path, changed).unwrap();
+        assert!(matches!(
+            log.recent(0),
+            Err(CallLogError::BrokenLink { number: 3, .. })
+        ));
+        // A reading that ends before it reaches the changed entry does not see it.
+        assert!(log.recent(300).unwrap().is_empty());
     }
 
     #[test]

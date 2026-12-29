@@ -110,7 +110,9 @@ The machine-readable policy file `.stemma-policy`, which enforces it, is part of
 of ADR-012, read in the version of the base commit. Version 2 of the format (`stemma-policy 2`,
 STEMMA-311) adds the line `demand-namespace-owners` of ADR-027; the reader refuses it in a file
 of version 1, and a program that knows only version 1 refuses the header of version 2, so no
-file with the line is read without it. Lines such as `level 3 .github/workflows/`
+file with the line is read without it. Version 3 (`stemma-policy 3`, ADR-038, accepted on
+2026-12-29) adds the line `limit <scope> <class> <count> <window>`, the limits per actor of the
+agent interface, in the same way. Lines such as `level 3 .github/workflows/`
 name path lists per level, the level of run-time operations, the bounds of the gate, and the
 lease duration. The number of approvals per level stays in the core, and a policy may only raise
 it.
