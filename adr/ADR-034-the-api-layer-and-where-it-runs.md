@@ -17,7 +17,9 @@ lease to their codes (ADR-039). Their JSON comes with the tools that offer them:
 counts a command as added to the API when a tool offers it, as ADR-035 reads it in its
 consequences. The MCP adapter is built by STEMMA-480, the first slice of ADR-035, which
 amends decision 5 of this ADR in one point: the key of a call comes from the start of the server,
-not from each call (ADR-035, decision 2).
+not from each call (ADR-035, decision 2). ADR-039 (accepted on 2026-12-29) amends decision 5 in
+one further point: a server that is not read-only does not start on a working copy of another
+owner (ADR-039, decision 2).
 
 ## Context
 

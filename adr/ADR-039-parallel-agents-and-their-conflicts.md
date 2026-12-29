@@ -1,12 +1,12 @@
 # ADR-039: Parallel agents and their conflicts
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Amends:** ADR-018, ADR-034, ADR-035
 
 Proposed in STEMMA-426, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
 on ADR-034 to ADR-037 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). It
-waits for the author. It answers the third open question of chapter 9, the behaviour on conflicts
+answers the third open question of chapter 9, the behaviour on conflicts
 between agents that work at the same time, and the question that ADR-034 leaves to it (its
 consequences): whether the server refuses a second actor on a working copy. The closing task of
 the map carries the decision into chapter 9 and creates the slices. It amends ADR-034, decision
@@ -14,7 +14,14 @@ the map carries the decision into chapter 9 and creates the slices. It amends AD
 its start (decision 2), and the envelope gets a field `cause`, which never enters `result`
 (decisions 3 and 4). It amends ADR-018 in
 one point: a command with `--json` writes the cause of a failure as an object (decision 4). Each
-of the three notes the amendment in its history when this ADR is accepted.
+of the three notes the amendment in its history.
+Accepted by the author on 2026-12-29, with the slice STEMMA-489. Built by then: the mapping of the
+failures to a cause in `stemma-api` (`crates/stemma-api/src/cause.rs`) and the line of `--json`
+in the CLI (STEMMA-478), the check of the owner at the start of the server (STEMMA-480), and the
+field `cause` in the envelope of `stemma-mcp` and in the `outputSchema` of each tool, whose
+description, like those of `status` and `commit`, names the next step for the kinds that the
+five tools meet: `locked`, `stale`, and `not-owner` (decision 8; STEMMA-489). The steps for the
+other kinds come with the tools that meet them.
 
 ## Context
 

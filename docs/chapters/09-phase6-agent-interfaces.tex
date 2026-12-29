@@ -24,10 +24,11 @@ Gebaut ist die API-Schicht für alle Befehle der Kommandozeile (\adr{034});
 ein JSON-Objekt haben in ihr die Befehle, die \type{--json} haben.
 Gebaut ist auch das Aufrufprotokoll mit seinem Schreiber, \type{stemma op calls}
 und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}),
-und aus \adr{039} die Ursachenangabe in der Schicht und mit \type{--json} in der Kommandozeile.
+und aus \adr{039} die Ursachenangabe in der Schicht, mit \type{--json} in der Kommandozeile
+und im Umschlag des Servers.
 Gebaut ist der MCP-Server \type{stemma-mcp} mit seinen Prüfungen beim Start
 und den ersten fünf Werkzeugen (\adr{035}).
-Die übrigen Entscheidungen stehen in \adr{036} und \adr{038} bis \adr{040}
+Die übrigen Entscheidungen stehen in \adr{036}, \adr{038} und \adr{040}
 im Status \quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
 auch wo der Server eine Prüfung beim Start aus ihnen schon macht.
 Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
@@ -246,6 +247,8 @@ Jede Antwort eines Werkzeugs ist ein \gl{envelope}:
 den die Kommandozeile auf die Standardfehlerausgabe schreibt.
 \type{result} fehlt ohne Ergebnis, \type{message} bei leerem Text,
 und \type{truncated} steht nur bei einer Liste.
+Ein Fehlschlag mit einer \gl{cause} trägt sie im Feld \type{cause}
+(\in{Abschnitt}[sec:parallel-agents]).
 Ein Wahrheitswert wie \type{isError} von MCP allein könnte \quotation{gemacht, aber nicht
 abgeschlossen} (3), \quotation{Schaden, nicht wiederholen} (5)
 und \quotation{später wiederholen} (6) nicht unterscheiden.
@@ -600,10 +603,13 @@ und ein Mensch an der Kommandozeile ist nicht die Schleife, für die das Limit g
 
 \section[sec:parallel-agents]{Parallele Agenten und ihre Konflikte}
 
-Dieser Abschnitt beschreibt einen Vorschlag (\adr{039}).
+Die Entscheidung ist angenommen (\adr{039}).
 Gebaut ist die Ursachenangabe: Die API-Schicht bildet die Fehler des Kerns auf sie ab,
-und die Kommandozeile schreibt sie mit \type{--json};
-der Umschlag des Servers und die Beschreibungen seiner Werkzeuge tragen sie noch nicht.
+die Kommandozeile schreibt sie mit \type{--json},
+und der Umschlag des Servers trägt sie im Feld \type{cause}.
+Die Beschreibung von \type{cause} im \type{outputSchema} jedes Werkzeugs
+und die Beschreibungen von \type{status} und \type{commit} nennen den Schritt
+zu den Arten, die diese Werkzeuge treffen: \type{locked}, \type{stale} und \type{not-owner}.
 Gebaut ist auch die Abweisung eines anderen Eigentümers der Arbeitskopie beim Start des Servers.
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
 an der Sperre der Referenzen, an einem \gl{pointer}, den ein anderer bewegt hat,
@@ -789,7 +795,7 @@ Lesen und Vorschau schreiben nichts in die Aufzeichnung.
 \section[sec:phase6-open]{Offene Fragen}
 
 \startitemize
-\item Die Annahme von \adr{036} und \adr{038} bis \adr{040}.
+\item Die Annahme von \adr{036}, \adr{038} und \adr{040}.
 Bis dahin sind die Abschnitte zu ihnen ein Vorschlag.
 \item Die übrigen 23 Werkzeuge der ersten Liste, je mit dem Objekt ihres Befehls
 und, für eine Liste, mit \type{--limit} der Kommandozeile.

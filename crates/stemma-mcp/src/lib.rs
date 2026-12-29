@@ -246,4 +246,7 @@ const INSTRUCTIONS: &str = "Stemma version control, bound to one working copy an
      Every tool answers with an envelope: `code` is the exit code of the command line (0 \
      success, 1 failure, 2 invalid arguments, 3 made but not finished: read the message, 5 \
      damage: do not retry, 6 a lock is held: retry later), `result` the object of `--json`, \
-     `message` what the command line writes to its error stream.";
+     `message` what the command line writes to its error stream, and `cause`, on a failure \
+     that has one, its `kind` and the fields of that kind (`locked`, `stale`, or `not-owner` for \
+     the tools of this server), so that the cases of one code differ without reading the \
+     message; for a kind you do not know, act on `code`.";

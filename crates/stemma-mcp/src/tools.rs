@@ -33,7 +33,18 @@ const MAX_LIMIT: usize = 500;
 const CODES: &str = "The answer is an envelope: `code` is the exit code of the command line \
      (0 success; 1 failure; 2 invalid arguments; 3 made, but not finished: read the message; 5 \
      damage, do not retry; 6 a lock is held, retry later), `result` the object of `--json`, \
-     `message` what the command line writes to its error stream.";
+     `message` what the command line writes to its error stream. A failure that has a cause \
+     carries `cause` as well, never inside `result`: its `kind` and the fields of that kind; for \
+     a kind you do not know, act on `code`.";
+
+/// The next step for each kind of cause that the tools of this list can meet (ADR-039,
+/// decision 8): recommendations, not rules of the core.
+const CAUSE_STEPS: &str = "`locked`: call again after a short wait, a few times; then report. \
+     `stale`: a reference moved between the read and the swap; for the reference \
+     `working-copy`, another call saved the working copy first: call again; for a branch, read \
+     it with `log` and rebase your work onto it or start a branch of your own, and report to \
+     your human if no tool of yours can. `not-owner`: stop and report to your human; never take \
+     over.";
 
 /// A tool of the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,6 +254,17 @@ impl Tool {
                 "description": "What the command line writes to its error stream; present \
                                 whenever `code` is not 0.",
             },
+            "cause": {
+                "type": "object",
+                "properties": { "kind": { "type": "string" } },
+                "required": ["kind"],
+                "description": format!(
+                    "The cause of a failure as data (ADR-039): `kind` and the fields of that \
+                     kind, the object that the command line writes with `--json` in its line \
+                     `{{\"schema\":1,\"cause\":{{...}}}}`; present only on a failure that has \
+                     one and ends with the code of its kind. {CAUSE_STEPS}"
+                ),
+            },
         });
         if matches!(self, Self::Log | Self::OpLog) {
             properties["truncated"] = json!({
@@ -270,10 +292,16 @@ impl Tool {
             // the operation log (ADR-035, decision 3).
             annotations["destructiveHint"] = json!(false);
         }
+        // A tool that takes a snapshot can fail with a cause; its description names the steps.
+        let description = if matches!(self, Self::Status | Self::Commit) {
+            format!("{} {CODES} {CAUSE_STEPS}", self.summary())
+        } else {
+            format!("{} {CODES}", self.summary())
+        };
         json!({
             "name": self.name(),
             "title": self.title(),
-            "description": format!("{} {CODES}", self.summary()),
+            "description": description,
             "inputSchema": self.input_schema(),
             "outputSchema": self.output_schema(),
             "annotations": annotations,
@@ -600,14 +628,14 @@ fn answer<T, E: Failure>(
         // without its result (ADR-037, decision 5).
         Err(error) => {
             let mut envelope = Envelope::new(error.code());
-            envelope.say(error);
+            envelope.fail(&error);
             return envelope;
         }
     };
     let mut envelope = Envelope::new(called.code(code));
     match &called.result {
         Ok(result) => success(result, &mut envelope),
-        Err(failure) => envelope.say(failure.error()),
+        Err(failure) => envelope.fail(failure.error()),
     }
     if let Some(unrecorded) = &called.unrecorded {
         envelope.say(unrecorded);
@@ -615,14 +643,16 @@ fn answer<T, E: Failure>(
     envelope
 }
 
-/// The answer of a tool: `{"schema", "code", "result", "message", "truncated"}` (ADR-035,
-/// decision 6).
+/// The answer of a tool: `{"schema", "code", "result", "message", "truncated", "cause"}`
+/// (ADR-035, decision 6; ADR-039, decision 4).
 #[derive(Debug)]
 struct Envelope {
     code: u8,
     result: Option<Value>,
     messages: Vec<String>,
     truncated: Option<bool>,
+    /// The cause of the failure, next to `result` and never inside it.
+    cause: Option<Value>,
 }
 
 impl Envelope {
@@ -632,12 +662,33 @@ impl Envelope {
             result: None,
             messages: Vec::new(),
             truncated: None,
+            cause: None,
         }
     }
 
     /// A line of the message, as the command line writes it to its error stream.
     fn say(&mut self, text: impl Display) {
         self.messages.push(format!("stemma: {text}"));
+    }
+
+    /// The failure `error`: its line of the message, and its cause if it has one, the same object
+    /// that the command line writes with `--json` (ADR-034, decision 2). A cause stands only with
+    /// the code of its kind, as [`Error::failure_cause`] gives it: when the entry of the call
+    /// could not be written and the answer ends with code 3, the code decides, and the envelope
+    /// has none.
+    fn fail(&mut self, error: &Error) {
+        self.say(error);
+        if let Some(cause) = error
+            .failure_cause()
+            .filter(|cause| cause.code() == self.code)
+        {
+            // `Cause::json` quotes every string itself, so a failure here is a fault of the
+            // program, as in `unreadable`.
+            match serde_json::from_str(&cause.json()) {
+                Ok(value) => self.cause = Some(value),
+                Err(error) => self.say(format!("the cause of the failure is not JSON: {error}")),
+            }
+        }
     }
 
     /// The object of `--json` as the result.
@@ -688,6 +739,69 @@ impl Envelope {
         if let Some(truncated) = self.truncated {
             envelope["truncated"] = json!(truncated);
         }
+        if let Some(cause) = self.cause {
+            envelope["cause"] = cause;
+        }
         envelope
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::PathBuf;
+
+    use stemma_api::calls::Called;
+    use stemma_core::calls::CallLogError;
+    use stemma_core::refs::{LockHolder, RefError};
+    use stemma_core::repository::UpdateError;
+
+    use super::*;
+
+    /// The envelope of a call that failed on a held lock, whose entry met `unrecorded`.
+    fn answered(unrecorded: Error) -> Value {
+        let called: Called<(), Error> = Called {
+            result: Err(locked()),
+            unrecorded: Some(unrecorded),
+        };
+        answer(Ok(called), plain_code, |(), _| {}).value()
+    }
+
+    /// A failure of `tag` on a held lock, whose cause is `locked` with code 6.
+    fn locked() -> Error {
+        Error::Tag(UpdateError::Refs(RefError::Locked {
+            path: PathBuf::from(".stemma/refs.lock"),
+            holder: LockHolder::ThisProcess,
+        }))
+    }
+
+    #[test]
+    fn a_failure_carries_its_cause_only_with_the_code_of_its_kind() {
+        let error = locked();
+        let mut envelope = Envelope::new(error.code());
+        envelope.fail(&error);
+        let value = envelope.value();
+        assert_eq!(
+            value["cause"],
+            json!({ "kind": "locked", "file": ".stemma/refs.lock" })
+        );
+        assert!(value.get("result").is_none(), "{value}");
+        // The call changed something and its entry could not be written: the answer ends with
+        // 3, and the code decides, so it has no cause; the message still names the failure.
+        let unwritten = || CallLogError::Io {
+            operation: "write",
+            path: PathBuf::from(".stemma/calls/1"),
+            source: io::Error::other("disk full"),
+        };
+        let value = answered(Error::CallNotRecorded(unwritten()));
+        assert_eq!(value["code"], json!(3), "{value}");
+        assert!(value.get("cause").is_none(), "{value}");
+        assert!(value["message"].as_str().unwrap().contains("refs.lock"));
+        // The call changed nothing: it keeps its code and its cause, and the failure of the log
+        // is a further line of the message.
+        let value = answered(Error::CallLog(unwritten()));
+        assert_eq!(value["code"], json!(6), "{value}");
+        assert_eq!(value["cause"]["kind"], json!("locked"), "{value}");
+        assert!(value["message"].as_str().unwrap().starts_with("stemma: "));
     }
 }

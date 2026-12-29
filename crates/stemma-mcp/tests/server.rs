@@ -1,14 +1,14 @@
 //! The server as a host runs it: the binary, with messages on its standard input.
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{json, Value};
-use stemma_api::{log, op_log, status};
+use stemma_api::{commit, log, op_log, status};
 use stemma_core::calls::{CallEntry, FsCallLog};
 use stemma_core::repository::{InitOptions, Repository};
 use stemma_core::{Actor, AllowAll};
@@ -123,6 +123,10 @@ fn envelope(answer: &Value) -> &Value {
     assert_eq!(&text, envelope);
     assert_eq!(result["isError"], json!(envelope["code"] != json!(0)));
     assert_eq!(envelope["schema"], json!(1));
+    // A successful call has no cause (ADR-039, decision 4).
+    if envelope["code"] == json!(0) {
+        assert!(envelope.get("cause").is_none(), "{envelope}");
+    }
     envelope
 }
 
@@ -154,6 +158,22 @@ fn the_list_has_every_tool_and_the_read_only_mode_only_those_with_read_only_hint
         assert_eq!(tool["annotations"]["readOnlyHint"], json!(true), "{tool}");
         assert!(tool["outputSchema"].is_object(), "{tool}");
         assert!(tool["inputSchema"].is_object(), "{tool}");
+    }
+    for tool in all[0]["result"]["tools"].as_array().unwrap() {
+        let schema = &tool["outputSchema"];
+        assert_eq!(
+            schema["properties"]["cause"]["type"],
+            json!("object"),
+            "{tool}"
+        );
+        // `cause` is optional and never part of `result`.
+        assert!(!schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("cause")));
+        assert!(schema["properties"]["result"]["properties"]
+            .get("cause")
+            .is_none());
     }
     let status = &all[0]["result"]["tools"][2];
     assert_eq!(status["annotations"]["readOnlyHint"], json!(false));
@@ -314,6 +334,8 @@ fn every_call_writes_one_entry_of_the_call_log() {
         assert_eq!(envelope["code"], json!(code), "{envelope}");
         assert!(envelope["message"].is_string(), "{envelope}");
         assert!(envelope.get("result").is_none(), "{envelope}");
+        // Neither invalid arguments nor an unknown pull request have a cause.
+        assert!(envelope.get("cause").is_none(), "{envelope}");
     }
     assert_eq!(answers[4]["error"]["code"], json!(-32602));
     let entries = calls(dir.path());
@@ -402,6 +424,120 @@ fn protocol_errors_are_errors_of_json_rpc() {
         json!("stemma-mcp")
     );
     assert_eq!(answers[4]["error"]["code"], json!(-32700));
+}
+
+/// Holds the lock of the references as another process would.
+fn hold_the_lock(dir: &Path) {
+    fs::write(
+        dir.join(".stemma").join("refs.lock"),
+        "stemma-lock 1\nhost other-host\npid 4711\ntoken 1-0-left\n",
+    )
+    .unwrap();
+}
+
+/// The cause in the line `{"schema":1,"cause":{...}}` that the command line writes for `error`
+/// with `--json`.
+fn cause_of_the_line(error: &stemma_api::Error) -> Value {
+    let line = error.failure_cause().unwrap().line();
+    let line: Value = serde_json::from_str(&line).unwrap();
+    line["cause"].clone()
+}
+
+#[test]
+fn a_failure_with_a_cause_carries_it_in_the_envelope_as_the_line_of_the_command_line() {
+    let dir = repository();
+    fs::write(dir.path().join("a.txt"), "b\n").unwrap();
+    hold_the_lock(dir.path());
+    // The directory as the layer below is given it, so that the path of the lock is the same.
+    let output = serve(
+        dir.path(),
+        AGENT,
+        &["-C", dir.path().to_str().unwrap()],
+        &[
+            call(1, "status", json!({})),
+            call(2, "commit", json!({ "message": "second" })),
+        ],
+    );
+    let answers = answers(&output);
+    // The same failures through the layer, as the command line meets them.
+    let status = status::status(&status::StatusRequest {
+        repository: dir.path().to_owned(),
+        actor: agent(),
+        take_over: false,
+    })
+    .unwrap_err();
+    let commit = commit::commit(&commit::CommitRequest {
+        repository: dir.path().to_owned(),
+        actor: agent(),
+        message: "second".to_owned(),
+        take_over: false,
+    })
+    .unwrap_err();
+    for (answer, error) in [(&answers[0], &status.result), (&answers[1], &commit.result)] {
+        let envelope = envelope(answer);
+        assert_eq!(envelope["code"], json!(6), "{envelope}");
+        assert_eq!(envelope["cause"], cause_of_the_line(error), "{envelope}");
+        assert_eq!(envelope["cause"]["kind"], json!("locked"), "{envelope}");
+        assert!(envelope["cause"]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("refs.lock"));
+        // The cause stands next to `result`, never in it: a failure has no result.
+        assert!(envelope.get("result").is_none(), "{envelope}");
+        assert!(envelope["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("stemma: "));
+    }
+    // Both calls are in the call log with code 6.
+    let codes: Vec<u8> = calls(dir.path()).iter().map(|entry| entry.code()).collect();
+    assert_eq!(codes, [6, 6]);
+}
+
+#[test]
+fn a_working_copy_taken_over_after_the_start_gives_the_cause_not_owner() {
+    let dir = repository();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))
+        .current_dir(dir.path())
+        .env("STEMMA_ACTOR", AGENT)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    // The answer to `ping` shows that the checks of the start have passed.
+    writeln!(stdin, "{}", request(1, "ping", json!({}))).unwrap();
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap()["id"],
+        json!(1)
+    );
+    // Another actor takes the working copy over while the server runs.
+    let other: Actor = "human bob".parse().unwrap();
+    fs::write(dir.path().join("a.txt"), "b\n").unwrap();
+    let taken = status::status(&status::StatusRequest {
+        repository: dir.path().to_owned(),
+        actor: other.clone(),
+        take_over: true,
+    })
+    .unwrap();
+    assert!(taken.entry.is_some());
+    writeln!(stdin, "{}", call(2, "status", json!({}))).unwrap();
+    drop(stdin);
+    let mut rest = String::new();
+    stdout.read_to_string(&mut rest).unwrap();
+    assert!(child.wait().unwrap().success());
+    let answer: Value = serde_json::from_str(rest.trim_end()).unwrap();
+    let envelope = envelope(&answer);
+    assert_eq!(envelope["code"], json!(1), "{envelope}");
+    assert_eq!(
+        envelope["cause"],
+        json!({ "kind": "not-owner", "owner": other.to_string() })
+    );
+    assert!(envelope.get("result").is_none(), "{envelope}");
 }
 
 /// The output of a server that ended at its start.

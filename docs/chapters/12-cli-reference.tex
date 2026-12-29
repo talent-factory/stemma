@@ -6582,6 +6582,13 @@ und denselben Text als Inhalt:
 \type{result} (das Objekt von \type{--json} oder bei \type{log} und \type{op_log} die Liste
 der Objekte), \type{message} (was die Kommandozeile auf die Standardfehlerausgabe schreibt)
 und bei einer Liste \type{truncated}, ob es mehr Einträge als \type{limit} gibt.
+Ein Fehlschlag mit einer \gl{cause} trägt sie zudem im Feld \type{cause},
+neben \type{result} und nie darin (\adr{039}, Entscheidung 4):
+dasselbe Objekt, das die Kommandozeile mit \type{--json} in ihrer Zeile
+\type{{"schema":1,"cause":{...}}} schreibt.
+Ein erfolgreicher Aufruf und ein Fehlschlag ohne Ursachenangabe haben kein Feld \type{cause},
+ebenso jeder Aufruf, der mit Code 3 oder 5 endet,
+etwa weil sein Eintrag nicht geschrieben werden konnte.
 \type{isError} ist wahr, wenn \type{code} nicht 0 ist.
 Argumente, die nicht zum Werkzeug passen, sind Code 2 mit einer Meldung.
 Jeder Aufruf eines bekannten Werkzeugs schreibt einen Eintrag ins Aufrufprotokoll,
@@ -6606,4 +6613,12 @@ $ stemma-mcp --read-only -C ~/work/agent-1 \
 $ STEMMA_ACTOR="agent a1 model=m1 session=https://x/1 sponsor=mia" stemma-mcp
 stemma-mcp: the session `https://x/1` of the actor contains `:` or `/`, so it may be a
 link to a transcript, which every commit would publish; use an identifier such as a UUID
+\stoptyping
+
+Der Umschlag eines \type{status}, während ein anderer Prozess die Sperre der Referenzen hält
+(die Meldung gekürzt):
+
+\starttyping
+{"schema":1,"code":6,"message":"stemma: could not record the snapshot: ...",
+ "cause":{"kind":"locked","file":"./.stemma/refs.lock"}}
 \stoptyping

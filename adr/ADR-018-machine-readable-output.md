@@ -7,7 +7,9 @@ implemented with the exit codes 5 and 6 and `--json` (PR #162). A change of an e
 scripts rely on is level 2 under ADR-004, so the change that implements it needs two agents and
 a human maintainer. ADR-037 (accepted on 2026-12-28) amends it in one point, a further case of
 code 3: a call of the agent interface that changed something, but whose entry in the call log
-could not be written (decision 5 there).
+could not be written (decision 5 there). ADR-039 (accepted on 2026-12-29) amends it in one point:
+a command with `--json` that fails with a cause writes it as its last line
+`{"schema":1,"cause":{...}}` on the standard output (decision 4 there).
 
 ## Context
 
