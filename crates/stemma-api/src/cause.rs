@@ -42,24 +42,29 @@ use stemma_core::protocol::refusal::{RefusalReason, Refused};
 use stemma_core::protocol::{ErrorMessage, QualifiedName, RecordHash};
 use stemma_core::refs::{BranchName, Head, RefError};
 use stemma_core::register::{Identity, IdentityKind};
-use stemma_core::remote::{RemoteName, RemoteRefName};
+use stemma_core::remote::{RemoteName, RemoteRef, RemoteRefName};
 use stemma_core::repository::{
-    CheckError, CheckoutError, CommitError, DiffError, FetchError, GateError, LeaseError,
-    MergeBranchError, PinError, PullError, PushError, RebaseError, RemoteConfigError, Repository,
-    RestoreError, RewriteError, SnapshotError, StatusError, SwitchError, TrackError, UpdateError,
-    WorktreeError,
+    AnchorFailure, CheckError, CheckoutError, CommitError, DiffError, FetchError, GateError,
+    HubCheckError, LeaseError, LogAnchorError, MergeBranchError, PinError, PullError, PushError,
+    RebaseError, RemoteConfigError, Repository, RestoreError, RewriteError, SnapshotError,
+    StatusError, SwitchError, TrackError, UnfollowedError, UpdateError, WorktreeError,
 };
 use stemma_core::Actor;
 
 use crate::json::{quote, JSON_SCHEMA};
 
-/// Why an operation failed, as far as a caller acts on it (ADR-039, decision 3).
+/// Why an operation failed, as far as a caller acts on it (ADR-039, decision 3). It is
+/// `non_exhaustive` as the list of kinds is: a new kind comes without a new `schema`, and a
+/// caller that does not know it acts on the code.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cause {
     /// Another call holds the lock of the references, or the writer of the operation log lost
     /// every race for a number.
     Locked {
-        /// The lock file of the references, or `None` for the writer of the log.
+        /// The lock file of the references, as the message names it. `None` is no unknown file:
+        /// it is the writer of the operation log, which takes no lock file and lost every race
+        /// for a number.
         file: Option<PathBuf>,
     },
     /// A reference moved between the read and the swap, locally or on a hub.
@@ -125,6 +130,7 @@ pub enum Cause {
 
 /// Who holds a lease.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Holder {
     /// The holder of the lease file of this repository.
     Local(Actor),
@@ -139,19 +145,21 @@ pub enum Holder {
 
 /// One reference that moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StaleRef {
     /// `heads/<name>`, `tags/<name>`, `HEAD`, or `working-copy`.
     pub reference: String,
     /// What the caller expected.
-    pub expected: Value,
+    pub expected: RefValue,
     /// What the reference holds.
-    pub found: Value,
+    pub found: RefValue,
     /// The fields of a reference on a hub.
     pub hub: Option<HubStale>,
 }
 
 /// The fields of a reference on a hub that moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HubStale {
     /// The remote of the hub.
     pub remote: RemoteName,
@@ -164,7 +172,8 @@ pub struct HubStale {
 
 /// The value of a reference in a [`StaleRef`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Value {
+#[non_exhaustive]
+pub enum RefValue {
     /// No value: a branch that does not exist, a first commit, or a value that the hub left out.
     None,
     /// A commit.
@@ -175,7 +184,7 @@ pub enum Value {
     Branch(BranchName),
 }
 
-impl Value {
+impl RefValue {
     fn of(commit: Option<&CommitId>) -> Self {
         commit.map_or(Self::None, |id| Self::Commit(*id))
     }
@@ -325,7 +334,7 @@ impl Cause {
 
 /// The cause of an error of the references.
 #[must_use]
-pub fn of_ref(error: &RefError) -> Option<Cause> {
+pub(crate) fn of_ref(error: &RefError) -> Option<Cause> {
     match error {
         RefError::Locked { path, .. } => Some(Cause::Locked {
             file: Some(path.clone()),
@@ -337,24 +346,24 @@ pub fn of_ref(error: &RefError) -> Option<Cause> {
         } => Some(Cause::Stale {
             refs: vec![StaleRef {
                 reference: format!("heads/{name}"),
-                expected: Value::of(expected.as_ref()),
-                found: Value::of(found.as_ref()),
+                expected: RefValue::of(expected.as_ref()),
+                found: RefValue::of(found.as_ref()),
                 hub: None,
             }],
         }),
         RefError::StaleHead { expected, found } => Some(Cause::Stale {
             refs: vec![StaleRef {
                 reference: "HEAD".to_owned(),
-                expected: Value::of_head(expected),
-                found: Value::of_head(found),
+                expected: RefValue::of_head(expected),
+                found: RefValue::of_head(found),
                 hub: None,
             }],
         }),
         RefError::StaleWorkingCopy { expected, found } => Some(Cause::Stale {
             refs: vec![StaleRef {
                 reference: "working-copy".to_owned(),
-                expected: Value::Commit(*expected),
-                found: Value::Commit(*found),
+                expected: RefValue::Commit(*expected),
+                found: RefValue::Commit(*found),
                 hub: None,
             }],
         }),
@@ -369,7 +378,7 @@ pub fn of_ref(error: &RefError) -> Option<Cause> {
 /// The cause of an error of the operation log: `locked` for a writer that lost every race for a
 /// number.
 #[must_use]
-pub fn of_log(error: &OpLogError) -> Option<Cause> {
+pub(crate) fn of_log(error: &OpLogError) -> Option<Cause> {
     match error {
         OpLogError::Contended { .. } => Some(Cause::Locked { file: None }),
         _ => None,
@@ -378,7 +387,7 @@ pub fn of_log(error: &OpLogError) -> Option<Cause> {
 
 /// The cause of a failed move of a pointer.
 #[must_use]
-pub fn of_update(error: &UpdateError) -> Option<Cause> {
+pub(crate) fn of_update(error: &UpdateError) -> Option<Cause> {
     match error {
         UpdateError::Refs(error)
         | UpdateError::MoveFailed { source: error, .. }
@@ -392,7 +401,7 @@ pub fn of_update(error: &UpdateError) -> Option<Cause> {
 /// The cause of a failed snapshot: `not-owner` for another actor than the owner of the working
 /// copy, or the cause of the move.
 #[must_use]
-pub fn of_snapshot(error: &SnapshotError) -> Option<Cause> {
+pub(crate) fn of_snapshot(error: &SnapshotError) -> Option<Cause> {
     match error {
         SnapshotError::NotOwner { owner, .. } => Some(Cause::NotOwner {
             owner: (**owner).clone(),
@@ -407,7 +416,7 @@ pub fn of_snapshot(error: &SnapshotError) -> Option<Cause> {
 /// The cause of a failed commit: `stale` for a branch that is not at the parents of the
 /// working-copy commit, or the cause of the snapshot or the move.
 #[must_use]
-pub fn of_commit(error: &CommitError) -> Option<Cause> {
+pub(crate) fn of_commit(error: &CommitError) -> Option<Cause> {
     match error {
         CommitError::BranchMoved {
             branch,
@@ -416,8 +425,8 @@ pub fn of_commit(error: &CommitError) -> Option<Cause> {
         } => Some(Cause::Stale {
             refs: vec![StaleRef {
                 reference: format!("heads/{branch}"),
-                expected: Value::Commits(parents.clone()),
-                found: Value::of(tip.as_ref()),
+                expected: RefValue::Commits(parents.clone()),
+                found: RefValue::of(tip.as_ref()),
                 hub: None,
             }],
         }),
@@ -432,7 +441,7 @@ pub fn of_commit(error: &CommitError) -> Option<Cause> {
 
 /// The cause of a failed `track`.
 #[must_use]
-pub fn of_track(error: &TrackError) -> Option<Cause> {
+pub(crate) fn of_track(error: &TrackError) -> Option<Cause> {
     match error {
         TrackError::Snapshot(error) => of_snapshot(error),
         _ => None,
@@ -441,7 +450,7 @@ pub fn of_track(error: &TrackError) -> Option<Cause> {
 
 /// The cause of a failed `status`.
 #[must_use]
-pub fn of_status(error: &StatusError) -> Option<Cause> {
+pub(crate) fn of_status(error: &StatusError) -> Option<Cause> {
     match error {
         StatusError::Update(error) => of_update(error),
         StatusError::Snapshot(error) => of_snapshot(error),
@@ -452,7 +461,7 @@ pub fn of_status(error: &StatusError) -> Option<Cause> {
 
 /// The cause of a failed `diff`.
 #[must_use]
-pub fn of_diff(error: &DiffError) -> Option<Cause> {
+pub(crate) fn of_diff(error: &DiffError) -> Option<Cause> {
     match error {
         DiffError::Snapshot(error) => of_snapshot(error),
         DiffError::Refs(error) => of_ref(error),
@@ -470,7 +479,7 @@ fn of_checkout(error: &CheckoutError) -> Option<Cause> {
 
 /// The cause of a failed `op restore`.
 #[must_use]
-pub fn of_restore(error: &RestoreError) -> Option<Cause> {
+pub(crate) fn of_restore(error: &RestoreError) -> Option<Cause> {
     match error {
         RestoreError::Update(error) => of_update(error),
         RestoreError::Log(error) => of_log(error),
@@ -485,7 +494,7 @@ pub fn of_restore(error: &RestoreError) -> Option<Cause> {
 /// The cause of a failed `switch`: `checked-out` for a branch that another worktree has, or the
 /// cause of the snapshot or the move.
 #[must_use]
-pub fn of_switch(error: &SwitchError) -> Option<Cause> {
+pub(crate) fn of_switch(error: &SwitchError) -> Option<Cause> {
     match error {
         SwitchError::Update(error) => of_update(error),
         SwitchError::Log(error) => of_log(error),
@@ -493,6 +502,13 @@ pub fn of_switch(error: &SwitchError) -> Option<Cause> {
         SwitchError::Snapshot(error) | SwitchError::Read(error) => of_snapshot(error),
         SwitchError::Checkout(error) => of_checkout(error),
         SwitchError::AfterSnapshot { source, .. } => of_switch(source),
+        _ => None,
+    }
+}
+
+fn of_unfollowed(error: &UnfollowedError) -> Option<Cause> {
+    match error {
+        UnfollowedError::Log(error) => of_log(error),
         _ => None,
     }
 }
@@ -511,7 +527,7 @@ fn of_rewrite(error: &RewriteError) -> Option<Cause> {
 
 /// The cause of a failed `merge`.
 #[must_use]
-pub fn of_merge(error: &MergeBranchError) -> Option<Cause> {
+pub(crate) fn of_merge(error: &MergeBranchError) -> Option<Cause> {
     match error {
         MergeBranchError::Update(error) => of_update(error),
         MergeBranchError::Refs(error) => of_ref(error),
@@ -519,13 +535,14 @@ pub fn of_merge(error: &MergeBranchError) -> Option<Cause> {
         MergeBranchError::Snapshot(error) | MergeBranchError::Read(error) => of_snapshot(error),
         MergeBranchError::Rewrite(error) => of_rewrite(error),
         MergeBranchError::AfterSnapshot { source, .. } => of_merge(source),
+        MergeBranchError::Unfollowed(error) => of_unfollowed(error),
         _ => None,
     }
 }
 
 /// The cause of a failed `rebase`.
 #[must_use]
-pub fn of_rebase(error: &RebaseError) -> Option<Cause> {
+pub(crate) fn of_rebase(error: &RebaseError) -> Option<Cause> {
     match error {
         RebaseError::Update(error) => of_update(error),
         RebaseError::Log(error) => of_log(error),
@@ -533,6 +550,7 @@ pub fn of_rebase(error: &RebaseError) -> Option<Cause> {
         RebaseError::Snapshot(error) | RebaseError::Read(error) => of_snapshot(error),
         RebaseError::Checkout(error) => of_checkout(error),
         RebaseError::AfterSnapshot { source, .. } => of_rebase(source),
+        RebaseError::Unfollowed(error) => of_unfollowed(error),
         _ => None,
     }
 }
@@ -540,7 +558,7 @@ pub fn of_rebase(error: &RebaseError) -> Option<Cause> {
 /// The cause of a failed `worktree` command: `checked-out` for a branch that another worktree
 /// has, or the cause of the snapshot or the move.
 #[must_use]
-pub fn of_worktree(error: &WorktreeError) -> Option<Cause> {
+pub(crate) fn of_worktree(error: &WorktreeError) -> Option<Cause> {
     match error {
         WorktreeError::Update(error) => of_update(error),
         WorktreeError::Refs(error) => of_ref(error),
@@ -555,7 +573,7 @@ pub fn of_worktree(error: &WorktreeError) -> Option<Cause> {
 /// The cause of a failed operation on a lease: `lease-held` for a lease that another actor
 /// holds, or the cause of the references or the log.
 #[must_use]
-pub fn of_lease(error: &LeaseError) -> Option<Cause> {
+pub(crate) fn of_lease(error: &LeaseError) -> Option<Cause> {
     match error {
         LeaseError::Held(held) => Some(lease_held(held)),
         LeaseError::Refs(error) => of_ref(error),
@@ -566,7 +584,7 @@ pub fn of_lease(error: &LeaseError) -> Option<Cause> {
 
 /// `lease-held` for a lease of this repository that another actor holds.
 #[must_use]
-pub fn lease_held(held: &Held) -> Cause {
+pub(crate) fn lease_held(held: &Held) -> Cause {
     Cause::LeaseHeld {
         branch: held.branch.clone(),
         expires: held.expires,
@@ -577,7 +595,7 @@ pub fn lease_held(held: &Held) -> Cause {
 /// The cause of a failed operation on a pull request: `no-lease` for a `pr open` without a valid
 /// lease of the caller, or the cause of the lease, the references, or the log.
 #[must_use]
-pub fn of_pull(error: &PullError) -> Option<Cause> {
+pub(crate) fn of_pull(error: &PullError) -> Option<Cause> {
     match error {
         PullError::NotWriteOwner { branch } => Some(Cause::NoLease {
             branch: branch.clone(),
@@ -591,7 +609,7 @@ pub fn of_pull(error: &PullError) -> Option<Cause> {
 
 /// The cause of a failed `check record` or list of the checks.
 #[must_use]
-pub fn of_check(error: &CheckError) -> Option<Cause> {
+pub(crate) fn of_check(error: &CheckError) -> Option<Cause> {
     match error {
         CheckError::Refs(error) => of_ref(error),
         CheckError::Log(error) => of_log(error),
@@ -602,7 +620,7 @@ pub fn of_check(error: &CheckError) -> Option<Cause> {
 /// The cause of a failure of the merge gate: `gate-conflict`, `not-checked`, `pull-moved`, and
 /// `gate-contended`, or the cause of the references, the log, the move, or the pull request.
 #[must_use]
-pub fn of_gate(error: &GateError) -> Option<Cause> {
+pub(crate) fn of_gate(error: &GateError) -> Option<Cause> {
     match error {
         GateError::Conflict { number, tip } => Some(Cause::GateConflict {
             pull: *number,
@@ -631,7 +649,7 @@ pub fn of_gate(error: &GateError) -> Option<Cause> {
 
 /// The cause of a failed fetch in the clone: the lock of the references or a move.
 #[must_use]
-pub fn of_fetch(error: &FetchError) -> Option<Cause> {
+pub(crate) fn of_fetch(error: &FetchError) -> Option<Cause> {
     match error {
         FetchError::Refs(error) => of_ref(error),
         FetchError::Update(error) => of_update(error),
@@ -641,7 +659,7 @@ pub fn of_fetch(error: &FetchError) -> Option<Cause> {
 
 /// The cause of a failed `remote add` or `remote remove`.
 #[must_use]
-pub fn of_remote_config(error: &RemoteConfigError) -> Option<Cause> {
+pub(crate) fn of_remote_config(error: &RemoteConfigError) -> Option<Cause> {
     match error {
         RemoteConfigError::Refs(error) => of_ref(error),
         RemoteConfigError::Log(error) => of_log(error),
@@ -652,7 +670,7 @@ pub fn of_remote_config(error: &RemoteConfigError) -> Option<Cause> {
 
 /// The cause of a failed `remote pin`.
 #[must_use]
-pub fn of_pin(error: &PinError) -> Option<Cause> {
+pub(crate) fn of_pin(error: &PinError) -> Option<Cause> {
     match error {
         PinError::Refs(error) => of_ref(error),
         PinError::Log(error) => of_log(error),
@@ -660,22 +678,73 @@ pub fn of_pin(error: &PinError) -> Option<Cause> {
     }
 }
 
+fn of_log_anchor(error: &LogAnchorError) -> Option<Cause> {
+    match error {
+        LogAnchorError::Refs(error) => of_ref(error),
+        LogAnchorError::OpLog(error) => of_log(error),
+        _ => None,
+    }
+}
+
+/// The cause of an anchor that was not sent or whose confirmation was not kept: the lock of
+/// the references, which the ID of the log and the confirmation take.
+#[must_use]
+pub(crate) fn of_anchor(failure: &AnchorFailure) -> Option<Cause> {
+    match failure {
+        AnchorFailure::Log(error) | AnchorFailure::NotKept(error) => of_log_anchor(error),
+        _ => None,
+    }
+}
+
+/// The cause of a failed check against a hub (`remote verify`, `op verify --hub`).
+#[must_use]
+pub(crate) fn of_hub_check(error: &HubCheckError) -> Option<Cause> {
+    match error {
+        HubCheckError::Refs(error) => of_ref(error),
+        HubCheckError::OpLog(error) => of_log(error),
+        HubCheckError::Log(error) => of_log_anchor(error),
+        _ => None,
+    }
+}
+
+/// The remote references of the clone as a push reads them for its update: the `old` and the
+/// `previous` of each move (ADR-025). [`of_push`] takes them as `expected` and `expected_entry`
+/// of a stale reference.
+pub(crate) type Sent = Vec<(RemoteRefName, RemoteRef)>;
+
+/// The remote references of `remote` in the clone, read before a push sends its update, so that
+/// a fetch that moves them while the push waits for the hub does not change what the cause says
+/// the update expected. The core reads them again without the lock when it builds the update, so
+/// a fetch between the two reads can still differ; the window is that of the upload. `None` if
+/// they cannot be read; the push then fails on its own read.
+#[must_use]
+pub(crate) fn sent(repository: &Repository, remote: &RemoteName) -> Option<Sent> {
+    repository.refs().remote_refs().ok().map(|refs| {
+        refs.into_iter()
+            .filter(|(name, _)| name.remote == *remote)
+            .collect()
+    })
+}
+
 /// The cause of a failed push to the hub of `remote`: `stale` for an update that does not
 /// continue the chains of its names on the hub, `lease-held` for a branch whose write owner on
 /// the hub is another identity, or the cause of the references or the move in the clone.
 ///
-/// The `expected` and `expected_entry` of a stale reference are the `old` and `previous` of the
-/// sender's update, which the core takes from the remote reference of the clone; a refused
-/// update moves no remote reference, so they are read from there. A remote reference that
-/// cannot be read gives `null`.
+/// The `expected` and `expected_entry` of a stale reference come from `sent`, the remote
+/// references read before the push ([`sent`]); a name that they lack was expected to be absent.
+/// Without `sent` the stale answer has no cause, as its expected values are not known.
 #[must_use]
-pub fn of_push(error: &PushError, repository: &Repository, remote: &RemoteName) -> Option<Cause> {
+pub(crate) fn of_push(
+    error: &PushError,
+    sent: Option<&Sent>,
+    remote: &RemoteName,
+) -> Option<Cause> {
     match error {
-        PushError::Stale(stale) => Some(Cause::Stale {
+        PushError::Stale(stale) => sent.map(|sent| Cause::Stale {
             refs: stale
                 .references()
                 .iter()
-                .map(|reference| hub_stale(reference, repository, remote))
+                .map(|reference| hub_stale(reference, sent, remote))
                 .collect(),
         }),
         PushError::Refused(ErrorMessage::Refused(Refused::References(refused))) => refused
@@ -694,26 +763,21 @@ pub fn of_push(error: &PushError, repository: &Repository, remote: &RemoteName) 
             }),
         PushError::Refs(error) => of_ref(error),
         PushError::Update(error) => of_update(error),
-        PushError::Unrecorded { source, .. } => of_push(source, repository, remote),
+        PushError::Unrecorded { source, .. } => of_push(source, sent, remote),
         _ => None,
     }
 }
 
-fn hub_stale(reference: &StaleReference, repository: &Repository, remote: &RemoteName) -> StaleRef {
+fn hub_stale(reference: &StaleReference, sent: &Sent, remote: &RemoteName) -> StaleRef {
     let name: &QualifiedName = &reference.name;
-    let clone = repository
-        .refs()
-        .remote_ref(&RemoteRefName {
-            remote: remote.clone(),
-            kind: name.kind(),
-            name: name.name().clone(),
-        })
-        .ok()
-        .flatten();
+    let clone = sent
+        .iter()
+        .find(|(sent, _)| sent.kind == name.kind() && sent.name == *name.name())
+        .map(|(_, remote_ref)| remote_ref);
     StaleRef {
         reference: name.to_string(),
-        expected: Value::of(clone.as_ref().map(|remote_ref| &remote_ref.commit)),
-        found: Value::of(reference.commit.as_ref()),
+        expected: RefValue::of(clone.map(|remote_ref| &remote_ref.commit)),
+        found: RefValue::of(reference.commit.as_ref()),
         hub: Some(HubStale {
             remote: remote.clone(),
             expected_entry: clone.map(|remote_ref| remote_ref.entry),
@@ -789,20 +853,58 @@ mod tests {
             error.failure_cause().unwrap().json(),
             "{\"kind\":\"locked\",\"file\":null}"
         );
-        // The network commands with `--json` meet the lock of the clone too.
-        for cause in [
-            of_fetch(&FetchError::Refs(locked())),
-            of_remote_config(&RemoteConfigError::Refs(locked())),
-            of_pin(&PinError::Refs(locked())),
-        ] {
-            assert_eq!(cause.map(|c| c.kind()), Some("locked"));
-        }
         assert_eq!(
             Error::Tag(UpdateError::Refs(locked()))
                 .failure_cause()
                 .map(|c| c.kind()),
             Some("locked")
         );
+    }
+
+    /// Every wrapper of an operation leads to the lock behind it, so that no arm is lost when a
+    /// wrapper changes.
+    #[test]
+    fn a_held_lock_is_found_behind_every_wrapper() {
+        let update = || UpdateError::Refs(locked());
+        let snapshot = || SnapshotError::Update(update());
+        let errors = [
+            Error::Track(TrackError::Snapshot(snapshot())),
+            Error::Commit(CommitError::Tip(snapshot())),
+            Error::Commit(CommitError::Log(OpLogError::Contended { attempts: 3 })),
+            Error::Status(StatusError::Update(update())),
+            Error::Diff(DiffError::Snapshot(snapshot())),
+            Error::Restore(RestoreError::Update(update())),
+            Error::Switch(SwitchError::Snapshot(snapshot())),
+            Error::Merge(MergeBranchError::Update(update())),
+            Error::Merge(MergeBranchError::Unfollowed(UnfollowedError::Log(
+                OpLogError::Contended { attempts: 3 },
+            ))),
+            Error::Rebase(RebaseError::Update(update())),
+            Error::Worktree(WorktreeError::Update(update())),
+            Error::Branch(update()),
+            Error::BranchRefs(locked()),
+            Error::OpLog(OpLogError::Contended { attempts: 3 }),
+        ];
+        for error in errors {
+            assert_eq!(error.code(), 6, "{error}");
+            assert_eq!(
+                error.failure_cause().map(|cause| cause.kind()),
+                Some("locked"),
+                "{error}"
+            );
+        }
+        // The commands of the network that have `--json` meet the lock of the clone too.
+        let anchor = AnchorFailure::NotKept(Box::new(LogAnchorError::Refs(Box::new(locked()))));
+        let check = HubCheckError::Log(Box::new(LogAnchorError::Refs(Box::new(locked()))));
+        for cause in [
+            of_fetch(&FetchError::Refs(locked())),
+            of_remote_config(&RemoteConfigError::Refs(locked())),
+            of_pin(&PinError::Refs(locked())),
+            of_anchor(&anchor),
+            of_hub_check(&check),
+        ] {
+            assert_eq!(cause.map(|cause| cause.kind()), Some("locked"));
+        }
     }
 
     #[test]
@@ -972,6 +1074,7 @@ mod tests {
     fn a_refusal_of_a_hub_is_stale_or_lease_held_with_the_remote() {
         let (dir, repository) = repository();
         let origin = RemoteName::try_new("origin").unwrap();
+        let cause_sent = sent(&repository, &origin);
         let tip = commit(1);
         let entry: RecordHash = format!("b3:{}", "ab".repeat(32)).parse().unwrap();
         let stale = PushError::Stale(
@@ -984,7 +1087,9 @@ mod tests {
         );
         // The clone has no remote reference, so the update expected no value and no entry.
         assert_eq!(
-            of_push(&stale, &repository, &origin).unwrap().json(),
+            of_push(&stale, cause_sent.as_ref(), &origin)
+                .unwrap()
+                .json(),
             format!(
                 "{{\"kind\":\"stale\",\"refs\":[{{\"ref\":\"heads/feat\",\"expected\":null,\
                  \"found\":\"{tip}\",\"remote\":\"origin\",\"expected_entry\":null,\
@@ -1003,7 +1108,9 @@ mod tests {
         .unwrap();
         let error = PushError::Refused(ErrorMessage::Refused(Refused::References(refused)));
         assert_eq!(
-            of_push(&error, &repository, &origin).unwrap().json(),
+            of_push(&error, cause_sent.as_ref(), &origin)
+                .unwrap()
+                .json(),
             "{\"kind\":\"lease-held\",\"branch\":\"feat\",\"expires\":1700000000,\
              \"identity\":{\"kind\":\"human\",\"id\":\"alice\"},\"remote\":\"origin\"}"
         );
@@ -1026,6 +1133,18 @@ mod tests {
         });
         assert_eq!(error.code(), 3);
         assert_eq!(error.failure_cause(), None);
+        // The same on the review path: a move of `main` after its entry is 3, and the error of
+        // the review path does not keep the cause either.
+        let entry = repository.oplog().entries().unwrap().remove(0);
+        let failed = crate::review::gate_failure(
+            GateError::Update(UpdateError::MoveFailed {
+                entry: Box::new(entry),
+                source: locked(),
+            }),
+            4,
+        );
+        assert_eq!(failed.code(), 3);
+        assert_eq!(failed.failure_cause(), None);
         let _ = std::fs::remove_dir_all(dir);
         // A failure that is none of the cases has no cause.
         assert_eq!(Error::NoCommitToTag.failure_cause(), None);

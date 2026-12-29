@@ -71,10 +71,14 @@ impl ReviewError {
     }
 
     /// The same failure with the given cause (ADR-039, decision 3), or without one for `None`.
+    /// A cause is kept only with the code of its kind: a failure that ends with another code,
+    /// such as 3 after a pointer moved, has none.
     #[must_use]
-    pub fn with_cause(self, cause: Option<Cause>) -> Self {
+    pub(crate) fn with_cause(self, cause: Option<Cause>) -> Self {
         Self {
-            cause: cause.map(Box::new),
+            cause: cause
+                .filter(|cause| cause.code() == self.code)
+                .map(Box::new),
             ..self
         }
     }

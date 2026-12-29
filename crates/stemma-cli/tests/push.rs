@@ -731,6 +731,68 @@ fn a_stale_push_with_json_writes_the_cause_stale_with_the_remote() {
     );
 }
 
+/// A clone that fetched `feat` before the hub moved it: the update expected the fetched commit
+/// and entry, which the remote reference of the clone holds, and the hub names the new ones.
+#[test]
+fn a_stale_push_after_a_fetch_expects_the_fetched_commit_and_entry() {
+    let Some(world) = World::new() else { return };
+    let other = world.clone_as("other");
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    ok(copy, &["switch", "--actor", ACTOR, "feat"]);
+    world.commit(copy, "one\n");
+    assert_eq!(world.push(copy, &["feat"]).code, 0);
+    ok(&other, &["fetch", "--actor", ACTOR, "origin"]);
+    let fetched = remote_feat(&other);
+    ok(
+        &other,
+        &[
+            "switch",
+            "--actor",
+            ACTOR,
+            "-c",
+            "feat",
+            "remotes/origin/heads/feat",
+        ],
+    );
+    world.commit(copy, "two\n");
+    assert_eq!(world.push(copy, &["feat"]).code, 0);
+    world.commit(&other, "three\n");
+
+    let stale = world.push(&other, &["feat", "--json"]);
+
+    assert_eq!(stale.code, 1, "{}", stale.stderr);
+    let (commit, entry) = fetched;
+    let found = branch_commit(copy, "feat");
+    let prefix = format!(
+        "{{\"schema\":1,\"cause\":{{\"kind\":\"stale\",\"refs\":[{{\"ref\":\"heads/feat\",\
+         \"expected\":\"{commit}\",\"found\":\"{found}\",\"remote\":\"origin\",\
+         \"expected_entry\":\"{entry}\",\"entry\":\"b3:"
+    );
+    assert!(
+        stale.stdout.starts_with(&prefix) && stale.stdout.lines().count() == 1,
+        "{}",
+        stale.stdout
+    );
+    assert!(
+        !stale.stdout.contains(&format!("\"entry\":\"{entry}\"")),
+        "{}",
+        stale.stdout
+    );
+}
+
+/// The commit and the record entry of `remotes/origin/heads/feat` in `dir`.
+fn remote_feat(dir: &Path) -> (String, String) {
+    let name: stemma_core::remote::RemoteRefName = "remotes/origin/heads/feat".parse().unwrap();
+    let remote = Repository::open(dir)
+        .unwrap()
+        .refs()
+        .remote_ref(&name)
+        .unwrap()
+        .expect("the fetch brought `feat`");
+    (remote.commit.to_string(), remote.entry.to_string())
+}
+
 #[test]
 fn a_refusal_of_the_hub_is_code_1_with_its_typed_reason_and_writes_nothing() {
     let Some(world) = World::new() else { return };

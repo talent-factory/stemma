@@ -2,8 +2,8 @@
 //! line on the standard output, and the message on the standard error stream (ADR-039, decision
 //! 4). Without `--json` the standard output stays empty. The kinds that only commands without
 //! `--json` meet (`checked-out`, `lease-held` of a local lease, `no-lease`, and those of the merge
-//! gate) are tested on the line of the CLI in its unit tests; `stale` and `lease-held` of a hub
-//! in `push.rs`, the mapping of every kind in `stemma_api::cause`.
+//! gate) are tested on the line of the CLI in its unit tests; `stale` of a hub in `push.rs`, and
+//! the mapping of every kind, `lease-held` of a hub among them, in `stemma_api::cause`.
 
 mod common;
 

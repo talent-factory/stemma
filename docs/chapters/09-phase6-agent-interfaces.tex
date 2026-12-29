@@ -601,7 +601,8 @@ auch wenn eine Sperre dahinter steht.
 Die Schicht findet die Ursache hinter den Fehlern, in die der Kern sie verpackt,
 so wie sie die Art eines Fehlschlags findet;
 beim veralteten Ref-Update eines Hubs liest sie den erwarteten Stand
-aus der Remote-Referenz des Klons, aus der der Kern das Ref-Update gebaut hat.
+vor dem Push aus der Remote-Referenz des Klons, aus der der Kern das Ref-Update baut,
+damit ein Fetch während des Pushs ihn nicht ändert.
 Die Felder jeder Art nennt \in{Anhang}[chap:cli].
 \in{Tabelle}[tab:causes] nennt die Arten und den Schritt,
 den die Beschreibung des Werkzeugs dem Agenten empfiehlt;

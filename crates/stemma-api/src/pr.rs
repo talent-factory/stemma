@@ -862,6 +862,20 @@ mod tests {
             attempts: 8,
         });
         assert_eq!(code, 6);
+        let contended = remote_merge_error(
+            RemoteMergeError::Contended {
+                number: 9,
+                attempts: 8,
+            },
+            9,
+            &origin(),
+            &address(),
+            &transport(),
+        );
+        assert_eq!(
+            contended.failure_cause().map(|cause| cause.json()),
+            Some("{\"kind\":\"gate-contended\",\"pull\":9,\"attempts\":8}".to_owned())
+        );
 
         let (code, text) = merged(RemoteMergeError::Unknown(Box::new(no_answer())));
         assert_eq!(code, 3);

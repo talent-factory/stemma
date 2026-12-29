@@ -4281,10 +4281,20 @@ pub fn main() -> ExitCode {
         Ok(code) => code,
         Err(error) => {
             // The cause goes first, as the last line of the output (ADR-039, decision 4). A failed
-            // write of it is dropped: the message and the code still say what happened.
+            // write of it does not change the code: the message and the code still say what
+            // happened.
             if let Some(line) = cause_line(&error, json) {
                 let mut out = io::stdout().lock();
-                let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+                if let Err(write) = out.write_all(line.as_bytes()).and_then(|()| out.flush()) {
+                    // A closed pipe has no reader to warn; any other failure may leave a cut
+                    // line, which the warning names.
+                    if write.kind() != io::ErrorKind::BrokenPipe {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "stemma: warning: the cause could not be written: {write}"
+                        );
+                    }
+                }
             }
             // The one result that is dropped on purpose: if stderr is closed, there is no channel
             // left to report on, and a panic would replace the exit code with 101.

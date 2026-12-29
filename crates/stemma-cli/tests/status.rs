@@ -430,7 +430,7 @@ fn damage_with_json_writes_no_json() {
 /// A lock of another host is not taken over (ADR-008): code 6, and nothing is written. With
 /// `--json` the output holds the cause alone (ADR-039, decision 4).
 #[test]
-fn a_held_lock_is_code_6_and_writes_nothing() {
+fn a_held_lock_is_code_6_and_writes_only_the_cause_with_json() {
     let dir = repository();
     write(dir.path(), "a.txt", "one");
     track_ok(dir.path(), "a.txt");
