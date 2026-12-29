@@ -628,6 +628,8 @@ enum OpCommand {
     Log(OpLogArgs),
     /// List the entries of the call log of the agent interface, newest first (ADR-037)
     Calls(OpCallsArgs),
+    /// Remove the oldest entries of the call log; only a human may prune it (ADR-037)
+    PruneCalls(OpPruneCallsArgs),
     /// Put back the state before an entry: HEAD, the working copy, and the branches it moved
     Restore(OpRestoreArgs),
     /// Check the hash chain of the whole log, and print the anchor of its last entry if that is in
@@ -751,6 +753,29 @@ struct OpCallsArgs {
     /// Write one JSON object per line instead of text (the schema of ADR-018)
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Debug, Args)]
+struct OpPruneCallsArgs {
+    /// The number of the entry that becomes the first one: the entries before it are removed.
+    /// It is at most the number of the last entry, which a prune keeps; `op calls` lists the
+    /// numbers
+    #[arg(long, value_name = "NUMBER")]
+    before: u64,
+
+    /// A directory of the repository: the one that contains `.stemma`, or one below it
+    #[arg(
+        short = 'C',
+        long = "repository",
+        value_name = "DIR",
+        default_value = "."
+    )]
+    repository: PathBuf,
+
+    /// Who runs the command: `human <id>`; an agent may not prune the call log. Required unless
+    /// the environment sets STEMMA_ACTOR
+    #[arg(long, env = ACTOR_ENV, value_name = "ACTOR")]
+    actor: Option<OsString>,
 }
 
 /// Reads the identifier of a process for `op calls --process`.
@@ -1204,7 +1229,8 @@ enum CliError {
     /// The plan of a purge could not be written to the output. Nothing was written to the
     /// repository.
     PurgeOutput(io::Error),
-    /// The purge, its resume, or its abort was made, but the result could not be written.
+    /// The purge, its resume, or its abort, or the prune of the call log was made, but the result
+    /// could not be written.
     PurgedOutput {
         /// What was made, as the first line of the output says it.
         made: String,
@@ -1634,6 +1660,9 @@ fn run(cli: Cli, out: &mut dyn Write) -> Result<ExitCode, CliError> {
         Command::Op {
             command: OpCommand::Calls(args),
         } => show_op_calls(args, out).map(|()| ExitCode::SUCCESS),
+        Command::Op {
+            command: OpCommand::PruneCalls(args),
+        } => prune_calls(args, out).map(|()| ExitCode::SUCCESS),
         Command::Op {
             command: OpCommand::Restore(args),
         } => restore(args, out).map(|()| ExitCode::SUCCESS),
@@ -2974,6 +3003,26 @@ fn show_op_calls(args: OpCallsArgs, out: &mut dyn Write) -> Result<(), CliError>
         }
     }
     Ok(())
+}
+
+/// Prunes the call log from the front and reports how many entries it removed; the operation is
+/// [`api::op_calls::prune_calls`].
+fn prune_calls(args: OpPruneCallsArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let pruned = api::op_calls::prune_calls(&api::op_calls::PruneCallsRequest {
+        repository: args.repository,
+        actor: actor(args.actor)?,
+        first: args.before,
+    })?;
+    let entries = match pruned.removed() {
+        1 => "entry",
+        _ => "entries",
+    };
+    let made = format!(
+        "Pruned the call log: removed {} {entries}; it starts at entry {}",
+        pruned.removed(),
+        pruned.first()
+    );
+    writeln!(out, "{made}").map_err(|source| CliError::PurgedOutput { made, source })
 }
 
 /// Shows the commits that lead to the working-copy commit, children before parents. The walk

@@ -52,7 +52,7 @@ Implementation: `crates/stemma-core/src/repository.rs` and, for the command,
   the agent interface (ADR-037, made by its first entry, one for all worktrees): `calls/` (one
   file per entry), `calls-tip`, `calls.lock` (while a writer writes one entry) with its guard
   `calls.lock.guard`, which stays, `calls-tmp/` (the scratch of its writers), and `calls-start`
-  (written by the prune of decision 9 of ADR-037, which is not built yet), `worktrees/`
+  (written by the prune of decision 9 of ADR-037, `op prune-calls`), `worktrees/`
   (one state directory for each linked worktree, made by the first `worktree add`; see below),
   and `tmp/` (the temporary files of the object store, the references, the log, and the purge,
   and one directory `receive-<pid>-<n>-<random>/` for each receiving operation that runs,

@@ -12,8 +12,9 @@ task of the map carries it into chapter 9 and creates the slices. Accepted by th
 scratch, and the limit of 64 KiB), the writer and the classes of the arguments in `stemma-api`
 (`crates/stemma-api/src/calls.rs`), the numbers of the entries of the operation log that the
 core reports as it writes them (`oplog::capture_written`), and `stemma op calls`. The MCP adapter
-that opens the writer (STEMMA-422), the check of the session at the start of the server
-(decision 7), and the prune with `calls-start` (decision 9) are not built yet. The slice reads
+that opens the writer (STEMMA-422) and the check of the session at the start of the server
+(decision 7) are not built yet; the prune with `calls-start` (decision 9) is built in
+STEMMA-479, read more closely at the end of decision 9. The slice reads
 three points of decision 5 more closely: a call changed something if it wrote entries of the
 operation log, or if it succeeded and its operation may change something outside it (a
 statement sent to a hub), so a failed operation that wrote entries is answered with code 3 as
@@ -240,6 +241,19 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    the step: a human who has understood the loss moves `calls/`, `calls-tip`, and `calls-start`
    aside, and the next writer starts a new log with `previous -`. A command for it is an open
    item.
+   *Built in STEMMA-479:* the command is `stemma op prune-calls --before <n>`, a command of its
+   own, since `op calls` has no actor; entry *n* becomes the first one. The authorizer is asked
+   for the operation `prune-calls` with the target `entry <n>`. The start file is
+   `stemma-calls-start 1` with the lines `number`, `hash`, `actor`, and `time`, in this order and
+   canonical. Under the lock the prune checks the whole chain, as `op calls` does, and writes the
+   tip for the last entry before the start, so a tip never names an entry before the start; a
+   reader that finds one reads the tip once more, and a tip that stays before the start is
+   damage. A reader ignores the entries before the start and checks the hash of the first kept
+   entry against it, as its link names an entry that is gone. A prune with the first entry that
+   the log already has removes what a stopped prune left, and a failure after the start is in
+   place answers code 3 (ADR-018). The prune writes no entry of the operation log: its actor and
+   time are in the start, and the operation log records changes of the repository, which a
+   prune is not.
 10. **The command to read it is `stemma op calls`.** It has no actor, like `op log`: it lists
     the entries newest first, with `-n`, filters by `--session`, `--actor`, and `--process`, and
     writes one JSON object per line with `--json` (ADR-018). It checks the chain of the entries

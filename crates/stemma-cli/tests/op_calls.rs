@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{repository, run};
+use common::{repository, run, run_failing};
 use stemma_core::calls::{Argument, Binding, CallOrigin, CallRecord, FsCallLog, ProcessId};
 use stemma_core::oplog::OperationName;
 use stemma_core::Actor;
@@ -128,4 +128,119 @@ fn damage_of_the_chain_is_code_5() {
         result.stderr
     );
     assert_eq!(result.stdout, "");
+}
+
+const HUMAN: &str = "human daniel";
+const AGENT: &str = "agent claude-1 model=claude-opus-5-5 session=s1 sponsor=daniel";
+
+#[test]
+fn a_human_prunes_the_call_log_and_op_calls_reads_from_the_start() {
+    let dir = repository();
+    let first = origin("claude-1", "s1", 1);
+    for _ in 0..4 {
+        append(dir.path(), &first, "log", Vec::new());
+    }
+    let result = run(
+        dir.path(),
+        &["op", "prune-calls", "--before", "3", "--actor", HUMAN],
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        "Pruned the call log: removed 2 entries; it starts at entry 3\n"
+    );
+    assert!(!dir.path().join(".stemma/calls/000000000001").exists());
+    let start = fs::read_to_string(dir.path().join(".stemma/calls-start")).unwrap();
+    assert!(
+        start.starts_with("stemma-calls-start 1\nnumber 3\nhash b3:")
+            && start.contains("\nactor human daniel\ntime "),
+        "{start}"
+    );
+    let listed = run(dir.path(), &["op", "calls", "--json"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    let numbers: Vec<&str> = listed
+        .stdout
+        .lines()
+        .map(|line| line.split(",\"time\"").next().unwrap())
+        .collect();
+    assert_eq!(
+        numbers,
+        ["{\"schema\":1,\"number\":4", "{\"schema\":1,\"number\":3"]
+    );
+    // The last entry stays.
+    let beyond = run(
+        dir.path(),
+        &["op", "prune-calls", "--before", "5", "--actor", HUMAN],
+    );
+    assert_eq!(beyond.code, 1, "{}", beyond.stderr);
+    assert!(
+        beyond.stderr.contains("keeps at least the last one"),
+        "{}",
+        beyond.stderr
+    );
+}
+
+#[test]
+fn an_agent_may_not_prune_the_call_log() {
+    let dir = repository();
+    append(dir.path(), &origin("claude-1", "s1", 1), "log", Vec::new());
+    append(dir.path(), &origin("claude-1", "s1", 1), "log", Vec::new());
+    let result = run(
+        dir.path(),
+        &["op", "prune-calls", "--before", "2", "--actor", AGENT],
+    );
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("an agent may not prune the call log"),
+        "{}",
+        result.stderr
+    );
+    assert!(dir.path().join(".stemma/calls/000000000001").exists());
+    assert!(!dir.path().join(".stemma/calls-start").exists());
+}
+
+#[test]
+fn a_prune_needs_an_actor() {
+    let dir = repository();
+    append(dir.path(), &origin("claude-1", "s1", 1), "log", Vec::new());
+    let result = run(dir.path(), &["op", "prune-calls", "--before", "1"]);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(result.stderr.contains("no actor"), "{}", result.stderr);
+}
+
+#[test]
+fn a_prune_that_stops_after_its_start_is_code_3_and_finishes_when_run_again() {
+    let dir = repository();
+    for _ in 0..3 {
+        append(dir.path(), &origin("claude-1", "s1", 1), "log", Vec::new());
+    }
+    let calls = dir.path().join(".stemma/calls");
+    let args = ["op", "prune-calls", "--before", "3", "--actor", HUMAN];
+    let stopped = run_failing(dir.path(), &args, &[("write", &calls)]);
+    assert_eq!(stopped.code, 3, "{}", stopped.stderr);
+    assert!(
+        stopped.stderr.contains("starts at entry 3 now"),
+        "{}",
+        stopped.stderr
+    );
+    assert!(calls.join("000000000001").exists());
+    let listed = run(dir.path(), &["op", "calls"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert_eq!(
+        listed
+            .stdout
+            .lines()
+            .filter(|line| !line.starts_with(' '))
+            .count(),
+        1
+    );
+    let again = run(dir.path(), &args);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert_eq!(
+        again.stdout,
+        "Pruned the call log: removed 2 entries; it starts at entry 3\n"
+    );
+    assert!(!calls.join("000000000001").exists());
 }

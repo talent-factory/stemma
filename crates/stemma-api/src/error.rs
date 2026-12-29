@@ -181,6 +181,9 @@ pub enum Error {
     /// An operation of the agent interface changed something, but its entry in the call log could
     /// not be written although the check before it passed (ADR-037, decision 5): code 3.
     CallNotRecorded(CallLogError),
+    /// The call log could not be pruned (ADR-037, decision 9): code 3 if its start is in place
+    /// but a later step failed, 5 for damage, 6 for a lock that stays held, and 1 otherwise.
+    PruneCalls(CallLogError),
 }
 
 /// The exit code of a failure of the given kind (ADR-018): 6 if a lock is held, 5 if the repository
@@ -234,6 +237,7 @@ impl Error {
             | Self::Track(TrackError::NotDurable { .. })
             | Self::RegisterNotWritten(_)
             | Self::CallNotRecorded(_) => 3,
+            Self::PruneCalls(error) if error.pruned() => 3,
             // The take-over is made, but not flushed; the command stopped there.
             error
                 if matches!(
@@ -289,6 +293,7 @@ impl Error {
             Self::LogRefs(error) => by_kind(error.kind()),
             Self::OpLog(error) => by_kind(error.kind()),
             Self::CallLog(error) => by_kind(error.kind()),
+            Self::PruneCalls(error) => by_kind(error.kind()),
             Self::OpLogUnchecked { .. } => by_kind(FailureKind::Damaged),
             Self::OpLogRefs(error) => by_kind(error.kind()),
             Self::Purge(error) => by_kind(error.kind()),
@@ -396,7 +401,7 @@ impl fmt::Display for Error {
             Self::ApplyPurge(error) => error.fmt(f),
             Self::FollowPurge(error) => error.fmt(f),
             Self::OpLog(error) => error.fmt(f),
-            Self::CallLog(error) => error.fmt(f),
+            Self::CallLog(error) | Self::PruneCalls(error) => error.fmt(f),
             Self::CallNotRecorded(error) => write!(
                 f,
                 "the operation ran and may have changed the repository or a hub, but its call was \
