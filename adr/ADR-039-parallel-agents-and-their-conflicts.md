@@ -18,8 +18,10 @@ of the three notes the amendment in its history.
 Accepted by the author on 2026-12-29, with the slice STEMMA-489. Built by then: the mapping of the
 failures to a cause in `stemma-api` (`crates/stemma-api/src/cause.rs`) and the line of `--json`
 in the CLI (STEMMA-478), the check of the owner at the start of the server (STEMMA-480), and the
-field `cause` in the envelope of `stemma-mcp`, in the `outputSchema` of each tool, and in the
-descriptions of `status` and `commit` (STEMMA-489).
+field `cause` in the envelope of `stemma-mcp` and in the `outputSchema` of each tool, whose
+description, like those of `status` and `commit`, names the next step for the kinds that the
+five tools meet: `locked`, `stale`, and `not-owner` (decision 8; STEMMA-489). The steps for the
+other kinds come with the tools that meet them.
 
 ## Context
 

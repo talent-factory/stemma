@@ -247,6 +247,8 @@ Jede Antwort eines Werkzeugs ist ein \gl{envelope}:
 den die Kommandozeile auf die Standardfehlerausgabe schreibt.
 \type{result} fehlt ohne Ergebnis, \type{message} bei leerem Text,
 und \type{truncated} steht nur bei einer Liste.
+Ein Fehlschlag mit einer \gl{cause} trägt sie im Feld \type{cause}
+(\in{Abschnitt}[sec:parallel-agents]).
 Ein Wahrheitswert wie \type{isError} von MCP allein könnte \quotation{gemacht, aber nicht
 abgeschlossen} (3), \quotation{Schaden, nicht wiederholen} (5)
 und \quotation{später wiederholen} (6) nicht unterscheiden.
@@ -604,9 +606,10 @@ und ein Mensch an der Kommandozeile ist nicht die Schleife, für die das Limit g
 Die Entscheidung ist angenommen (\adr{039}).
 Gebaut ist die Ursachenangabe: Die API-Schicht bildet die Fehler des Kerns auf sie ab,
 die Kommandozeile schreibt sie mit \type{--json},
-und der Umschlag des Servers trägt sie im Feld \type{cause};
-die Beschreibungen von \type{status} und \type{commit} nennen den Schritt
-zu den Arten, die sie treffen.
+und der Umschlag des Servers trägt sie im Feld \type{cause}.
+Die Beschreibung von \type{cause} im \type{outputSchema} jedes Werkzeugs
+und die Beschreibungen von \type{status} und \type{commit} nennen den Schritt
+zu den Arten, die diese Werkzeuge treffen: \type{locked}, \type{stale} und \type{not-owner}.
 Gebaut ist auch die Abweisung eines anderen Eigentümers der Arbeitskopie beim Start des Servers.
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
 an der Sperre der Referenzen, an einem \gl{pointer}, den ein anderer bewegt hat,

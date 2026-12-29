@@ -6587,7 +6587,8 @@ neben \type{result} und nie darin (\adr{039}, Entscheidung 4):
 dasselbe Objekt, das die Kommandozeile mit \type{--json} in ihrer Zeile
 \type{{"schema":1,"cause":{...}}} schreibt.
 Ein erfolgreicher Aufruf und ein Fehlschlag ohne Ursachenangabe haben kein Feld \type{cause},
-ebenso ein Aufruf, der mit Code 3 endet, weil sein Eintrag nicht geschrieben werden konnte.
+ebenso jeder Aufruf, der mit Code 3 oder 5 endet,
+etwa weil sein Eintrag nicht geschrieben werden konnte.
 \type{isError} ist wahr, wenn \type{code} nicht 0 ist.
 Argumente, die nicht zum Werkzeug passen, sind Code 2 mit einer Meldung.
 Jeder Aufruf eines bekannten Werkzeugs schreibt einen Eintrag ins Aufrufprotokoll,
@@ -6614,7 +6615,7 @@ stemma-mcp: the session `https://x/1` of the actor contains `:` or `/`, so it ma
 link to a transcript, which every commit would publish; use an identifier such as a UUID
 \stoptyping
 
-Der Umschlag eines \type{commit}, während ein anderer Prozess die Sperre der Referenzen hält
+Der Umschlag eines \type{status}, während ein anderer Prozess die Sperre der Referenzen hält
 (die Meldung gekürzt):
 
 \starttyping

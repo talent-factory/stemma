@@ -1,7 +1,7 @@
 //! The server as a host runs it: the binary, with messages on its standard input.
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -492,6 +492,52 @@ fn a_failure_with_a_cause_carries_it_in_the_envelope_as_the_line_of_the_command_
     // Both calls are in the call log with code 6.
     let codes: Vec<u8> = calls(dir.path()).iter().map(|entry| entry.code()).collect();
     assert_eq!(codes, [6, 6]);
+}
+
+#[test]
+fn a_working_copy_taken_over_after_the_start_gives_the_cause_not_owner() {
+    let dir = repository();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))
+        .current_dir(dir.path())
+        .env("STEMMA_ACTOR", AGENT)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    // The answer to `ping` shows that the checks of the start have passed.
+    writeln!(stdin, "{}", request(1, "ping", json!({}))).unwrap();
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap()["id"],
+        json!(1)
+    );
+    // Another actor takes the working copy over while the server runs.
+    let other: Actor = "human bob".parse().unwrap();
+    fs::write(dir.path().join("a.txt"), "b\n").unwrap();
+    let taken = status::status(&status::StatusRequest {
+        repository: dir.path().to_owned(),
+        actor: other.clone(),
+        take_over: true,
+    })
+    .unwrap();
+    assert!(taken.entry.is_some());
+    writeln!(stdin, "{}", call(2, "status", json!({}))).unwrap();
+    drop(stdin);
+    let mut rest = String::new();
+    stdout.read_to_string(&mut rest).unwrap();
+    assert!(child.wait().unwrap().success());
+    let answer: Value = serde_json::from_str(rest.trim_end()).unwrap();
+    let envelope = envelope(&answer);
+    assert_eq!(envelope["code"], json!(1), "{envelope}");
+    assert_eq!(
+        envelope["cause"],
+        json!({ "kind": "not-owner", "owner": other.to_string() })
+    );
+    assert!(envelope.get("result").is_none(), "{envelope}");
 }
 
 /// The output of a server that ended at its start.

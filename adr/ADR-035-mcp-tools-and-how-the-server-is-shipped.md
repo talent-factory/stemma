@@ -5,8 +5,7 @@
 **Amends:** ADR-034
 
 Proposed in STEMMA-422, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
-on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). It waits for
-the author. The closing task of the map carries it into chapter 9 and creates the slices. It
+on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). The closing task of the map carries it into chapter 9 and creates the slices. It
 answers open question 1 of chapter 9 (how coarse or fine the tools are) and the items of ADR-034
 that name STEMMA-422: the tools, their granularity, the bounds of a long list, and how the MCP
 adapter is shipped. It decides against Symposium for phase 6; STEMMA-74 stays open

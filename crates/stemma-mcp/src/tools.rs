@@ -34,7 +34,15 @@ const CODES: &str = "The answer is an envelope: `code` is the exit code of the c
      (0 success; 1 failure; 2 invalid arguments; 3 made, but not finished: read the message; 5 \
      damage, do not retry; 6 a lock is held, retry later), `result` the object of `--json`, \
      `message` what the command line writes to its error stream. A failure that has a cause \
-     carries `cause` as well, next to `result`: its `kind` and the fields of that kind.";
+     carries `cause` as well, never inside `result`: its `kind` and the fields of that kind; for \
+     a kind you do not know, act on `code`.";
+
+/// The next step for each kind of cause that the tools of this list can meet (ADR-039,
+/// decision 8): recommendations, not rules of the core.
+const CAUSE_STEPS: &str = "`locked`: call again after a short wait, a few times; then report. \
+     `stale`: a reference moved between the read and the swap; read the branch with `log` and \
+     rebase your work onto it, or start a branch of your own. `not-owner`: stop and report to \
+     your human; never take over.";
 
 /// A tool of the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,15 +129,12 @@ impl Tool {
             Self::Status => {
                 "Saves the tracked files of the working copy as a snapshot and reports the \
                  conflicts, the changes, the untracked files, and the leftovers, as `stemma \
-                 status --json`. The cause `locked`: call again after a short pause a few \
-                 times, then report; `not-owner`: stop and report, never take over."
+                 status --json`. A `stale` cause of the reference `working-copy` means that \
+                 another call saved the working copy first: call again."
             }
             Self::Commit => {
                 "Records the working copy as a commit on the current branch with `message`, as \
-                 `stemma commit --json`. A change since the last call is part of the commit. The \
-                 cause `locked`: call again after a short pause a few times, then report; \
-                 `stale`: read the branch and apply the work again, or create a branch of your \
-                 own; `not-owner`: stop and report, never take over."
+                 `stemma commit --json`. A change since the last call is part of the commit."
             }
             Self::PrShow => {
                 "A pull request of this clone and its statements, as `stemma pr show --json`. \
@@ -252,10 +257,12 @@ impl Tool {
                 "type": "object",
                 "properties": { "kind": { "type": "string" } },
                 "required": ["kind"],
-                "description": "The cause of a failure as data (ADR-039): `kind` and the \
-                                fields of that kind, the object that the command line writes \
-                                with `--json` in its line `{\"schema\":1,\"cause\":{...}}`; \
-                                present only on a failure that has one.",
+                "description": format!(
+                    "The cause of a failure as data (ADR-039): `kind` and the fields of that \
+                     kind, the object that the command line writes with `--json` in its line \
+                     `{{\"schema\":1,\"cause\":{{...}}}}`; present only on a failure that has \
+                     one and ends with the code of its kind. {CAUSE_STEPS}"
+                ),
             },
         });
         if matches!(self, Self::Log | Self::OpLog) {
@@ -284,10 +291,16 @@ impl Tool {
             // the operation log (ADR-035, decision 3).
             annotations["destructiveHint"] = json!(false);
         }
+        // A tool that takes a snapshot can fail with a cause; its description names the steps.
+        let description = if matches!(self, Self::Status | Self::Commit) {
+            format!("{} {CODES} {CAUSE_STEPS}", self.summary())
+        } else {
+            format!("{} {CODES}", self.summary())
+        };
         json!({
             "name": self.name(),
             "title": self.title(),
-            "description": format!("{} {CODES}", self.summary()),
+            "description": description,
             "inputSchema": self.input_schema(),
             "outputSchema": self.output_schema(),
             "annotations": annotations,
@@ -659,14 +672,17 @@ impl Envelope {
 
     /// The failure `error`: its line of the message, and its cause if it has one, the same object
     /// that the command line writes with `--json` (ADR-034, decision 2). A cause stands only with
-    /// the code of its kind (ADR-039, decision 3): when the entry of the call could not be
-    /// written and the answer ends with code 3, the code decides, and the envelope has none.
+    /// the code of its kind, as [`Error::failure_cause`] gives it: when the entry of the call
+    /// could not be written and the answer ends with code 3, the code decides, and the envelope
+    /// has none.
     fn fail(&mut self, error: &Error) {
         self.say(error);
         if let Some(cause) = error
             .failure_cause()
             .filter(|cause| cause.code() == self.code)
         {
+            // `Cause::json` quotes every string itself, so a failure here is a fault of the
+            // program, as in `unreadable`.
             match serde_json::from_str(&cause.json()) {
                 Ok(value) => self.cause = Some(value),
                 Err(error) => self.say(format!("the cause of the failure is not JSON: {error}")),
@@ -731,12 +747,24 @@ impl Envelope {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::path::PathBuf;
 
+    use stemma_api::calls::Called;
+    use stemma_core::calls::CallLogError;
     use stemma_core::refs::{LockHolder, RefError};
     use stemma_core::repository::UpdateError;
 
     use super::*;
+
+    /// The envelope of a call that failed on a held lock, whose entry met `unrecorded`.
+    fn answered(unrecorded: Error) -> Value {
+        let called: Called<(), Error> = Called {
+            result: Err(locked()),
+            unrecorded: Some(unrecorded),
+        };
+        answer(Ok(called), plain_code, |(), _| {}).value()
+    }
 
     /// A failure of `tag` on a held lock, whose cause is `locked` with code 6.
     fn locked() -> Error {
@@ -757,11 +785,22 @@ mod tests {
             json!({ "kind": "locked", "file": ".stemma/refs.lock" })
         );
         assert!(value.get("result").is_none(), "{value}");
-        // The entry of the call could not be written: the answer ends with 3, without a cause.
-        let mut envelope = Envelope::new(3);
-        envelope.fail(&error);
-        let value = envelope.value();
+        // The call changed something and its entry could not be written: the answer ends with
+        // 3, and the code decides, so it has no cause; the message still names the failure.
+        let unwritten = || CallLogError::Io {
+            operation: "write",
+            path: PathBuf::from(".stemma/calls/1"),
+            source: io::Error::other("disk full"),
+        };
+        let value = answered(Error::CallNotRecorded(unwritten()));
+        assert_eq!(value["code"], json!(3), "{value}");
         assert!(value.get("cause").is_none(), "{value}");
+        assert!(value["message"].as_str().unwrap().contains("refs.lock"));
+        // The call changed nothing: it keeps its code and its cause, and the failure of the log
+        // is a further line of the message.
+        let value = answered(Error::CallLog(unwritten()));
+        assert_eq!(value["code"], json!(6), "{value}");
+        assert_eq!(value["cause"]["kind"], json!("locked"), "{value}");
         assert!(value["message"].as_str().unwrap().starts_with("stemma: "));
     }
 }
