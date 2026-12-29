@@ -795,6 +795,10 @@ Bis dahin sind die Abschnitte zu ihnen ein Vorschlag.
 und, für eine Liste, mit \type{--limit} der Kommandozeile.
 \item Ob die API eine eigene Leitung bekommt, etwa HTTP für viele Aufrufe in der Sekunde,
 und wie sich ein Aufrufer dort anmeldet.
+\item Ob der Server beim Start beweist, dass er den privaten Schlüssel hält (STEMMA-487).
+Heute vergleicht er nur den öffentlichen Schlüssel mit dem Register;
+eine kopierte Datei \type{.pub} lässt ihn als diese Identität starten,
+erst eine Signatur scheitert dann.
 \item Wie ein Server die Berührung eines Hardware-Tokens ankündigt,
 damit ein solcher Schlüssel zugelassen werden kann.
 \item Die Zahlen des Aufruflimits, gemessen mit einer echten Sitzung eines Agenten,

@@ -94,10 +94,15 @@ impl Server {
         };
         let id = object.get("id");
         let method = object.get("method").and_then(Value::as_str);
+        let is_response = object.contains_key("result") || object.contains_key("error");
         let Some(id) = id else {
-            // A notification, or an answer of the client: neither gets an answer.
+            // A notification gets no answer.
             return None;
         };
+        if method.is_none() && is_response {
+            // An answer of the client is never answered (JSON-RPC 2.0).
+            return None;
+        }
         if !(id.is_string() || id.is_i64() || id.is_u64()) {
             return Some(failure(
                 &Value::Null,

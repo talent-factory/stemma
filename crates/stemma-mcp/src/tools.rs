@@ -328,10 +328,13 @@ impl Tool {
                             .map_err(|error| format!("`remote` is not a remote name: {error}"))
                     })
                     .transpose()?;
+                // The key of the server signs in to the hub of `remote` only; without it, the
+                // request has none, so the call log names no key that the call did not use.
+                let key = remote.as_ref().and(server.key.clone());
                 Request::PrShow(PrShowRequest {
                     repository: server.repository.clone(),
                     actor: Some(OsString::from(server.actor.to_string())),
-                    key: server.key.clone(),
+                    key,
                     pull,
                     remote,
                 })
@@ -354,13 +357,15 @@ impl Given {
         }
     }
 
-    fn limit(&mut self) -> Result<usize, String> {
+    /// `limit` as given, or `None` without it.
+    fn limit(&mut self) -> Result<Option<usize>, String> {
         match self.0.remove("limit") {
-            None => Ok(DEFAULT_LIMIT),
+            None => Ok(None),
             Some(value) => value
                 .as_u64()
                 .and_then(|limit| usize::try_from(limit).ok())
                 .filter(|limit| (1..=MAX_LIMIT).contains(limit))
+                .map(Some)
                 .ok_or_else(|| format!("`limit` is not an integer from 1 to {MAX_LIMIT}")),
         }
     }
@@ -394,11 +399,17 @@ impl Given {
     }
 }
 
+/// The bound of a list: the `limit` of the call, or [`DEFAULT_LIMIT`].
+fn bound(limit: Option<usize>) -> usize {
+    limit.unwrap_or(DEFAULT_LIMIT)
+}
+
 /// The arguments of `log` as the tool takes them. The layer is asked for one commit more than
 /// `limit`, to know whether the list is cut off; the call log records the `limit` of the call.
 #[derive(Debug)]
 struct LogCall {
-    limit: usize,
+    /// The `limit` of the call, if it gave one; [`bound`] is the bound that applies.
+    limit: Option<usize>,
     first_parent: bool,
 }
 
@@ -411,7 +422,7 @@ impl Recorded for LogCall {
             limit,
             first_parent,
         } = self;
-        arguments.value("limit", limit);
+        arguments.value_if_given("limit", *limit);
         arguments.flag("first-parent", *first_parent);
     }
 }
@@ -423,7 +434,7 @@ impl LogCall {
     fn run(&self, repository: &Path) -> Result<Log, Error> {
         log::log(&LogRequest {
             repository: repository.to_owned(),
-            limit: NonZeroUsize::new(self.limit + 1),
+            limit: NonZeroUsize::new(bound(self.limit) + 1),
             first_parent: self.first_parent,
         })
     }
@@ -432,7 +443,8 @@ impl LogCall {
 /// The arguments of `op_log` as the tool takes them, as for [`LogCall`].
 #[derive(Debug)]
 struct OpLogCall {
-    limit: usize,
+    /// The `limit` of the call, if it gave one; [`bound`] is the bound that applies.
+    limit: Option<usize>,
 }
 
 impl Recorded for OpLogCall {
@@ -441,7 +453,7 @@ impl Recorded for OpLogCall {
 
     fn arguments(&self, arguments: &mut Arguments) {
         let Self { limit } = self;
-        arguments.value("limit", limit);
+        arguments.value_if_given("limit", *limit);
     }
 }
 
@@ -452,7 +464,7 @@ impl OpLogCall {
     fn run(&self, repository: &Path) -> Result<OpLog, Error> {
         op_log::op_log(&OpLogRequest {
             repository: repository.to_owned(),
-            limit: NonZeroUsize::MIN.saturating_add(self.limit),
+            limit: NonZeroUsize::MIN.saturating_add(bound(self.limit)),
         })
     }
 }
@@ -478,7 +490,7 @@ impl Request {
                     writer.call(call, code, |call| call.run(&server.repository)),
                     code,
                     |log, envelope| {
-                        envelope.list(log.items().map(|item| item.json()), call.limit);
+                        envelope.list(log.items().map(|item| item.json()), bound(call.limit));
                     },
                 )
             }
@@ -488,7 +500,7 @@ impl Request {
                     writer.call(call, code, |call| call.run(&server.repository)),
                     code,
                     |log, envelope| {
-                        envelope.list(log.items().map(|item| item.json()), call.limit);
+                        envelope.list(log.items().map(|item| item.json()), bound(call.limit));
                     },
                 )
             }

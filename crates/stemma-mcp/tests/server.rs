@@ -275,10 +275,19 @@ fn status_and_commit_answer_with_the_objects_of_json() {
 #[test]
 fn every_call_writes_one_entry_of_the_call_log() {
     let dir = repository();
+    // A key of the server, which no call here uses: the repository is open, so it is not
+    // checked against a register.
+    let keys = Scratch::new();
+    let key = keys.path().join("agent.pub");
+    fs::write(
+        &key,
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEgHWll+choVbi4Hmd5cwMUyTcbn6vHN1GJQho7FMhXd\n",
+    )
+    .unwrap();
     let output = serve(
         dir.path(),
         AGENT,
-        &[],
+        &["--key", key.to_str().unwrap()],
         &[
             call(1, "log", json!({ "limit": 7 })),
             // Arguments that do not match the tool: code 2, as a result.
@@ -289,10 +298,12 @@ fn every_call_writes_one_entry_of_the_call_log() {
             call(5, "purge", json!({})),
             // A failure of the operation is a result with its code.
             call(6, "pr_show", json!({ "pull": "9" })),
+            // Without `limit`, the entry has no argument.
+            call(7, "op_log", json!({})),
         ],
     );
     let answers = answers(&output);
-    assert_eq!(answers.len(), 6);
+    assert_eq!(answers.len(), 7);
     for (answer, code) in [
         (&answers[1], 2),
         (&answers[2], 2),
@@ -324,10 +335,13 @@ fn every_call_writes_one_entry_of_the_call_log() {
             ("commit".to_owned(), 2, 0),
             ("op-log".to_owned(), 2, 0),
             ("pr-show".to_owned(), 1, 1),
+            ("op-log".to_owned(), 0, 0),
         ]
     );
     // The limit of the call, not the one more that the layer was asked for.
     assert_eq!(entries[0].arguments()[0].recorded(), Some("7"));
+    // `pull` alone: the key of the server is no argument of a call without `remote`.
+    assert_eq!(entries[4].arguments()[0].name(), "pull");
     // One process, one identifier, and the actor of the start.
     assert!(entries
         .iter()
@@ -344,6 +358,8 @@ fn protocol_errors_are_errors_of_json_rpc() {
     old["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2025-11-25");
     let unknown = request(3, "resources/list", json!({}));
     let notification = json!({ "jsonrpc": "2.0", "method": "notifications/cancelled" });
+    // An answer of the client is never answered.
+    let response = json!({ "jsonrpc": "2.0", "id": 7, "result": {} });
     let discover = request(4, "server/discover", json!({}));
     let mut child = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))
         .current_dir(dir.path())
@@ -355,7 +371,14 @@ fn protocol_errors_are_errors_of_json_rpc() {
         .unwrap();
     {
         let mut stdin = child.stdin.take().unwrap();
-        for message in [&without_meta, &old, &unknown, &notification, &discover] {
+        for message in [
+            &without_meta,
+            &old,
+            &unknown,
+            &notification,
+            &response,
+            &discover,
+        ] {
             writeln!(stdin, "{message}").unwrap();
         }
         writeln!(stdin, "{{ not json").unwrap();

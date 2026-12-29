@@ -264,7 +264,9 @@ pub fn start(request: &StartRequest) -> Result<Started, StartError> {
         check_owner(&repository, &request.actor)?;
     }
     let process = ProcessId::random().map_err(StartError::Random)?;
-    let writer = CallWriter::open(&request.repository, request.actor.clone(), binding, process)
+    // The root of the repository that was found, so that a warning of the search is not given
+    // twice.
+    let writer = CallWriter::open(repository.path(), request.actor.clone(), binding, process)
         .map_err(|error| StartError::Open(Box::new(error)))?;
     Ok(Started { writer })
 }
