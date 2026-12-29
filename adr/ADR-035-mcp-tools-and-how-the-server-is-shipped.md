@@ -5,12 +5,13 @@
 **Amends:** ADR-034
 
 Proposed in STEMMA-422, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
-on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). The closing task of the map carries it into chapter 9 and creates the slices. It
-answers open question 1 of chapter 9 (how coarse or fine the tools are) and the items of ADR-034
-that name STEMMA-422: the tools, their granularity, the bounds of a long list, and how the MCP
-adapter is shipped. It decides against Symposium for phase 6; STEMMA-74 stays open
-(decision 11). It amends ADR-034, decision 5, in one point: the key comes from the start of the
-server, not from each call (decision 2). ADR-034 notes the amendment in its history.
+on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). The closing
+task of the map carries it into chapter 9 and creates the slices. It answers open question 1 of
+chapter 9 (how coarse or fine the tools are) and the items of ADR-034 that name STEMMA-422: the
+tools, their granularity, the bounds of a long list, and how the MCP adapter is shipped.
+It decides against Symposium for phase 6; STEMMA-74 stays open (decision 11).
+It amends ADR-034, decision 5, in one point: the key comes from the start of the server, not from
+each call (decision 2). ADR-034 notes the amendment in its history.
 Accepted by the author on 2026-12-29, with the first slice, STEMMA-480: it adds the crate and
 binary `stemma-mcp` on `stemma-api`, with a framing of JSON-RPC of its own on `serde_json` (one
 message per line, the revision 2026-07-28 over stdio, no crate of MCP; decision 10), the start

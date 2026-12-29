@@ -40,9 +40,11 @@ const CODES: &str = "The answer is an envelope: `code` is the exit code of the c
 /// The next step for each kind of cause that the tools of this list can meet (ADR-039,
 /// decision 8): recommendations, not rules of the core.
 const CAUSE_STEPS: &str = "`locked`: call again after a short wait, a few times; then report. \
-     `stale`: a reference moved between the read and the swap; read the branch with `log` and \
-     rebase your work onto it, or start a branch of your own. `not-owner`: stop and report to \
-     your human; never take over.";
+     `stale`: a reference moved between the read and the swap; for the reference \
+     `working-copy`, another call saved the working copy first: call again; for a branch, read \
+     it with `log` and rebase your work onto it or start a branch of your own, and report to \
+     your human if no tool of yours can. `not-owner`: stop and report to your human; never take \
+     over.";
 
 /// A tool of the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,8 +131,7 @@ impl Tool {
             Self::Status => {
                 "Saves the tracked files of the working copy as a snapshot and reports the \
                  conflicts, the changes, the untracked files, and the leftovers, as `stemma \
-                 status --json`. A `stale` cause of the reference `working-copy` means that \
-                 another call saved the working copy first: call again."
+                 status --json`."
             }
             Self::Commit => {
                 "Records the working copy as a commit on the current branch with `message`, as \
