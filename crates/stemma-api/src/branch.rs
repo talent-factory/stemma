@@ -11,6 +11,7 @@ use stemma_core::refs::{BranchName, Head, RefError};
 use stemma_core::repository::{Repository, Revision, UpdateError};
 use stemma_core::{Actor, AllowAll};
 
+use crate::json::{json_value, quote, JSON_SCHEMA};
 use crate::{open, Error};
 
 /// The arguments of `branch NAME [START]`.
@@ -92,6 +93,24 @@ impl Branches {
         Ok(commits
             .first()
             .map_or_else(String::new, |(_, found)| found.message().to_owned()))
+    }
+
+    /// A row as one JSON object and a newline (`schema`, ADR-018): `branch` (`null` for a
+    /// detached HEAD), `current` (true for the branch of HEAD and for a detached HEAD), `commit`,
+    /// and `message`, the message of the commit verbatim.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::History`] if the commit cannot be read.
+    pub fn json(&self, row: &Listed) -> Result<String, Error> {
+        Ok(format!(
+            "{{\"schema\":{JSON_SCHEMA},\"branch\":{},\"current\":{},\"commit\":{},\
+             \"message\":{}}}\n",
+            json_value(row.name.as_ref()),
+            row.current,
+            quote(&row.commit.to_string()),
+            quote(&self.message(row.commit)?)
+        ))
     }
 }
 

@@ -996,7 +996,7 @@ Die Meldung nennt den Worktree, der den Branch hat.
 {\bf Grenzfälle von \type{worktree}.}
 \startitemize
 \item \type{worktree list} zeigt je Worktree Name, Pfad, Branch von HEAD und Eigentümer, den der
-Wurzel zuerst. Der Befehl liest nur und hat keine JSON-Form.
+Wurzel zuerst. Der Befehl liest nur; mit \type{--json} schreibt er je Worktree ein Objekt.
 \item Ein Worktree, dessen Verzeichnis ohne Stemma gelöscht wurde, bleibt in der Liste,
 und sein Branch bleibt belegt, bis \type{worktree remove} sein Zustandsverzeichnis entfernt.
 \type{worktree repair} für einen verschobenen Worktree gibt es noch nicht.

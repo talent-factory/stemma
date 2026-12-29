@@ -335,9 +335,10 @@ Ein anderes Exit-Code 3, etwa bei einem \type{commit}, der nur einen Zeiger bewe
 schreibt kein Objekt, denn es gibt noch kein Ergebnis.
 Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass der Befehl
 gelang; es entscheidet der Exit-Code.
-Die Befehle \type{tag}, \type{remote}, \type{clone}, \type{fetch}, \type{push},
-\type{pr submit}, \type{pr show}, \type{op anchor}, \type{activity}, \type{account} und
-\type{namespace} schreiben mit \type{--json} ebenfalls JSON;
+Die Befehle \type{diff}, \type{tag}, \type{branch} (die Liste), \type{worktree list},
+\type{op verify}, \type{remote}, \type{clone}, \type{fetch}, \type{push}, \type{pr list},
+\type{pr submit}, \type{pr show}, \type{check list}, \type{lease show}, \type{op anchor},
+\type{activity}, \type{account} und \type{namespace} schreiben mit \type{--json} ebenfalls JSON;
 ihre Abschnitte nennen die Felder.
 Die übrigen Befehle haben keine JSON-Form; sie folgt mit den Schnittstellen der Phase 6.
 
@@ -1938,8 +1939,8 @@ Zeigt die Änderungen zwischen zwei Commits oder zwischen einem Commit und dem
 Working-Copy-Commit, zeilenweise mit Kontext (\adr{010}).
 
 \starttyping
-stemma diff [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--exit-code] [--tui]
-            [COMMIT [COMMIT]] [--] [PFAD...]
+stemma diff [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--exit-code]
+            [--tui | --json] [COMMIT [COMMIT]] [--] [PFAD...]
 \stoptyping
 
 \startitemize
@@ -1958,6 +1959,9 @@ Sie braucht ein Terminal auf der Standardausgabe.
 Die Maus ist eingeschaltet: Das Rad blättert um drei Zeilen, ein Klick auf eine Datei in der
 Liste springt zu ihrer Kopfzeile; die Tasten bleiben vollständig. Text markiert man mit der
 Taste, die das Terminal dafür vorsieht (meist Umschalt, in iTerm2 die Wahltaste).
+\item {\bf \type{--json}:} Schreibt den Diff als ein JSON-Objekt statt als Text,
+ohne Farbe und ohne Pager (siehe {\bf JSON-Form}). Zusammen mit \type{--tui} ist die Option
+ein Aufruffehler (Exit-Code 2).
 \item {\bf \type{COMMIT}:} Die Kennung eines Commits, so wie \type{op log} sie schreibt,
 also \type{b3:} gefolgt vom Hash. Ohne Argument vergleicht der Befehl den Working-Copy-Commit
 mit seinem Elternteil. Mit einem Argument vergleicht er diesen Commit mit dem
@@ -2185,9 +2189,33 @@ unterscheidet, und sonst mit 0. Git nimmt dafür 1; hier bleibt 1 den Fehlern vo
 {\bf Grenzen.} Der Befehl nimmt keine Namen wie \type{HEAD} oder einen
 Branch an; er löst nur Kennungen auf. Ein Pfad ist ein Name, kein Muster.
 Eine Verschiebung von Zeilen zeigt er als Löschung und Einfügung.
-Eine Option für ein Format für Maschinen gibt es nicht. Der Text ist für Menschen bestimmt
-und nicht stabil; ein Skript wertet nur den Exit-Code aus (\type{--exit-code}). Das Ergebnis
+Der Text ist für Menschen bestimmt und nicht stabil; ein Skript liest \type{--json}
+oder wertet den Exit-Code aus (\type{--exit-code}). Das Ergebnis
 steht auf der Standardausgabe, Warnungen und der Hinweis zum Pager auf der Fehlerausgabe.
+
+{\bf JSON-Form.} Ein Objekt mit den Feldern \type{schema} (heute 1), \type{old} und \type{new}
+(die Seiten, je ein Objekt mit \type{commit} und \type{working_copy}; \type{old} ist \type{null},
+wenn der Working-Copy-Commit keinen Elternteil hat), \type{entry} (der Eintrag des Snapshots
+oder \type{null}), \type{differs} (ob sich eine Datei unterscheidet) und \type{files}.
+Eine Datei hat \type{path}, \type{old_exists}, \type{new_exists}, \type{conflict},
+\type{content} (\type{text}, \type{binary}, \type{too_large}) und \type{hunks};
+ein Hunk \type{old_start} und \type{new_start} (der Index ab 0), \type{old_len}, \type{new_len}
+und \type{lines}; eine Zeile \type{kind} (\type{context}, \type{delete}, \type{insert}),
+\type{old} und \type{new} (die Zeilennummern ab 1 oder \type{null}) und \type{text},
+die Zeile mit ihrem Zeilenende (\in{Abschnitt}[sec:diff-json]).
+Die Farbe verschobener Zeilen trägt das Objekt nicht.
+
+\starttyping
+{"schema":1,"old":{"commit":"b3:4f2a0c…","working_copy":false},
+ "new":{"commit":"b3:7d9e21…","working_copy":false},"entry":null,
+ "differs":true,"files":[{"path":"a.txt","old_exists":true,
+ "new_exists":true,"conflict":false,"content":"text","hunks":[
+ {"old_start":0,"old_len":1,"new_start":0,"new_len":1,"lines":[
+ {"kind":"delete","old":1,"new":null,"text":"alt\u000a"},
+ {"kind":"insert","old":null,"new":1,"text":"neu\u000a"}]}]}]}
+\stoptyping
+
+(Der Befehl schreibt das Objekt auf eine Zeile; die Kennungen sind gekürzt.)
 
 {\bf Wiederholung.} Der Befehl lässt sich nach Erfolg, nach einem Fehler und nach einem Absturz
 gefahrlos wiederholen. Mit zwei Kennungen schreibt er nichts; mit dem Working-Copy-Commit
@@ -2206,6 +2234,7 @@ stemma diff --actor "human daniel" --exit-code
 stemma diff --actor "human daniel" --tui
 stemma diff b3:4f2a0c… --actor "human daniel"
 stemma diff b3:4f2a0c… b3:7d9e21… --actor "human daniel"
+stemma diff b3:4f2a0c… b3:7d9e21… --actor "human daniel" --json
 stemma diff --actor "human daniel" src/main.rs docs
 stemma diff b3:4f2a0c… --actor "human daniel" -- b3:notiz.txt
 \stoptyping
@@ -2325,7 +2354,7 @@ Setzt einen Tag auf einen Commit, löscht ihn oder listet die Tags, wenn kein Na
 \starttyping
 stemma tag [-C VERZEICHNIS] [--actor AKTEUR] [--json] NAME [COMMIT]
 stemma tag [-C VERZEICHNIS] [--actor AKTEUR] [--json] --delete NAME
-stemma tag [-C VERZEICHNIS] [--json]
+stemma tag [-C VERZEICHNIS] [-n ANZAHL] [--json]
 \stoptyping
 
 \startitemize
@@ -2346,6 +2375,9 @@ das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktu
 \type{agent <id> model=<model> session=<session> sponsor=<sponsor>}. Er ist nötig, wenn der Befehl
 einen Tag setzt oder löscht; fehlt die Option, gilt \type{STEMMA_ACTOR}. Beim Auflisten braucht
 der Befehl keinen Akteur.
+\item {\bf \type{-n}, \type{--limit} ANZAHL:} Wie viele Tags die Liste zeigt, die ersten nach Name.
+Ohne die Option zeigt sie alle. Null und die Option zusammen mit NAME sind Aufruffehler
+(Exit-Code 2).
 \item {\bf \type{--json}:} Schreibt je Tag ein JSON-Objekt pro Zeile statt Text.
 \stopitemize
 
@@ -2419,7 +2451,7 @@ denn er übergibt \type{AllowAll}.
 stemma tag v1 --actor "human daniel"
 stemma tag v0.9 b3:1111...1111 --actor "human daniel"
 stemma tag --delete v1 --actor "human daniel"
-stemma tag --json
+stemma tag --json -n 10
 \stoptyping
 
 \section{branch}
@@ -2431,7 +2463,7 @@ folgt (\adr{008}).
 stemma branch [-C VERZEICHNIS] [--actor AKTEUR] NAME [START]
 stemma branch [-C VERZEICHNIS] [--actor AKTEUR] -m ALT NEU
 stemma branch [-C VERZEICHNIS] [--actor AKTEUR] -d NAME
-stemma branch [-C VERZEICHNIS]
+stemma branch [-C VERZEICHNIS] [-n ANZAHL] [--json]
 \stoptyping
 
 \startitemize
@@ -2460,12 +2492,18 @@ das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktu
 \type{agent <id> model=<model> session=<session> sponsor=<sponsor>}. Er ist nötig, wenn der Befehl
 einen Branch anlegt, umbenennt oder löscht; fehlt die Option, gilt \type{STEMMA_ACTOR}. Beim
 Auflisten braucht der Befehl keinen Akteur.
+\item {\bf \type{-n}, \type{--limit} ANZAHL:} Wie viele Zeilen die Liste zeigt, die ersten:
+ein abgekoppelter HEAD, dann die Branches nach Name. Ohne die Option zeigt sie alle.
+Null ist ein Aufruffehler (Exit-Code 2).
+\item {\bf \type{--json}:} Schreibt je Zeile der Liste ein JSON-Objekt statt Text.
 \stopitemize
 
 Die Optionen \type{-m} und \type{-d} schliessen sich gegenseitig und mit NAME aus; ein NAME
 ohne gültige Form, ein START ohne gültige Form (etwa \type{remotes/origin/main} oder eine
 falsche Commit-ID) und eine Option ohne ihre Namen sind Aufruffehler (Exit-Code 2).
-Der Befehl hat kein \type{--json}.
+\type{-n} und \type{--json} gehören zur Liste: Zusammen mit NAME, \type{-m} oder \type{-d}
+sind sie Aufruffehler (Exit-Code 2). Das Anlegen, Umbenennen und Löschen hat noch keine
+JSON-Form; sie kommt mit dem Werkzeug \type{branch_create} (\adr{035}).
 
 Jede Änderung ist ein Aufruf mit genau einem Eintrag im Log und dem Operationsnamen
 \type{branch}. Der Kern fragt den Autorisierer nach dieser Operation und übergibt ihm den
@@ -2506,6 +2544,11 @@ Hexadezimalziffern der Commit-ID und die erste Zeile der Nachricht. Ein abgekopp
 als erste Zeile mit der Marke \type{(detached KURZE-ID)} anstelle des Namens. Ein Branch, den HEAD
 nennt und der noch keinen Commit hat, fehlt in der Liste.
 
+{\bf JSON-Form der Liste.} Je Zeile die Felder \type{schema} (heute 1), \type{branch}
+(der Name, \type{null} für einen abgekoppelten HEAD), \type{current} (\type{true} für den
+Branch von HEAD und für einen abgekoppelten HEAD), \type{commit} und \type{message},
+die ganze Nachricht des Commits, unverändert.
+
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl bei einem fehlenden \type{--actor}, einem Branch,
 den es nicht gibt (\type{there is no branch `NAME`}; auch ein Name, der nur ein Verzeichnis von
 Branches ist), einem START, der zu keinem Commit führt (etwa
@@ -2533,6 +2576,7 @@ stemma branch feat remotes/origin/heads/feat --actor "human daniel"
 stemma branch -m topic feature/topic --actor "human daniel"
 stemma branch -d feature/topic --actor "human daniel"
 stemma branch
+stemma branch --json -n 20
 \stoptyping
 
 \section{worktree add}
@@ -2633,16 +2677,19 @@ stemma worktree add ../review feature/x --actor "human daniel"
 Listet die Worktrees des Repositories (\adr{009}).
 
 \starttyping
-stemma worktree list [-C VERZEICHNIS]
+stemma worktree list [-C VERZEICHNIS] [-n ANZAHL] [--json]
 \stoptyping
 
 \startitemize
 \item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories:
 das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktuelle.
+\item {\bf \type{-n}, \type{--limit} ANZAHL:} Wie viele Worktrees die Liste zeigt, die ersten in
+ihrer Reihenfolge. Ohne die Option zeigt sie alle. Null ist ein Aufruffehler (Exit-Code 2).
+\item {\bf \type{--json}:} Schreibt je Worktree ein JSON-Objekt pro Zeile statt Text.
 \stopitemize
 
 Der Befehl liest nur: Er braucht keinen Akteur, macht keinen Snapshot und schreibt keinen
-Eintrag. Er hat keine JSON-Form. Die Ausgabe ist von jedem Worktree aus dieselbe.
+Eintrag. Die Ausgabe ist von jedem Worktree aus dieselbe.
 
 {\bf Ausgabe.} Je Worktree eine Zeile, der Worktree der Wurzel zuerst, die übrigen nach Namen:
 der Name (\type{main} für die Wurzel), der Pfad, der Branch von HEAD (bei einem abgekoppelten HEAD
@@ -2655,6 +2702,11 @@ ein Zustandsverzeichnis ohne \type{HEAD} erscheint nicht.
 main    /home/daniel/stemma    main     human daniel
 linked  /home/daniel/linked    feature  human anna
 \stoptyping
+
+{\bf JSON-Form.} Je Zeile die Felder \type{schema} (heute 1), \type{worktree} (der Name),
+\type{path}, \type{branch} (\type{null} bei einem abgekoppelten HEAD), \type{detached}
+(der Commit eines abgekoppelten HEAD, sonst \type{null}) und \type{owner}
+(die Akteurszeile, \type{null} ohne Eigentümer).
 
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl, wenn ein \type{HEAD} oder eine Datei
 \type{working-copy} sich nicht lesen lässt; beschädigte Referenzen enden mit Exit-Code 5.
@@ -2674,6 +2726,7 @@ Schliesst der Leser die Pipe früh, endet der Befehl ohne Meldung mit Exit-Code 
 \starttyping
 stemma worktree list
 stemma worktree list -C ../linked
+stemma worktree list --json -n 5
 \stoptyping
 
 \section{worktree remove}
@@ -3330,7 +3383,7 @@ die Nummer und den Hash des letzten Eintrags, sofern dieser in der Kette steht.
 
 \starttyping
 stemma op verify [-C VERZEICHNIS] [--anchor NUMMER:HASH]
-                 [--hub REMOTE [--key SCHLÜSSELDATEI]]
+                 [--hub REMOTE [--key SCHLÜSSELDATEI] | --json]
 \stoptyping
 
 \startitemize
@@ -3344,6 +3397,8 @@ der Nummer 0 oder mit Grossbuchstaben im Hash, ist ein Aufruffehler (Exit-Code 2
 Remote für die \gl{log-id} hält (\adr{026}, \in{Abschnitt}[sec:anchor-commands]).
 \item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel für die Anmeldung eines Remote, das eine
 verlangt, wie bei \type{fetch}; nur mit \type{--hub}, sonst ein Aufruffehler (Exit-Code 2).
+\item {\bf \type{--json}:} Schreibt ein JSON-Objekt statt Text. Zusammen mit \type{--hub} ist die
+Option ein Aufruffehler (Exit-Code 2): Die Prüfung gegen den Hub hat noch keine JSON-Form.
 \stopitemize
 
 Der Befehl liest nur und braucht keinen Akteur. Er liest jeden Eintrag, prüft die Lücken,
@@ -3442,6 +3497,15 @@ The hub of `origin` confirmed 4 anchors of this log, the last one of
 Hält der Hub keinen bestätigten Anker, lautet sie
 \type{The hub of `origin` holds no confirmed anchor of this log.}
 
+{\bf JSON-Form.} Ein Objekt mit den Feldern \type{schema} (heute 1), \type{entries}
+(die Zahl der Einträge), \type{chain_start} (die Nummer des ersten Eintrags der Kette,
+\type{null}, solange keiner in ihr steht), \type{checked} (der Anker von \type{--anchor},
+der hält, sonst \type{null}), \type{proofs} (die Zahl der Beweise, \type{null} in einem offenen
+Repository), \type{statements} (ein Objekt mit \type{statements}, \type{unnamed},
+\type{unsigned} und \type{unproven}, den Zahlen der Zeilen über die Erklärungen)
+und \type{anchor} (der Anker des letzten Eintrags, \type{<nummer>:<hash>},
+oder \type{null}). Ein Fehlschlag schreibt kein Objekt, wie ohne \type{--json}.
+
 {\bf Fehler.} Mit Exit-Code 5 endet der Befehl, wenn die Kette bricht: Die Meldung nennt den
 ersten Eintrag, der nicht den Hash seines Vorgängers nennt
 (\type{entry 3 does not name the hash of the entry before it}). Ein geänderter, gelöschter,
@@ -3491,6 +3555,7 @@ stemma op verify
 stemma op verify -C projekt --anchor 12:b3:5c0e...7a41
 stemma op verify | sed -n 's/^anchor //p' >> ~/stemma-anker.txt
 stemma op verify --hub origin
+stemma op verify --json
 \stoptyping
 
 \section{op anchor}
@@ -3947,7 +4012,7 @@ stemma pr approve [-C VERZEICHNIS] [--key SCHLÜSSELDATEI] [--remote NAME] [--of
         --actor AKTEUR PULL
 stemma pr merge [-C VERZEICHNIS] [--level STUFE] [--remote NAME]
         [--key SCHLÜSSELDATEI] --actor AKTEUR PULL
-stemma pr list [-C VERZEICHNIS]
+stemma pr list [-C VERZEICHNIS] [-n ANZAHL] [--json]
 stemma pr submit [-C VERZEICHNIS] [--remote NAME] [--key SCHLÜSSELDATEI] [--json]
         --actor AKTEUR PULL
 stemma pr show [-C VERZEICHNIS] [--remote NAME] [--key SCHLÜSSELDATEI] [--json]
@@ -3957,6 +4022,10 @@ stemma pr show [-C VERZEICHNIS] [--remote NAME] [--key SCHLÜSSELDATEI] [--json]
 \startitemize
 \item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories.
 Standard ist das aktuelle.
+\item {\bf \type{-n}, \type{--limit} ANZAHL:} Wie viele Pull Requests \type{list} zeigt:
+die neuesten, weiter in der Reihenfolge der Eröffnungen. Ohne die Option zeigt sie alle.
+Null ist ein Aufruffehler (Exit-Code 2).
+\item {\bf \type{--json}:} Bei \type{list} je Pull Request ein JSON-Objekt pro Zeile statt Text.
 \item {\bf BRANCH:} Der Branch, den der Pull Request in \type{main} mergt. Seine Spitze ist der
 Kopf des Pull Requests.
 \item {\bf PULL:} Der Pull Request: seine Nummer in diesem Klon, wie \type{pr list} sie zeigt,
@@ -4123,6 +4192,15 @@ die Eröffnung ein Repository eines Hubs nennt.
 8 open feat 08e522cd0b90 by human daniel approvals 1 id 4ab8537678b1 hub
 7 merged fix 5f1d0a3c92ab by human anna id 9e04b7d2a1c5
 \stoptyping
+
+{\bf JSON-Form von \type{list}.} Je Zeile die Felder \type{schema} (heute 1), \type{pull}
+(die Nummer), \type{id} (der Hash der Eröffnung), \type{branch}, \type{head}, \type{state},
+\type{opener}, \type{repository} (das Repository des Hubs oder \type{null}) und
+\type{approvals}: \type{null} für einen Pull Request, der nicht mehr offen ist, sonst ein Objekt
+mit \type{count} (die Freigaben, die für den Kopf zählen), \type{void} (die ungültigen),
+\type{other_head} (die ungültigen für einen älteren Kopf) und \type{error}
+(\type{null} oder der Grund, aus dem sich die Freigaben nicht zählen liessen;
+die drei Zahlen sind dann \type{null}).
 
 Nach einer Übermittlung nennen \type{open}, \type{close}, \type{approve}, \type{submit} und
 \type{check record} je
@@ -4348,6 +4426,7 @@ stemma pr open feat --reviewer "human anna" --actor "human daniel"
 stemma pr approve 8 --key ~/.ssh/anna --actor "human anna"
 stemma pr merge 8 --level 2 --actor "human daniel"
 stemma pr list
+stemma pr list --json -n 10
 stemma pr open feat --remote origin --key ~/.ssh/daniel --actor "human daniel"
 stemma pr merge 4ab85376 --key ~/.ssh/daniel --actor "human daniel"
 stemma pr approve 4ab85376 --offline --key ~/.ssh/anna --actor "human anna"
@@ -4377,7 +4456,7 @@ denn es hängt vom Pull Request, seinen Autoren und der Stufe ab.
 \starttyping
 stemma check record [-C VERZEICHNIS] --result ERGEBNIS [--base COMMIT]
         [--key SCHLÜSSELDATEI] [--remote NAME [--offline]] --actor AKTEUR COMMIT
-stemma check list [-C VERZEICHNIS]
+stemma check list [-C VERZEICHNIS] [-n ANZAHL] [--json]
 \stoptyping
 
 \startitemize
@@ -4400,6 +4479,14 @@ eines Pull Requests, dessen Kopf der Commit ist (der Kopf der Eröffnung oder ei
 Freigabe nennt); die Prüfung eines anderen Commits sendet kein Befehl später.
 Exit-Codes nach dem Eintrag wie bei \type{pr}.
 \item {\bf \type{--actor} AKTEUR:} Siehe oben.
+\item {\bf \type{-n}, \type{--limit} ANZAHL:} Wie viele Ergebnisse \type{list} zeigt: die neuesten,
+weiter in der Reihenfolge ihrer Einträge. Ohne die Option zeigt sie alle.
+Null ist ein Aufruffehler (Exit-Code 2).
+\item {\bf \type{--json}:} Bei \type{list} je Ergebnis ein JSON-Objekt pro Zeile statt Text,
+mit den Feldern \type{schema} (heute 1), \type{number} (der Eintrag), \type{time}
+(Sekunden seit dem 1.1.1970), \type{result}, \type{commit}, \type{base} (\type{null} für
+einen Lauf auf dem Commit, wie er ist), \type{writer} (die Akteurszeile) und \type{stand_in}
+(\type{true} für einen Fehlschlag, der für eine unlesbare Erklärung steht).
 \stopitemize
 
 {\bf Verhalten.} \type{record} legt das Ergebnis als Erklärung unter \type{.stemma/statements/}
@@ -4432,6 +4519,7 @@ stemma check record feat --base main --result pass --actor "human anna"
 stemma check record feat --result fail --key ~/.ssh/anna --actor "human anna"
 stemma check record feat --result pass --remote origin --actor "human anna"
 stemma check list
+stemma check list --json -n 5
 \stoptyping
 
 \section{lease}
@@ -4442,7 +4530,7 @@ Sie gilt nur in einem durchsetzenden Repository, dessen Register mehr als eine I
 enthält; sonst enden \type{take}, \type{release} und \type{override} mit Exit-Code 1.
 
 \starttyping
-stemma lease show [-C VERZEICHNIS] BRANCH
+stemma lease show [-C VERZEICHNIS] [--json] BRANCH
 stemma lease take [-C VERZEICHNIS] [--minutes MINUTEN] --actor AKTEUR BRANCH
 stemma lease release [-C VERZEICHNIS] --actor AKTEUR BRANCH
 stemma lease override [-C VERZEICHNIS] --reason TEXT [--minutes MINUTEN] --key SCHLÜSSELDATEI
@@ -4456,6 +4544,10 @@ Standard ist das aktuelle.
 \item {\bf \type{--reason} TEXT:} Der Grund der Übernahme: eine Zeile, höchstens 1 KiB.
 \item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel des Owners, wie bei \type{pr}.
 \item {\bf \type{--actor} AKTEUR:} Siehe oben.
+\item {\bf \type{--json}:} Bei \type{show} ein JSON-Objekt statt Text, mit den Feldern
+\type{schema} (heute 1), \type{branch}, \type{holder} (die Akteurszeile, \type{null} ohne
+Lease), \type{acquired} und \type{expires} (Sekunden seit dem 1.1.1970, \type{null} ohne Lease)
+und \type{expired} (ob die Lease abgelaufen ist; \type{false} ohne Lease).
 \stopitemize
 
 {\bf Verhalten.} \type{show} liest nur und sagt, ob der Branch keine Lease hat, ob die Lease
@@ -4494,6 +4586,7 @@ Lease besteht nicht mehr oder gehört dem Owner schon. \type{show} liest nur.
 
 \starttyping
 stemma lease show feat
+stemma lease show feat --json
 stemma lease take feat --minutes 120 --actor "human anna"
 stemma lease release feat --actor "human anna"
 stemma lease override feat --reason "Anna ist krank" --key ~/.ssh/daniel --actor "human daniel"
@@ -5105,9 +5198,11 @@ stemma remote add origin https://hub.example/talent-factory/stemma \
 Listet die Remotes, nach Name sortiert.
 
 \starttyping
-stemma remote list [-C VERZEICHNIS] [--json]
+stemma remote list [-C VERZEICHNIS] [-n ANZAHL] [--json]
 \stoptyping
 
+\type{-n} oder \type{--limit} ANZAHL zeigt nur die ersten Remotes nach Name, ohne die Option alle;
+null ist ein Aufruffehler (Exit-Code 2).
 Je Remote eine Zeile \type{NAME ADRESSE FINGERABDRUCK}, \type{-} für ein Remote ohne
 festgehaltenen Schlüssel, und danach \type{ca-file=DATEI} und \type{sign-in}, wo sie gesetzt
 sind. Mit \type{--json} je Remote ein Objekt mit \type{schema}, \type{remote}, \type{address},
@@ -6577,20 +6672,32 @@ Eine Benachrichtigung bekommt keine Antwort.
 \startitemize
 \item \type{log} mit \type{limit} und \type{first_parent}: die Commits wie \type{log --json}.
 \item \type{op_log} mit \type{limit}: die neuesten Einträge wie \type{op log --json}.
-\item \type{status}: wie \type{status --json}; nimmt einen Snapshot, liest also nicht nur.
-\item \type{commit} mit \type{message}: wie \type{commit --json}.
+\item \type{op_verify} mit \type{anchor}: die lokalen Prüfungen wie \type{op verify --json},
+ohne \type{--hub}.
+\item \type{branch_list}, \type{tag_list}, \type{worktree_list} und \type{remote_list},
+je mit \type{limit}: die Listen wie \type{branch --json}, \type{tag --json},
+\type{worktree list --json} und \type{remote list --json}.
+\item \type{lease_show} mit \type{branch}: wie \type{lease show --json}.
+\item \type{pr_list} und \type{check_list} mit \type{limit}: wie \type{pr list --json}
+und \type{check list --json}.
 \item \type{pr_show} mit \type{pull} und \type{remote}: wie \type{pr show --json};
 mit \type{remote} liest es den Hub und nimmt den Schlüssel des Servers.
+\item \type{diff_commits} mit \type{commits} (genau zwei Kennungen) und \type{paths}:
+wie \type{diff --json} mit zwei Kennungen; nimmt keinen Snapshot und schreibt nichts.
+\item \type{status}: wie \type{status --json}; nimmt einen Snapshot, liest also nicht nur.
+\item \type{commit} mit \type{message}: wie \type{commit --json}.
 \stopitemize
 
-\type{limit} ist eine Zahl von 1 bis 500, Standard 50.
+\type{limit} ist eine Zahl von 1 bis 500, Standard 50, und behält dieselben Einträge wie
+\type{--limit} des Befehls: bei \type{pr_list} und \type{check_list} die neuesten,
+bei den Listen nach Name die ersten.
 Mit \type{--read-only} fehlen \type{status} und \type{commit}.
 
 {\bf Antwort.} Das Ergebnis eines Werkzeugs trägt den Umschlag in \type{structuredContent}
 und denselben Text als Inhalt:
 \type{schema}, \type{code} (der Exit-Code, mit dem die Kommandozeile enden würde),
-\type{result} (das Objekt von \type{--json} oder bei \type{log} und \type{op_log} die Liste
-der Objekte), \type{message} (was die Kommandozeile auf die Standardfehlerausgabe schreibt)
+\type{result} (das Objekt von \type{--json} oder bei einer Liste die Liste der Objekte),
+\type{message} (was die Kommandozeile auf die Standardfehlerausgabe schreibt)
 und bei einer Liste \type{truncated}, ob es mehr Einträge als \type{limit} gibt.
 Ein Fehlschlag mit einer \gl{cause} trägt sie zudem im Feld \type{cause},
 neben \type{result} und nie darin (\adr{039}, Entscheidung 4):

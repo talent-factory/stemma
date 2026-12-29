@@ -12,14 +12,21 @@ use std::path::Path;
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
+use stemma_api::anchor::Anchor;
 use stemma_api::calls::{Arguments, Recorded};
 use stemma_api::commit::{self, CommitRequest};
+use stemma_api::lease::{self, LeaseShowRequest};
+use stemma_api::list::{bound as bound_list, Bounded, Keep};
 use stemma_api::log::{self, Log, LogRequest};
 use stemma_api::op_log::{self, OpLog, OpLogRequest};
 use stemma_api::statements::{self, PrShowRequest, PrShown};
 use stemma_api::status::{self, StatusRequest};
-use stemma_api::{Error, TakenOver};
+use stemma_api::track::{self, DiffRequest};
+use stemma_api::verify::{self, VerifyRequest};
+use stemma_api::{branch, check, network, pr, tag, worktree, Answer, Error, TakenOver};
+use stemma_core::object::ObjectId;
 use stemma_core::remote::RemoteName;
+use stemma_core::repository::{Comparison, Diff};
 
 use crate::Server;
 
@@ -55,22 +62,49 @@ pub enum Tool {
     Log,
     /// `op_log`: the newest entries of the operation log.
     OpLog,
+    /// `op_verify`: the local checks of the operation log.
+    OpVerify,
+    /// `branch_list`: the branches.
+    BranchList,
+    /// `tag_list`: the tags.
+    TagList,
+    /// `worktree_list`: the worktrees.
+    WorktreeList,
+    /// `remote_list`: the remotes.
+    RemoteList,
+    /// `lease_show`: the lease of a branch.
+    LeaseShow,
+    /// `pr_list`: the pull requests.
+    PrList,
+    /// `pr_show`: a pull request and its statements.
+    PrShow,
+    /// `check_list`: the results of the checks.
+    CheckList,
+    /// `diff_commits`: the changes between two commits.
+    DiffCommits,
     /// `status`: saves the tracked files and reports the changes.
     Status,
     /// `commit`: records the working copy as a commit.
     Commit,
-    /// `pr_show`: a pull request and its statements.
-    PrShow,
 }
 
 impl Tool {
-    /// Every tool, in the order of the list.
-    pub const ALL: [Self; 5] = [
+    /// Every tool, in the order of the list: the groups of ADR-035, decision 3.
+    pub const ALL: [Self; 14] = [
         Self::Log,
         Self::OpLog,
+        Self::OpVerify,
+        Self::BranchList,
+        Self::TagList,
+        Self::WorktreeList,
+        Self::RemoteList,
+        Self::LeaseShow,
+        Self::PrList,
+        Self::PrShow,
+        Self::CheckList,
+        Self::DiffCommits,
         Self::Status,
         Self::Commit,
-        Self::PrShow,
     ];
 
     /// The name of the tool: the command in snake case (ADR-035, decision 1).
@@ -79,9 +113,18 @@ impl Tool {
         match self {
             Self::Log => "log",
             Self::OpLog => "op_log",
+            Self::OpVerify => "op_verify",
+            Self::BranchList => "branch_list",
+            Self::TagList => "tag_list",
+            Self::WorktreeList => "worktree_list",
+            Self::RemoteList => "remote_list",
+            Self::LeaseShow => "lease_show",
+            Self::PrList => "pr_list",
+            Self::PrShow => "pr_show",
+            Self::CheckList => "check_list",
+            Self::DiffCommits => "diff_commits",
             Self::Status => "status",
             Self::Commit => "commit",
-            Self::PrShow => "pr_show",
         }
     }
 
@@ -90,17 +133,41 @@ impl Tool {
         match self {
             Self::Log => LogCall::OPERATION,
             Self::OpLog => OpLogCall::OPERATION,
+            Self::OpVerify => VerifyRequest::OPERATION,
+            Self::BranchList => BranchListCall::OPERATION,
+            Self::TagList => TagListCall::OPERATION,
+            Self::WorktreeList => WorktreeListCall::OPERATION,
+            Self::RemoteList => RemoteListCall::OPERATION,
+            Self::LeaseShow => LeaseShowRequest::OPERATION,
+            Self::PrList => PrListCall::OPERATION,
+            Self::PrShow => PrShowRequest::OPERATION,
+            Self::CheckList => CheckListCall::OPERATION,
+            Self::DiffCommits => DiffCommitsCall::OPERATION,
             Self::Status => StatusRequest::OPERATION,
             Self::Commit => CommitRequest::OPERATION,
-            Self::PrShow => PrShowRequest::OPERATION,
         }
     }
 
     /// `readOnlyHint`: whether the tool changes nothing. `status` takes a snapshot, so it is not
-    /// read-only (ADR-035, decision 3).
+    /// read-only (ADR-035, decision 3); `diff_commits` compares two commits and takes none.
     #[must_use]
     pub fn read_only(self) -> bool {
-        matches!(self, Self::Log | Self::OpLog | Self::PrShow)
+        !matches!(self, Self::Status | Self::Commit)
+    }
+
+    /// Whether the result is a list, bounded by `limit`, with `truncated` (decision 8).
+    fn is_list(self) -> bool {
+        matches!(
+            self,
+            Self::Log
+                | Self::OpLog
+                | Self::BranchList
+                | Self::TagList
+                | Self::WorktreeList
+                | Self::RemoteList
+                | Self::PrList
+                | Self::CheckList
+        )
     }
 
     /// `openWorldHint`: whether the tool may speak to a hub.
@@ -112,9 +179,18 @@ impl Tool {
         match self {
             Self::Log => "History",
             Self::OpLog => "Operation log",
+            Self::OpVerify => "Verify the operation log",
+            Self::BranchList => "Branches",
+            Self::TagList => "Tags",
+            Self::WorktreeList => "Worktrees",
+            Self::RemoteList => "Remotes",
+            Self::LeaseShow => "Lease of a branch",
+            Self::PrList => "Pull requests",
+            Self::PrShow => "Show a pull request",
+            Self::CheckList => "Check results",
+            Self::DiffCommits => "Diff of two commits",
             Self::Status => "Status of the working copy",
             Self::Commit => "Commit",
-            Self::PrShow => "Show a pull request",
         }
     }
 
@@ -129,6 +205,54 @@ impl Tool {
                 "The newest entries of the operation log, newest first, as `stemma op log \
                  --json`. `limit` bounds the list (default 50, at most 500), and `truncated` \
                  says whether older entries exist. It writes nothing."
+            }
+            Self::OpVerify => {
+                "Checks the hash chain of the operation log, the proofs of its entries against \
+                 the actor register, and the signed statements, as `stemma op verify --json`. \
+                 With `anchor`, `<number>:<hash>` as an earlier call printed it, the entry with \
+                 that number must still have that hash. `anchor` in the result is the anchor of \
+                 the newest entry, to keep outside the repository. A check that fails is a \
+                 failure with its code."
+            }
+            Self::BranchList => {
+                "The branches by name, a detached HEAD first, as `stemma branch --json`. `limit` \
+                 bounds the list (default 50, at most 500) to the first ones by name, and \
+                 `truncated` says whether more exist."
+            }
+            Self::TagList => {
+                "The tags and their commits by name, as `stemma tag --json`. `limit` bounds the \
+                 list (default 50, at most 500) to the first ones by name, and `truncated` says \
+                 whether more exist."
+            }
+            Self::WorktreeList => {
+                "The worktrees, the main one first, with their directories, branches, and \
+                 owners, as `stemma worktree list --json`. `limit` bounds the list (default 50, \
+                 at most 500), and `truncated` says whether more exist."
+            }
+            Self::RemoteList => {
+                "The remotes by name, with their addresses and the pinned keys of their hubs, as \
+                 `stemma remote list --json`. `limit` bounds the list (default 50, at most 500) \
+                 to the first ones by name, and `truncated` says whether more exist."
+            }
+            Self::LeaseShow => {
+                "Who holds the lease of `branch`, and until when, as `stemma lease show --json`."
+            }
+            Self::PrList => {
+                "The pull requests of this clone in the order of their openings, with the \
+                 approvals that count for the head of each open one, as `stemma pr list --json`. \
+                 `limit` bounds the list (default 50, at most 500) to the newest ones, still in \
+                 their order, and `truncated` says whether older ones exist."
+            }
+            Self::CheckList => {
+                "The results of the checks in the order of their entries, as `stemma check list \
+                 --json`. `limit` bounds the list (default 50, at most 500) to the newest ones, \
+                 still in their order, and `truncated` says whether older ones exist."
+            }
+            Self::DiffCommits => {
+                "The changes between two commits, with their hunks and lines, as `stemma diff \
+                 --json` with two commits. `commits` are the IDs of the old and the new commit, \
+                 `paths` the files and directories that the diff is limited to, relative to the \
+                 working copy. It takes no snapshot and writes nothing."
             }
             Self::Status => {
                 "Saves the tracked files of the working copy as a snapshot and reports the \
@@ -165,7 +289,38 @@ impl Tool {
                     "description": "Follow only the first parent of a merge.",
                 },
             }),
-            Self::OpLog => json!({ "limit": limit }),
+            Self::OpLog
+            | Self::BranchList
+            | Self::TagList
+            | Self::WorktreeList
+            | Self::RemoteList
+            | Self::PrList
+            | Self::CheckList => json!({ "limit": limit }),
+            Self::OpVerify => json!({
+                "anchor": {
+                    "type": "string",
+                    "description": "An anchor that an earlier call printed, `<number>:<hash>`.",
+                },
+            }),
+            Self::LeaseShow => json!({
+                "branch": { "type": "string", "description": "The branch." },
+            }),
+            Self::DiffCommits => json!({
+                "commits": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "The IDs of the old and the new commit, `b3:` and 64 \
+                                    hexadecimal digits each.",
+                },
+                "paths": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The files and directories to show; every file that \
+                                    differs without it.",
+                },
+            }),
             Self::Status => json!({}),
             Self::Commit => json!({
                 "message": { "type": "string", "description": "The message of the commit." },
@@ -185,6 +340,8 @@ impl Tool {
         let required: &[&str] = match self {
             Self::Commit => &["message"],
             Self::PrShow => &["pull"],
+            Self::LeaseShow => &["branch"],
+            Self::DiffCommits => &["commits"],
             _ => &[],
         };
         json!({
@@ -204,18 +361,61 @@ impl Tool {
                 "required": fields,
             })
         };
+        let list = |fields: &[&str]| json!({ "type": "array", "items": object(fields) });
         match self {
-            Self::Log => json!({
-                "type": "array",
-                "items": object(&[
-                    "schema", "commit", "working_copy", "parents", "change", "author", "time",
-                    "message", "conflict",
-                ]),
-            }),
-            Self::OpLog => json!({
-                "type": "array",
-                "items": object(&["schema", "number", "kind", "time", "actor"]),
-            }),
+            Self::Log => list(&[
+                "schema",
+                "commit",
+                "working_copy",
+                "parents",
+                "change",
+                "author",
+                "time",
+                "message",
+                "conflict",
+            ]),
+            Self::OpLog => list(&["schema", "number", "kind", "time", "actor"]),
+            Self::OpVerify => object(&[
+                "schema",
+                "entries",
+                "chain_start",
+                "checked",
+                "proofs",
+                "statements",
+                "anchor",
+            ]),
+            Self::BranchList => list(&["schema", "branch", "current", "commit", "message"]),
+            Self::TagList => list(&["schema", "tag", "commit"]),
+            Self::WorktreeList => {
+                list(&["schema", "worktree", "path", "branch", "detached", "owner"])
+            }
+            Self::RemoteList => list(&[
+                "schema",
+                "remote",
+                "address",
+                "repository",
+                "fingerprint",
+                "ca_file",
+                "sign_in",
+            ]),
+            Self::LeaseShow => object(&[
+                "schema", "branch", "holder", "acquired", "expires", "expired",
+            ]),
+            Self::PrList => list(&[
+                "schema",
+                "pull",
+                "id",
+                "branch",
+                "head",
+                "state",
+                "opener",
+                "repository",
+                "approvals",
+            ]),
+            Self::CheckList => list(&[
+                "schema", "number", "time", "result", "commit", "base", "writer", "stand_in",
+            ]),
+            Self::DiffCommits => object(&["schema", "old", "new", "entry", "differs", "files"]),
             Self::Status => object(&[
                 "schema",
                 "clean",
@@ -285,7 +485,7 @@ impl Tool {
             },
             "required": ["scope"],
         });
-        if matches!(self, Self::Log | Self::OpLog) {
+        if self.is_list() {
             properties["truncated"] = json!({
                 "type": "boolean",
                 "description": "Whether more items exist than `limit`.",
@@ -354,6 +554,45 @@ impl Tool {
             }),
             Self::OpLog => Request::OpLog(OpLogCall {
                 limit: given.limit()?,
+            }),
+            Self::OpVerify => Request::OpVerify(VerifyRequest {
+                repository: server.repository.clone(),
+                anchor: given
+                    .text("anchor")?
+                    .map(|anchor| {
+                        anchor
+                            .parse::<Anchor>()
+                            .map_err(|error| format!("`anchor` is not an anchor: {error}"))
+                    })
+                    .transpose()?,
+                hub: None,
+                key: None,
+            }),
+            Self::BranchList => Request::BranchList(BranchListCall {
+                limit: given.limit()?,
+            }),
+            Self::TagList => Request::TagList(TagListCall {
+                limit: given.limit()?,
+            }),
+            Self::WorktreeList => Request::WorktreeList(WorktreeListCall {
+                limit: given.limit()?,
+            }),
+            Self::RemoteList => Request::RemoteList(RemoteListCall {
+                limit: given.limit()?,
+            }),
+            Self::LeaseShow => Request::LeaseShow(LeaseShowRequest {
+                repository: server.repository.clone(),
+                branch: given.required_text("branch")?,
+            }),
+            Self::PrList => Request::PrList(PrListCall {
+                limit: given.limit()?,
+            }),
+            Self::CheckList => Request::CheckList(CheckListCall {
+                limit: given.limit()?,
+            }),
+            Self::DiffCommits => Request::DiffCommits(DiffCommitsCall {
+                commits: given.commits()?,
+                paths: given.texts("paths")?,
             }),
             Self::Status => Request::Status(StatusRequest {
                 repository: server.repository.clone(),
@@ -431,6 +670,35 @@ impl Given {
             Some(Value::String(text)) => Ok(Some(text)),
             Some(_) => Err(format!("`{name}` is not a string")),
         }
+    }
+
+    /// A list of strings, empty without it.
+    fn texts(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let not_texts = || format!("`{name}` is not a list of strings");
+        match self.0.remove(name) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(items)) => items
+                .into_iter()
+                .map(|item| match item {
+                    Value::String(text) => Ok(text),
+                    _ => Err(not_texts()),
+                })
+                .collect(),
+            Some(_) => Err(not_texts()),
+        }
+    }
+
+    /// `commits`: the IDs of two commits.
+    fn commits(&mut self) -> Result<[ObjectId; 2], String> {
+        let texts = self.texts("commits")?;
+        let [old, new] = <[String; 2]>::try_from(texts)
+            .map_err(|_| "`commits` holds two commits, the old and the new one".to_owned())?;
+        let id = |text: String| {
+            text.parse::<ObjectId>().map_err(|error| {
+                format!("`commits` holds `{text}`, which is no commit ID: {error}")
+            })
+        };
+        Ok([id(old)?, id(new)?])
     }
 
     fn required_text(&mut self, name: &str) -> Result<String, String> {
@@ -516,13 +784,196 @@ impl OpLogCall {
     }
 }
 
+/// The call of a list tool whose layer returns the whole list: the adapter bounds it as the
+/// option `--limit` of its command does (ADR-035, decision 8), and the call log records the
+/// `limit` of the call.
+macro_rules! list_call {
+    ($(#[$doc:meta])* $name:ident, $operation:literal) => {
+        $(#[$doc])*
+        #[derive(Debug)]
+        struct $name {
+            /// The `limit` of the call, if it gave one; [`bound`] is the bound that applies.
+            limit: Option<usize>,
+        }
+
+        impl Recorded for $name {
+            const OPERATION: &'static str = $operation;
+            const WRITES: bool = false;
+
+            fn arguments(&self, arguments: &mut Arguments) {
+                arguments.value_if_given("limit", self.limit);
+            }
+        }
+    };
+}
+
+list_call!(
+    /// `branch_list`: the first branches by name.
+    BranchListCall,
+    "branch-list"
+);
+list_call!(
+    /// `tag_list`: the first tags by name.
+    TagListCall,
+    "tag-list"
+);
+list_call!(
+    /// `worktree_list`: the main worktree, then the first others by name.
+    WorktreeListCall,
+    "worktree-list"
+);
+list_call!(
+    /// `remote_list`: the first remotes by name.
+    RemoteListCall,
+    "remote-list"
+);
+list_call!(
+    /// `pr_list`: the newest pull requests, in the order of their openings.
+    PrListCall,
+    "pr-list"
+);
+list_call!(
+    /// `check_list`: the newest results of checks, in the order of their entries.
+    CheckListCall,
+    "check-list"
+);
+
+/// The objects of `--json` for the items of a list that a bound keeps, as the command writes
+/// them with `--limit`.
+// The error is the one of the layer, which its own operations return unboxed as well.
+#[allow(clippy::result_large_err)]
+fn lines<T>(
+    items: Vec<T>,
+    limit: Option<usize>,
+    keep: Keep,
+    json: impl FnMut(&T) -> Result<String, Error>,
+) -> Result<Bounded<String>, Error> {
+    let bounded = bound_list(items, NonZeroUsize::new(bound(limit)), keep);
+    Ok(Bounded {
+        items: bounded.items.iter().map(json).collect::<Result<_, _>>()?,
+        truncated: bounded.truncated,
+    })
+}
+
+// The errors are the ones of the layer, which its own operations return unboxed as well.
+#[allow(clippy::result_large_err)]
+impl BranchListCall {
+    fn run(&self, repository: &Path) -> Result<Bounded<String>, Error> {
+        let mut branches = branch::list(repository)?;
+        let rows = std::mem::take(&mut branches.rows);
+        lines(rows, self.limit, Keep::First, |row| branches.json(row))
+    }
+}
+
+#[allow(clippy::result_large_err)]
+impl TagListCall {
+    fn run(&self, repository: &Path) -> Result<Bounded<String>, Error> {
+        lines(tag::tags(repository)?, self.limit, Keep::First, |tag| {
+            Ok(tag.json())
+        })
+    }
+}
+
+#[allow(clippy::result_large_err)]
+impl WorktreeListCall {
+    fn run(&self, repository: &Path) -> Result<Bounded<String>, Error> {
+        lines(
+            worktree::list(repository)?,
+            self.limit,
+            Keep::First,
+            |info| Ok(worktree::json(info)),
+        )
+    }
+}
+
+#[allow(clippy::result_large_err)]
+impl RemoteListCall {
+    fn run(&self, repository: &Path) -> Result<Bounded<String>, Error> {
+        lines(
+            network::remote_list(repository)?,
+            self.limit,
+            Keep::First,
+            |remote| Ok(remote.json()),
+        )
+    }
+}
+
+#[allow(clippy::result_large_err)]
+impl PrListCall {
+    fn run(&self, repository: &Path) -> Result<Bounded<String>, Error> {
+        lines(pr::pr_list(repository)?, self.limit, Keep::Last, |listed| {
+            Ok(listed.json())
+        })
+    }
+}
+
+#[allow(clippy::result_large_err)]
+impl CheckListCall {
+    fn run(&self, repository: &Path) -> Result<Bounded<String>, Error> {
+        lines(
+            check::checks(repository)?,
+            self.limit,
+            Keep::Last,
+            |found| Ok(check::json(found)),
+        )
+    }
+}
+
+/// The arguments of `diff_commits`: the form of `diff` with two commits, which takes no snapshot
+/// (ADR-035, decisions 1 and 2).
+#[derive(Debug)]
+struct DiffCommitsCall {
+    /// The old and the new commit.
+    commits: [ObjectId; 2],
+    /// The files and directories that the diff is limited to, relative to the working copy.
+    paths: Vec<String>,
+}
+
+impl Recorded for DiffCommitsCall {
+    const OPERATION: &'static str = "diff-commits";
+    const WRITES: bool = false;
+
+    fn arguments(&self, arguments: &mut Arguments) {
+        let Self {
+            commits: [old, new],
+            paths,
+        } = self;
+        arguments.value("commits", format!("{old},{new}"));
+        arguments.withheld_list("paths", paths);
+    }
+}
+
+impl DiffCommitsCall {
+    /// The diff of the two commits: the layer compares them without a snapshot, so the actor
+    /// of the server is named, but nothing is written in its name.
+    fn run(&self, server: &Server) -> Answer<Diff> {
+        let [old, new] = self.commits.map(|id| id.to_string());
+        track::diff(&DiffRequest {
+            repository: server.repository.clone(),
+            actor: server.actor.clone(),
+            comparison: Comparison::Commits(&old, &new),
+            paths: self.paths.clone(),
+            take_over: false,
+        })
+    }
+}
+
 /// A call whose arguments were parsed.
 enum Request {
     Log(LogCall),
     OpLog(OpLogCall),
+    OpVerify(VerifyRequest),
+    BranchList(BranchListCall),
+    TagList(TagListCall),
+    WorktreeList(WorktreeListCall),
+    RemoteList(RemoteListCall),
+    LeaseShow(LeaseShowRequest),
+    PrList(PrListCall),
+    PrShow(PrShowRequest),
+    CheckList(CheckListCall),
+    DiffCommits(DiffCommitsCall),
     Status(StatusRequest),
     Commit(CommitRequest),
-    PrShow(PrShowRequest),
 }
 
 impl Request {
@@ -549,6 +1000,50 @@ impl Request {
                     |log, envelope| {
                         envelope.list(log.items().map(|item| item.json()), bound(call.limit));
                     },
+                )
+            }
+            Self::OpVerify(request) => {
+                let code = |result: &Result<verify::Verified, Error>| plain_code(result);
+                answer(
+                    writer.call(request, code, verify::verify),
+                    code,
+                    |verified, envelope| envelope.object(&verified.json()),
+                )
+            }
+            Self::BranchList(call) => {
+                listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
+            }
+            Self::TagList(call) => {
+                listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
+            }
+            Self::WorktreeList(call) => {
+                listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
+            }
+            Self::RemoteList(call) => {
+                listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
+            }
+            Self::PrList(call) => {
+                listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
+            }
+            Self::CheckList(call) => {
+                listed(writer.call(call, plain_code, |call| call.run(&server.repository)))
+            }
+            Self::LeaseShow(request) => {
+                let code = |result: &Result<_, Error>| plain_code(result);
+                answer(
+                    writer.call(request, code, lease::lease_show),
+                    code,
+                    |shown, envelope| envelope.object(&shown.json()),
+                )
+            }
+            Self::DiffCommits(call) => {
+                // A tool has no `--exit-code`: a diff that succeeds is code 0, and `differs`
+                // says whether a file differs (ADR-035, decision 2).
+                let code = taken_over_code(|_: &Diff| 0);
+                answer(
+                    writer.call(call, code, |call| call.run(server)),
+                    code,
+                    |diff, envelope| envelope.object(&track::diff_json(&diff.result)),
                 )
             }
             Self::Status(request) => answer(
@@ -601,6 +1096,13 @@ impl Request {
         };
         envelope.value()
     }
+}
+
+/// The envelope of a list tool whose call went through the writer of the call log.
+fn listed(called: Result<stemma_api::calls::Called<Bounded<String>, Error>, Error>) -> Envelope {
+    answer(called, plain_code, |bounded, envelope| {
+        envelope.lines(bounded)
+    })
 }
 
 /// The code of an operation whose success is code 0.
@@ -760,6 +1262,19 @@ impl Envelope {
         }
         self.result = Some(Value::Array(items));
         self.truncated = Some(truncated);
+    }
+
+    /// The objects of `--json` that a bound kept, as the result, and whether it left any out.
+    fn lines(&mut self, bounded: &Bounded<String>) {
+        let mut items = Vec::with_capacity(bounded.items.len());
+        for line in &bounded.items {
+            match serde_json::from_str(line) {
+                Ok(value) => items.push(value),
+                Err(error) => return self.unreadable(&error),
+            }
+        }
+        self.result = Some(Value::Array(items));
+        self.truncated = Some(bounded.truncated);
     }
 
     /// The layer wrote an object that is not JSON, which is a fault of the program: the layer

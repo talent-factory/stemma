@@ -43,6 +43,7 @@ pub mod commit;
 pub mod error;
 pub mod json;
 pub mod lease;
+pub mod list;
 pub mod log;
 pub mod namespace;
 pub mod network;

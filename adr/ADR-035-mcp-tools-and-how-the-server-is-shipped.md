@@ -25,6 +25,11 @@ cause carries it in the field `cause`, next to `result` and never inside it (ADR
 3 and 4; STEMMA-489).
 ADR-038 (accepted on 2026-12-29) amends decision 6 in one point: the envelope gains the field
 `limit`, present only with code 6 after a limit per actor or a 429 of a hub.
+STEMMA-137 completes the group "Reads without a snapshot" with `op_verify` (local form),
+`branch_list`, `tag_list`, `worktree_list`, `remote_list`, `lease_show`, `pr_list`,
+`check_list`, and `diff_commits`. Their commands get `--json` where they lacked it (`branch` for
+its list, `worktree list`, `lease show`, `pr list`, `check list`, `op verify` without `--hub`,
+and `diff` in both forms) and `--limit` for every list, with the order of decision 8.
 
 ## Context
 

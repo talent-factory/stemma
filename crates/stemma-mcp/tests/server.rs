@@ -15,6 +15,22 @@ use stemma_core::{Actor, AllowAll};
 
 const AGENT: &str = "agent claude-1 model=claude-opus-5-5 session=0d6f3c8e sponsor=daniel";
 
+/// The tools that read without a snapshot, which the read-only mode offers, in their order.
+const READS: [&str; 12] = [
+    "log",
+    "op_log",
+    "op_verify",
+    "branch_list",
+    "tag_list",
+    "worktree_list",
+    "remote_list",
+    "lease_show",
+    "pr_list",
+    "pr_show",
+    "check_list",
+    "diff_commits",
+];
+
 /// A directory that is removed when the value is dropped.
 struct Scratch(PathBuf);
 
@@ -150,10 +166,10 @@ fn the_list_has_every_tool_and_the_read_only_mode_only_those_with_read_only_hint
     let all = answers(&serve(dir.path(), AGENT, &[], std::slice::from_ref(&list)));
     assert_eq!(
         tool_names(&all[0]),
-        ["log", "op_log", "status", "commit", "pr_show"]
+        [READS.as_slice(), &["status", "commit"]].concat()
     );
     let read_only = answers(&serve(dir.path(), AGENT, &["--read-only"], &[list]));
-    assert_eq!(tool_names(&read_only[0]), ["log", "op_log", "pr_show"]);
+    assert_eq!(tool_names(&read_only[0]), READS);
     for tool in read_only[0]["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["annotations"]["readOnlyHint"], json!(true), "{tool}");
         assert!(tool["outputSchema"].is_object(), "{tool}");
@@ -175,7 +191,7 @@ fn the_list_has_every_tool_and_the_read_only_mode_only_those_with_read_only_hint
             .get("cause")
             .is_none());
     }
-    let status = &all[0]["result"]["tools"][2];
+    let status = &all[0]["result"]["tools"][READS.len()];
     assert_eq!(status["annotations"]["readOnlyHint"], json!(false));
     assert_eq!(status["annotations"]["destructiveHint"], json!(false));
     assert!(status["description"]
@@ -574,7 +590,7 @@ fn the_start_refuses_another_owner_unless_read_only() {
         &["--read-only"],
         &[list, call(2, "status", json!({}))],
     ));
-    assert_eq!(tool_names(&answers[0]), ["log", "op_log", "pr_show"]);
+    assert_eq!(tool_names(&answers[0]), READS);
     assert_eq!(answers[1]["error"]["code"], json!(-32602));
     assert!(answers[1]["error"]["message"]
         .as_str()

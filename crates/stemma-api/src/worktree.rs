@@ -3,9 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
+use stemma_core::refs::Head;
 use stemma_core::repository::{AddedWorktree, RemovedWorktree, WorktreeBranch, WorktreeInfo};
 use stemma_core::{Actor, AllowAll};
 
+use crate::json::{json_value, quote, JSON_SCHEMA};
 use crate::{open, Error};
 
 /// The arguments of `worktree add PATH`.
@@ -87,4 +89,25 @@ pub fn remove(request: &WorktreeRemoveRequest) -> Result<RemovedWorktree, Error>
 /// [`Error::Open`] and [`Error::Worktree`].
 pub fn list(repository: &Path) -> Result<Vec<WorktreeInfo>, Error> {
     open(repository)?.worktrees().map_err(Error::Worktree)
+}
+
+/// A worktree as one JSON object and a newline (`schema`, ADR-018): `worktree` (its name),
+/// `path` (its directory, which need not exist), `branch` (the branch of its HEAD, `null` if HEAD
+/// is detached), `detached` (the commit of a detached HEAD, `null` on a branch), and `owner` (the
+/// actor line, `null` for a working copy from before format 5).
+#[must_use]
+pub fn json(info: &WorktreeInfo) -> String {
+    let (branch, detached) = match &info.head {
+        Head::Branch(name) => (Some(name), None),
+        Head::Detached(commit) => (None, Some(commit)),
+    };
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"worktree\":{},\"path\":{},\"branch\":{},\"detached\":{},\
+         \"owner\":{}}}\n",
+        quote(&info.name),
+        quote(&info.path.to_string_lossy()),
+        json_value(branch),
+        json_value(detached),
+        json_value(info.owner.as_ref())
+    )
 }

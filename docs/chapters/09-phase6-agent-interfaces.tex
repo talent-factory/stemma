@@ -26,8 +26,8 @@ Gebaut ist auch das Aufrufprotokoll mit seinem Schreiber, \type{stemma op calls}
 und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}),
 und aus \adr{039} die Ursachenangabe in der Schicht, mit \type{--json} in der Kommandozeile
 und im Umschlag des Servers.
-Gebaut ist der MCP-Server \type{stemma-mcp} mit seinen Prüfungen beim Start
-und den ersten fünf Werkzeugen (\adr{035}),
+Gebaut ist der MCP-Server \type{stemma-mcp} mit seinen Prüfungen beim Start,
+den Werkzeugen, die ohne Snapshot lesen, und \type{status} und \type{commit} (\adr{035}),
 dazu aus \adr{036} der Beweis beim Start, dass der Server seinen Schlüssel hält,
 und das Aufruflimit, das er vor jeder Operation aus dem Aufrufprotokoll zählt (\adr{038}).
 Die übrige Entscheidung steht in \adr{040}
@@ -145,8 +145,8 @@ und bekommt dieselben Objekte und Exit-Codes.
 \section[sec:mcp-tools]{Die Werkzeuge des MCP-Servers}
 
 Die Entscheidung ist angenommen (\adr{035}).
-Gebaut sind der Server und die ersten fünf Werkzeuge:
-\type{log}, \type{op_log}, \type{status}, \type{commit} und \type{pr_show}.
+Gebaut sind der Server, die ganze Gruppe \quotation{Lesen ohne Snapshot}
+der \in{Tabelle}[tab:first-tools] sowie \type{status} und \type{commit}.
 Die übrigen Werkzeuge der Tabelle kommen mit ihren Befehlen.
 Das Model Context Protocol (MCP) bietet einem Sprachmodell Werkzeuge an:
 Jedes hat einen Namen, ein Schema seiner Argumente und Hinweise,
@@ -258,6 +258,25 @@ nicht als Fehler des Protokolls, damit das Modell sie sieht und den Aufruf beric
 Der Server wiederholt keinen Aufruf von sich aus.
 Eine lange Liste ist begrenzt: Das Argument \type{limit} hat in einem Werkzeug
 den Vorgabewert 50 und höchstens 500, und \type{truncated} sagt, ob es mehr gibt.
+Es ist die Option \type{--limit} des Befehls, die in der Kommandozeile ohne Vorgabe alles zeigt,
+und beide behalten dieselben Einträge:
+\type{log} und \type{op_log} die neuesten, wie die Kommandozeile sie zuerst schreibt,
+die Listen nach Namen (\type{branch_list}, \type{tag_list}, \type{worktree_list},
+\type{remote_list}) die ersten nach Namen,
+\type{pr_list} und \type{check_list} die letzten in der Reihenfolge ihrer Einträge,
+damit ein neuer Pull Request nie wegfällt.
+Seiten mit einem Anfang nach dem letzten gezeigten Eintrag gibt es nicht;
+sie kämen, wenn ein Aufrufer mehr als 500 Einträge braucht.
+
+Die lesenden Werkzeuge nehmen die Argumente ihres Befehls.
+\type{lease_show} nimmt \type{branch}, \type{op_verify} wahlweise \type{anchor}
+und prüft nur lokal; die Form mit \type{--hub} kommt später.
+\type{diff_commits} nimmt die beiden Kennungen als Liste \type{commits}
+und die Pfade als eigene Liste \type{paths},
+damit weder \type{--} noch die Vorsilbe \type{b3:} sie trennen muss.
+Es vergleicht zwei Commits, nimmt keinen Snapshot und schreibt nichts.
+Sein Ergebnis ist das JSON von \type{diff}, das die Hunks des Kerns mit ihren Zeilen trägt
+(\in{Abschnitt}[sec:diff-json]).
 
 Mit \type{--read-only} bietet der Server nur die Werkzeuge an, die nichts ändern;
 \type{status} und \type{diff_working_copy} fehlen dann, weil sie einen \gl{snapshot} nehmen.

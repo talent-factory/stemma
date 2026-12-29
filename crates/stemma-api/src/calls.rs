@@ -446,6 +446,7 @@ pub(crate) fn now() -> i64 {
 mod classes {
     use super::{Arguments, Recorded};
     use crate::commit::CommitRequest;
+    use crate::lease::LeaseShowRequest;
     use crate::log::LogRequest;
     use crate::network::FetchRequest;
     use crate::op_calls::OpCallsRequest;
@@ -453,6 +454,7 @@ mod classes {
     use crate::push::PushRequest;
     use crate::statements::{PrShowRequest, PrSubmitRequest};
     use crate::status::StatusRequest;
+    use crate::verify::VerifyRequest;
 
     impl Recorded for CommitRequest {
         const OPERATION: &'static str = "commit";
@@ -584,6 +586,37 @@ mod classes {
             // The pull request as given: a number or a branch, which the operation resolves.
             arguments.withheld("pull");
             arguments.value_if_given("remote", remote.as_ref());
+        }
+    }
+
+    impl Recorded for VerifyRequest {
+        const OPERATION: &'static str = "op-verify";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                anchor,
+                hub,
+                key,
+            } = self;
+            // An anchor is the hash of an entry, which no slice has named recordable yet.
+            arguments.withheld_if_given("anchor", anchor.as_ref());
+            arguments.value_if_given("hub", hub.as_ref());
+            arguments.withheld_if_given("key", key.as_ref());
+        }
+    }
+
+    impl Recorded for LeaseShowRequest {
+        const OPERATION: &'static str = "lease-show";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                branch,
+            } = self;
+            arguments.value("branch", branch);
         }
     }
 
@@ -1009,13 +1042,28 @@ mod tests {
         let expected = vec![withheld("key"), withheld("pull"), value("remote", "origin")];
         assert_eq!(listed(&submit), expected);
         let show = PrShowRequest {
-            repository: dir,
+            repository: dir.clone(),
             actor: Some(OsString::from(SECRET)),
             key: Some(key()),
             pull: SECRET.to_owned(),
             remote: Some(origin()),
         };
         assert_eq!(listed(&show), expected);
+        let verify = crate::verify::VerifyRequest {
+            repository: dir.clone(),
+            anchor: Some(format!("3:b3:{}", "ab".repeat(32)).parse().unwrap()),
+            hub: Some(origin()),
+            key: Some(key()),
+        };
+        assert_eq!(
+            listed(&verify),
+            vec![withheld("anchor"), value("hub", "origin"), withheld("key")]
+        );
+        let lease = crate::lease::LeaseShowRequest {
+            repository: dir,
+            branch: "main".to_owned(),
+        };
+        assert_eq!(listed(&lease), vec![value("branch", "main")]);
     }
 
     #[test]

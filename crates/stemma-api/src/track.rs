@@ -4,11 +4,14 @@
 
 use std::path::PathBuf;
 
+use stemma_core::diff::{Edit, Hunk};
 use stemma_core::repository::{
-    normalize_path_in, Comparison, Diff, Discovered, Repository, TrackError, Tracking,
+    normalize_path_in, Comparison, Content, Diff, Discovered, FileDiff, Repository, Side, TextDiff,
+    TrackError, Tracking,
 };
 use stemma_core::{Actor, AllowAll};
 
+use crate::json::{json_number, quote, JSON_SCHEMA};
 use crate::{discover, taking_over, Answer, Error, TakenOver};
 
 /// The arguments of `track`.
@@ -115,6 +118,96 @@ pub fn diff(request: &DiffRequest<'_>) -> Answer<Diff> {
                 .diff_paths(&request.actor, &AllowAll, request.comparison, paths)
                 .map_err(Error::Diff)
         },
+    )
+}
+
+/// The diff as one JSON object and a newline (`schema`, ADR-018), built on the hunk structure of
+/// the core (chapter 5):
+///
+/// - `old` and `new`: the sides, each an object with `commit` and `working_copy` (true for the
+///   working-copy commit); `old` is `null` when the working-copy commit has no parent.
+/// - `entry`: the entry of the snapshot that the diff saved first, or `null`.
+/// - `differs`: whether a file differs, the condition of `--exit-code`.
+/// - `files`: the files that differ, sorted by path, each with `path`, `old_exists`,
+///   `new_exists`, `conflict`, `content` (`text`, `binary`, `too_large`, or `other` for a kind
+///   that this version cannot show), and `hunks`, empty unless the content is `text`.
+/// - A hunk has `old_start` and `new_start`, the zero-based index of its first line on each
+///   side, `old_len` and `new_len`, and `lines`, its lines in order: each with `kind`
+///   (`context`, `delete`, or `insert`), `old` and `new` (the line numbers from 1, `null` on the
+///   side where the line is not), and `text`, the line as stored, with its line end.
+#[must_use]
+pub fn diff_json(diff: &Diff) -> String {
+    let files: Vec<String> = diff.files().iter().map(file_json).collect();
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"old\":{},\"new\":{},\"entry\":{},\"differs\":{},\
+         \"files\":[{}]}}\n",
+        diff.old_side().map_or_else(|| "null".to_owned(), side_json),
+        side_json(diff.new_side()),
+        json_number(diff.saved_entry()),
+        !diff.files().is_empty(),
+        files.join(",")
+    )
+}
+
+fn side_json(side: Side) -> String {
+    format!(
+        "{{\"commit\":{},\"working_copy\":{}}}",
+        quote(&side.commit().to_string()),
+        matches!(side, Side::WorkingCopy(_))
+    )
+}
+
+fn file_json(file: &FileDiff) -> String {
+    let (content, hunks) = match file.content() {
+        Content::Text(text) => (
+            "text",
+            text.hunks()
+                .iter()
+                .map(|hunk| hunk_json(text, hunk))
+                .collect(),
+        ),
+        Content::Binary => ("binary", Vec::new()),
+        Content::TooLarge => ("too_large", Vec::new()),
+        // A kind of content that this version does not know how to show.
+        _ => ("other", Vec::new()),
+    };
+    format!(
+        "{{\"path\":{},\"old_exists\":{},\"new_exists\":{},\"conflict\":{},\
+         \"content\":\"{content}\",\"hunks\":[{}]}}",
+        quote(file.path()),
+        file.old_exists(),
+        file.new_exists(),
+        file.conflict(),
+        hunks.join(",")
+    )
+}
+
+fn hunk_json(text: &TextDiff, hunk: &Hunk) -> String {
+    let (old_lines, new_lines) = (text.old_lines(), text.new_lines());
+    let lines: Vec<String> = hunk
+        .edits
+        .iter()
+        .map(|edit| {
+            let (kind, old, new, line) = match *edit {
+                Edit::Equal { old, new } => ("context", Some(old), Some(new), &old_lines[old]),
+                Edit::Delete { old } => ("delete", Some(old), None, &old_lines[old]),
+                Edit::Insert { new } => ("insert", None, Some(new), &new_lines[new]),
+            };
+            format!(
+                "{{\"kind\":\"{kind}\",\"old\":{},\"new\":{},\"text\":{}}}",
+                json_number(old.map(|index| index + 1)),
+                json_number(new.map(|index| index + 1)),
+                quote(line)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"old_start\":{},\"old_len\":{},\"new_start\":{},\"new_len\":{},\"lines\":[{}]}}",
+        hunk.old_start,
+        hunk.old_len,
+        hunk.new_start,
+        hunk.new_len,
+        lines.join(",")
     )
 }
 

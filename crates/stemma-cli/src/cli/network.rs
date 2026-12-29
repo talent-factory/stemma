@@ -18,11 +18,13 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
 use stemma_api as api;
+use stemma_api::list::{bound, Keep};
 pub(super) use stemma_api::network::{count, hub_of, moved_refs, NetworkError};
 use stemma_core::oplog::Entry;
 use stemma_core::refs::RefKind;
@@ -150,6 +152,10 @@ pub(super) struct RemoteListArgs {
         default_value = "."
     )]
     repository: PathBuf,
+
+    /// The number of remotes to list, the first ones by name; without it, every remote is listed
+    #[arg(short = 'n', long, value_name = "N")]
+    limit: Option<NonZeroUsize>,
 
     /// Write one JSON object per remote (ADR-018)
     #[arg(long)]
@@ -419,7 +425,12 @@ fn fingerprint_text(fingerprint: &KeyFingerprint, expected: bool) -> String {
 /// Lists the remotes, sorted by name: the name, the address, and the fingerprint of the pinned
 /// key (or `-`), and the CA file and the sign-in where they are set.
 fn remote_list(args: RemoteListArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    for remote in api::network::remote_list(&args.repository)? {
+    let remotes = bound(
+        api::network::remote_list(&args.repository)?,
+        args.limit,
+        Keep::First,
+    );
+    for remote in remotes.items {
         let text = if args.json {
             remote.json()
         } else {

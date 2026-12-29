@@ -10,8 +10,8 @@
 //! receipt of the hub; a pull request of this clone only keeps the local gate. Either way the
 //! worktree that has `main` checked out is brought to the new tip afterwards (STEMMA-261).
 //!
-//! None of these commands has `--json` yet: each has its result type, and its object comes with
-//! the slice that offers its tool (ADR-035, consequences).
+//! `pr list` has its JSON object ([`Listed::json`]); the other commands have their result types,
+//! and their objects come with the slice that offers their tools (ADR-035, consequences).
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use stemma_core::failure::FailureKind;
 use stemma_core::oplog::Entry;
 use stemma_core::policy::RiskLevel;
 use stemma_core::protocol::statement::StatementHash;
-use stemma_core::pull::{PullRequest, Recount};
+use stemma_core::pull::{NotCounted, PullRequest, PullState, Recount};
 use stemma_core::register::Mode;
 use stemma_core::remote::{RemoteAddress, RemoteName};
 use stemma_core::repository::{
@@ -32,6 +32,7 @@ use stemma_core::{Actor, AllowAll};
 use stemma_remote::HttpTransport;
 
 use crate::cause::of_push;
+use crate::json::{quote, JSON_SCHEMA};
 use crate::network::{connect, fetch_error, hub_address, read_public_key, NetworkError};
 use crate::push::{busy, push_failure, warn_anchor};
 use crate::review::{
@@ -794,6 +795,54 @@ pub struct Listed {
     /// The approvals that count for its head now, for an open pull request; `None` for one that
     /// has ended. A recount that fails is no failure of the list.
     pub approvals: Option<Result<Recount, PullError>>,
+}
+
+impl Listed {
+    /// The pull request as one JSON object and a newline (`schema`, ADR-018): `pull` (its number
+    /// in this clone), `id` (the hash of its opening), `branch`, `head`, `state` (`open`,
+    /// `closed`, or `merged`), `opener` (the actor line), `repository` (the repository of the hub
+    /// that the opening names, `null` for a pull request of this clone only), and `approvals`:
+    /// `null` for a pull request that has ended, otherwise an object with `count` (the approvals
+    /// that count for the head now), `void` (those that do not), `other_head` (those of them for
+    /// an older head), and `error` (`null`, or the text of a recount that failed, with the three
+    /// numbers `null`).
+    #[must_use]
+    pub fn json(&self) -> String {
+        let pull = &self.pull;
+        let state = match pull.state() {
+            PullState::Open => "open",
+            PullState::Closed { .. } => "closed",
+            PullState::Merged { .. } => "merged",
+        };
+        let approvals = match &self.approvals {
+            None => "null".to_owned(),
+            Some(Err(error)) => format!(
+                "{{\"count\":null,\"void\":null,\"other_head\":null,\"error\":{}}}",
+                quote(&error.to_string())
+            ),
+            Some(Ok(recount)) => format!(
+                "{{\"count\":{},\"void\":{},\"other_head\":{},\"error\":null}}",
+                recount.count(),
+                recount.void().len(),
+                recount
+                    .void()
+                    .iter()
+                    .filter(|(_, why)| matches!(why, NotCounted::OtherHead))
+                    .count()
+            ),
+        };
+        format!(
+            "{{\"schema\":{JSON_SCHEMA},\"pull\":{},\"id\":{},\"branch\":{},\"head\":{},\
+             \"state\":\"{state}\",\"opener\":{},\"repository\":{},\"approvals\":{approvals}}}\n",
+            pull.number(),
+            quote(&pull.id().to_string()),
+            quote(pull.branch().as_str()),
+            quote(&pull.head().to_string()),
+            quote(&pull.opener().to_string()),
+            pull.repository()
+                .map_or_else(|| "null".to_owned(), |id| quote(&id.to_string())),
+        )
+    }
 }
 
 /// The pull requests, in the order of their openings, with the approvals of the open ones. It

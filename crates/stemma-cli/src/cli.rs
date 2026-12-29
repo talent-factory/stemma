@@ -106,6 +106,7 @@ mod visibility;
 use crate::op_log::{self};
 use stemma_api as api;
 use stemma_api::anchor::Anchor;
+use stemma_api::list::{bound, Keep};
 use stemma_api::log::conflict_sides;
 use stemma_api::{actor, escape_path, mask_controls, short_id, TakenOverNote, ACTOR_ENV};
 use stemma_core::conflict::AnyCommit;
@@ -468,6 +469,15 @@ struct WorktreeListArgs {
         default_value = "."
     )]
     repository: PathBuf,
+
+    /// The number of worktrees to list, the main one first and then the first ones by name;
+    /// without it, every worktree is listed
+    #[arg(short = 'n', long, value_name = "N")]
+    limit: Option<NonZeroUsize>,
+
+    /// Write one JSON object per worktree instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -500,6 +510,11 @@ struct TagArgs {
     /// delete a tag unless the environment sets STEMMA_ACTOR
     #[arg(long, env = ACTOR_ENV, value_name = "ACTOR")]
     actor: Option<OsString>,
+
+    /// The number of tags to list, the first ones by name; without it, every tag is listed.
+    /// Only for the list
+    #[arg(short = 'n', long, value_name = "N", conflicts_with = "name")]
+    limit: Option<NonZeroUsize>,
 
     /// Write JSON objects instead of text (the schema of ADR-018)
     #[arg(long)]
@@ -551,6 +566,16 @@ struct BranchArgs {
     /// rename, or delete a branch unless the environment sets STEMMA_ACTOR
     #[arg(long, env = ACTOR_ENV, value_name = "ACTOR")]
     actor: Option<OsString>,
+
+    /// The number of branches to list, the first ones by name; without it, every branch is
+    /// listed. Only for the list
+    #[arg(short = 'n', long, value_name = "N", conflicts_with_all = ["name", "rename", "delete"])]
+    limit: Option<NonZeroUsize>,
+
+    /// Write one JSON object per branch instead of text (the schema of ADR-018). Only for the
+    /// list
+    #[arg(long, conflicts_with_all = ["name", "rename", "delete"])]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -671,6 +696,10 @@ struct OpVerifyArgs {
     /// The key file of the actor for the sign-in of a remote that asks for one, with `--hub`
     #[arg(long, value_name = "KEY_FILE", requires = "hub")]
     key: Option<PathBuf>,
+
+    /// Write one JSON object instead of text (the schema of ADR-018); not with `--hub` yet
+    #[arg(long, conflicts_with = "hub")]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1060,6 +1089,11 @@ struct DiffArgs {
     /// Shift (Option in iTerm2)
     #[arg(long)]
     tui: bool,
+
+    /// Write the diff as one JSON object instead of text (the schema of ADR-018), with the hunks
+    /// and their lines
+    #[arg(long, conflicts_with = "tui")]
+    json: bool,
 
     /// The commits to compare, by identifier (`b3:` and 64 hexadecimal digits), then the files
     /// and directories to show. No commit compares the working copy with its parent, one compares
@@ -1828,7 +1862,23 @@ fn worktree_remove(args: WorktreeRemoveArgs, out: &mut dyn Write) -> Result<(), 
 /// `(detached <short id>)`), and the owner, in columns padded to the longest value. The command only
 /// reads.
 fn worktree_list(args: WorktreeListArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let rows: Vec<[String; 4]> = api::worktree::list(&args.repository)?
+    let worktrees = bound(
+        api::worktree::list(&args.repository)?,
+        args.limit,
+        Keep::First,
+    )
+    .items;
+    if args.json {
+        for info in &worktrees {
+            match out.write_all(api::worktree::json(info).as_bytes()) {
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
+                Err(source) => return Err(CliError::WorktreeWrite(source)),
+                Ok(()) => {}
+            }
+        }
+        return Ok(());
+    }
+    let rows: Vec<[String; 4]> = worktrees
         .into_iter()
         .map(|info| {
             let branch = match &info.head {
@@ -3124,6 +3174,13 @@ fn verify_op_log(args: OpVerifyArgs, out: &mut dyn Write) -> Result<(), CliError
         hub: args.hub,
         key: args.key,
     })?;
+    if args.json {
+        return match out.write_all(verified.json().as_bytes()) {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            Err(source) => Err(CliError::VerifyOutput(source)),
+            Ok(()) => Ok(()),
+        };
+    }
     let mut text = format!("Checked {} entries of the operation log", verified.entries);
     match verified.chain_start {
         Some(1) => text.push_str(": the hash chain holds.\n"),
@@ -3350,7 +3407,7 @@ fn reserved(prefix: &'static str, name: &BranchName) -> CliError {
 /// at another, because a tag never moves: a tag that was set wrongly is deleted and set again.
 fn tag(args: TagArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let Some(name) = args.name else {
-        return list_tags(&args.repository, args.json, out);
+        return list_tags(&args.repository, args.limit, args.json, out);
     };
     let actor = actor(args.actor)?;
     if args.delete {
@@ -3399,9 +3456,14 @@ fn tag(args: TagArgs, out: &mut dyn Write) -> Result<(), CliError> {
     }
 }
 
-/// Lists the tags with their commits, sorted by name.
-fn list_tags(dir: &Path, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
-    for tag in api::tag::tags(dir)? {
+/// Lists the tags with their commits, sorted by name; with a limit, the first ones.
+fn list_tags(
+    dir: &Path,
+    limit: Option<NonZeroUsize>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
+    for tag in bound(api::tag::tags(dir)?, limit, Keep::First).items {
         let text = if json {
             tag.json()
         } else {
@@ -3457,7 +3519,7 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
         return finish_branch(&text, &format!("{old} to {new}, at {tip}"), out);
     }
     let Some(name) = args.name else {
-        return list_branches(&args.repository, out);
+        return list_branches(&args.repository, args.limit, args.json, out);
     };
     let start = api::branch::create(&api::branch::BranchRequest {
         actor: actor(args.actor)?,
@@ -3488,9 +3550,16 @@ fn finish_branch(text: &str, made: &str, out: &mut dyn Write) -> Result<(), CliE
 /// Lists the branches, sorted by name, one line each: `*` for the branch of HEAD and a space for
 /// the others, the name, the short ID of the commit, and the first line of its message. A detached
 /// HEAD is a first line `(detached <short id>)`, in the place of a name, for the commit that HEAD
-/// names. The names are padded to the longest one.
-fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
-    let branches = api::branch::list(dir)?;
+/// names. The names are padded to the longest one. With a limit, the first rows are listed; with
+/// `json`, one object per row.
+fn list_branches(
+    dir: &Path,
+    limit: Option<NonZeroUsize>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
+    let mut branches = api::branch::list(dir)?;
+    branches.rows = bound(std::mem::take(&mut branches.rows), limit, Keep::First).items;
     let label = |row: &api::branch::Listed| match &row.name {
         Some(name) => name.to_string(),
         None => format!("(detached {})", short_id(row.commit)),
@@ -3503,14 +3572,18 @@ fn list_branches(dir: &Path, out: &mut dyn Write) -> Result<(), CliError> {
         .unwrap_or(0);
     for row in &branches.rows {
         let label = label(row);
-        let message = branches.message(row.commit)?;
-        let subject = mask_controls(message.lines().next().unwrap_or(""));
-        let text = format!(
-            "{} {label:<width$} {} {subject}",
-            if row.current { '*' } else { ' ' },
-            short_id(row.commit)
-        );
-        let text = format!("{}\n", text.trim_end());
+        let text = if json {
+            branches.json(row)?
+        } else {
+            let message = branches.message(row.commit)?;
+            let subject = mask_controls(message.lines().next().unwrap_or(""));
+            let text = format!(
+                "{} {label:<width$} {} {subject}",
+                if row.current { '*' } else { ' ' },
+                short_id(row.commit)
+            );
+            format!("{}\n", text.trim_end())
+        };
         match out.write_all(text.as_bytes()) {
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
             Err(source) => {
@@ -3628,8 +3701,13 @@ fn diff(args: DiffArgs, out: &mut dyn Write) -> Result<ExitCode, CliError> {
     }
     // A terminal gets colour and a pager; a pipe or a file gets plain text for scripts. Windows
     // gets plain text for now: the console needs escape processing and a shell for the pager.
-    let terminal = cfg!(unix) && io::stdout().is_terminal();
-    let text = diff_text(&result, terminal);
+    // The JSON object goes out as it is, without a pager.
+    let terminal = !args.json && cfg!(unix) && io::stdout().is_terminal();
+    let text = if args.json {
+        api::track::diff_json(&result)
+    } else {
+        diff_text(&result, terminal)
+    };
     let written = if terminal {
         write_paged(&text, out)
     } else {
