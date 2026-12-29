@@ -169,6 +169,9 @@ pub struct Called<T, E> {
     /// changed nothing keeps its own code, and this is only part of its message
     /// ([`Error::CallLog`]), which the caller has to show with the failure.
     pub unrecorded: Option<Error>,
+    /// A warning that belongs to the answer: the limits of the policy could not be read, so the
+    /// defaults held for this call (ADR-038, decision 6). The caller shows it with the answer.
+    pub warning: Option<String>,
 }
 
 impl<T, E> Called<T, E> {
@@ -227,10 +230,13 @@ impl CallWriter {
     /// refuses the call with code 5, a failure of the storage with code 1, and the operation does
     /// not run, also for a write. Then the calls of the actor are counted against the limits
     /// (ADR-038, decision 2): a call over a limit writes its entry with code 6 and the line
-    /// `limited`, and is refused with [`Error::Limited`] without running. After the operation, and before the answer, the entry is written
-    /// with the arguments of the request, the code that `code` gives for the outcome, the
-    /// duration, and the numbers of the entries of the operation log that the operation wrote,
-    /// as the core reports them ([`capture_written`]).
+    /// `limited`, and is refused with [`Error::Limited`] without running. Damage that the count
+    /// finds in the entries of the window refuses the call as well ([`Error::LimitCount`]).
+    ///
+    /// After the operation, and before the answer, the entry is written with the arguments of the
+    /// request, the code that `code` gives for the outcome, the duration, and the numbers of the
+    /// entries of the operation log that the operation wrote, as the core reports them
+    /// ([`capture_written`]).
     ///
     /// If the entry cannot be written although the check passed: an operation that changed
     /// something is answered with its result or failure and code 3 ([`Called::unrecorded`]); it
@@ -242,8 +248,9 @@ impl CallWriter {
     ///
     /// # Errors
     ///
-    /// [`Error::CallLog`] if the check fails, if the call log cannot be read for the count, or if
-    /// the entry of a read cannot be written, and [`Error::Limited`] for a call over a limit.
+    /// [`Error::CallLog`] if the check fails or the entry of a read cannot be written,
+    /// [`Error::LimitCount`] if the call log cannot be read for the count, and
+    /// [`Error::Limited`] for a call over a limit.
     pub fn call<R: Recorded, T, E: Failed>(
         &self,
         request: &R,
@@ -252,7 +259,8 @@ impl CallWriter {
     ) -> Result<Called<T, E>, Error> {
         let start = Instant::now();
         self.log.check().map_err(Error::CallLog)?;
-        if let Some(exceeded) = self.exceeded(R::OPERATION)? {
+        let (exceeded, warning) = self.exceeded(R::OPERATION)?;
+        if let Some(exceeded) = exceeded {
             let limited = Some(Limited::Local(exceeded.limit()));
             let recorded =
                 arguments_of(request)
@@ -272,6 +280,7 @@ impl CallWriter {
             return Err(Error::Limited {
                 exceeded,
                 unrecorded,
+                warning,
             });
         }
         let (result, written) = capture_written(|| run(request));
@@ -298,6 +307,7 @@ impl CallWriter {
                 return Ok(Called {
                     result,
                     unrecorded: None,
+                    warning,
                 })
             }
             // The entry is in place, with the code of this answer; only its flush is not known.
@@ -310,6 +320,7 @@ impl CallWriter {
                 return Ok(Called {
                     result,
                     unrecorded: None,
+                    warning,
                 });
             }
             Err(error) => error,
@@ -318,6 +329,7 @@ impl CallWriter {
             return Ok(Called {
                 result,
                 unrecorded: Some(Error::CallNotRecorded(error)),
+                warning,
             });
         }
         match result {
@@ -325,6 +337,7 @@ impl CallWriter {
             Err(failure) => Ok(Called {
                 result: Err(failure),
                 unrecorded: Some(Error::CallLog(error)),
+                warning,
             }),
         }
     }
@@ -342,45 +355,50 @@ impl CallWriter {
     }
 
     /// The limit that a call of `operation` by the actor of the writer would exceed now, counted
-    /// from the call log back to the start of the longest window (ADR-038, decision 2).
-    fn exceeded(&self, operation: &str) -> Result<Option<Exceeded>, Error> {
-        let limits = self.limits();
+    /// from the call log back to the start of the longest window (ADR-038, decision 2), and the
+    /// warning if the limits of the policy could not be read.
+    fn exceeded(&self, operation: &str) -> Result<(Option<Exceeded>, Option<String>), Error> {
+        let (limits, warning) = self.limits();
         let now = now();
         let after = now.saturating_sub(i64::from(limits.longest().seconds()));
-        let entries = self.log.recent(after).map_err(Error::CallLog)?;
+        let entries = match self.log.recent(after) {
+            Ok(entries) => entries,
+            Err(error) => return Err(Error::LimitCount { error, warning }),
+        };
         let class = if is_write(operation) {
             Class::Writes
         } else {
             Class::Calls
         };
-        Ok(limit::exceeded(
+        let exceeded = limit::exceeded(
             &limits,
             &self.origin.actor,
             class,
             now,
             &entries,
             |operation| is_write(operation.as_str()),
-        ))
+        );
+        Ok((exceeded, warning))
     }
 
     /// The limits of the policy of the base commit, read for every call (ADR-038, decision 6). A
-    /// policy that cannot be read leaves the defaults in force, with a warning on the standard
-    /// error stream: the limit of an actor is never off, and a read is not refused for a policy
-    /// that only the operations that it judges need.
-    fn limits(&self) -> Limits {
+    /// policy that cannot be read leaves the defaults in force, with a warning that the answer
+    /// carries: the limit of an actor is never off, and a read is not refused for a policy that
+    /// only the operations that it judges need.
+    fn limits(&self) -> (Limits, Option<String>) {
         let read = Repository::discover(&self.dir)
             .map_err(|error| error.to_string())
             .and_then(|found| found.repository.limits().map_err(|error| error.to_string()));
-        read.unwrap_or_else(|error| {
-            // A warning that cannot be written is dropped on purpose, the answer does not depend
-            // on it.
-            let _ = writeln!(
-                io::stderr(),
-                "stemma: warning: the limits of the policy cannot be read, so the defaults hold: \
-                 {error}"
-            );
-            Limits::default()
-        })
+        match read {
+            Ok(limits) => (limits, None),
+            Err(error) => (
+                Limits::default(),
+                Some(format!(
+                    "warning: the limits of the policy cannot be read, so the defaults hold: \
+                     {error}"
+                )),
+            ),
+        }
     }
 
     fn append(
@@ -1096,11 +1114,63 @@ mod tests {
         );
         assert!(last.oplog().is_empty());
         assert_eq!(last.arguments().len(), 1);
+        let line = op_calls::json(last);
+        assert!(
+            line.contains("\"code\":6,\"limited\":\"actor writes 30 minute\",\"duration_ms\":"),
+            "{line}"
+        );
+        let passed = op_calls::json(&all[all.len() - 2]);
+        assert!(passed.contains("\"limited\":null,"), "{passed}");
         // A read passes: the writes do not limit it, and 120 calls are far.
         let read = writer
             .call(&log_request(&dir), plain, history::log)
             .unwrap();
         assert_eq!(read.code(plain), 0);
+    }
+
+    #[test]
+    fn damage_in_the_window_refuses_the_call_without_an_entry() {
+        let dir = repository();
+        let writer = writer(&dir);
+        for _ in 0..4 {
+            let read = writer
+                .call(&log_request(&dir), plain, history::log)
+                .unwrap();
+            assert_eq!(read.code(plain), 0);
+        }
+        // The second entry is changed; the check before the call reads the tip and its link to
+        // the third entry, so it passes, and only the count meets the broken link.
+        let path = dir
+            .0
+            .join(".stemma")
+            .join("calls")
+            .join(format!("{:012}", 2));
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replacen("operation log", "operation status", 1)).unwrap();
+        let calls = dir.0.join(".stemma").join("calls");
+        let files = || fs::read_dir(&calls).unwrap().count();
+        let before = (
+            files(),
+            format!("{:?}", history::log(&log_request(&dir)).unwrap()),
+        );
+        let refused = writer
+            .call(&commit_request(&dir), commit_code, commit::commit)
+            .unwrap_err();
+        assert!(matches!(refused, Error::LimitCount { .. }), "{refused}");
+        assert_eq!(refused.code(), 5);
+        assert_eq!(refused.limit(), None);
+        assert!(
+            refused.to_string().contains("stemma op prune-calls"),
+            "{refused}"
+        );
+        // No entry was written, and the operation did not run.
+        assert_eq!(
+            (
+                files(),
+                format!("{:?}", history::log(&log_request(&dir)).unwrap())
+            ),
+            before
+        );
     }
 
     fn plain<T>(result: &Result<T, Error>) -> u8 {
@@ -1148,7 +1218,7 @@ mod tests {
     fn a_policy_that_cannot_be_read_leaves_the_defaults() {
         let dir = repository();
         let writer = writer(&dir);
-        assert_eq!(writer.limits(), Limits::default());
+        assert_eq!(writer.limits(), (Limits::default(), None));
         let repository = Repository::open(&dir.0).unwrap();
         fs::write(
             dir.0.join(".stemma-policy"),
@@ -1160,13 +1230,16 @@ mod tests {
             .unwrap();
         let _policy = repository.commit("policy", &agent(), &AllowAll).unwrap();
         // A changed limit acts from the next request.
-        assert!(writer
-            .limits()
+        let (limits, warning) = writer.limits();
+        assert_eq!(warning, None);
+        assert!(limits
             .iter()
             .any(|limit| limit.to_string() == "actor calls 5 minute"));
         fs::write(dir.0.join(".stemma-policy"), "stemma-policy 9\n").unwrap();
         let _broken = repository.commit("broken", &agent(), &AllowAll).unwrap();
-        assert_eq!(writer.limits(), Limits::default());
+        let (limits, warning) = writer.limits();
+        assert_eq!(limits, Limits::default());
+        assert!(warning.is_some_and(|warning| warning.contains("the defaults hold")));
     }
 
     #[test]

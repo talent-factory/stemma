@@ -32,7 +32,7 @@ the envelope of `stemma-mcp`. The slice reads four points more closely:
   adds it before a release carried the call log; no released program reads an entry.
 - The policy is the file of the tip of `main`, in both modes. Without `main`, without a file, or
   with a file that cannot be read or does not parse, the defaults hold; in the last case the
-  server writes a warning on its standard error stream. A read is not refused for a policy that
+  message of the answer carries a warning. A read is not refused for a policy that
   only the operations it judges need, and the limit of an actor is never off.
 - A call whose arguments do not match its tool (code 2) writes its entry, which counts, but is
   not checked against the limit, as it runs no operation.

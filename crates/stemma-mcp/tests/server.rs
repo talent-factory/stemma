@@ -711,8 +711,8 @@ fn a_call_over_the_limit_is_code_6_with_the_field_limit_and_two_processes_count_
     assert!(first
         .iter()
         .all(|answer| envelope(answer)["code"] == json!(0)));
-    // A second process of the same actor counts on: the third call passes, the fourth and the
-    // fifth are refused, and the refused ones do not count.
+    // A second process of the same actor counts on: the third call passes, and the fourth and
+    // the fifth are refused.
     let second = answers(&serve(
         dir.path(),
         AGENT,

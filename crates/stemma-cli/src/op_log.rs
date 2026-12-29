@@ -34,9 +34,10 @@ pub(crate) fn stubs_text(stubs: &[(u64, u64)]) -> String {
 
 /// An entry of the call log for a person (ADR-037): a line with the number, the time, the actor,
 /// the operation, the exit code, and the duration; an indented line with the process, the
-/// binding, the worktree of a linked one, and the limit that the call met (ADR-038); a line with the arguments that were given, a value
-/// that is not recorded as `-`; and a line with the entries of the operation log that the call
-/// wrote. The last two are left out when they are empty.
+/// binding, the worktree of a linked one, and the limit that the call met (ADR-038); a line with
+/// the arguments that were given, a value that is not recorded as `-`; and a line with the
+/// entries of the operation log that the call wrote. The last two are left out when they are
+/// empty.
 pub(crate) fn call_text(entry: &CallEntry) -> String {
     let mut out = format!(
         "{}  {}  {}  {}  code {}  {} ms\n    process {}  binding {}",

@@ -363,13 +363,18 @@ mod tests {
 
     /// Puts a commit with these files on `main`.
     fn land(repository: &Repository, files: &[(&str, &str)]) -> CommitId {
+        land_on(repository, "main", files)
+    }
+
+    /// Puts a commit with these files on the branch, after its tip or the working-copy commit.
+    fn land_on(repository: &Repository, branch: &str, files: &[(&str, &str)]) -> CommitId {
         let mut index = Index::new();
         for (path, text) in files {
             let blob = repository.objects().put_blob(&Blob::new(*text)).unwrap();
             index.insert(*path, FileMode::File, blob).unwrap();
         }
         let tree = index.write_tree(repository.objects()).unwrap();
-        let main = name("main");
+        let main = name(branch);
         let before = repository.refs().branch(&main).unwrap();
         let parent = before.unwrap_or_else(|| repository.refs().working_copy().unwrap());
         let commit = repository
@@ -397,6 +402,30 @@ mod tests {
             )
             .unwrap();
         commit
+    }
+
+    #[test]
+    fn the_limits_come_from_the_tip_of_main_alone() {
+        use crate::limit::{Limit, Limits};
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        // Without `main`, and without a policy file on it, the defaults hold.
+        assert_eq!(repository.limits().unwrap(), Limits::default());
+        land(&repository, &[("x.txt", "x\n")]);
+        assert_eq!(repository.limits().unwrap(), Limits::default());
+        let lowered = "stemma-policy 3\nlimit actor calls 5 minute\n";
+        land(&repository, &[(".stemma-policy", lowered)]);
+        let expected = Limits::with([Limit::parse("actor calls 5 minute").unwrap()]);
+        assert_eq!(repository.limits().unwrap(), expected);
+        // A raised limit on another branch or in the working directory counts for nothing: an
+        // agent cannot raise its own limit.
+        let raised = "stemma-policy 3\nlimit actor calls 9999 minute\n";
+        land_on(&repository, "feature", &[(".stemma-policy", raised)]);
+        std::fs::write(dir.path().join(".stemma-policy"), raised).unwrap();
+        assert_eq!(repository.limits().unwrap(), expected);
+        // A file on `main` that does not parse is an error, which the caller decides about.
+        land(&repository, &[(".stemma-policy", "stemma-policy 9\n")]);
+        assert!(matches!(repository.limits(), Err(PolicyError::Invalid(_))));
     }
 
     #[test]

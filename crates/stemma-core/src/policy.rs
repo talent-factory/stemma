@@ -549,8 +549,13 @@ impl Policy {
                     return Err(PolicyProblem::Usage(LIMIT_FORM));
                 };
                 let count = read_number(count).ok_or(PolicyProblem::BadNumber(count.to_owned()))?;
-                let limit = Limit::new(scope, class, count, window)
-                    .ok_or(PolicyProblem::LimitOutOfBounds { count, window })?;
+                let limit = Limit::new(scope, class, count, window).ok_or(
+                    PolicyProblem::LimitOutOfBounds {
+                        class,
+                        count,
+                        window,
+                    },
+                )?;
                 if self.version < 2 {
                     return Err(PolicyProblem::NeedsVersion {
                         line: LIMIT,
@@ -1109,6 +1114,8 @@ pub enum PolicyProblem {
     },
     /// The count of a `limit` line outside of the bounds of its window.
     LimitOutOfBounds {
+        /// The class of the line.
+        class: Class,
         /// The count as written.
         count: u32,
         /// The window of the line.
@@ -1218,9 +1225,14 @@ impl fmt::Display for PolicyProblem {
                 "`weakened-level {level}`: a change that weakens tests has level {WEAKENED_LEVEL} \
                  at least, and a policy cannot lower that"
             ),
-            Self::LimitOutOfBounds { count, window } => write!(
+            Self::LimitOutOfBounds {
+                class,
+                count,
+                window,
+            } => write!(
                 f,
-                "`{count}` calls per {}: a limit is 1 to {} per {}",
+                "`{count}` {} per {}: a limit is 1 to {} per {}",
+                class.word(),
                 window.word(),
                 window.max_count(),
                 window.word()
@@ -2316,7 +2328,7 @@ mod tests {
     fn a_limit_line_outside_its_bounds_or_form_is_refused() {
         assert_eq!(
             message("stemma-policy 3\nlimit actor writes 0 minute\n"),
-            "line 2: `0` calls per minute: a limit is 1 to 10000 per minute"
+            "line 2: `0` writes per minute: a limit is 1 to 10000 per minute"
         );
         assert_eq!(
             message("stemma-policy 3\nlimit actor calls 10001 minute\n"),
@@ -2324,7 +2336,7 @@ mod tests {
         );
         assert_eq!(
             message("stemma-policy 3\nlimit sponsor writes 100001 hour\n"),
-            "line 2: `100001` calls per hour: a limit is 1 to 100000 per hour"
+            "line 2: `100001` writes per hour: a limit is 1 to 100000 per hour"
         );
         for line in [
             "limit actor writes 30",

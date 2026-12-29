@@ -664,6 +664,9 @@ fn answer<T, E: Failure>(
     if let Some(unrecorded) = &called.unrecorded {
         envelope.say(unrecorded);
     }
+    if let Some(warning) = &called.warning {
+        envelope.say(warning);
+    }
     envelope
 }
 
@@ -693,8 +696,13 @@ impl Envelope {
         }
     }
 
-    /// The field `limit` for a failure that met a limit: the local one or that of a hub.
+    /// The field `limit` for a failure that met a limit: the local one or that of a hub. It
+    /// stands with code 6 only (ADR-038, decision 7): a call that changed something and whose
+    /// entry failed is code 3, and its envelope carries no `limit`.
     fn limit(&mut self, error: &Error) {
+        if self.code != 6 {
+            return;
+        }
         if let Some(limit) = error.limit() {
             match serde_json::from_str(&limit.json()) {
                 Ok(value) => self.limit = Some(value),
@@ -791,7 +799,7 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
 
-    use stemma_api::calls::Called;
+    use stemma_api::calls::{is_write, Called};
     use stemma_core::calls::CallLogError;
     use stemma_core::refs::{LockHolder, RefError};
     use stemma_core::repository::UpdateError;
@@ -803,6 +811,7 @@ mod tests {
         let called: Called<(), Error> = Called {
             result: Err(locked()),
             unrecorded: Some(unrecorded),
+            warning: None,
         };
         answer(Ok(called), plain_code, |(), _| {}).value()
     }
@@ -843,5 +852,22 @@ mod tests {
         assert_eq!(value["code"], json!(6), "{value}");
         assert_eq!(value["cause"]["kind"], json!("locked"), "{value}");
         assert!(value["message"].as_str().unwrap().starts_with("stemma: "));
+    }
+
+    #[test]
+    fn every_tool_is_counted_in_the_class_of_adr_038() {
+        for tool in Tool::ALL {
+            // `status` is a read of ADR-038, though it takes a snapshot and so has no
+            // `readOnlyHint`; `commit` is the one write among the tools.
+            assert_eq!(
+                is_write(tool.operation()),
+                tool == Tool::Commit,
+                "{}",
+                tool.name()
+            );
+            if tool.read_only() {
+                assert!(!is_write(tool.operation()), "{}", tool.name());
+            }
+        }
     }
 }

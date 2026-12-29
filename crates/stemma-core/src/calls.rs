@@ -1289,7 +1289,9 @@ impl FsCallLog {
     /// The entries from the last one backwards, newest first, down to the first entry whose time
     /// is `after` or earlier, which is read but not returned: the entries that a limit counts
     /// (ADR-038, decision 2), with `after` the start of its longest window. An entry whose time
-    /// lies after a later one, as after a clock that was set back, does not end the reading. Each
+    /// lies after `after` does not end the reading, also one that lies after the time of the
+    /// check, as after a clock that was set back; the first entry at `after` or earlier does, even
+    /// if an older entry has a later time. Each
     /// entry read has to link to the one before it, as for [`entries`](Self::entries); the
     /// reading ends at the first entry of the log. It takes no lock, and it reads the log once
     /// more if it finds damage, as a prune may remove entries while it reads.
@@ -1322,11 +1324,19 @@ impl FsCallLog {
             later = Some(entry.clone());
             entries.push(entry);
         }
-        // The reading reached the first entry of the log.
-        if let (Some(start), Some(first)) = (&start, entries.last()) {
-            if first.hash() != start.hash {
+        // The reading reached the first entry of the log: the one that the start names, or entry 1,
+        // which names no entry before it.
+        match (&start, entries.last()) {
+            (Some(start), Some(first)) if first.hash() != start.hash => {
                 return Err(self.start_mismatch(first.number));
             }
+            (None, Some(first)) if first.previous.is_some() => {
+                return Err(CallLogError::BrokenLink {
+                    path: self.path_of(first.number),
+                    number: first.number,
+                });
+            }
+            _ => {}
         }
         Ok(entries)
     }
@@ -2278,7 +2288,10 @@ mod tests {
         };
         // Newest first; the entry at 200 ends the reading and is not returned.
         assert_eq!(times(200), [400, 250, 300]);
-        // An entry earlier than a later one (250 after 300) does not end the reading.
+        // The reading ends at the first entry, newest first, whose time is `after` or earlier,
+        // even if an entry before it is later (300 before 250): the times of the entries grow
+        // with their numbers as far as the clock does, and a brake that misses an entry errs
+        // towards letting a call through.
         assert_eq!(times(260), [400]);
         assert_eq!(times(0), [400, 250, 300, 200, 100]);
         // After a prune, the reading ends at the first kept entry.

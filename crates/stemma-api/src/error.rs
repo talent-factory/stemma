@@ -196,6 +196,17 @@ pub enum Error {
         exceeded: Exceeded,
         /// The failure to write the entry of the refused call, if it failed.
         unrecorded: Option<CallLogError>,
+        /// The warning that the limits of the policy could not be read, so the defaults held.
+        warning: Option<String>,
+    },
+    /// The call log could not be read to count the calls against the limits (ADR-038,
+    /// decision 2): code 5 for damage in the entries of the window, 1 otherwise. The operation
+    /// did not run.
+    LimitCount {
+        /// Why the call log could not be read.
+        error: CallLogError,
+        /// The warning that the limits of the policy could not be read, so the defaults held.
+        warning: Option<String>,
     },
 }
 
@@ -398,6 +409,7 @@ impl Error {
             Self::OpLog(error) => by_kind(error.kind()),
             Self::CallLog(error) => by_kind(error.kind()),
             Self::Limited { .. } => 6,
+            Self::LimitCount { error, .. } => by_kind(error.kind()),
             Self::PruneCalls(error) => by_kind(error.kind()),
             Self::OpLogUnchecked { .. } => by_kind(FailureKind::Damaged),
             Self::OpLogRefs(error) => by_kind(error.kind()),
@@ -510,6 +522,7 @@ impl fmt::Display for Error {
             Self::Limited {
                 exceeded,
                 unrecorded,
+                warning,
             } => {
                 exceeded.fmt(f)?;
                 if let Some(error) = unrecorded {
@@ -517,6 +530,27 @@ impl fmt::Display for Error {
                         f,
                         "; the refused call was not recorded in the call log: {error}"
                     )?;
+                }
+                if let Some(warning) = warning {
+                    write!(f, "\nstemma: {warning}")?;
+                }
+                Ok(())
+            }
+            Self::LimitCount { error, warning } => {
+                write!(
+                    f,
+                    "the call log cannot be read to count the calls against the limit per actor \
+                     (ADR-038), so the call did not run: {error}"
+                )?;
+                if error.kind() == FailureKind::Damaged {
+                    write!(
+                        f,
+                        "; `stemma op calls` shows the damage, and a human repairs it or prunes \
+                         the log with `stemma op prune-calls`"
+                    )?;
+                }
+                if let Some(warning) = warning {
+                    write!(f, "\nstemma: {warning}")?;
                 }
                 Ok(())
             }
