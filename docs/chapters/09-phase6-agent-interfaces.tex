@@ -637,9 +637,9 @@ Ein Fehlschlag mit Exit-Code 3, nach dem schon ein Zeiger bewegt ist, trägt kei
 auch wenn eine Sperre dahinter steht.
 Die Schicht findet die Ursache hinter den Fehlern, in die der Kern sie verpackt,
 so wie sie die Art eines Fehlschlags findet;
-beim veralteten Ref-Update eines Hubs liest sie den erwarteten Stand
-vor dem Push aus der Remote-Referenz des Klons, aus der der Kern das Ref-Update baut,
-damit ein Fetch während des Pushs ihn nicht ändert.
+beim veralteten Ref-Update eines Hubs reicht ihr der Kern die Bewegungen,
+die das Ref-Update sandte, mit der Antwort des Hubs,
+sodass ein Fetch während des Pushs den erwarteten Stand nicht ändert.
 Die Felder jeder Art nennt \in{Anhang}[chap:cli].
 \in{Tabelle}[tab:causes] nennt die Arten und den Schritt,
 den die Beschreibung des Werkzeugs dem Agenten empfiehlt;

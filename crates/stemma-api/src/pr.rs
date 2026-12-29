@@ -729,10 +729,8 @@ pub fn remote_merge_error(
         RemoteMergeError::Fetch(inner) => fetch_error(*inner, remote, address, transport)
             .reworded(|text| format!("the fetch before the merge failed: {text}"))
             .into(),
-        // The gate fetched before its push, so the remote references are no longer those of
-        // a read before it: a stale answer has no cause here (`of_push` without `sent`).
         RemoteMergeError::Push(inner) => push_failure(message, &inner, remote, address, transport)
-            .with_cause(of_push(&inner, None, remote))
+            .with_cause(of_push(&inner, remote))
             .into(),
         RemoteMergeError::Unknown(_) if busy(transport) => NetworkError::of_kind(
             format!(
@@ -854,16 +852,18 @@ mod tests {
         })
     }
 
-    /// A refusal of the hub keeps its cause through the merge; a stale answer has none, as the
-    /// gate fetched before it pushed.
+    /// A refusal of the hub keeps its cause through the merge, and a stale answer names what the
+    /// update sent. The gate of the core starts another attempt after a stale answer instead
+    /// (`gate-contended` in the end); the stale half guards a gate that passes it on.
     #[test]
     fn a_refused_push_of_a_merge_with_a_hub_keeps_its_cause() {
-        use stemma_core::protocol::record::{Stale, StaleReference};
         use stemma_core::protocol::refusal::{
             RefusalReason, Refused, RefusedReference, RefusedReferences,
         };
         use stemma_core::protocol::ErrorMessage;
         use stemma_core::register::Identity;
+
+        use crate::cause::tests::{commit, hash, stale_json, stale_push};
 
         let merge = |error: PushError| {
             remote_merge_error(
@@ -891,13 +891,14 @@ mod tests {
             refused.failure_cause().map(|cause| cause.kind()),
             Some("lease-held")
         );
-        let stale = Stale::try_new(vec![StaleReference {
-            name: "heads/main".parse().unwrap(),
-            entry: None,
-            commit: None,
-        }])
-        .unwrap();
-        assert_eq!(merge(PushError::Stale(stale)).failure_cause(), None);
+        let (old, found) = (commit(1), commit(2));
+        let (previous, entry) = (hash("ab"), hash("cd"));
+        let stale = merge(stale_push(old, previous, found, entry));
+        assert_eq!(stale.code(), 1);
+        assert_eq!(
+            stale.failure_cause().unwrap().json(),
+            stale_json(old, previous, found, entry)
+        );
     }
 
     #[test]

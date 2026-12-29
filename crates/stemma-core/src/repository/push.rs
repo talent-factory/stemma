@@ -669,7 +669,10 @@ fn send(
             Ok(receipt)
         }
         Answer::Error(body) => Err(match fetch::refused(body) {
-            FetchError::Refused(ErrorMessage::Stale(stale)) => PushError::Stale(stale),
+            FetchError::Refused(ErrorMessage::Stale(stale)) => PushError::Stale {
+                stale,
+                sent: update.payload().moves().to_vec(),
+            },
             FetchError::Refused(message) => PushError::Refused(message),
             other => PushError::Answer(Box::new(other)),
         }),
@@ -824,9 +827,19 @@ pub enum PushError {
     /// Whether the hub accepted the update is not known; a fetch says it.
     Receipt(ReceiptError),
     /// The update is stale: a reference on the hub is no longer in the state that the remote
-    /// reference names. Carries the state of each stale reference on the hub; a fetch brings
-    /// it, and the actor decides what to push then.
-    Stale(Stale),
+    /// reference names. Carries the state of each stale reference on the hub and the moves that
+    /// the update sent; a fetch brings the state of the hub, and the actor decides what to push
+    /// then.
+    Stale {
+        /// The state of each stale reference on the hub.
+        stale: Stale,
+        /// Every move of the update, as it was signed, also those of names that the hub did not
+        /// find stale; a stale reference is matched to its move by name. The `old` and the
+        /// `previous` of a move are what the update expected (ADR-039, decision 3). A fetch that
+        /// moved the remote references of the clone while the update was on its way does not
+        /// change them.
+        sent: Vec<Move>,
+    },
     /// The hub answered an error: a refusal of the register, the policy, the write ownership,
     /// or the gate, a refusal for want of objects after the second upload, or an error of the
     /// protocol.
@@ -904,7 +917,7 @@ impl PushError {
             | Self::TooLarge { .. }
             | Self::Unreadable(_)
             | Self::Receipt(_)
-            | Self::Stale(_)
+            | Self::Stale { .. }
             | Self::Refused(_)
             | Self::RemoteChanged(_) => None,
         }
@@ -944,7 +957,7 @@ impl fmt::Display for PushError {
                 f.write_str("; whether the hub accepted the push is not known, a fetch says it")
             }
             Self::Answer(error) => error.fmt(f),
-            Self::Stale(stale) => write!(f, "{stale}; nothing moved, fetch first"),
+            Self::Stale { stale, .. } => write!(f, "{stale}; nothing moved, fetch first"),
             Self::Refused(message) => write!(f, "the hub refused: {message}"),
             Self::RemoteChanged(name) => write!(
                 f,
@@ -981,7 +994,7 @@ impl Error for PushError {
             | Self::Duplicate(_)
             | Self::TooLarge { .. }
             | Self::Receipt(_)
-            | Self::Stale(_)
+            | Self::Stale { .. }
             | Self::Refused(_)
             | Self::RemoteChanged(_) => None,
         }

@@ -41,7 +41,7 @@ use stemma_core::signature::SshKeygen;
 use stemma_core::{Actor, AllowAll};
 use stemma_remote::{HttpTransport, Status};
 
-use crate::cause::{of_push, sent};
+use crate::cause::of_push;
 use crate::json::{json_or_null, quote, JSON_SCHEMA};
 use crate::mask_controls;
 use crate::network::{
@@ -107,7 +107,6 @@ pub fn push(request: &PushRequest) -> Result<PushedTo, Error> {
     let hub = hub_address(&config)?;
     let mut transport = connect(&config, Some(&request.key))?;
     let signer = SshKeygen::new(&request.key);
-    let sent = sent(&repository, &request.remote);
     let pushed = repository
         .push(
             &request.remote,
@@ -126,7 +125,7 @@ pub fn push(request: &PushRequest) -> Result<PushedTo, Error> {
                 &config.address,
                 &transport,
             )
-            .with_cause(of_push(&error, sent.as_ref(), &request.remote))
+            .with_cause(of_push(&error, &request.remote))
         })?;
     if let Some(pushed) = &pushed {
         warn_anchor(&pushed.anchor, "the push");
@@ -320,7 +319,7 @@ pub fn push_failure(
         _ if error.outcome_unknown() => {
             NetworkError::incomplete(format!("{message}; run `stemma fetch {remote}`"))
         }
-        PushError::Stale(_) => NetworkError::refused(format!(
+        PushError::Stale { .. } => NetworkError::refused(format!(
             "{message}: run `stemma fetch {remote}`, look at the remote references, and push \
              again what still holds"
         )),
@@ -500,7 +499,10 @@ mod tests {
             commit: None,
         }])
         .unwrap();
-        let (code, text) = pushed(PushError::Stale(stale));
+        let (code, text) = pushed(PushError::Stale {
+            stale,
+            sent: Vec::new(),
+        });
         assert_eq!(code, 1);
         assert!(text.contains("run `stemma fetch origin`"), "{text}");
 

@@ -37,18 +37,18 @@ use stemma_core::lease::Held;
 use stemma_core::object::CommitId;
 use stemma_core::oplog::OpLogError;
 use stemma_core::policy::RiskLevel;
-use stemma_core::protocol::record::StaleReference;
+use stemma_core::protocol::record::{Move, StaleReference};
 use stemma_core::protocol::refusal::{RefusalReason, Refused};
-use stemma_core::protocol::{ErrorMessage, QualifiedName, RecordHash};
+use stemma_core::protocol::{ErrorMessage, RecordHash};
 use stemma_core::refs::{BranchName, Head, RefError};
 use stemma_core::register::{Identity, IdentityKind};
-use stemma_core::remote::{RemoteName, RemoteRef, RemoteRefName};
+use stemma_core::remote::RemoteName;
 use stemma_core::repository::{
     AnchorFailure, ApplyPurgeError, CheckError, CheckoutError, CommitError, DiffError, FetchError,
     FollowPurgeError, GateError, HubCheckError, LeaseError, LogAnchorError, MergeBranchError,
-    PinError, PullError, PurgeError, PushError, RebaseError, RemoteConfigError, Repository,
-    RestoreError, RewriteError, SnapshotError, StatusError, SwitchError, TrackError,
-    UnfollowedError, UpdateError, WorktreeError,
+    PinError, PullError, PurgeError, PushError, RebaseError, RemoteConfigError, RestoreError,
+    RewriteError, SnapshotError, StatusError, SwitchError, TrackError, UnfollowedError,
+    UpdateError, WorktreeError,
 };
 use stemma_core::Actor;
 
@@ -745,40 +745,20 @@ pub(crate) fn of_hub_check(error: &HubCheckError) -> Option<Cause> {
     }
 }
 
-/// The remote references of the clone as a push reads them for its update: the `old` and the
-/// `previous` of each move (ADR-025). [`of_push`] takes them as `expected` and `expected_entry`
-/// of a stale reference.
-pub(crate) type Sent = Vec<(RemoteRefName, RemoteRef)>;
-
-/// The remote references of `remote` in the clone, read before a push sends its update, so that
-/// a fetch that moves them while the push waits for the hub does not change what the cause says
-/// the update expected. The core reads them again without the lock when it builds the update, so
-/// a fetch between the two reads can still differ; the window is that of the upload. `None` if
-/// they cannot be read; the push then fails on its own read.
-#[must_use]
-pub(crate) fn sent(repository: &Repository, remote: &RemoteName) -> Option<Sent> {
-    repository.refs().remote_refs().ok().map(|refs| {
-        refs.into_iter()
-            .filter(|(name, _)| name.remote == *remote)
-            .collect()
-    })
-}
-
 /// The cause of a failed push to the hub of `remote`: `stale` for an update that does not
 /// continue the chains of its names on the hub, `lease-held` for a branch whose write owner on
 /// the hub is another identity, or the cause of the references or the move in the clone.
 ///
-/// The `expected` and `expected_entry` of a stale reference come from `sent`, the remote
-/// references read before the push ([`sent`]); a name that they lack was expected to be absent.
-/// Without `sent` the stale answer has no cause, as its expected values are not known.
+/// The `expected` and `expected_entry` of a stale reference are the `old` and the `previous` of
+/// the move that the update sent ([`PushError::Stale`]), so a fetch that moved the remote
+/// references of the clone while the update was on its way does not change them. The same holds
+/// for the push of `purge --remote` through a hub. The merge gate through a hub starts another
+/// attempt after a stale answer and ends in `gate-contended`, so its stale arm only takes effect
+/// if a later gate passes a stale answer on.
 #[must_use]
-pub(crate) fn of_push(
-    error: &PushError,
-    sent: Option<&Sent>,
-    remote: &RemoteName,
-) -> Option<Cause> {
+pub(crate) fn of_push(error: &PushError, remote: &RemoteName) -> Option<Cause> {
     match error {
-        PushError::Stale(stale) => sent.map(|sent| Cause::Stale {
+        PushError::Stale { stale, sent } => Some(Cause::Stale {
             refs: stale
                 .references()
                 .iter()
@@ -801,32 +781,30 @@ pub(crate) fn of_push(
             }),
         PushError::Refs(error) => of_ref(error),
         PushError::Update(error) => of_update(error),
-        PushError::Unrecorded { source, .. } => of_push(source, sent, remote),
+        PushError::Unrecorded { source, .. } => of_push(source, remote),
         PushError::Unfollowed(error) => of_unfollowed(error),
         _ => None,
     }
 }
 
-fn hub_stale(reference: &StaleReference, sent: &Sent, remote: &RemoteName) -> StaleRef {
-    let name: &QualifiedName = &reference.name;
-    let clone = sent
-        .iter()
-        .find(|(sent, _)| sent.kind == name.kind() && sent.name == *name.name())
-        .map(|(_, remote_ref)| remote_ref);
+/// One stale reference of a hub, with the move of the update for its name. A name that the
+/// update did not send (which a hub does not answer) was expected to be absent.
+fn hub_stale(reference: &StaleReference, sent: &[Move], remote: &RemoteName) -> StaleRef {
+    let moved = sent.iter().find(|moved| *moved.name() == reference.name);
     StaleRef {
-        reference: name.to_string(),
-        expected: RefValue::of(clone.map(|remote_ref| &remote_ref.commit)),
+        reference: reference.name.to_string(),
+        expected: RefValue::of(moved.and_then(Move::old_commit).as_ref()),
         found: RefValue::of(reference.commit.as_ref()),
         hub: Some(HubStale {
             remote: remote.clone(),
-            expected_entry: clone.map(|remote_ref| remote_ref.entry),
+            expected_entry: moved.and_then(Move::previous),
             entry: reference.entry,
         }),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -834,7 +812,7 @@ mod tests {
     use stemma_core::object::{Commit, Tree};
     use stemma_core::protocol::refusal::{RefusedReference, RefusedReferences};
     use stemma_core::refs::LockHolder;
-    use stemma_core::repository::{InitOptions, Retry, TakeOverAdvice};
+    use stemma_core::repository::{InitOptions, Repository, Retry, TakeOverAdvice};
     use stemma_core::AllowAll;
 
     use super::*;
@@ -846,7 +824,7 @@ mod tests {
     }
 
     /// A commit ID of its own for each `time`.
-    fn commit(time: i64) -> CommitId {
+    pub(crate) fn commit(time: i64) -> CommitId {
         let tree = Tree::try_new(Vec::new()).unwrap().id();
         Commit::try_new(
             tree,
@@ -1115,29 +1093,80 @@ mod tests {
         (dir, repository)
     }
 
-    #[test]
-    fn a_refusal_of_a_hub_is_stale_or_lease_held_with_the_remote() {
-        let (dir, repository) = repository();
-        let origin = RemoteName::try_new("origin").unwrap();
-        let cause_sent = sent(&repository, &origin);
-        let tip = commit(1);
-        let entry: RecordHash = format!("b3:{}", "ab".repeat(32)).parse().unwrap();
-        let stale = PushError::Stale(
-            stemma_core::protocol::record::Stale::try_new(vec![StaleReference {
+    /// A stale answer of a hub, for `heads/feat` that the update moved from `old` (entry
+    /// `previous`) and that the hub has at `found` (entry `entry`).
+    pub(crate) fn stale_push(
+        old: CommitId,
+        previous: RecordHash,
+        found: CommitId,
+        entry: RecordHash,
+    ) -> PushError {
+        let sent = Move::try_new(
+            "heads/feat".parse().unwrap(),
+            Some(previous),
+            Some(old),
+            Some(commit(99)),
+            None,
+        )
+        .unwrap();
+        PushError::Stale {
+            stale: stemma_core::protocol::record::Stale::try_new(vec![StaleReference {
                 name: "heads/feat".parse().unwrap(),
                 entry: Some(entry),
-                commit: Some(tip),
+                commit: Some(found),
             }])
             .unwrap(),
-        );
-        // The clone has no remote reference, so the update expected no value and no entry.
+            sent: vec![sent],
+        }
+    }
+
+    /// A record hash of its own for each `byte`.
+    pub(crate) fn hash(byte: &str) -> RecordHash {
+        format!("b3:{}", byte.repeat(32)).parse().unwrap()
+    }
+
+    /// The object `cause` of a stale answer of `stale_push` on `origin`.
+    pub(crate) fn stale_json(
+        old: CommitId,
+        previous: RecordHash,
+        found: CommitId,
+        entry: RecordHash,
+    ) -> String {
+        format!(
+            "{{\"kind\":\"stale\",\"refs\":[{{\"ref\":\"heads/feat\",\"expected\":\"{old}\",\
+             \"found\":\"{found}\",\"remote\":\"origin\",\"expected_entry\":\"{previous}\",\
+             \"entry\":\"{entry}\"}}]}}"
+        )
+    }
+
+    #[test]
+    fn a_refusal_of_a_hub_is_stale_or_lease_held_with_the_remote() {
+        let origin = RemoteName::try_new("origin").unwrap();
+        let (old, found) = (commit(1), commit(2));
+        let (previous, entry) = (hash("ab"), hash("cd"));
+        // `expected` and `expected_entry` are what the update sent, whatever the clone holds now.
+        let stale = stale_push(old, previous, found, entry);
         assert_eq!(
-            of_push(&stale, cause_sent.as_ref(), &origin)
-                .unwrap()
-                .json(),
+            of_push(&stale, &origin).unwrap().json(),
+            stale_json(old, previous, found, entry)
+        );
+        // A first push expected no value and no entry.
+        let first = PushError::Stale {
+            stale: stemma_core::protocol::record::Stale::try_new(vec![StaleReference {
+                name: "heads/feat".parse().unwrap(),
+                entry: Some(entry),
+                commit: Some(found),
+            }])
+            .unwrap(),
+            sent: vec![
+                Move::try_new("heads/feat".parse().unwrap(), None, None, Some(old), None).unwrap(),
+            ],
+        };
+        assert_eq!(
+            of_push(&first, &origin).unwrap().json(),
             format!(
                 "{{\"kind\":\"stale\",\"refs\":[{{\"ref\":\"heads/feat\",\"expected\":null,\
-                 \"found\":\"{tip}\",\"remote\":\"origin\",\"expected_entry\":null,\
+                 \"found\":\"{found}\",\"remote\":\"origin\",\"expected_entry\":null,\
                  \"entry\":\"{entry}\"}}]}}"
             )
         );
@@ -1153,13 +1182,10 @@ mod tests {
         .unwrap();
         let error = PushError::Refused(ErrorMessage::Refused(Refused::References(refused)));
         assert_eq!(
-            of_push(&error, cause_sent.as_ref(), &origin)
-                .unwrap()
-                .json(),
+            of_push(&error, &origin).unwrap().json(),
             "{\"kind\":\"lease-held\",\"branch\":\"feat\",\"expires\":1700000000,\
              \"identity\":{\"kind\":\"human\",\"id\":\"alice\"},\"remote\":\"origin\"}"
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

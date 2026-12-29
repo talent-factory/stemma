@@ -406,7 +406,7 @@ impl Repository {
             uploaded,
         ) {
             Ok(receipt) => receipt,
-            Err(PushError::Stale(_)) => return Ok(None),
+            Err(PushError::Stale { .. }) => return Ok(None),
             Err(error) if error.outcome_unknown() => {
                 return Err(RemoteMergeError::Unknown(Box::new(error)))
             }
