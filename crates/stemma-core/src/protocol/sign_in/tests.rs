@@ -441,7 +441,9 @@ fn other_kinds() -> Vec<PayloadKind> {
         | PayloadKind::FreezeLifting
         | PayloadKind::PrivateOnly
         | PayloadKind::NameRelease
-        | PayloadKind::HeldNamespaceStatement => kind,
+        | PayloadKind::HeldNamespaceStatement
+        // The start of a server of the agent interface (STEMMA-487).
+        | PayloadKind::ServerStart => kind,
     };
     vec![
         known(PayloadKind::LogEntry),
@@ -473,6 +475,7 @@ fn other_kinds() -> Vec<PayloadKind> {
         known(PayloadKind::PrivateOnly),
         known(PayloadKind::NameRelease),
         known(PayloadKind::HeldNamespaceStatement),
+        known(PayloadKind::ServerStart),
     ]
 }
 

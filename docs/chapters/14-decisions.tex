@@ -461,7 +461,7 @@ in einem Entwurf auf den neusten Stand.
 
 \decision[number=036, file=ADR-036-authentication-of-agents-at-the-api.md,
   title={Authentifizierung von Agenten an der API},
-  status={Vorgeschlagen}]
+  status={Angenommen}]
   {Der lokale Server hat kein Token: Sein einziger Aufrufer ist der Client,
   der ihn gestartet hat, und ein Token wäre ein zweites Geheimnis in Reichweite desselben
   Benutzers des Betriebssystems.
@@ -477,6 +477,9 @@ in einem Entwurf auf den neusten Stand.
   am Hub gilt es weiter bis zu seinem Ablauf nach Minuten (\goto{ADR-024}[adr:024]).
   Beim Start prüft der Server in einem durchsetzenden Repository Akteur, Schlüssel und Sponsor;
   ohne Schlüssel startet dort nur ein Server, der bloss liest.
+  Einen Schlüssel nimmt er erst, wenn er mit ihm eine Zufallszahl signiert hat,
+  als Nutzlast der eigenen Art \type{server-start};
+  eine kopierte Datei \type{.pub} genügt nicht.
   Das ADR wendet \goto{ADR-002}[adr:002], \goto{ADR-003}[adr:003], \goto{ADR-004}[adr:004],
   \goto{ADR-014}[adr:014] und \goto{ADR-024}[adr:024] auf den Server von
   \goto{ADR-034}[adr:034] und \goto{ADR-035}[adr:035] an.

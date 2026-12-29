@@ -1,13 +1,13 @@
 # ADR-036: Authentication of agents at the API
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Amends:** ADR-034
 
 Proposed in STEMMA-423, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
-on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420). It waits for
-the author. It answers the second open question of chapter 9, the authentication and the expiry
-of access tokens for agents. STEMMA-423 adds a short note to chapter 9; the closing task of the
+on ADR-034 and the research note `docs/research/agent-interfaces.md` (STEMMA-420).
+It answers the second open question of chapter 9, the authentication and the expiry of access
+tokens for agents. STEMMA-423 adds a short note to chapter 9; the closing task of the
 map carries the decision fully into chapter 9 and creates the slices. It applies ADR-002,
 ADR-003, ADR-004, ADR-014 and ADR-024 to the server of ADR-034 and ADR-035. ADR-035 (decision 2)
 already moved the key to the start of the server. This ADR amends ADR-034, decision 5, in one
@@ -15,6 +15,15 @@ further point: in an enforcing repository a server that is not read-only does no
 a key (decision 8), where the CLI asks for `--key` only on the commands that sign. ADR-034 notes
 the amendment in its history when this ADR is accepted. It also answers the questions that
 ADR-035 (decision 4) and ADR-037 (decision 4) hand to STEMMA-423 (decisions 3 and 4 below).
+
+The check at the start (decision 8) was built with STEMMA-480 in `stemma-api`
+(`crates/stemma-api/src/agent.rs`). Accepted by the author on 2026-12-29, with STEMMA-487, which
+amends decision 8 in one point that a review of STEMMA-480 found: the check read only the public
+key, which the register holds for everyone, so a copy of a line of the register started a server
+as that identity. The server now proves at its start that it holds the key, by signing a random
+nonce as a payload of a kind of its own, `server-start` (`PayloadKind::ServerStart` and
+`prove_possession` in `crates/stemma-core/src/signature.rs`). Decision 3 and the alternative "a
+signed start of a session" say why this probe is no proof and no signed start of a session.
 
 ## Context
 
@@ -79,7 +88,9 @@ and a mode that looks like a boundary but is none.
    this means: an entry gets no signature of the actor, and the one thing that the server checks
    about the actor beyond the claim is the check at its start (decision 8), which an entry may
    name. Per call the server checks nothing further; the steps that carry a proof check
-   themselves.
+   themselves. The probe of decision 8, with which the server proves at its start that it holds
+   its key, is no type of proof in this sense: its signature is checked once by the server, is
+   not stored, and says nothing about `model`, `session`, or a repository.
 4. **Scope comes from the binding of the process and from the register, not from a credential.**
    - Repository: the process is bound to one working copy at its start (ADR-034, decision 5). A
      request names no repository, and the server reaches no other local repository; it reaches
@@ -147,7 +158,17 @@ and a mode that looks like a boundary but is none.
    actor names no register entry with an active key, or if the `sponsor` of an agent's actor
    line is not the sponsor of its entry. A server that is not read-only also refuses to start
    without a key, or if the key is no active key of that entry; a key on a hardware token it
-   refuses in any case (ADR-035, decision 2). The message names the case. The CLI asks for a
+   refuses in any case (ADR-035, decision 2). A key that the register lists as active binds the
+   process only once the server has proven that it holds it (amended by STEMMA-487): it signs a
+   random nonce of 32 bytes with the key, as a payload of the kind `server-start`, and checks the
+   signature against the public key of the register. A public key alone, such as a copy of the
+   line of the register, cannot sign, so the server does not start with it, whether it is
+   read-only or not. The signature is not stored, appears in no entry of the call log, and is
+   no proof about a repository; the kind of its own keeps it from being taken for any other
+   proof, and the nonce makes every probe a new one. The probe is the last check of the start,
+   after the owner of the working copy, and it asks for no passphrase, not even on a terminal,
+   where a question would block a start that nobody watches: a key with a passphrase must be in
+   the `ssh-agent`. The message names the case. The CLI asks for a
    key only on the commands that sign; the server asks at its start because a model cannot
    supply a missing key in the middle of a session, and because a misconfigured host should
    fail before a model has planned on it. A server with `--read-only` (ADR-035, decision 9)
@@ -168,7 +189,8 @@ earlier decision does and this one does not weaken it.
 | A token of a hub leaks through a result, a log or the model | Decision 6, ADR-024 | It shows in no output and the server drops its reference after one request, though the memory is not wiped (ADR-024, open item); it says only which key speaks and expires at the hub after minutes |
 | The client hands the server a token to use on a hub or elsewhere | Decisions 1 and 6 | The server accepts none and passes none on |
 | A model tries to act as another actor through a tool | Decision 4, ADR-034 | A request names no actor; the actor is fixed at the start of the process |
-| An agent's process is started with the actor line of a human or another agent | Decisions 2 and 8, ADR-003 | In an enforcing repository the server does not start unless it is given the key of that identity; in open mode a step that takes a claim runs (see below) |
+| An agent's process is started with the actor line of a human or another agent | Decisions 2 and 8, ADR-003 | In an enforcing repository the server does not start unless it holds the key of that identity, which it proves by signing a nonce; in open mode a step that takes a claim runs (see below) |
+| A server is started with a copy of the public key of another identity, taken from the register | Decision 8 | The copy cannot sign the nonce, so the server does not start in an enforcing repository |
 | An agent names a sponsor other than the one of its entry | Decisions 2 and 8, STEMMA-222 | The proof does not count, and the server does not start in an enforcing repository |
 | A model is led by its input to exceed its role | Decision 4, ADR-003, ADR-004 | The steps with a proof refuse it, as for the CLI |
 | A model is led to purge, while the actor of the process is the agent | Decision 4, ADR-014 | The core refuses an agent before it asks the authorizer |
@@ -232,7 +254,13 @@ Cases that stay open, as for the CLI:
 - **A signature on every call.** Rejected (decision 3): no reader checks it after the call, and
   every process of the user can make it.
 - **A signed start of a session.** Rejected (decision 3): it would look like a proof of `model`
-  and `session` and would bear rights for the lifetime of the process.
+  and `session` and would bear rights for the lifetime of the process. The probe of decision 8
+  is not one: it signs a nonce and nothing about the session, it is not stored, and it grants
+  nothing.
+- **Comparing only the public key at the start.** The first form of decision 8, built in
+  STEMMA-480. Replaced by the probe (STEMMA-487): the register holds every public key, so the
+  comparison proved nothing, and the line `binding` of the call log looked proven where it was
+  not.
 - **Keeping the token of a hub for the lifetime of the process.** Rejected for now: it would be
   state between requests (ADR-034, decision 6), and a token that lives longer than one command is
   more to lose. The trigger to revisit: a measured cost of the sign-in per request, or a slice

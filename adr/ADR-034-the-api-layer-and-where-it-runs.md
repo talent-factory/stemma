@@ -19,7 +19,10 @@ consequences. The MCP adapter is built by STEMMA-480, the first slice of ADR-035
 amends decision 5 of this ADR in one point: the key of a call comes from the start of the server,
 not from each call (ADR-035, decision 2). ADR-039 (accepted on 2026-12-29) amends decision 5 in
 one further point: a server that is not read-only does not start on a working copy of another
-owner (ADR-039, decision 2).
+owner (ADR-039, decision 2). ADR-036, accepted with STEMMA-487, amends decision 5 in a further
+point: in an enforcing repository a server that is not read-only does not start without a key,
+and there every server that is given a key proves at its start that it holds it (ADR-036,
+decision 8).
 
 ## Context
 

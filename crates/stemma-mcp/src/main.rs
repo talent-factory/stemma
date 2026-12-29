@@ -20,8 +20,9 @@ use stemma_mcp::Server;
 /// on its standard output; warnings go to its standard error stream, the log of the host.
 ///
 /// At its start it checks the session of the actor (no `:` or `/`), the key (none on a hardware
-/// token), the binding in an enforcing repository, and the owner of the working copy unless
-/// `--read-only` is given; each failure ends it with code 1 and a message that names the case.
+/// token), the binding in an enforcing repository, where the key signs a random nonce to prove
+/// that the server holds it, and the owner of the working copy unless `--read-only` is given;
+/// each failure ends it with code 1 and a message that names the case.
 /// Every tool call writes an entry of the call log, which `stemma op calls` lists.
 #[derive(Debug, Parser)]
 #[command(name = "stemma-mcp", version, verbatim_doc_comment)]
@@ -41,8 +42,9 @@ struct Args {
     #[arg(long, env = ACTOR_ENV, value_name = "ACTOR")]
     actor: Option<OsString>,
 
-    /// The key file that signs and signs in for every call; in an enforcing repository it must
-    /// be an active key of the actor, and a server that is not read-only needs it
+    /// The key file that signs and signs in for every call: the private key, or the public key
+    /// of a key in the ssh-agent; in an enforcing repository it must be an active key of the
+    /// actor that the server proves it holds, and a server that is not read-only needs it
     #[arg(long, value_name = "FILE")]
     key: Option<PathBuf>,
 

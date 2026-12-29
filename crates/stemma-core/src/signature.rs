@@ -135,6 +135,12 @@ pub enum PayloadKind {
     /// hub. The payload is the text of the hash of the held statement
     /// ([`HeldNamespaceStatement`](crate::protocol::namespace::HeldNamespaceStatement)).
     HeldNamespaceStatement,
+    // The start of a server of the agent interface (ADR-036, decision 8; STEMMA-487).
+    /// A random nonce that a server of the agent interface signs at its start, to prove that it
+    /// holds the private part of its key ([`prove_possession`]). The signature is not stored and
+    /// is no proof about a repository; the kind of its own keeps it from being replayed as any
+    /// other proof.
+    ServerStart,
 }
 
 impl PayloadKind {
@@ -176,6 +182,8 @@ impl PayloadKind {
             // The release of an old name (STEMMA-364).
             Self::NameRelease => "name-release",
             Self::HeldNamespaceStatement => "held-namespace-statement",
+            // The start of a server of the agent interface (STEMMA-487).
+            Self::ServerStart => "server-start",
         }
     }
 }
@@ -487,6 +495,91 @@ pub fn verify(
     Ok(())
 }
 
+/// The length in bytes of the nonce that [`prove_possession`] signs.
+pub const POSSESSION_NONCE_LEN: usize = 32;
+
+/// Proves that `signer` holds the private part of `key`: it signs a fresh random nonce as a
+/// payload of the kind [`PayloadKind::ServerStart`], and the signature is checked against `key`
+/// (ADR-036, decision 8).
+///
+/// A public key alone, such as a `.pub` file copied from the register, cannot pass: the signer
+/// fails, or it signs with another key. The signature is dropped after the check. It is not
+/// stored and proves nothing about a repository, and the nonce makes every probe a new one.
+///
+/// # Errors
+///
+/// [`PossessionError`] if the random source gives no nonce, the signer fails, or the signature
+/// does not verify for `key`.
+pub fn prove_possession(signer: &dyn Signer, key: &PublicKey) -> Result<(), PossessionError> {
+    let mut nonce = [0u8; POSSESSION_NONCE_LEN];
+    getrandom::fill(&mut nonce)
+        .map_err(|error| PossessionError::Random(io::Error::other(error)))?;
+    prove_possession_of_nonce(signer, key, &nonce)
+}
+
+/// [`prove_possession`] with a given nonce.
+fn prove_possession_of_nonce(
+    signer: &dyn Signer,
+    key: &PublicKey,
+    nonce: &[u8],
+) -> Result<(), PossessionError> {
+    let payload = possession_payload(nonce);
+    let signature =
+        sign(signer, PayloadKind::ServerStart, &payload).map_err(PossessionError::Sign)?;
+    verify(
+        key,
+        PayloadKind::ServerStart,
+        FORMAT_VERSION,
+        &payload,
+        &signature,
+    )
+    .map_err(PossessionError::Verify)
+}
+
+/// The payload of a [`PayloadKind::ServerStart`]: the nonce in lowercase hexadecimal and a
+/// newline.
+fn possession_payload(nonce: &[u8]) -> Vec<u8> {
+    let mut text = String::with_capacity(nonce.len() * 2 + 1);
+    for byte in nonce {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text.push('\n');
+    text.into_bytes()
+}
+
+/// The error of [`prove_possession`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum PossessionError {
+    /// The random source of the operating system gives no nonce.
+    Random(io::Error),
+    /// The signer cannot sign, for example because only the public key is there.
+    Sign(SignError),
+    /// The signature does not verify for the key, for example because the signer holds another
+    /// key.
+    Verify(VerifyError),
+}
+
+impl fmt::Display for PossessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Random(error) => write!(f, "the operating system gives no random nonce: {error}"),
+            Self::Sign(error) => write!(f, "the key cannot sign: {error}"),
+            Self::Verify(error) => write!(f, "the signature does not prove the key: {error}"),
+        }
+    }
+}
+
+impl Error for PossessionError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Random(error) => Some(error),
+            Self::Sign(error) => Some(error),
+            Self::Verify(error) => Some(error),
+        }
+    }
+}
+
 /// The implementation of [`Signer`] that calls `ssh-keygen -Y sign`.
 ///
 /// The key file can be the private key or, when `ssh-agent` holds the key (found through
@@ -506,6 +599,8 @@ pub fn verify(
 pub struct SshKeygen {
     program: PathBuf,
     key_file: PathBuf,
+    /// Whether `ssh-keygen` may ask for a passphrase ([`SshKeygen::without_prompt`]).
+    prompt: bool,
 }
 
 impl SshKeygen {
@@ -514,6 +609,7 @@ impl SshKeygen {
         Self {
             program: PathBuf::from("ssh-keygen"),
             key_file: key_file.into(),
+            prompt: true,
         }
     }
 
@@ -522,7 +618,20 @@ impl SshKeygen {
         Self {
             program: program.into(),
             key_file: key_file.into(),
+            prompt: true,
         }
+    }
+
+    /// The same signer, but `ssh-keygen` never asks for a passphrase, not even on a terminal
+    /// that the process still holds: it is told to ask the program `false` instead
+    /// (`SSH_ASKPASS_REQUIRE=force`), so a key with a passphrase that the `ssh-agent` does not
+    /// hold fails at once with [`SignError::Failed`]. A key without a passphrase and a key in the
+    /// `ssh-agent` sign as before. For a process that no person watches, such as a server of the
+    /// agent interface, which would otherwise block on a question that nobody sees.
+    #[must_use]
+    pub fn without_prompt(mut self) -> Self {
+        self.prompt = false;
+        self
     }
 
     /// The file of the key.
@@ -616,7 +725,13 @@ impl Signer for SshKeygen {
             // Not `eprintln!`, which panics if the standard error is closed.
             let _ = writeln!(io::stderr(), "{request}");
         }
-        let mut child = Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        if !self.prompt {
+            command
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env("SSH_ASKPASS", "false");
+        }
+        let mut child = command
             .args(["-Y", "sign", "-n", NAMESPACE, "-f"])
             .arg(&self.key_file)
             .stdin(Stdio::piped())
@@ -986,6 +1101,48 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
                 reason: "broken".into(),
             })
         }
+    }
+
+    #[test]
+    fn possession_is_proven_by_the_holder_of_the_key_only() {
+        let signer = FakeSigner::new(1);
+        prove_possession(&signer, &signer.public_key()).unwrap();
+        // The probe is a payload of its own kind, with a fresh nonce each time.
+        prove_possession(&signer, &signer.public_key()).unwrap();
+        let seen = signer.seen.borrow();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].starts_with(&signed_bytes(PayloadKind::ServerStart, FORMAT_VERSION, b"")));
+        assert_ne!(seen[0], seen[1]);
+        drop(seen);
+        // Another key does not prove this one.
+        let error = prove_possession(&FakeSigner::new(2), &signer.public_key()).unwrap_err();
+        assert!(
+            matches!(error, PossessionError::Verify(VerifyError::WrongKey)),
+            "{error}"
+        );
+        // A signer that cannot sign proves nothing.
+        let error = prove_possession(&Broken, &signer.public_key()).unwrap_err();
+        assert!(matches!(error, PossessionError::Sign(_)), "{error}");
+        assert!(error.to_string().contains("cannot sign"), "{error}");
+    }
+
+    #[test]
+    fn a_probe_of_the_start_verifies_as_no_other_kind() {
+        let signer = FakeSigner::new(1);
+        let payload = possession_payload(&[7; POSSESSION_NONCE_LEN]);
+        assert_eq!(payload.len(), POSSESSION_NONCE_LEN * 2 + 1);
+        let sig = sign(&signer, PayloadKind::ServerStart, &payload).unwrap();
+        for kind in KINDS {
+            let verified = verify(&signer.public_key(), kind, FORMAT_VERSION, &payload, &sig);
+            assert_eq!(
+                verified.is_ok(),
+                kind == PayloadKind::ServerStart,
+                "{}",
+                kind.name()
+            );
+        }
+        prove_possession_of_nonce(&signer, &signer.public_key(), &[7; POSSESSION_NONCE_LEN])
+            .unwrap();
     }
 
     #[test]
@@ -1421,6 +1578,35 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
     }
 
     #[test]
+    fn ssh_keygen_without_prompt_fails_for_a_key_with_a_passphrase_and_signs_with_another() {
+        if !ssh_keygen_available() {
+            return;
+        }
+        let dir = scratch_dir("without-prompt");
+        for (name, passphrase) in [("locked", "secret"), ("open", "")] {
+            let status = Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", passphrase, "-f"])
+                .arg(dir.join(name))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        // A fresh key, which no ssh-agent of the user holds: without a prompt it fails at once,
+        // also when the test runs on a terminal, where `SshKeygen::new` would ask and wait.
+        let err = SshKeygen::new(dir.join("locked"))
+            .without_prompt()
+            .sign(b"m")
+            .unwrap_err();
+        match &err {
+            SignError::Failed { stderr, .. } => assert!(stderr.contains("passphrase"), "{err}"),
+            other => panic!("{other:?}"),
+        }
+        let signer = SshKeygen::new(dir.join("open")).without_prompt();
+        prove_possession(&signer, &signer.public_key().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn ssh_keygen_with_a_missing_key_fails_with_its_message() {
         if !ssh_keygen_available() {
             return;
@@ -1538,7 +1724,7 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
     // Token keys (ADR-020, STEMMA-293).
 
     /// Every payload kind: the touch knows no exception (ADR-020).
-    const KINDS: [PayloadKind; 29] = [
+    const KINDS: [PayloadKind; 30] = [
         PayloadKind::LogEntry,
         PayloadKind::Approval,
         PayloadKind::Sponsorship,
@@ -1568,6 +1754,7 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
         PayloadKind::PrivateOnly,
         PayloadKind::NameRelease,
         PayloadKind::HeldNamespaceStatement,
+        PayloadKind::ServerStart,
     ];
 
     /// A new kind does not compile until it stands here, and then it belongs into `KINDS` too.
@@ -1601,7 +1788,8 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
             | PayloadKind::FreezeLifting
             | PayloadKind::PrivateOnly
             | PayloadKind::NameRelease
-            | PayloadKind::HeldNamespaceStatement => KINDS.contains(&kind),
+            | PayloadKind::HeldNamespaceStatement
+            | PayloadKind::ServerStart => KINDS.contains(&kind),
         }
     }
 
