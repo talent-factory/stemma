@@ -1808,6 +1808,46 @@ mod tests {
     }
 
     #[test]
+    fn a_purge_leaves_the_call_log_untouched() {
+        use crate::calls::{Argument, Binding, CallOrigin, CallRecord, FsCallLog, ProcessId};
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        history(&dir, &repository);
+        let log = FsCallLog::new(repository.metadata_dir());
+        let origin = CallOrigin {
+            actor: Actor::agent("bot", "model", "session", "daniel").unwrap(),
+            process: ProcessId::from_bytes([7; 16]),
+            binding: Binding::Claim,
+            worktree: None,
+        };
+        let record = CallRecord::new(
+            &origin,
+            1_767_000_000,
+            OperationName::try_new("commit").unwrap(),
+            vec![Argument::withheld("message").unwrap()],
+            0,
+            5,
+            vec![4],
+        )
+        .unwrap();
+        log.append(record).unwrap();
+        let calls = repository.metadata_dir().join(crate::calls::DIR);
+        let before = (
+            log.entries().unwrap(),
+            fs::read(calls.join("000000000001")).unwrap(),
+        );
+        repository
+            .apply_purge(secret(), &actor(), &AllowAll)
+            .unwrap();
+        let after = (
+            log.entries().unwrap(),
+            fs::read(calls.join("000000000001")).unwrap(),
+        );
+        assert_eq!(before, after);
+        assert!(log.start().unwrap().is_none());
+    }
+
+    #[test]
     fn a_tag_on_a_rewritten_commit_refuses_the_purge_and_changes_nothing() {
         let dir = TempDir::new();
         let repository = repository(&dir);

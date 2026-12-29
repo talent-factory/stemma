@@ -22,7 +22,8 @@ mit \gl[actor]{Akteur}, Modell und Session (\adr{037}).
 
 Gebaut ist die API-Schicht für alle Befehle der Kommandozeile (\adr{034});
 ein JSON-Objekt haben in ihr die Befehle, die \type{--json} haben.
-Gebaut ist auch das Aufrufprotokoll mit seinem Schreiber und \type{stemma op calls} (\adr{037}).
+Gebaut ist auch das Aufrufprotokoll mit seinem Schreiber, \type{stemma op calls}
+und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}).
 Die übrigen Entscheidungen stehen in \adr{035}, \adr{036} und \adr{038} bis \adr{040}
 im Status \quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
 und der Server, der die Schicht einem Agenten anbietet, ist noch nicht gebaut.
@@ -331,9 +332,9 @@ in den Händen der Umgebung eines Agenten.
 \section[sec:call-log]{Das Aufrufprotokoll}
 
 Die Entscheidung ist angenommen (\adr{037}).
-Gebaut sind das Log im Kern, sein Schreiber in der API-Schicht und \type{stemma op calls}.
-Der MCP-Server, der den Schreiber öffnet, die Prüfung der Session bei seinem Start
-und das Kürzen des Logs folgen;
+Gebaut sind das Log im Kern, sein Schreiber in der API-Schicht, \type{stemma op calls}
+und das Kürzen mit \type{stemma op prune-calls}.
+Der MCP-Server, der den Schreiber öffnet, und die Prüfung der Session bei seinem Start folgen;
 bis dahin schreibt kein Programm einen Eintrag, und \type{op calls} zeigt ein leeres Log.
 Das Operation Log hält jede Zeigerbewegung fest, aber nichts, was nur gelesen wurde.
 Für einen Agenten ist gerade das Lesen die neue Information,
@@ -376,8 +377,9 @@ ein Schreibvorgang steht dann noch im Operation Log.
 
 Ein Eintrag ist strenger Text, eine Datei je Eintrag von höchstens 64~KiB,
 mit dem BLAKE3-Hash des vorigen als \gl{hash-chain}.
-Neben dem Verzeichnis liegen die Spitze \type{calls-tip}, die Sperre \type{calls.lock}
-mit ihrem Wächter \type{calls.lock.guard} und der Zwischenspeicher \type{calls-tmp/}.
+Neben dem Verzeichnis liegen die Spitze \type{calls-tip}, nach einem Kürzen der Start
+\type{calls-start}, die Sperre \type{calls.lock} mit ihrem Wächter \type{calls.lock.guard}
+und der Zwischenspeicher \type{calls-tmp/}.
 Eine Sperre, die ein beendeter Prozess liegen liess, übernimmt der nächste Schreiber
 über ihren Wächter, wie bei der Sperre der Referenzen.
 Ist die Sperre gehalten, versucht er es eine Sekunde lang;
@@ -439,8 +441,29 @@ $ stemma op calls -n 1
     oplog 418-419
 \stoptyping
 
-Kürzen darf es nur ein Mensch, von vorne, und eine Datei \type{calls-start}
-hält fest, ab welchem Eintrag die Kette geprüft wird.
+Von selbst entfernt Stemma keinen Eintrag.
+Kürzen darf das Log nur ein Mensch, von vorne, mit \type{stemma op prune-calls};
+einen Agenten weist der Kern ab wie beim \type{purge},
+denn das Protokoll ist die Spur seiner eigenen Aufrufe.
+Unter der Sperre des Protokolls schreibt der Befehl zuerst die Datei \type{calls-start}
+mit Nummer und Hash des ersten behaltenen Eintrags, dem Akteur und der Zeit,
+und entfernt erst danach die älteren Einträge.
+Jeder Leser beginnt beim Start und prüft den Hash des ersten Eintrags gegen ihn,
+denn dessen Glied nennt einen Eintrag, den es nicht mehr gibt.
+Ein Absturz zwischen beiden Schritten lässt Einträge liegen, die der Start schon ausschliesst;
+derselbe Befehl entfernt sie.
+Ein Leser ohne Sperre, der mitten in ein Kürzen gerät, findet einen Eintrag nicht mehr,
+den er eben noch gelistet hat; er liest das Log deshalb ein zweites Mal,
+bevor er einen Schaden meldet.
+Der letzte Eintrag bleibt immer, damit die Kette eine Spitze hat:
+
+\starttyping
+$ stemma op prune-calls --before 17 --actor "human mia"
+Pruned the call log: removed 16 entries; it starts at entry 17
+\stoptyping
+
+Ein \type{purge} lässt das Aufrufprotokoll unberührt:
+Es nennt keine ID eines Blobs oder Trees, und seine Commit-IDs halten nichts am Leben.
 
 \startinfobox
 {\bf Das Aufrufprotokoll ist eine Aufzeichnung, keine Kontrolle.}

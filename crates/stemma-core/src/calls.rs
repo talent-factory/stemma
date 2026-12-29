@@ -6,6 +6,7 @@
 //! ```text
 //! <root>/calls/<n>             one file per entry, n as twelve decimal digits from 1
 //! <root>/calls-tip             `stemma-calls-tip 1`, the number and the hash of the last entry
+//! <root>/calls-start           `stemma-calls-start 1`, the first kept entry after a prune
 //! <root>/calls.lock            while a writer writes one entry
 //! <root>/calls.lock.guard      stays; its holder holds a lock of the system on it (ADR-008)
 //! <root>/calls-tmp/            the scratch of the writers, emptied by the holder of the lock
@@ -24,12 +25,19 @@
 //! which is no damage; the next writer writes the tip. A tip further behind, after a tip that
 //! could not be replaced more than once, is no damage either as long as it names the hash of its
 //! entry, as for the operation log (ADR-011). A tip ahead of the log and a broken link
-//! are damage, which no command repairs: a person who has understood the loss moves `calls/` and
-//! `calls-tip` aside, and the next writer starts a new log.
+//! are damage, which no command repairs: a person who has understood the loss moves `calls/`,
+//! `calls-tip`, and `calls-start` aside, and the next writer starts a new log.
+//!
+//! A human prunes the log from the front ([`FsCallLog::prune`], ADR-037, decision 9). Under the
+//! lock, the prune writes `calls-start` with the number and the hash of the first kept entry, the
+//! actor, and the time, and then removes the older entries. A reader starts at `calls-start`: it
+//! ignores the entries before it, so a prune that stopped between the two steps leaves entries
+//! that the start already excludes, and it checks the hash of the first kept entry against the
+//! start, as the link of that entry names an entry that is gone. A log without `calls-start`
+//! starts at entry 1.
 //!
 //! The writer is used by the API layer for the calls of the agent interface; the command line
-//! writes no entry (ADR-037, decision 2). The pruning of the log (decision 9) is not built yet, so
-//! a log starts at entry 1.
+//! writes no entry (ADR-037, decision 2).
 
 use std::error::Error;
 use std::fmt;
@@ -46,7 +54,7 @@ use crate::refs::{lock_site, LockHolder, LockSite, RefError, SiteLock};
 use crate::store::{
     create_temp, remove_scratch_file, sync_directory, unique_temp_name, StoreError,
 };
-use crate::Actor;
+use crate::{Actor, ActorRef, Authorizer, Decision};
 
 /// The first line of an entry.
 const HEADER: &str = "stemma-call 1";
@@ -57,11 +65,22 @@ const HASH_HEADER: &str = "stemma-call-hash 1";
 /// The first line of the tip file.
 const TIP_HEADER: &str = "stemma-calls-tip 1";
 
+/// The first line of the start file.
+const START_HEADER: &str = "stemma-calls-start 1";
+
 /// The directory of the entries.
 pub const DIR: &str = "calls";
 
 /// The tip file, next to the directory.
 pub const TIP_FILE: &str = "calls-tip";
+
+/// The start file, next to the directory: the first kept entry after a prune (ADR-037,
+/// decision 9).
+pub const START_FILE: &str = "calls-start";
+
+/// The operation for which a prune asks the authorizer, with the target `entry <n>` for the first
+/// kept entry.
+pub const PRUNE_OPERATION: &str = "prune-calls";
 
 /// The lock file of the writers.
 pub const LOCK_FILE: &str = "calls.lock";
@@ -776,6 +795,114 @@ struct Tip {
 /// entry, or `None` for an empty log.
 type End = Option<(u64, CallHash)>;
 
+/// The start of the call log after a prune (ADR-037, decision 9): the number and the hash of the
+/// first kept entry, the actor of the prune, and its time in seconds since the Unix epoch.
+///
+/// ```text
+/// stemma-calls-start 1
+/// number 42
+/// hash b3:7f0c…91aa
+/// actor human daniel
+/// time 1767000000
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallsStart {
+    number: u64,
+    hash: CallHash,
+    actor: Actor,
+    time: i64,
+}
+
+impl CallsStart {
+    /// The number of the first kept entry.
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// The hash of the first kept entry.
+    pub fn hash(&self) -> CallHash {
+        self.hash
+    }
+
+    /// The actor of the prune that wrote the start.
+    pub fn actor(&self) -> &Actor {
+        &self.actor
+    }
+
+    /// The time of the prune, in seconds since the Unix epoch.
+    pub fn time(&self) -> i64 {
+        self.time
+    }
+
+    fn encode(&self) -> String {
+        format!(
+            "{START_HEADER}\nnumber {}\nhash {}\nactor {}\ntime {}\n",
+            self.number, self.hash, self.actor, self.time
+        )
+    }
+
+    /// Reads the start file in its canonical form only: the lines of [`encode`](Self::encode)
+    /// and nothing else, with a number from 2 and an actor that is no agent, as a prune writes it.
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let rest = text.strip_prefix(START_HEADER)?.strip_prefix('\n')?;
+        let (number, rest) = rest.strip_prefix("number ")?.split_once('\n')?;
+        let (hash, rest) = rest.strip_prefix("hash ")?.split_once('\n')?;
+        let (actor, rest) = rest.strip_prefix("actor ")?.split_once('\n')?;
+        let time = rest.strip_prefix("time ")?.strip_suffix('\n')?;
+        // As the writer: only a human prunes, and a prune that keeps entry 1 writes no start. A
+        // start can be written by hand, so the reader does not trust that a prune wrote it.
+        let start = Self {
+            number: parse_number(number).filter(|number| (2..=MAX_NUMBER).contains(number))?,
+            hash: CallHash::from_str(hash).ok()?,
+            actor: Actor::from_str(actor)
+                .ok()
+                .filter(|actor| !matches!(actor.view(), ActorRef::Agent { .. }))?,
+            time: parse_time(time)?,
+        };
+        (start.encode() == text).then_some(start)
+    }
+}
+
+/// What a prune did: the first kept entry, and how many entries before it it removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pruned {
+    first: u64,
+    removed: u64,
+}
+
+impl Pruned {
+    /// The number of the first kept entry.
+    pub fn first(&self) -> u64 {
+        self.first
+    }
+
+    /// How many entries the prune removed, also those that a prune that stopped had left.
+    pub fn removed(&self) -> u64 {
+        self.removed
+    }
+}
+
+/// The entries of the log as a listing finds them: the start, if a prune wrote one, and the
+/// numbers from the first entry on, in ascending order and without a gap. The entries before the
+/// start are not among them.
+struct Layout {
+    start: Option<CallsStart>,
+    numbers: Vec<u64>,
+}
+
+impl Layout {
+    /// The number of the first entry: the one of the start, or 1.
+    fn first(&self) -> u64 {
+        first_of(self.start.as_ref())
+    }
+}
+
+/// The number of the first entry for the start: the one it names, or 1 without a start.
+fn first_of(start: Option<&CallsStart>) -> u64 {
+    start.map_or(1, CallsStart::number)
+}
+
 /// The call log of a repository, below its metadata directory.
 #[derive(Debug, Clone)]
 pub struct FsCallLog {
@@ -797,6 +924,10 @@ impl FsCallLog {
         self.root.join(TIP_FILE)
     }
 
+    fn start_path(&self) -> PathBuf {
+        self.root.join(START_FILE)
+    }
+
     fn temp_dir(&self) -> PathBuf {
         self.root.join(TEMP_DIR)
     }
@@ -805,23 +936,43 @@ impl FsCallLog {
         self.dir().join(format!("{number:0NUMBER_WIDTH$}"))
     }
 
-    /// Lists the numbers of the entries in ascending order, without a gap from 1. A log without
-    /// its directory is empty. A name that starts with a dot is skipped, as editors leave such
+    /// Reads the start and lists the numbers of the entries from the first one on, in ascending
+    /// order and without a gap; the entries before the start are left out. A log without its
+    /// directory is empty. A name that starts with a dot is skipped, as editors leave such
     /// names; any other name that is not the number of an entry is reported. A listing is not a
-    /// snapshot while a writer links a file, so a gap is reported only if a second listing shows
-    /// it too.
-    fn numbers(&self) -> Result<Vec<u64>, CallLogError> {
-        let mut numbers = self.scan()?;
-        if first_gap(&numbers).is_some() {
-            numbers = self.scan()?;
-            if let Some(missing) = first_gap(&numbers) {
+    /// snapshot while a writer links a file or a prune removes the entries before its start, so a
+    /// gap is reported only if a second reading of the start and listing shows it too. A start
+    /// without its entry is damage.
+    fn layout(&self) -> Result<Layout, CallLogError> {
+        let mut layout = self.layout_once()?;
+        if first_gap(&layout.numbers, layout.first()).is_some() {
+            layout = self.layout_once()?;
+            if let Some(missing) = first_gap(&layout.numbers, layout.first()) {
                 return Err(CallLogError::Gap {
                     path: self.dir(),
                     missing,
                 });
             }
         }
-        Ok(numbers)
+        Ok(layout)
+    }
+
+    fn layout_once(&self) -> Result<Layout, CallLogError> {
+        let start = self.read_start()?;
+        let all = self.scan()?;
+        let first = first_of(start.as_ref());
+        if let Some(start) = &start {
+            let last = all.last().copied().unwrap_or(0);
+            if last < first {
+                return Err(CallLogError::StartAhead {
+                    path: self.start_path(),
+                    start: start.number,
+                    last,
+                });
+            }
+        }
+        let numbers = all.into_iter().filter(|number| *number >= first).collect();
+        Ok(Layout { start, numbers })
     }
 
     fn scan(&self) -> Result<Vec<u64>, CallLogError> {
@@ -872,6 +1023,29 @@ impl FsCallLog {
             .and_then(parse)
             .map(Some)
             .ok_or(CallLogError::BadTip { path })
+    }
+
+    /// Reads the start file: `None` if there is none, so the log starts at entry 1.
+    fn read_start(&self) -> Result<Option<CallsStart>, CallLogError> {
+        let path = self.start_path();
+        match fault::read(&path) {
+            Ok(bytes) => CallsStart::parse(&bytes)
+                .map(Some)
+                .ok_or(CallLogError::BadStart { path }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(CallLogError::io("read the start file", &path)(error)),
+        }
+    }
+
+    /// The start of the log after a prune, `None` for a log that starts at entry 1 (ADR-037,
+    /// decision 9).
+    ///
+    /// # Errors
+    ///
+    /// [`CallLogError::BadStart`] if the start file is not in canonical form, and
+    /// [`CallLogError::Io`] if it cannot be read.
+    pub fn start(&self) -> Result<Option<CallsStart>, CallLogError> {
+        self.read_start()
     }
 
     /// Reads the entry with the number.
@@ -934,29 +1108,50 @@ impl FsCallLog {
     }
 
     /// The number and the hash of the last entry, after the checks of [`check`](Self::check).
+    /// The last entry links to the one before it, or, as the first entry after a prune, has the
+    /// hash that the start names.
     fn end(&self) -> Result<End, CallLogError> {
+        self.read_twice(Self::end_once)
+    }
+
+    /// Runs a read of a reader that takes no lock, and runs it once more if it finds damage. A
+    /// prune removes entries while such a reader runs: the reader may then miss an entry that it
+    /// listed, or read a tip from before the prune and a start from after it. The second read
+    /// sees the log after the prune; damage that is real is found again.
+    fn read_twice<T>(
+        &self,
+        read: impl Fn(&Self) -> Result<T, CallLogError>,
+    ) -> Result<T, CallLogError> {
+        match read(self) {
+            Err(error) if error.is_damage() => read(self),
+            other => other,
+        }
+    }
+
+    fn end_once(&self) -> Result<End, CallLogError> {
         let tip = self.read_tip()?;
-        let numbers = self.numbers()?;
-        let Some(&last) = numbers.last() else {
+        let layout = self.layout()?;
+        let first = layout.first();
+        let Some(&last) = layout.numbers.last() else {
             return match tip {
                 Some(tip) => Err(self.tip_ahead(tip.number, 0)),
                 None => Ok(None),
             };
         };
-        if let Some(tip) = tip {
-            if tip.number > last {
-                return Err(self.tip_ahead(tip.number, last));
-            }
-        }
+        let tip = self.tip_within(tip, first, last)?;
         let entry = self.read(last)?;
         let hash = entry.hash();
-        if last > 1 {
+        if last > first {
             let before = self.read(last - 1)?;
             if entry.previous != Some(before.hash()) {
                 return Err(CallLogError::BrokenLink {
                     path: self.path_of(last),
                     number: last,
                 });
+            }
+        } else if let Some(start) = &layout.start {
+            if hash != start.hash {
+                return Err(self.start_mismatch(start.number));
             }
         }
         if let Some(tip) = tip {
@@ -983,36 +1178,85 @@ impl FsCallLog {
         }
     }
 
-    /// Reads every entry, in the order of the numbers, and checks the chain from entry 1 and the
-    /// tip, for a reader such as `stemma op calls` (ADR-037, decision 10). It takes no lock.
+    fn start_mismatch(&self, number: u64) -> CallLogError {
+        CallLogError::StartMismatch {
+            path: self.start_path(),
+            number,
+        }
+    }
+
+    /// Checks that the tip names an entry between the first and the last one.
+    fn tip_within(
+        &self,
+        tip: Option<Tip>,
+        first: u64,
+        last: u64,
+    ) -> Result<Option<Tip>, CallLogError> {
+        let Some(tip) = tip else {
+            return Ok(None);
+        };
+        if tip.number > last {
+            return Err(self.tip_ahead(tip.number, last));
+        }
+        if tip.number < first {
+            return Err(CallLogError::TipBeforeStart {
+                path: self.tip_path(),
+                tip: tip.number,
+                first,
+            });
+        }
+        Ok(Some(tip))
+    }
+
+    /// Reads every entry, in the order of the numbers, and checks the chain from the first entry
+    /// and the tip, for a reader such as `stemma op calls` (ADR-037, decision 10). The first entry
+    /// is entry 1, or, after a prune, the entry that the start names, whose hash has to be the one
+    /// of the start. It takes no lock, and it reads the log once more if it finds damage, as a prune
+    /// may remove entries while it reads.
     ///
     /// # Errors
     ///
     /// The damage of [`CallLogError::is_damage`], and [`CallLogError::Io`] if a file cannot be
     /// read.
     pub fn entries(&self) -> Result<Vec<CallEntry>, CallLogError> {
+        self.read_twice(Self::entries_once)
+    }
+
+    fn entries_once(&self) -> Result<Vec<CallEntry>, CallLogError> {
         let tip = self.read_tip()?;
-        let numbers = self.numbers()?;
+        let Layout { start, numbers } = self.layout()?;
+        let first = first_of(start.as_ref());
         let last = numbers.last().copied().unwrap_or(0);
-        if let Some(tip) = tip {
-            if tip.number > last {
-                return Err(self.tip_ahead(tip.number, last));
+        let tip = if numbers.is_empty() {
+            if let Some(tip) = tip {
+                return Err(self.tip_ahead(tip.number, 0));
             }
-        }
+            None
+        } else {
+            self.tip_within(tip, first, last)?
+        };
         let mut entries: Vec<CallEntry> = Vec::with_capacity(numbers.len());
         for number in numbers {
             let entry = self.read(number)?;
-            let expected = entries.last().map(CallEntry::hash);
-            if entry.previous != expected {
-                return Err(CallLogError::BrokenLink {
-                    path: self.path_of(number),
-                    number,
-                });
+            match (entries.last(), &start) {
+                (None, Some(start)) => {
+                    if entry.hash() != start.hash {
+                        return Err(self.start_mismatch(number));
+                    }
+                }
+                (before, _) => {
+                    if entry.previous != before.map(CallEntry::hash) {
+                        return Err(CallLogError::BrokenLink {
+                            path: self.path_of(number),
+                            number,
+                        });
+                    }
+                }
             }
             entries.push(entry);
         }
         if let Some(tip) = tip {
-            let index = usize::try_from(tip.number - 1).unwrap_or(usize::MAX);
+            let index = usize::try_from(tip.number - first).unwrap_or(usize::MAX);
             if entries.get(index).map(CallEntry::hash) != Some(tip.hash) {
                 return Err(CallLogError::TipMismatch {
                     path: self.tip_path(),
@@ -1119,6 +1363,165 @@ impl FsCallLog {
         Ok(entry)
     }
 
+    /// Prunes the log from the front (ADR-037, decision 9): entry `first` becomes the first entry,
+    /// and the entries before it are removed. Only a human may prune, as the call log is the trace
+    /// of the calls of agents; the authorizer is asked for [`PRUNE_OPERATION`] with the target
+    /// `entry <first>`. Under the lock of the call log, the prune checks the whole chain, writes
+    /// the tip for the last entry, writes the start file with the number and the hash of entry
+    /// `first`, `actor`, and `time`, and then removes the older entries. A stop between the start
+    /// and the removal leaves entries that the start already excludes; a prune with the same
+    /// `first` removes them. At least the last entry stays, so the chain has a tip to check.
+    ///
+    /// # Errors
+    ///
+    /// [`CallLogError::Agent`] for an agent, [`CallLogError::Denied`] if the authorizer refuses,
+    /// [`CallLogError::PruneRange`] if `first` is before the first entry or after the last one,
+    /// [`CallLogError::Locked`] and [`CallLogError::Lock`] as for [`append`](Self::append), the
+    /// damage of [`CallLogError::is_damage`], and [`CallLogError::Io`] if the storage fails before
+    /// the start is written. [`CallLogError::Unfinished`] if the start is in place but a later
+    /// step failed: the prune has taken effect, and a prune with the same `first` finishes it.
+    pub fn prune(
+        &self,
+        first: u64,
+        actor: &Actor,
+        authorizer: &dyn Authorizer,
+        time: i64,
+    ) -> Result<Pruned, CallLogError> {
+        if let ActorRef::Agent { .. } = actor.view() {
+            return Err(CallLogError::Agent);
+        }
+        let operation =
+            OperationName::try_new(PRUNE_OPERATION).expect("`prune-calls` is an operation name");
+        let target = format!("entry {first}");
+        if authorizer.authorize(actor, &operation, &target) != Decision::Allow {
+            return Err(CallLogError::Denied { target });
+        }
+        let _lock = self.lock()?;
+        let entries = self.entries()?;
+        let (Some(oldest), Some(newest)) = (entries.first(), entries.last()) else {
+            return Err(CallLogError::PruneRange {
+                first,
+                oldest: 0,
+                newest: 0,
+            });
+        };
+        if first < oldest.number || first > newest.number {
+            return Err(CallLogError::PruneRange {
+                first,
+                oldest: oldest.number,
+                newest: newest.number,
+            });
+        }
+        // Without a start the log begins at entry 1, so `first` is 1 and nothing is to be done.
+        if first == 1 {
+            return Ok(Pruned { first, removed: 0 });
+        }
+        if first > oldest.number {
+            let kept = usize::try_from(first - oldest.number)
+                .ok()
+                .and_then(|index| entries.get(index))
+                .expect("the entries run without a gap from the oldest to the newest");
+            let start = CallsStart {
+                number: first,
+                hash: kept.hash(),
+                actor: actor.clone(),
+                time,
+            };
+            self.write_start(newest, &start)?;
+        } else {
+            // The start that names `first` is in place from an earlier prune, which may have
+            // stopped before it was flushed; it is flushed before the entries go.
+            sync_directory(&self.root).map_err(|error| CallLogError::Unfinished {
+                first,
+                operation: "flush the directory",
+                path: self.root.clone(),
+                source: store_io(error),
+            })?;
+        }
+        let removed = self.remove_before(first)?;
+        Ok(Pruned { first, removed })
+    }
+
+    /// Writes the tip for the last entry and then the start file, so that the tip never names an
+    /// entry before the start. A failure before the start is replaced changes nothing that a
+    /// reader sees; a failure after it is [`CallLogError::Unfinished`].
+    fn write_start(&self, newest: &CallEntry, start: &CallsStart) -> Result<(), CallLogError> {
+        let temp_dir = self.temp_dir();
+        match fault::create_dir(&temp_dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(CallLogError::io("create the directory", &temp_dir)(error)),
+        }
+        self.write_tip(newest)?;
+        // The tip and the entries that the start keeps are flushed before the start can be: a
+        // start that survives a crash without them would name an entry that is lost, or leave a
+        // tip before it, which no command repairs.
+        for dir in [&self.root, &self.dir()] {
+            sync_directory(dir)
+                .map_err(|error| CallLogError::io("flush the directory", dir)(store_io(error)))?;
+        }
+        let (mut file, mut temp) =
+            create_temp(&temp_dir, &mut unique_temp_name).map_err(CallLogError::from_store)?;
+        file.write_all(start.encode().as_bytes())
+            .map_err(CallLogError::io("write the temporary file", &temp.path))?;
+        file.sync_all()
+            .map_err(CallLogError::io("flush the temporary file", &temp.path))?;
+        drop(file);
+        let path = self.start_path();
+        fault::rename(&temp.path, &path)
+            .map_err(CallLogError::io("replace the start file", &path))?;
+        temp.disarm();
+        sync_directory(&self.root).map_err(|error| CallLogError::Unfinished {
+            first: start.number,
+            operation: "flush the directory",
+            path: self.root.clone(),
+            source: store_io(error),
+        })
+    }
+
+    /// Removes the entries before `first`, the oldest first, and flushes the directory, also when
+    /// nothing is left to remove, so that a prune run again finishes one whose last flush failed.
+    /// The start already names `first` and is flushed, so a failure of the storage here is
+    /// [`CallLogError::Unfinished`]; damage that the listing finds stays damage, which no second
+    /// run repairs. Returns how many it removed.
+    fn remove_before(&self, first: u64) -> Result<u64, CallLogError> {
+        let unfinished = |operation, path: PathBuf| {
+            move |source| CallLogError::Unfinished {
+                first,
+                operation,
+                path,
+                source,
+            }
+        };
+        let older: Vec<u64> = self
+            .scan()
+            .map_err(|error| match error {
+                CallLogError::Io {
+                    operation,
+                    path,
+                    source,
+                } => CallLogError::Unfinished {
+                    first,
+                    operation,
+                    path,
+                    source,
+                },
+                other => other,
+            })?
+            .into_iter()
+            .take_while(|number| *number < first)
+            .collect();
+        for number in &older {
+            let path = self.path_of(*number);
+            fault::remove_file(&path).map_err(unfinished("remove the entry", path.clone()))?;
+        }
+        let dir = self.dir();
+        sync_directory(&dir)
+            .map_err(store_io)
+            .map_err(unfinished("flush the directory", dir.clone()))?;
+        Ok(older.len() as u64)
+    }
+
     /// Takes the lock of the call log, and tries again for up to [`LOCK_WAIT`] while it is held.
     fn lock(&self) -> Result<SiteLock, CallLogError> {
         let site = LockSite {
@@ -1162,11 +1565,11 @@ impl FsCallLog {
     }
 }
 
-/// The first number that is missing from 1, 2, 3, … in the sorted numbers, if any.
-fn first_gap(sorted: &[u64]) -> Option<u64> {
+/// The first number that is missing from `first`, `first + 1`, … in the sorted numbers, if any.
+fn first_gap(sorted: &[u64], first: u64) -> Option<u64> {
     sorted
         .iter()
-        .zip(1..)
+        .zip(first..)
         .find(|(number, expected)| **number != *expected)
         .map(|(_, expected)| expected)
 }
@@ -1188,8 +1591,9 @@ fn store_io(error: StoreError) -> io::Error {
 }
 
 /// What a person does about damage of the call log (ADR-037, decision 9).
-const REPAIR: &str = "no command repairs the call log; once the loss is understood, move `calls/` \
-                      and `calls-tip` aside, and the next call starts a new log";
+const REPAIR: &str =
+    "no command repairs the call log; once the loss is understood, move `calls/`, \
+                      `calls-tip`, and `calls-start` aside, and the next call starts a new log";
 
 /// Why the call log cannot be read or written.
 #[derive(Debug)]
@@ -1213,7 +1617,7 @@ pub enum CallLogError {
         /// The name.
         path: PathBuf,
     },
-    /// A number is missing between 1 and the last entry.
+    /// A number is missing between the first entry (1, or the one of the start) and the last.
     Gap {
         /// The directory.
         path: PathBuf,
@@ -1261,6 +1665,65 @@ pub enum CallLogError {
         path: PathBuf,
         /// The number that the tip names.
         number: u64,
+    },
+    /// The tip names an entry before the start, which a prune removed.
+    TipBeforeStart {
+        /// The tip file.
+        path: PathBuf,
+        /// The number that the tip names.
+        tip: u64,
+        /// The number of the first entry.
+        first: u64,
+    },
+    /// The start file is not in canonical form, names entry 1, or names an agent as its actor.
+    BadStart {
+        /// The start file.
+        path: PathBuf,
+    },
+    /// The start names an entry beyond the last one.
+    StartAhead {
+        /// The start file.
+        path: PathBuf,
+        /// The number that the start names.
+        start: u64,
+        /// The number of the last entry, 0 for none.
+        last: u64,
+    },
+    /// The first entry after a prune has another hash than the start names.
+    StartMismatch {
+        /// The start file.
+        path: PathBuf,
+        /// The number that the start names.
+        number: u64,
+    },
+    /// An agent tried to prune: only a human may (ADR-037, decision 9).
+    Agent,
+    /// The authorizer refused the prune.
+    Denied {
+        /// The target that was asked for, `entry <n>`.
+        target: String,
+    },
+    /// The entry to keep first is not in the log: it is before the first entry or after the last
+    /// one, which a prune keeps.
+    PruneRange {
+        /// The number that was asked for.
+        first: u64,
+        /// The number of the first entry, 0 for an empty log.
+        oldest: u64,
+        /// The number of the last entry, 0 for an empty log.
+        newest: u64,
+    },
+    /// The start of a prune is in place, so the prune has taken effect, but a later step failed:
+    /// entries before the start may be left, or the start may not survive a crash.
+    Unfinished {
+        /// The number of the first kept entry.
+        first: u64,
+        /// What was done.
+        operation: &'static str,
+        /// The file or directory.
+        path: PathBuf,
+        /// The error of the file system.
+        source: io::Error,
     },
     /// The parts of the entry do not form one.
     Entry(CallEntryError),
@@ -1320,9 +1783,16 @@ impl CallLogError {
     /// The error of the file system, if the error is one.
     pub fn io_error(&self) -> Option<&io::Error> {
         match self {
-            Self::Io { source, .. } | Self::NotFlushed { source, .. } => Some(source),
+            Self::Io { source, .. }
+            | Self::NotFlushed { source, .. }
+            | Self::Unfinished { source, .. } => Some(source),
             _ => None,
         }
+    }
+
+    /// Whether a prune took effect although it failed: its start is in place (code 3, ADR-018).
+    pub fn pruned(&self) -> bool {
+        matches!(self, Self::Unfinished { .. })
     }
 }
 
@@ -1337,13 +1807,21 @@ impl Classify for CallLogError {
             | Self::BrokenLink { .. }
             | Self::TipAhead { .. }
             | Self::BadTip { .. }
-            | Self::TipMismatch { .. } => FailureKind::Damaged,
+            | Self::TipMismatch { .. }
+            | Self::TipBeforeStart { .. }
+            | Self::BadStart { .. }
+            | Self::StartAhead { .. }
+            | Self::StartMismatch { .. } => FailureKind::Damaged,
             Self::Io { .. }
             | Self::Lock(_)
             | Self::Entry(_)
             | Self::TooLarge { .. }
             | Self::Full
-            | Self::NotFlushed { .. } => FailureKind::Other,
+            | Self::NotFlushed { .. }
+            | Self::Agent
+            | Self::Denied { .. }
+            | Self::PruneRange { .. }
+            | Self::Unfinished { .. } => FailureKind::Other,
         }
     }
 }
@@ -1404,6 +1882,64 @@ impl fmt::Display for CallLogError {
                 f,
                 "the call log is damaged: the tip `{}` names another hash than entry {number} \
                  has; {REPAIR}",
+                shown(path)
+            ),
+            Self::TipBeforeStart { path, tip, first } => write!(
+                f,
+                "the call log is damaged: the tip `{}` names entry {tip}, but the log starts at \
+                 entry {first}; {REPAIR}",
+                shown(path)
+            ),
+            Self::BadStart { path } => write!(
+                f,
+                "the call log is damaged: the start `{}` is not in canonical form; {REPAIR}",
+                shown(path)
+            ),
+            Self::StartAhead { path, start, last } => write!(
+                f,
+                "the call log is damaged: the start `{}` names entry {start}, but the last entry \
+                 is {last}; {REPAIR}",
+                shown(path)
+            ),
+            Self::StartMismatch { path, number } => write!(
+                f,
+                "the call log is damaged: the start `{}` names another hash than entry {number} \
+                 has; {REPAIR}",
+                shown(path)
+            ),
+            Self::Agent => f.write_str(
+                "an agent may not prune the call log, as it is the trace of the calls of agents; \
+                 a human has to prune it, for example the sponsor of the agent",
+            ),
+            Self::Denied { target } => write!(
+                f,
+                "the authorizer refused `{PRUNE_OPERATION}` on `{target}`; the call log is \
+                 unchanged"
+            ),
+            Self::PruneRange {
+                first, oldest: 0, ..
+            } => write!(
+                f,
+                "the call log has no entries, so entry {first} cannot become the first one"
+            ),
+            Self::PruneRange {
+                first,
+                oldest,
+                newest,
+            } => write!(
+                f,
+                "entry {first} cannot become the first entry of the call log: it holds the \
+                 entries {oldest} to {newest}, and a prune keeps at least the last one"
+            ),
+            Self::Unfinished {
+                first,
+                operation,
+                path,
+                source,
+            } => write!(
+                f,
+                "the call log starts at entry {first} now, but the prune failed to {operation} \
+                 `{}`: {source}; pruning with the same first entry again finishes it",
                 shown(path)
             ),
             Self::Entry(error) => write!(f, "the entry of the call cannot be made: {error}"),
@@ -1478,6 +2014,7 @@ mod tests {
 
     use super::*;
     use crate::testutil::TempDir;
+    use crate::AllowAll;
 
     fn origin() -> CallOrigin {
         CallOrigin {
@@ -1971,5 +2508,376 @@ mod tests {
         assert_eq!(ProcessId::from_str(&id.to_string()).unwrap(), id);
         assert!(ProcessId::from_str(&"A".repeat(32)).is_err());
         assert!(ProcessId::from_str("00").is_err());
+    }
+
+    fn human() -> Actor {
+        Actor::human("daniel").unwrap()
+    }
+
+    struct DenyAll;
+
+    impl Authorizer for DenyAll {
+        fn authorize(&self, _: &Actor, _: &OperationName, _: &str) -> Decision {
+            Decision::Deny
+        }
+    }
+
+    /// A log with the entries 1 to `count`.
+    fn log_of(dir: &TempDir, count: u64) -> (FsCallLog, Vec<CallEntry>) {
+        let log = FsCallLog::new(dir.path());
+        let entries = (0..count)
+            .map(|_| log.append(commit_record()).unwrap())
+            .collect();
+        (log, entries)
+    }
+
+    fn numbers(log: &FsCallLog) -> Vec<u64> {
+        log.entries()
+            .unwrap()
+            .iter()
+            .map(CallEntry::number)
+            .collect()
+    }
+
+    #[test]
+    fn a_human_prunes_from_the_front_and_the_chain_checks_from_the_start() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 5);
+        let pruned = log.prune(3, &human(), &AllowAll, 1_767_000_100).unwrap();
+        assert_eq!((pruned.first(), pruned.removed()), (3, 2));
+        assert!(!dir.path().join(DIR).join("000000000001").exists());
+        assert!(!dir.path().join(DIR).join("000000000002").exists());
+        assert_eq!(
+            fs::read_to_string(dir.path().join(START_FILE)).unwrap(),
+            format!(
+                "stemma-calls-start 1\nnumber 3\nhash {}\nactor human daniel\ntime 1767000100\n",
+                entries[2].hash()
+            )
+        );
+        let start = log.start().unwrap().unwrap();
+        assert_eq!((start.number(), start.time()), (3, 1_767_000_100));
+        assert_eq!(start.actor(), &human());
+        assert_eq!(log.entries().unwrap(), entries[2..].to_vec());
+        log.check().unwrap();
+        let next = log.append(commit_record()).unwrap();
+        assert_eq!(next.number(), 6);
+        assert_eq!(next.previous(), Some(entries[4].hash()));
+        assert_eq!(numbers(&log), vec![3, 4, 5, 6]);
+        // A second prune moves the start on.
+        assert_eq!(log.prune(5, &human(), &AllowAll, 0).unwrap().removed(), 2);
+        assert_eq!(numbers(&log), vec![5, 6]);
+    }
+
+    #[test]
+    fn an_agent_may_not_prune() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 3);
+        let error = log.prune(2, &origin().actor, &AllowAll, 0).unwrap_err();
+        assert!(matches!(error, CallLogError::Agent), "{error}");
+        assert!(!error.is_damage() && !error.pruned());
+        assert!(!dir.path().join(START_FILE).exists());
+        assert_eq!(log.entries().unwrap(), entries);
+    }
+
+    #[test]
+    fn a_prune_asks_the_authorizer() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 3);
+        let error = log.prune(2, &human(), &DenyAll, 0).unwrap_err();
+        assert!(
+            matches!(&error, CallLogError::Denied { target } if target == "entry 2"),
+            "{error}"
+        );
+        assert!(!dir.path().join(START_FILE).exists());
+        assert_eq!(log.entries().unwrap(), entries);
+    }
+
+    #[test]
+    fn a_prune_keeps_at_least_the_last_entry() {
+        let dir = TempDir::new();
+        let empty = FsCallLog::new(dir.path());
+        assert!(matches!(
+            empty.prune(1, &human(), &AllowAll, 0).unwrap_err(),
+            CallLogError::PruneRange { oldest: 0, .. }
+        ));
+        let (log, entries) = log_of(&dir, 3);
+        for first in [0, 4] {
+            let error = log.prune(first, &human(), &AllowAll, 0).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    CallLogError::PruneRange {
+                        oldest: 1,
+                        newest: 3,
+                        ..
+                    }
+                ),
+                "{error}"
+            );
+        }
+        // Keeping entry 1 removes nothing and writes no start.
+        assert_eq!(log.prune(1, &human(), &AllowAll, 0).unwrap().removed(), 0);
+        assert!(!dir.path().join(START_FILE).exists());
+        assert_eq!(log.prune(3, &human(), &AllowAll, 0).unwrap().removed(), 2);
+        assert_eq!(log.entries().unwrap(), entries[2..].to_vec());
+        log.check().unwrap();
+        assert!(matches!(
+            log.prune(2, &human(), &AllowAll, 0).unwrap_err(),
+            CallLogError::PruneRange {
+                oldest: 3,
+                newest: 3,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_stop_between_the_start_and_the_removal_leaves_entries_that_the_start_excludes() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 4);
+        {
+            let _denied = fault::deny_writes_in(&dir.path().join(DIR));
+            let error = log.prune(3, &human(), &AllowAll, 0).unwrap_err();
+            assert!(error.pruned(), "{error}");
+            assert!(!error.is_damage());
+        }
+        assert!(dir.path().join(DIR).join("000000000001").is_file());
+        assert!(dir.path().join(START_FILE).is_file());
+        // The readers and the writer start at the start.
+        assert_eq!(log.entries().unwrap(), entries[2..].to_vec());
+        log.check().unwrap();
+        assert_eq!(log.append(commit_record()).unwrap().number(), 5);
+        // A changed entry before the start is not read.
+        let path = dir.path().join(DIR).join("000000000001");
+        fs::write(&path, "not an entry").unwrap();
+        log.check().unwrap();
+        // The same prune again removes what was left.
+        assert_eq!(log.prune(3, &human(), &AllowAll, 0).unwrap().removed(), 2);
+        assert!(!path.exists());
+        assert_eq!(numbers(&log), vec![3, 4, 5]);
+    }
+
+    #[test]
+    fn a_changed_first_entry_after_a_prune_is_found_by_the_start() {
+        let dir = TempDir::new();
+        let (log, _) = log_of(&dir, 4);
+        log.prune(2, &human(), &AllowAll, 0).unwrap();
+        let path = dir.path().join(DIR).join("000000000002");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("code 0", "code 1")).unwrap();
+        let error = log.entries().unwrap_err();
+        assert!(
+            matches!(error, CallLogError::StartMismatch { number: 2, .. }),
+            "{error}"
+        );
+        assert!(error.is_damage());
+        // The last entry as the first: the check before the operation compares it with the start.
+        let dir = TempDir::new();
+        let (log, _) = log_of(&dir, 2);
+        log.prune(2, &human(), &AllowAll, 0).unwrap();
+        let path = dir.path().join(DIR).join("000000000002");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("code 0", "code 1")).unwrap();
+        fs::remove_file(dir.path().join(TIP_FILE)).unwrap();
+        assert!(matches!(
+            log.check().unwrap_err(),
+            CallLogError::StartMismatch { number: 2, .. }
+        ));
+    }
+
+    #[test]
+    fn a_damaged_start_is_damage() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 3);
+        let start = dir.path().join(START_FILE);
+        for text in [
+            format!(
+                "stemma-calls-start 1\nnumber 02\nhash {}\nactor human daniel\ntime 0\n",
+                entries[1].hash()
+            ),
+            format!(
+                "stemma-calls-start 1\nnumber 2\nhash {}\nactor human daniel\ntime 0",
+                entries[1].hash()
+            ),
+            format!(
+                "stemma-calls-start 1\nnumber 2\nhash {}\nactor human  daniel\ntime 0\n",
+                entries[1].hash()
+            ),
+            format!(
+                "stemma-calls-start 1\nnumber 2\nhash {}\nactor agent bot model=m session=s \
+                 sponsor=daniel\ntime 0\n",
+                entries[1].hash()
+            ),
+            format!(
+                "stemma-calls-start 1\nnumber 1\nhash {}\nactor human daniel\ntime 0\n",
+                entries[0].hash()
+            ),
+        ] {
+            fs::write(&start, text).unwrap();
+            assert!(matches!(
+                log.check().unwrap_err(),
+                CallLogError::BadStart { .. }
+            ));
+        }
+        fs::write(
+            &start,
+            format!(
+                "stemma-calls-start 1\nnumber 4\nhash {}\nactor human daniel\ntime 0\n",
+                entries[1].hash()
+            ),
+        )
+        .unwrap();
+        for error in [log.check().unwrap_err(), log.entries().unwrap_err()] {
+            assert!(
+                matches!(
+                    error,
+                    CallLogError::StartAhead {
+                        start: 4,
+                        last: 3,
+                        ..
+                    }
+                ),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tip_before_the_start_is_damage() {
+        let dir = TempDir::new();
+        let (log, _) = log_of(&dir, 1);
+        let tip = fs::read(dir.path().join(TIP_FILE)).unwrap();
+        log.append(commit_record()).unwrap();
+        log.append(commit_record()).unwrap();
+        log.prune(2, &human(), &AllowAll, 0).unwrap();
+        fs::write(dir.path().join(TIP_FILE), &tip).unwrap();
+        for error in [log.check().unwrap_err(), log.entries().unwrap_err()] {
+            assert!(
+                matches!(
+                    error,
+                    CallLogError::TipBeforeStart {
+                        tip: 1,
+                        first: 2,
+                        ..
+                    }
+                ),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_prune_writes_the_tip_before_the_start() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 1);
+        let tip = fs::read(dir.path().join(TIP_FILE)).unwrap();
+        log.append(commit_record()).unwrap();
+        // A writer stopped between its link and its tip: the tip names entry 1.
+        fs::write(dir.path().join(TIP_FILE), &tip).unwrap();
+        log.prune(2, &human(), &AllowAll, 0).unwrap();
+        assert_eq!(log.read_tip().unwrap().unwrap().number, 2);
+        assert_eq!(numbers(&log), vec![2]);
+        assert_eq!(
+            log.entries().unwrap()[0].previous(),
+            Some(entries[0].hash())
+        );
+    }
+
+    #[test]
+    fn a_reader_reads_again_when_a_prune_moves_the_log_under_it() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 4);
+        let attempts = std::cell::Cell::new(0);
+        // The first attempt lists the log, then a prune removes what it listed, so its read of
+        // entry 1 finds the file gone; the second attempt reads the log after the prune.
+        let read = log.read_twice(|log| {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 1 {
+                let listed = log.layout()?.numbers;
+                log.prune(3, &human(), &AllowAll, 0).unwrap();
+                log.read(listed[0])?;
+                unreachable!("the prune removed entry {}", listed[0]);
+            }
+            log.entries_once()
+        });
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(read.unwrap(), entries[2..].to_vec());
+        // A tip from before the prune and a start from after it: read again as well.
+        let stale_tip = log.read_tip().unwrap();
+        let attempts = std::cell::Cell::new(0);
+        let end = log.read_twice(|log| {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 1 {
+                let tip = Some(Tip {
+                    number: 2,
+                    hash: entries[1].hash(),
+                });
+                let layout = log.layout()?;
+                log.tip_within(tip, layout.first(), 4)?;
+                unreachable!("the tip names an entry before the start");
+            }
+            log.end_once()
+        });
+        assert_eq!(end.unwrap(), Some((4, entries[3].hash())));
+        assert_eq!(log.read_tip().unwrap(), stale_tip);
+    }
+
+    #[test]
+    fn a_damaged_log_is_not_pruned() {
+        let dir = TempDir::new();
+        let (log, _) = log_of(&dir, 4);
+        let path = dir.path().join(DIR).join("000000000001");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("code 0", "code 1")).unwrap();
+        let error = log.prune(3, &human(), &AllowAll, 0).unwrap_err();
+        assert!(error.is_damage() && !error.pruned(), "{error}");
+        assert!(!dir.path().join(START_FILE).exists());
+        assert!(path.is_file());
+    }
+
+    #[test]
+    fn a_failure_before_the_start_changes_nothing() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 3);
+        {
+            let _denied = fault::deny_writes_in(&dir.path().join(TEMP_DIR));
+            let error = log.prune(3, &human(), &AllowAll, 0).unwrap_err();
+            assert!(!error.pruned() && !error.is_damage(), "{error}");
+            assert!(!error.to_string().contains("starts at entry"), "{error}");
+        }
+        assert!(!dir.path().join(START_FILE).exists());
+        assert_eq!(log.entries().unwrap(), entries);
+        log.check().unwrap();
+        assert_eq!(log.prune(3, &human(), &AllowAll, 0).unwrap().removed(), 2);
+    }
+
+    #[test]
+    fn a_start_that_was_not_flushed_is_flushed_before_the_entries_go() {
+        let dir = TempDir::new();
+        let (log, entries) = log_of(&dir, 3);
+        {
+            // The tip is flushed before the start is written: a failure there changes nothing.
+            let _denied = fault::deny_reads_of(dir.path());
+            let error = log.prune(3, &human(), &AllowAll, 0).unwrap_err();
+            assert!(!error.pruned() && !error.is_damage(), "{error}");
+            assert!(!dir.path().join(START_FILE).exists());
+        }
+        // A start in place from a prune that stopped before its flush.
+        let start = CallsStart {
+            number: 3,
+            hash: entries[2].hash(),
+            actor: human(),
+            time: 0,
+        };
+        fs::write(dir.path().join(START_FILE), start.encode()).unwrap();
+        {
+            // Run again while the flush still fails: the entries stay.
+            let _denied = fault::deny_reads_of(dir.path());
+            let error = log.prune(3, &human(), &AllowAll, 0).unwrap_err();
+            assert!(error.pruned(), "{error}");
+            assert!(dir.path().join(DIR).join("000000000001").is_file());
+        }
+        assert_eq!(log.prune(3, &human(), &AllowAll, 0).unwrap().removed(), 2);
+        assert_eq!(numbers(&log), vec![3]);
     }
 }

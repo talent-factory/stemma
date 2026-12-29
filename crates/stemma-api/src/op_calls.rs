@@ -1,12 +1,14 @@
 //! `op calls`: the newest entries of the call log, and the JSON of one entry as one line for a
-//! program (ADR-037, decision 10; ADR-018).
+//! program (ADR-037, decision 10; ADR-018). `op prune-calls`: a human prunes the call log from
+//! the front (decision 9).
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use stemma_core::calls::{CallEntry, FsCallLog, ProcessId};
-use stemma_core::ActorRef;
+use stemma_core::calls::{CallEntry, FsCallLog, ProcessId, Pruned};
+use stemma_core::{Actor, ActorRef, AllowAll};
 
+use crate::calls::now;
 use crate::json::{json_or_null, quote, JSON_SCHEMA};
 use crate::{open, Error};
 
@@ -51,6 +53,35 @@ pub fn op_calls(request: &OpCallsRequest) -> Result<OpCalls, Error> {
         .take(request.limit.get())
         .collect();
     Ok(OpCalls { entries })
+}
+
+/// The arguments of `op prune-calls`.
+#[derive(Debug, Clone)]
+pub struct PruneCallsRequest {
+    /// A directory of the repository: the one that contains `.stemma`, or one below it.
+    pub repository: PathBuf,
+    /// Who prunes: a human, as the core refuses an agent.
+    pub actor: Actor,
+    /// The number of the entry that becomes the first one; the entries before it are removed.
+    pub first: u64,
+}
+
+/// Prunes the call log from the front (ADR-037, decision 9): entry `first` becomes the first
+/// entry, and the older ones are removed. The core refuses an agent and asks the authorizer; the
+/// time of the prune is the time now. A prune with the first entry that the log has already
+/// removes what a prune that stopped left.
+///
+/// # Errors
+///
+/// [`Error::Open`], and [`Error::PruneCalls`]: code 1 for an agent, a refusal, an empty log, a
+/// number outside the log, a lock file that cannot be made, and a failure of the storage before
+/// the start is in place; 3 for a failure of the storage after it; 5 for damage, also damage that
+/// the removal finds after the start is in place; and 6 for a lock that stays held.
+pub fn prune_calls(request: &PruneCallsRequest) -> Result<Pruned, Error> {
+    let repository = open(&request.repository)?;
+    FsCallLog::new(repository.metadata_dir())
+        .prune(request.first, &request.actor, &AllowAll, now())
+        .map_err(Error::PruneCalls)
 }
 
 /// Whether the entry passes the filters of the request.

@@ -3074,6 +3074,9 @@ Der Befehl hat keinen Akteur und liest \type{STEMMA_ACTOR} nicht.
 Der Befehl liest nur, braucht keinen Akteur und nimmt keine Sperre.
 Er liest alle Einträge und prüft die Kette vom ersten Eintrag bis zur Spitze \type{calls-tip},
 bevor er etwas ausgibt; ein Schaden irgendwo im Log beendet ihn also ohne Ausgabe.
+Der erste Eintrag ist Eintrag~1 oder, nach einem Kürzen mit \type{op prune-calls},
+der Eintrag, den \type{calls-start} nennt; sein Hash muss der des Starts sein.
+Einträge vor dem Start liest der Befehl nicht.
 Ein Repository ohne Aufrufprotokoll hat keine Einträge, und der Befehl gibt nichts aus.
 
 {\bf Textform.} Pro Eintrag steht eine Zeile mit Nummer, Zeit (UTC), Akteur, Operation,
@@ -3097,7 +3100,7 @@ Die letzten beiden Zeilen fehlen, wenn sie leer wären.
 
 {\bf JSON-Form.} Ein Objekt pro Eintrag mit \type{schema}, \type{number}, \type{time}
 (Sekunden seit der Unix-Epoche), \type{actor}, \type{previous} (der Hash des Eintrags davor,
-\type{null} beim ersten), \type{process}, \type{binding}, \type{worktree} (\type{null} für die
+\type{null} bei Eintrag~1), \type{process}, \type{binding}, \type{worktree} (\type{null} für die
 Wurzel), \type{operation}, \type{arguments} (eine Liste von Objekten mit \type{name} und
 \type{value}, \type{null} für einen Wert, der nicht festgehalten wird), \type{code},
 \type{duration_ms} und \type{oplog} (eine Liste von Bereichen, je erste und letzte Nummer).
@@ -3106,10 +3109,12 @@ Wurzel), \type{operation}, \type{arguments} (eine Liste von Objekten mit \type{n
 5, wenn das Log beschädigt ist: ein fremder Name in \type{calls/}, eine Lücke,
 ein Eintrag, der nicht kanonisch ist oder eine unbekannte Zeile hat,
 ein Eintrag, der den Hash des vorigen nicht nennt,
-oder eine Spitze, die vor dem Log steht oder einen anderen Hash nennt.
+eine Spitze, die nach dem Log oder vor seinem Start steht oder einen anderen Hash nennt,
+oder ein Start \type{calls-start}, der nicht kanonisch ist, nach dem letzten Eintrag steht
+oder einen anderen Hash als sein Eintrag nennt.
 Die Meldung nennt die Datei und den Schritt von Hand:
-Kein Befehl repariert das Log; wer den Verlust verstanden hat, schiebt \type{calls/} und
-\type{calls-tip} beiseite, und der nächste Aufruf beginnt ein neues Log.
+Kein Befehl repariert das Log; wer den Verlust verstanden hat, schiebt \type{calls/},
+\type{calls-tip} und \type{calls-start} beiseite, und der nächste Aufruf beginnt ein neues Log.
 1, wenn eine Datei nicht gelesen oder die Ausgabe nicht geschrieben werden kann,
 und für ein Verzeichnis, das kein Repository ist.
 Schliesst der Leser der Ausgabe die Pipe früh, endet der Befehl ohne Meldung mit Exit-Code 0.
@@ -3120,6 +3125,82 @@ Schliesst der Leser der Ausgabe die Pipe früh, endet der Befehl ohne Meldung mi
 stemma op calls
 stemma op calls --session s1 -n 50
 stemma op calls --process 9b2e41f07c5d4a8e3f61b0c2d7e9a154 --json
+\stoptyping
+
+\section{op prune-calls}
+
+Kürzt das \gl{call-log} von vorne (\adr{037}, Entscheidung~9):
+Der Eintrag mit der angegebenen Nummer wird der erste, die älteren entfernt der Befehl.
+Nichts entfernt Einträge von selbst; das Log wächst um einige hundert Bytes je Aufruf,
+bis ein Mensch es kürzt.
+
+\starttyping
+stemma op prune-calls --before NUMMER [-C VERZEICHNIS] [--actor AKTEUR]
+\stoptyping
+
+\startitemize
+\item {\bf \type{--before} NUMMER:} Der Eintrag, der der erste wird;
+die Einträge davor entfernt der Befehl.
+Die Nummer liegt zwischen dem ersten und dem letzten Eintrag:
+Der letzte bleibt immer, damit die Kette eine Spitze hat, an der sie geprüft wird.
+\type{op calls} zeigt die Nummern.
+\item {\bf \type{-C}, \type{--repository} VERZEICHNIS:} Ein Verzeichnis des Repositories:
+das, welches \type{.stemma} enthält, oder eines darunter. Standard ist das aktuelle.
+\item {\bf \type{--actor} AKTEUR:} Wer kürzt, \type{human <id>};
+ohne die Option gilt \type{STEMMA_ACTOR}.
+\stopitemize
+
+Nur ein Mensch darf kürzen, und das legt der Kern fest wie beim \type{purge}:
+Das Aufrufprotokoll ist die Spur der Aufrufe von Agenten,
+und ein Agent soll seine eigene nicht entfernen.
+Ein Agent als Akteur endet mit Exit-Code 1, bevor der Befehl das Aufrufprotokoll liest.
+Danach fragt der Befehl den \gl{authorizer} nach der Operation \type{prune-calls}
+mit dem Ziel \type{entry <NUMMER>}.
+
+Unter der Sperre \type{calls.lock} prüft der Befehl die ganze Kette wie \type{op calls},
+schreibt die Spitze für den letzten Eintrag
+und dann die Datei \type{calls-start} mit Nummer und Hash des ersten behaltenen Eintrags,
+dem Akteur und der Zeit.
+Erst danach entfernt er die älteren Einträge.
+Hält ein Absturz ihn zwischen beiden Schritten an, bleiben Einträge liegen,
+die der Start schon ausschliesst; jeder Leser beginnt beim Start.
+Derselbe Befehl mit derselben Nummer entfernt sie.
+Ein Eintrag im Operation Log entsteht nicht: Akteur und Zeit stehen im Start.
+Ein \type{purge} lässt das Aufrufprotokoll unberührt.
+
+\starttyping
+stemma-calls-start 1
+number 42
+hash b3:7f0c…91aa
+actor human daniel
+time 1767000000
+\stoptyping
+
+{\bf Ausgabe.} Eine Zeile mit der Zahl der entfernten Einträge und dem ersten Eintrag:
+
+\starttyping
+Pruned the call log: removed 41 entries; it starts at entry 42
+\stoptyping
+
+{\bf Exit-Codes.} 0, wenn das Log ab dem Eintrag beginnt, auch wenn nichts zu entfernen war.
+1 für einen fehlenden Akteur, einen Agenten, eine Absage des Autorisierers,
+eine Nummer vor dem ersten oder nach dem letzten Eintrag, ein leeres Log,
+eine Datei, die nicht gelesen oder geschrieben werden kann, bevor der Start steht,
+und ein Verzeichnis, das kein Repository ist.
+3, wenn der Start steht, aber ein späterer Schritt scheiterte:
+Das Log beginnt schon beim neuen Eintrag, ältere Einträge können noch liegen;
+derselbe Befehl noch einmal schliesst das Kürzen ab.
+3 auch, wenn der Befehl Einträge entfernt hat und die Ausgabe nicht schreiben kann;
+hat er nichts entfernt, ist es 1.
+5, wenn das Log beschädigt ist, wie bei \type{op calls};
+findet der Befehl den Schaden vor dem Start, entfernt er nichts.
+6, wenn ein anderer Prozess die Sperre länger als eine Sekunde hält.
+
+{\bf Beispiele.}
+
+\starttyping
+stemma op calls -n 1
+stemma op prune-calls --before 42 --actor "human daniel"
 \stoptyping
 
 \section{op verify}

@@ -285,8 +285,9 @@ impl CallWriter {
     }
 }
 
-/// The time now in seconds since the Unix epoch, negative before it.
-fn now() -> i64 {
+/// The time now in seconds since the Unix epoch, negative before it: the time of an entry of the
+/// call log and of the start of a prune.
+pub(crate) fn now() -> i64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
         Err(before) => i64::try_from(before.duration().as_secs()).map_or(i64::MIN, |secs| -secs),
