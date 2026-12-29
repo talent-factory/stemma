@@ -256,8 +256,9 @@ impl Tool {
                 "The pull requests of this clone in the order of their openings, with the \
                  approvals that count for the head of each open one, as `stemma pr list --json`; \
                  a recount that fails leaves the numbers `null`, names the failure in \
-                 `approvals.error`, and adds a line to `message`. `limit` bounds the list (default 50, at most 500) to the newest ones, still in \
-                 their order, and `truncated` says whether older ones exist."
+                 `approvals.error`, and adds a line to `message`. `limit` bounds the list \
+                 (default 50, at most 500) to the newest ones, still in their order, and \
+                 `truncated` says whether older ones exist."
             }
             Self::CheckList => {
                 "The results of the checks in the order of their entries, as `stemma check list \
@@ -268,7 +269,8 @@ impl Tool {
                 "The changes between two commits, with their hunks and lines, as `stemma diff \
                  --json` with two commits. `commits` are the IDs of the old and the new commit, \
                  `paths` the files and directories that the diff is limited to, relative to the \
-                 working copy. It takes no snapshot and writes nothing."
+                 working copy. It takes no snapshot and writes nothing. The answer holds every \
+                 line of every hunk without a bound, so narrow a large diff with `paths`."
             }
             Self::Status => {
                 "Saves the tracked files of the working copy as a snapshot and reports the \
@@ -606,10 +608,16 @@ impl Tool {
             Self::CheckList => Request::CheckList(CheckListCall {
                 limit: given.limit()?,
             }),
-            Self::DiffCommits => Request::DiffCommits(DiffCommitsCall {
-                commits: given.commits()?,
-                paths: given.texts("paths")?,
-            }),
+            Self::DiffCommits => {
+                let commits = given.commits()?;
+                Request::DiffCommits(DiffCommitsCall {
+                    recordable: commits
+                        .iter()
+                        .all(|id| track::holds_commit(&server.repository, id)),
+                    commits,
+                    paths: given.texts("paths")?,
+                })
+            }
             Self::Status => Request::Status(StatusRequest {
                 repository: server.repository.clone(),
                 actor: server.actor.clone(),
@@ -706,6 +714,9 @@ impl Given {
 
     /// `commits`: the IDs of two commits.
     fn commits(&mut self) -> Result<[ObjectId; 2], String> {
+        if !self.0.contains_key("commits") {
+            return Err("`commits` is required".to_owned());
+        }
         let texts = self.texts("commits")?;
         let [old, new] = <[String; 2]>::try_from(texts)
             .map_err(|_| "`commits` holds two commits, the old and the new one".to_owned())?;
@@ -941,6 +952,9 @@ impl CheckListCall {
 struct DiffCommitsCall {
     /// The old and the new commit.
     commits: [ObjectId; 2],
+    /// Whether the store holds both as commits, so that the call log may record them: the ID of
+    /// a blob or a tree given by mistake is withheld (ADR-037, decision 6).
+    recordable: bool,
     /// The files and directories that the diff is limited to, relative to the working copy.
     paths: Vec<String>,
 }
@@ -952,9 +966,14 @@ impl Recorded for DiffCommitsCall {
     fn arguments(&self, arguments: &mut Arguments) {
         let Self {
             commits: [old, new],
+            recordable,
             paths,
         } = self;
-        arguments.value("commits", format!("{old},{new}"));
+        if *recordable {
+            arguments.value("commits", format!("{old},{new}"));
+        } else {
+            arguments.withheld("commits");
+        }
         arguments.withheld_list("paths", paths);
     }
 }

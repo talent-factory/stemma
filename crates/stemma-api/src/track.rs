@@ -2,17 +2,28 @@
 //! not to the root of the repository. Each finds the repository above the directory, takes the
 //! paths into the root, and may take the working copy over (`--take-over`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use stemma_core::diff::{Edit, Hunk};
+use stemma_core::object::ObjectId;
 use stemma_core::repository::{
     normalize_path_in, Comparison, Content, Diff, Discovered, FileDiff, Repository, Side, TextDiff,
     TrackError, Tracking,
 };
+use stemma_core::store::ObjectStore;
 use stemma_core::{Actor, AllowAll};
 
 use crate::json::{json_number, quote, JSON_SCHEMA};
-use crate::{discover, taking_over, Answer, Error, TakenOver};
+use crate::{discover, open, taking_over, Answer, Error, TakenOver};
+
+/// Whether the store of the repository in `repository` holds `id` as a commit. It only reads,
+/// and any failure counts as no: a caller asks it before it records an ID that it was given,
+/// so that the ID of a blob or a tree is withheld (ADR-037, decision 6).
+#[must_use]
+pub fn holds_commit(repository: &Path, id: &ObjectId) -> bool {
+    open(repository)
+        .is_ok_and(|repository| matches!(repository.objects().get_commit_object(id), Ok(Some(_))))
+}
 
 /// The arguments of `track`.
 #[derive(Debug, Clone)]

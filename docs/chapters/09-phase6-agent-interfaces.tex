@@ -276,7 +276,9 @@ und die Pfade als eigene Liste \type{paths},
 damit weder \type{--} noch die Vorsilbe \type{b3:} sie trennen muss.
 Es vergleicht zwei Commits, nimmt keinen Snapshot und schreibt nichts.
 Sein Ergebnis ist das JSON von \type{diff}, das die Hunks des Kerns mit ihren Zeilen trägt
-(\in{Abschnitt}[sec:diff-json]).
+(\in{Abschnitt}[sec:diff-json]), ohne Grenze; einen grossen Diff engt \type{paths} ein.
+Das Protokoll der Aufrufe nennt die beiden Kennungen nur, wenn der Speicher beide als Commits
+hält; die Kennung eines Blobs oder Baums, aus Versehen gegeben, bleibt zurückgehalten.
 
 Mit \type{--read-only} bietet der Server nur die Werkzeuge an, die nichts ändern;
 \type{status} und \type{diff_working_copy} fehlen dann, weil sie einen \gl{snapshot} nehmen.

@@ -427,6 +427,7 @@ fn a_bound_keeps_the_first_items_by_name_and_the_newest_entries() {
 fn arguments_that_do_not_fit_are_code_2_and_a_failure_keeps_its_code() {
     let fixture = fixture();
     let first = fixture.first.to_string();
+    let unknown = format!("b3:{}", "ab".repeat(32));
     let verified = verify::verify(&verify::VerifyRequest {
         repository: fixture.dir.path().to_owned(),
         anchor: None,
@@ -450,6 +451,9 @@ fn arguments_that_do_not_fit_are_code_2_and_a_failure_keeps_its_code() {
                 "diff_commits",
                 json!({ "commits": [first, first], "paths": ["a.txt"] }),
             ),
+            // An ID that names no commit of the store, as the ID of a blob would.
+            call(8, "diff_commits", json!({ "commits": [first, unknown] })),
+            call(9, "diff_commits", json!({})),
         ],
     );
     for answer in &answers[..4] {
@@ -465,11 +469,22 @@ fn arguments_that_do_not_fit_are_code_2_and_a_failure_keeps_its_code() {
     let same = envelope(&answers[6]);
     assert_eq!(same["result"]["differs"], json!(false), "{same}");
     assert_eq!(same["result"]["files"], json!([]), "{same}");
+    let foreign = envelope(&answers[7]);
+    assert_ne!(foreign["code"], json!(0), "{foreign}");
+    let missing = envelope(&answers[8]);
+    assert_eq!(missing["code"], json!(2), "{missing}");
+    assert!(
+        missing["message"]
+            .to_string()
+            .contains("`commits` is required"),
+        "{missing}"
+    );
     // Every call has its entry, with the operation of its form and the classes of its
     // arguments: the commits with their values, the paths and the anchor without.
     let entries = FsCallLog::new(fixture.dir.path().join(".stemma"))
         .entries()
         .unwrap();
+    let foreign_code = u8::try_from(foreign["code"].as_u64().unwrap()).unwrap();
     let summary: Vec<(&str, u8)> = entries
         .iter()
         .map(|entry| (entry.operation().as_str(), entry.code()))
@@ -484,6 +499,8 @@ fn arguments_that_do_not_fit_are_code_2_and_a_failure_keeps_its_code() {
             ("op-verify", 0),
             ("lease-show", 1),
             ("diff-commits", 0),
+            ("diff-commits", foreign_code),
+            ("diff-commits", 2),
         ]
     );
     let arguments = |number: usize| -> Vec<(String, Option<String>)> {
@@ -499,6 +516,9 @@ fn arguments_that_do_not_fit_are_code_2_and_a_failure_keeps_its_code() {
             .collect()
     };
     assert_eq!(arguments(4), [("anchor".to_owned(), None)]);
+    // Text that names no branch, and an ID that names no commit, are withheld.
+    assert_eq!(arguments(5), [("branch".to_owned(), None)]);
+    assert_eq!(arguments(7), [("commits".to_owned(), None)]);
     assert_eq!(
         arguments(6),
         [

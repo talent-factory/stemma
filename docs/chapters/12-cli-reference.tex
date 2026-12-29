@@ -6688,6 +6688,7 @@ Lassen sich die Freigaben eines Pull Requests nicht zählen, bleibt der Code 0;
 mit \type{remote} liest es den Hub und nimmt den Schlüssel des Servers.
 \item \type{diff_commits} mit \type{commits} (genau zwei Kennungen) und \type{paths}:
 wie \type{diff --json} mit zwei Kennungen; nimmt keinen Snapshot und schreibt nichts.
+Die Antwort trägt jede Zeile jedes Hunks; einen grossen Diff engt \type{paths} ein.
 \item \type{status}: wie \type{status --json}; nimmt einen Snapshot, liest also nicht nur.
 \item \type{commit} mit \type{message}: wie \type{commit --json}.
 \stopitemize

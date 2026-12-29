@@ -93,9 +93,9 @@ pub fn list(repository: &Path) -> Result<Vec<WorktreeInfo>, Error> {
 
 /// A worktree as one JSON object and a newline (`schema`, ADR-018): `worktree` (its name),
 /// `path` (its directory, which need not exist; a name that is not UTF-8 is written with U+FFFD
-/// in place of its invalid bytes, as the text form shows it), `branch` (the branch of its HEAD, `null` if HEAD
-/// is detached), `detached` (the commit of a detached HEAD, `null` on a branch), and `owner` (the
-/// actor line, `null` for a working copy from before format 5).
+/// in place of its invalid bytes, as the text form shows it), `branch` (the branch of its HEAD,
+/// `null` if HEAD is detached), `detached` (the commit of a detached HEAD, `null` on a branch),
+/// and `owner` (the actor line, `null` for a working copy from before format 5).
 #[must_use]
 pub fn json(info: &WorktreeInfo) -> String {
     let (branch, detached) = match &info.head {
