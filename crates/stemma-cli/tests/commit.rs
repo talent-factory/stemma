@@ -473,9 +473,10 @@ fn a_held_lock_ends_with_code_6_and_changes_nothing() {
     assert!(repository.refs().branch(&main_branch()).unwrap().is_none());
 }
 
-/// With `--json` a failure writes nothing to the standard output (ADR-018).
+/// With `--json` a held lock writes its cause as the one line of the standard output, and no
+/// commit (ADR-039, decision 4).
 #[test]
-fn a_held_lock_with_json_writes_no_json() {
+fn a_held_lock_with_json_writes_only_its_cause() {
     let dir = repository();
     write(dir.path(), "a.txt", "one");
     track_ok(dir.path(), "a.txt");
@@ -487,7 +488,16 @@ fn a_held_lock_with_json_writes_no_json() {
     );
 
     assert_eq!(result.code, 6, "{}", result.stderr);
-    assert_eq!(result.stdout, "");
+    // The file as the message names it; its separators are those of the platform.
+    assert!(
+        result
+            .stdout
+            .starts_with(r#"{"schema":1,"cause":{"kind":"locked","file":""#)
+            && result.stdout.ends_with("refs.lock\"}}\n")
+            && result.stdout.lines().count() == 1,
+        "{}",
+        result.stdout
+    );
 }
 
 #[test]

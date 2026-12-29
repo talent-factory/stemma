@@ -66,6 +66,12 @@
 //!
 //! A failing command prints `stemma: <message>`, a complete message (see the crate documentation
 //! of `stemma-core`). The argument parser prints its own errors.
+//!
+//! A command with `--json` that fails with a cause (ADR-039, decision 4; `stemma_api::cause`)
+//! writes `{"schema":1,"cause":{...}}` as its last line on the standard output, after any line
+//! that it wrote before the failure, and then the message on the standard error stream; it ends
+//! with the code of the failure. Without `--json`, or for a failure without a cause, nothing is
+//! written on the standard output for the failure.
 
 use std::env;
 use std::error::Error;
@@ -78,7 +84,7 @@ use std::process::{self, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use clap::error::ErrorKind;
-use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
+use clap::{ArgGroup, ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 // The accounts of a hub (STEMMA-341).
 mod account;
@@ -4266,11 +4272,20 @@ pub fn main() -> ExitCode {
     // Without the handler (it could not be installed) an interrupt leaves both behind, and the
     // command says so on stderr.
     install_interrupt_handler();
-    // Help and version go to the output with code 0, a usage error to stderr with code 2.
-    let cli = Cli::parse();
+    // Help and version go to the output with code 0, a usage error to stderr with code 2, as
+    // `Cli::parse` does.
+    let matches = Cli::command().get_matches();
+    let json = json_given(&matches);
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     match run(cli, &mut io::stdout().lock()) {
         Ok(code) => code,
         Err(error) => {
+            // The cause goes first, as the last line of the output (ADR-039, decision 4). A failed
+            // write of it is dropped: the message and the code still say what happened.
+            if let Some(line) = cause_line(&error, json) {
+                let mut out = io::stdout().lock();
+                let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+            }
             // The one result that is dropped on purpose: if stderr is closed, there is no channel
             // left to report on, and a panic would replace the exit code with 101.
             // The message holds paths and names from the disk and from the arguments, so a control
@@ -4282,6 +4297,24 @@ pub fn main() -> ExitCode {
             );
             error.exit_code()
         }
+    }
+}
+
+/// Whether the command that `matches` holds was given `--json`: the flag of the innermost
+/// subcommand, which is where every command that has it declares it.
+fn json_given(matches: &ArgMatches) -> bool {
+    match matches.subcommand() {
+        Some((_, inner)) => json_given(inner),
+        None => matches!(matches.try_get_one::<bool>("json"), Ok(Some(true))),
+    }
+}
+
+/// The line of the cause that a command with `--json` writes last when it fails (ADR-039,
+/// decision 4), or `None` without `--json` or for a failure without a cause.
+fn cause_line(error: &CliError, json: bool) -> Option<String> {
+    match error {
+        CliError::Api(error) if json => error.failure_cause().map(|cause| cause.line()),
+        _ => None,
     }
 }
 
@@ -6672,6 +6705,93 @@ mod tests {
         assert!(matches!(error, CliError::LogWrite { .. }), "{error}");
         assert_eq!(error.exit_code(), ExitCode::FAILURE);
         assert!(error.to_string().contains("disk full"), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn json_is_read_from_the_innermost_subcommand() {
+        let given = |args: &[&str]| json_given(&Cli::command().try_get_matches_from(args).unwrap());
+        assert!(given(&["stemma", "status", "--json"]));
+        assert!(given(&["stemma", "op", "log", "--json"]));
+        assert!(!given(&["stemma", "status"]));
+        assert!(!given(&["stemma", "op", "log"]));
+        // A command without `--json` has no such flag to read.
+        assert!(!given(&["stemma", "switch", "main"]));
+    }
+
+    /// The kinds that only commands without `--json` meet today: their line is the same as that
+    /// of a command with `--json`, so that the tool of the MCP adapter, which writes the cause of
+    /// every operation, and a later `--json` of these commands agree with it (ADR-039).
+    #[test]
+    fn each_kind_of_a_command_without_json_has_its_line() {
+        use stemma_core::lease::Held;
+        use stemma_core::policy::RiskLevel;
+        use stemma_core::refs::{BranchName, RefError};
+        use stemma_core::repository::{GateError, LeaseError, PullError, Retry, SwitchError};
+
+        let (dir, tip, ..) = merge_commit("cause-lines");
+        let feat = BranchName::try_new("feat").unwrap();
+        let cases: Vec<(api::Error, String)> = vec![
+            (
+                api::Error::Switch(SwitchError::Refs(RefError::CheckedOut {
+                    name: feat.clone(),
+                    worktree: "second".to_owned(),
+                })),
+                r#"{"kind":"checked-out","branch":"feat","worktree":"second"}"#.to_owned(),
+            ),
+            (
+                api::review::lease_error(LeaseError::Held(Box::new(Held {
+                    branch: feat.clone(),
+                    holder: Actor::human("alice").unwrap(),
+                    expires: 1_700_000_000,
+                })))
+                .into(),
+                r#"{"kind":"lease-held","branch":"feat","expires":1700000000,"holder":"human alice"}"#
+                    .to_owned(),
+            ),
+            (
+                api::review::pull_error(PullError::NotWriteOwner {
+                    branch: feat.clone(),
+                })
+                .into(),
+                r#"{"kind":"no-lease","branch":"feat"}"#.to_owned(),
+            ),
+            (
+                api::review::gate_error(GateError::Conflict { number: 2, tip }).into(),
+                format!(r#"{{"kind":"gate-conflict","pull":2,"tip":"{tip}"}}"#),
+            ),
+            (
+                api::review::gate_error(GateError::NotChecked {
+                    number: 2,
+                    level: RiskLevel::Three,
+                    tip,
+                })
+                .into(),
+                format!(r#"{{"kind":"not-checked","pull":2,"level":3,"tip":"{tip}"}}"#),
+            ),
+            (
+                api::review::gate_error(GateError::BranchMoved { number: 2 }).into(),
+                r#"{"kind":"pull-moved","pull":2}"#.to_owned(),
+            ),
+            (
+                api::review::gate_error(GateError::Contended {
+                    number: 2,
+                    attempts: 8,
+                    last: Retry::Stale,
+                })
+                .into(),
+                r#"{"kind":"gate-contended","pull":2,"attempts":8}"#.to_owned(),
+            ),
+        ];
+        for (error, cause) in cases {
+            let error = CliError::from(error);
+            assert_eq!(
+                cause_line(&error, true),
+                Some(format!("{{\"schema\":1,\"cause\":{cause}}}\n")),
+                "{error}"
+            );
+            assert_eq!(cause_line(&error, false), None, "{error}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

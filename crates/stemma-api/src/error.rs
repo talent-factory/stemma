@@ -23,6 +23,7 @@ use stemma_core::repository::{
 use stemma_core::ActorParseError;
 
 use crate::anchor::Anchor;
+use crate::cause::{self, Cause};
 use crate::network::NetworkError;
 use crate::review::ReviewError;
 use crate::{escape_path, ACTOR_ENV};
@@ -225,6 +226,37 @@ impl Error {
             | Self::ApplyPurge(ApplyPurgeError::Snapshot(error)) => Some(error),
             _ => None,
         }
+    }
+
+    /// The cause of the failure as data (ADR-039, decision 3), or `None` for a failure that has
+    /// none. It is not named `cause`, as [`std::error::Error::cause`] would shadow it behind a
+    /// `Box`. A cause is given only with the code of its kind: a failure that ends with another
+    /// code, such as 3 for a pointer that moved before it or 5 for damage, has none, as the code
+    /// decides what the caller does then.
+    #[must_use]
+    pub fn failure_cause(&self) -> Option<Cause> {
+        let cause = match self {
+            Self::Review(error) => error.failure_cause().cloned(),
+            Self::Network(error) => error.failure_cause().cloned(),
+            Self::Track(error) => cause::of_track(error),
+            Self::TrackSpelling { error, .. } => cause::of_track(error),
+            Self::Commit(error) => cause::of_commit(error),
+            Self::Status(error) => cause::of_status(error),
+            Self::Diff(error) => cause::of_diff(error),
+            Self::Restore(error) => cause::of_restore(error),
+            Self::Switch(error) => cause::of_switch(error),
+            Self::Merge(error) => cause::of_merge(error),
+            Self::Rebase(error) => cause::of_rebase(error),
+            Self::Worktree(error) => cause::of_worktree(error),
+            Self::Tag(error) | Self::Branch(error) => cause::of_update(error),
+            Self::TagRefs(error) | Self::BranchRefs(error) | Self::LogRefs(error) => {
+                cause::of_ref(error)
+            }
+            Self::OpLog(error) => cause::of_log(error),
+            Self::ApplyPurge(ApplyPurgeError::Snapshot(error)) => cause::of_snapshot(error),
+            _ => None,
+        }?;
+        (cause.code() == self.code()).then_some(cause)
     }
 
     /// The exit code of the failure (ADR-018).

@@ -41,6 +41,7 @@ use stemma_core::signature::SshKeygen;
 use stemma_core::{Actor, AllowAll};
 use stemma_remote::{HttpTransport, Status};
 
+use crate::cause::of_push;
 use crate::json::{json_or_null, quote, JSON_SCHEMA};
 use crate::mask_controls;
 use crate::network::{
@@ -124,6 +125,7 @@ pub fn push(request: &PushRequest) -> Result<PushedTo, Error> {
                 &config.address,
                 &transport,
             )
+            .with_cause(of_push(&error, &repository, &request.remote))
         })?;
     if let Some(pushed) = &pushed {
         warn_anchor(&pushed.anchor, "the push");

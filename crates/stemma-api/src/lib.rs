@@ -36,6 +36,7 @@ pub mod anchor;
 pub mod anchors;
 pub mod branch;
 pub mod calls;
+pub mod cause;
 pub mod check;
 pub mod commit;
 pub mod error;
@@ -61,6 +62,7 @@ pub mod verify;
 pub mod visibility;
 pub mod worktree;
 
+pub use cause::Cause;
 pub use error::{by_kind, Error};
 
 /// The name of the environment variable that holds the actor.

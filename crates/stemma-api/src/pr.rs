@@ -40,7 +40,7 @@ use crate::review::{
 use crate::statements::{
     hashes_of_pull, named_remote, remote_of_pull, resolve_acted_on, send, short_name, Destination,
 };
-use crate::{mask_controls, open, Error};
+use crate::{mask_controls, open, Cause, Error};
 
 /// What became of the statement for a hub that a command made, after its entry was written.
 #[derive(Debug)]
@@ -740,8 +740,13 @@ pub fn remote_merge_error(
         )
         .into(),
         RemoteMergeError::Diverged { .. } => NetworkError::refused(message).into(),
-        RemoteMergeError::Contended { .. } => {
-            NetworkError::of_kind(format!("{message}; try again"), FailureKind::Locked).into()
+        RemoteMergeError::Contended { number, attempts } => {
+            NetworkError::of_kind(format!("{message}; try again"), FailureKind::Locked)
+                .with_cause(Some(Cause::GateContended {
+                    pull: number,
+                    attempts,
+                }))
+                .into()
         }
         // The hub may hold the merge: the next merge of the pull request fetches and records it.
         RemoteMergeError::Unknown(_) => NetworkError::incomplete(message).into(),
