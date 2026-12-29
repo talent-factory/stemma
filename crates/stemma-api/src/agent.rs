@@ -177,13 +177,14 @@ impl fmt::Display for StartError {
                     "the repository enforces its register, and the server cannot prove that it \
                      holds the key {fingerprint} of `{actor}` ({reason})"
                 )?;
-                // The hint fits the cause: a failed `ssh-keygen` is a public key alone or a key
-                // with a passphrase that nobody can enter, a failed check another private key.
+                // The hint fits the cause. A failed `ssh-keygen` has several: a public key alone,
+                // a key with a passphrase, for which the server asks nobody, or a private key
+                // that does not belong to its `.pub`; its own message above names which.
                 match reason.as_ref() {
                     PossessionError::Sign(SignError::Failed { .. }) => f.write_str(
-                        "; a public key alone does not prove it, and a key with a passphrase \
-                         needs a terminal: give the private key file, or the public key of a key \
-                         that the ssh-agent holds",
+                        "; give the private key file of the key of the entry, or its public key if \
+                         the ssh-agent holds it: a public key alone does not prove it, and the \
+                         server asks for no passphrase, so a key with one must be in the ssh-agent",
                     ),
                     PossessionError::Verify(_) => f.write_str(
                         "; the private key is not the key of the entry: give the key file whose \
@@ -217,11 +218,13 @@ impl std::error::Error for StartError {}
 /// Runs the start checks and opens the writer of the call log (ADR-036, decision 8; ADR-037).
 ///
 /// The checks come in this order: the session of the actor, the repository, the key (a key on a
-/// hardware token is refused in any mode), the binding in an enforcing repository, and the owner
-/// of the working copy unless the process is read-only. In open mode the binding is a claim; in
-/// an enforcing repository it is the key, or the entry alone for a read-only server without a
-/// key. A key that the register lists as active binds only after it has signed a random nonce
-/// that verifies against it ([`prove_possession`]), so a `.pub` file alone does not bind.
+/// hardware token is refused in any mode), the binding in an enforcing repository, the owner of
+/// the working copy unless the process is read-only, and last, in an enforcing repository, the
+/// possession of the key. In open mode the binding is a claim; in an enforcing repository it is
+/// the key, or the entry alone for a read-only server without a key. A key that the register
+/// lists as active binds only after it has signed a random nonce that verifies against it
+/// ([`prove_possession`]), without a prompt for a passphrase, so a `.pub` file alone does not
+/// bind.
 ///
 /// # Errors
 ///
@@ -247,6 +250,8 @@ pub fn start(request: &StartRequest) -> Result<Started, StartError> {
             Some((path, public))
         }
     };
+    // The key whose possession the server proves at the end of the checks.
+    let mut probe = None;
     let binding =
         match Mode::of(&repository).map_err(|error| StartError::Register(Box::new(error)))? {
             Mode::Open => Binding::Claim,
@@ -288,27 +293,32 @@ pub fn start(request: &StartRequest) -> Result<Started, StartError> {
                                 fingerprint,
                             });
                         }
-                        // The register holds every public key, so a copy of a line of it would
-                        // pass the check above: the key signs a nonce to prove that the server
-                        // holds it. The signature is not stored.
-                        prove_possession(&SshKeygen::new(path), &key).map_err(|reason| {
-                            StartError::KeyNotHeld {
-                                actor: Box::new(actor.clone()),
-                                fingerprint: fingerprint.clone(),
-                                reason: Box::new(reason),
-                            }
-                        })?;
-                        Binding::key(fingerprint).map_err(|error| {
+                        let binding = Binding::key(fingerprint.clone()).map_err(|error| {
                             StartError::Key(Box::new(NetworkError::refused(format!(
                                 "the fingerprint of the key: {error}"
                             ))))
-                        })?
+                        })?;
+                        probe = Some((path, key, fingerprint));
+                        binding
                     }
                 }
             }
         };
     if !request.read_only {
         check_owner(&repository, &request.actor)?;
+    }
+    // The register holds every public key, so a copy of a line of it passes the checks above:
+    // the key signs a nonce to prove that the server holds it, as the last check, because it
+    // runs `ssh-keygen`. It asks for no passphrase, which nobody would see. The signature is not
+    // stored.
+    if let Some((path, key, fingerprint)) = probe {
+        prove_possession(&SshKeygen::new(path).without_prompt(), &key).map_err(|reason| {
+            StartError::KeyNotHeld {
+                actor: Box::new(request.actor.clone()),
+                fingerprint,
+                reason: Box::new(reason),
+            }
+        })?;
     }
     let process = ProcessId::random().map_err(StartError::Random)?;
     // The root of the repository that was found, so that a warning of the search is not given
@@ -522,6 +532,25 @@ mod tests {
     }
 
     #[test]
+    fn a_key_with_a_passphrase_outside_the_ssh_agent_is_refused_without_a_prompt() {
+        // A fresh key, which no ssh-agent of the user holds. The server asks for no passphrase,
+        // so the start fails at once, also when the test runs on a terminal.
+        let (scratch, dir) = repository();
+        let private = scratch.0.join("locked");
+        let made = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "secret", "-C", "locked", "-f"])
+            .arg(&private)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let text = fs::read_to_string(scratch.0.join("locked.pub")).unwrap();
+        enter(&dir, PublicKey::from_openssh(text.trim()).unwrap());
+        let error = start(&request(&dir, daniel(), Some(private), true)).unwrap_err();
+        assert!(matches!(error, StartError::KeyNotHeld { .. }), "{error}");
+        assert!(error.to_string().contains("passphrase"), "{error}");
+    }
+
+    #[test]
     fn the_message_of_a_key_that_is_not_held_fits_its_cause() {
         use stemma_core::signature::VerifyError;
 
@@ -533,7 +562,7 @@ mod tests {
             }
             .to_string()
         };
-        // `ssh-keygen` failed: a public key alone, or a passphrase without a terminal.
+        // `ssh-keygen` failed: a public key alone, a passphrase, or another private key.
         let failed = message(PossessionError::Sign(SignError::Failed {
             status: "exit status: 255".to_owned(),
             stderr: "incorrect passphrase supplied to decrypt private key".to_owned(),
@@ -541,8 +570,8 @@ mod tests {
         }));
         assert!(
             failed.contains("a public key alone does not prove it")
-                && failed.contains("passphrase needs a terminal")
-                && failed.contains("ssh-agent holds"),
+                && failed.contains("a key with one must be in the ssh-agent")
+                && failed.contains("incorrect passphrase"),
             "{failed}"
         );
         // Another private key signed.

@@ -165,9 +165,10 @@ and a mode that looks like a boundary but is none.
    line of the register, cannot sign, so the server does not start with it, whether it is
    read-only or not. The signature is not stored, appears in no entry of the call log, and is
    no proof about a repository; the kind of its own keeps it from being taken for any other
-   proof, and the nonce makes every probe a new one. A key with a passphrase is best held by the
-   `ssh-agent`: without a terminal its probe fails, as its signatures would. The message names
-   the case. The CLI asks for a
+   proof, and the nonce makes every probe a new one. The probe is the last check of the start,
+   after the owner of the working copy, and it asks for no passphrase, not even on a terminal,
+   where a question would block a start that nobody watches: a key with a passphrase must be in
+   the `ssh-agent`. The message names the case. The CLI asks for a
    key only on the commands that sign; the server asks at its start because a model cannot
    supply a missing key in the middle of a session, and because a misconfigured host should
    fail before a model has planned on it. A server with `--read-only` (ADR-035, decision 9)

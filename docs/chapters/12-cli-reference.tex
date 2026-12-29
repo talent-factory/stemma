@@ -6540,12 +6540,14 @@ in jedem Modus: Der Server könnte die Berührung niemandem ankündigen.
 mit aktivem Schlüssel, und der Sponsor eines Agenten ist der Sponsor seines Eintrags.
 Ein Server ohne \type{--read-only} braucht zudem einen Schlüssel,
 und dieser ist ein aktiver Schlüssel des Eintrags (\adr{036}).
-Ist ein Schlüssel gegeben, auch mit \type{--read-only}, signiert der Server mit ihm
-eine Zufallszahl und prüft die Signatur gegen das Register.
+\item Ohne \type{--read-only} gehört die Arbeitskopie keinem anderen Akteur (\adr{039}).
+\item In einem durchsetzenden Repository signiert der Server zuletzt mit dem gegebenen
+Schlüssel, auch mit \type{--read-only}, eine Zufallszahl und prüft die Signatur
+gegen das Register (\adr{036}).
 Eine Datei \type{.pub} allein, ohne privaten Schlüssel und ohne \type{ssh-agent},
 der ihn hält, besteht diese Probe nicht.
-Ein Schlüssel mit Passphrase gehört in \type{ssh-agent}: Ohne Terminal scheitert seine Probe.
-\item Ohne \type{--read-only} gehört die Arbeitskopie keinem anderen Akteur (\adr{039}).
+Der Server fragt nach keiner Passphrase, auch nicht auf einem Terminal:
+Ein Schlüssel mit Passphrase muss in \type{ssh-agent} liegen.
 \stopitemize
 
 Die Bindung, die der Start gefunden hat, steht in jedem Eintrag des Aufrufprotokolls:
@@ -6645,9 +6647,10 @@ stemma-mcp: the session `https://x/1` of the actor contains `:` or `/`, so it ma
 link to a transcript, which every commit would publish; use an identifier such as a UUID
 $ stemma-mcp --actor "human daniel" --key kopie.pub
 stemma-mcp: the repository enforces its register, and the server cannot prove that it
-holds the key SHA256:... of `human daniel` (the key cannot sign: ...); a public key
-alone does not prove it, and a key with a passphrase needs a terminal: give the
-private key file, or the public key of a key that the ssh-agent holds
+holds the key SHA256:... of `human daniel` (the key cannot sign: ...); give the private
+key file of the key of the entry, or its public key if the ssh-agent holds it: a public
+key alone does not prove it, and the server asks for no passphrase, so a key with one
+must be in the ssh-agent
 \stoptyping
 
 Der Umschlag eines \type{status}, während ein anderer Prozess die Sperre der Referenzen hält

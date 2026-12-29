@@ -599,6 +599,8 @@ impl Error for PossessionError {
 pub struct SshKeygen {
     program: PathBuf,
     key_file: PathBuf,
+    /// Whether `ssh-keygen` may ask for a passphrase ([`SshKeygen::without_prompt`]).
+    prompt: bool,
 }
 
 impl SshKeygen {
@@ -607,6 +609,7 @@ impl SshKeygen {
         Self {
             program: PathBuf::from("ssh-keygen"),
             key_file: key_file.into(),
+            prompt: true,
         }
     }
 
@@ -615,7 +618,20 @@ impl SshKeygen {
         Self {
             program: program.into(),
             key_file: key_file.into(),
+            prompt: true,
         }
+    }
+
+    /// The same signer, but `ssh-keygen` never asks for a passphrase, not even on a terminal
+    /// that the process still holds: it is told to ask the program `false` instead
+    /// (`SSH_ASKPASS_REQUIRE=force`), so a key with a passphrase that the `ssh-agent` does not
+    /// hold fails at once with [`SignError::Failed`]. A key without a passphrase and a key in the
+    /// `ssh-agent` sign as before. For a process that no person watches, such as a server of the
+    /// agent interface, which would otherwise block on a question that nobody sees.
+    #[must_use]
+    pub fn without_prompt(mut self) -> Self {
+        self.prompt = false;
+        self
     }
 
     /// The file of the key.
@@ -709,7 +725,13 @@ impl Signer for SshKeygen {
             // Not `eprintln!`, which panics if the standard error is closed.
             let _ = writeln!(io::stderr(), "{request}");
         }
-        let mut child = Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        if !self.prompt {
+            command
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env("SSH_ASKPASS", "false");
+        }
+        let mut child = command
             .args(["-Y", "sign", "-n", NAMESPACE, "-f"])
             .arg(&self.key_file)
             .stdin(Stdio::piped())
@@ -1552,6 +1574,35 @@ iATyaxXO+H4BmNFQfjjehbaguMDRjaLnjqi+oBEjRWeA==\n\
         std::fs::write(&pub_file, "not a key\n").unwrap();
         assert_eq!(SshKeygen::new(&key_file).public_key().unwrap(), public);
         assert!(SshKeygen::new(dir.join("absent")).public_key().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ssh_keygen_without_prompt_fails_for_a_key_with_a_passphrase_and_signs_with_another() {
+        if !ssh_keygen_available() {
+            return;
+        }
+        let dir = scratch_dir("without-prompt");
+        for (name, passphrase) in [("locked", "secret"), ("open", "")] {
+            let status = Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", passphrase, "-f"])
+                .arg(dir.join(name))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        // A fresh key, which no ssh-agent of the user holds: without a prompt it fails at once,
+        // also when the test runs on a terminal, where `SshKeygen::new` would ask and wait.
+        let err = SshKeygen::new(dir.join("locked"))
+            .without_prompt()
+            .sign(b"m")
+            .unwrap_err();
+        match &err {
+            SignError::Failed { stderr, .. } => assert!(stderr.contains("passphrase"), "{err}"),
+            other => panic!("{other:?}"),
+        }
+        let signer = SshKeygen::new(dir.join("open")).without_prompt();
+        prove_possession(&signer, &signer.public_key().unwrap()).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
