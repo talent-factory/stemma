@@ -1,6 +1,6 @@
 # ADR-035: The tools of the MCP server and how it is shipped
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Amends:** ADR-034
 
@@ -11,8 +11,15 @@ answers open question 1 of chapter 9 (how coarse or fine the tools are) and the 
 that name STEMMA-422: the tools, their granularity, the bounds of a long list, and how the MCP
 adapter is shipped. It decides against Symposium for phase 6; STEMMA-74 stays open
 (decision 11). It amends ADR-034, decision 5, in one point: the key comes from the start of the
-server, not from each call (decision 2). ADR-034 notes the amendment in its history when this
-ADR is accepted.
+server, not from each call (decision 2). ADR-034 notes the amendment in its history.
+Accepted by the author on 2026-12-29, with the first slice, STEMMA-480: it adds the crate and
+binary `stemma-mcp` on `stemma-api`, with a framing of JSON-RPC of its own on `serde_json` (one
+message per line, the revision 2026-07-28 over stdio, no crate of MCP; decision 10), the start
+checks (`crates/stemma-api/src/agent.rs`: the session, a key on a hardware token, the binding of
+ADR-036, decision 8, and the owner of ADR-039, decision 2), the envelope with its `outputSchema`
+(decision 6), and the first five tools `log`, `op_log`, `status`, `commit`, and `pr_show`, whose
+commands have `--json` already. The other tools of decision 3 come with their commands; `tag_list`
+and `remote_list` wait for the option `--limit` of their commands (decision 8).
 
 ## Context
 
@@ -264,8 +271,7 @@ What the sources and the repository say:
 
 ## Open items
 
-- The crate that speaks MCP, or a framing written on the parsing of JSON (the first slice of
-  `stemma-mcp`).
+- *Settled in STEMMA-480:* a framing of its own on `serde_json`, without a crate of MCP.
 - The JSON schemas of the envelope and of each object, which the slices write with their tools.
 - Whether the core refuses the second group of decision 4 to an agent (STEMMA-423).
 - Tokens for agents (STEMMA-423), what a call records and where the session comes from

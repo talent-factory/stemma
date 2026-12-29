@@ -1,0 +1,445 @@
+//! The server as a host runs it: the binary, with messages on its standard input.
+
+use std::fs;
+use std::io::Write;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::{json, Value};
+use stemma_api::{log, op_log, status};
+use stemma_core::calls::{CallEntry, FsCallLog};
+use stemma_core::repository::{InitOptions, Repository};
+use stemma_core::{Actor, AllowAll};
+
+const AGENT: &str = "agent claude-1 model=claude-opus-5-5 session=0d6f3c8e sponsor=daniel";
+
+/// A directory that is removed when the value is dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "stemma-mcp-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn agent() -> Actor {
+    AGENT.parse().unwrap()
+}
+
+/// A repository of the agent with one tracked file and one commit.
+fn repository() -> Scratch {
+    let dir = Scratch::new();
+    let repository =
+        Repository::init(dir.path(), &InitOptions::default(), &agent(), &AllowAll).unwrap();
+    fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+    repository
+        .track(&["a.txt".to_owned()], &agent(), &AllowAll)
+        .unwrap();
+    let _first = repository.commit("first", &agent(), &AllowAll).unwrap();
+    dir
+}
+
+/// Runs the server in `dir` with `args`, writes `messages` to its input, one per line, and
+/// returns when it has ended at the end of the input.
+fn serve(dir: &Path, actor: &str, args: &[&str], messages: &[Value]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))
+        .current_dir(dir)
+        .env("STEMMA_ACTOR", actor)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for message in messages {
+            // A server that ended at its start closes its input; that is what the test looks at.
+            let _ = writeln!(stdin, "{message}");
+        }
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// The answers of the server, one per line.
+fn answers(output: &Output) -> Vec<Value> {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout.clone())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn meta() -> Value {
+    json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    })
+}
+
+fn request(id: u64, method: &str, mut params: Value) -> Value {
+    params["_meta"] = meta();
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+}
+
+fn call(id: u64, tool: &str, arguments: Value) -> Value {
+    request(
+        id,
+        "tools/call",
+        json!({ "name": tool, "arguments": arguments }),
+    )
+}
+
+/// The envelope of the answer to a tool call, checked against its text and `isError`.
+fn envelope(answer: &Value) -> &Value {
+    let result = &answer["result"];
+    let envelope = &result["structuredContent"];
+    let text: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(&text, envelope);
+    assert_eq!(result["isError"], json!(envelope["code"] != json!(0)));
+    assert_eq!(envelope["schema"], json!(1));
+    envelope
+}
+
+fn calls(dir: &Path) -> Vec<CallEntry> {
+    FsCallLog::new(dir.join(".stemma")).entries().unwrap()
+}
+
+fn tool_names(answer: &Value) -> Vec<String> {
+    answer["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_list_has_every_tool_and_the_read_only_mode_only_those_with_read_only_hint() {
+    let dir = repository();
+    let list = request(1, "tools/list", json!({}));
+    let all = answers(&serve(dir.path(), AGENT, &[], std::slice::from_ref(&list)));
+    assert_eq!(
+        tool_names(&all[0]),
+        ["log", "op_log", "status", "commit", "pr_show"]
+    );
+    let read_only = answers(&serve(dir.path(), AGENT, &["--read-only"], &[list]));
+    assert_eq!(tool_names(&read_only[0]), ["log", "op_log", "pr_show"]);
+    for tool in read_only[0]["result"]["tools"].as_array().unwrap() {
+        assert_eq!(tool["annotations"]["readOnlyHint"], json!(true), "{tool}");
+        assert!(tool["outputSchema"].is_object(), "{tool}");
+        assert!(tool["inputSchema"].is_object(), "{tool}");
+    }
+    let status = &all[0]["result"]["tools"][2];
+    assert_eq!(status["annotations"]["readOnlyHint"], json!(false));
+    assert_eq!(status["annotations"]["destructiveHint"], json!(false));
+    assert!(status["description"]
+        .as_str()
+        .unwrap()
+        .contains("retry later"));
+    // A tool that the read-only mode does not list is unknown to it.
+    let refused = answers(&serve(
+        dir.path(),
+        AGENT,
+        &["--read-only"],
+        &[call(2, "status", json!({}))],
+    ));
+    assert_eq!(refused[0]["error"]["code"], json!(-32602));
+    assert!(calls(dir.path()).is_empty());
+}
+
+#[test]
+fn the_envelope_carries_the_objects_of_json() {
+    let dir = repository();
+    // The objects that the command line writes with `--json`, before the calls change anything.
+    let expected_log: Vec<Value> = log::log(&log::LogRequest {
+        repository: dir.path().to_owned(),
+        limit: None,
+        first_parent: false,
+    })
+    .unwrap()
+    .items()
+    .map(|item| serde_json::from_str(&item.json()).unwrap())
+    .collect();
+    let expected_op_log: Vec<Value> = op_log::op_log(&op_log::OpLogRequest {
+        repository: dir.path().to_owned(),
+        limit: NonZeroUsize::new(100).unwrap(),
+    })
+    .unwrap()
+    .items()
+    .map(|item| serde_json::from_str(&item.json()).unwrap())
+    .collect();
+    let output = serve(
+        dir.path(),
+        AGENT,
+        &[],
+        &[
+            call(1, "log", json!({})),
+            call(2, "op_log", json!({})),
+            call(3, "log", json!({ "limit": 1 })),
+        ],
+    );
+    let answers = answers(&output);
+    let log = envelope(&answers[0]);
+    assert_eq!(log["code"], json!(0));
+    assert_eq!(log["result"], json!(expected_log));
+    assert_eq!(log["truncated"], json!(false));
+    assert!(log.get("message").is_none());
+    let op_log = envelope(&answers[1]);
+    assert_eq!(op_log["result"], json!(expected_op_log));
+    assert_eq!(op_log["truncated"], json!(false));
+    let bounded = envelope(&answers[2]);
+    assert_eq!(bounded["result"], json!(expected_log[..1]));
+    assert_eq!(bounded["truncated"], json!(true));
+}
+
+#[test]
+fn status_and_commit_answer_with_the_objects_of_json() {
+    let dir = repository();
+    fs::write(dir.path().join("a.txt"), "b\n").unwrap();
+    let output = serve(
+        dir.path(),
+        AGENT,
+        &[],
+        &[
+            call(1, "status", json!({})),
+            call(2, "commit", json!({ "message": "second" })),
+        ],
+    );
+    let answers = answers(&output);
+    // The status after the calls is the same, as nothing changed since the commit; its
+    // `changes` differ, so it is compared field by field with the object of `--json`.
+    let status = envelope(&answers[0]);
+    assert_eq!(status["code"], json!(0));
+    assert_eq!(status["result"]["clean"], json!(false));
+    assert_eq!(
+        status["result"]["changes"],
+        json!([{ "kind": "M", "path": "a.txt" }])
+    );
+    let commit = envelope(&answers[1]);
+    assert_eq!(commit["code"], json!(0));
+    let repository = Repository::open(dir.path()).unwrap();
+    let head = repository.refs().resolve_head().unwrap().unwrap();
+    assert_eq!(commit["result"]["commit"], json!(head.to_string()));
+    assert_eq!(commit["result"]["resumed"], json!(false));
+    // The object of `--json` for the state after the calls.
+    let after = status::status(&status::StatusRequest {
+        repository: dir.path().to_owned(),
+        actor: agent(),
+        take_over: false,
+    })
+    .unwrap();
+    let after: Value = serde_json::from_str(&status::json(&after.result)).unwrap();
+    assert_eq!(after["clean"], json!(true));
+    let keys = |value: &Value| {
+        value
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&status["result"]), keys(&after));
+    // The object that `commit --json` writes for this commit.
+    assert_eq!(
+        commit["result"],
+        json!({ "schema": 1, "commit": head.to_string(), "branch": "main", "resumed": false })
+    );
+}
+
+#[test]
+fn every_call_writes_one_entry_of_the_call_log() {
+    let dir = repository();
+    let output = serve(
+        dir.path(),
+        AGENT,
+        &[],
+        &[
+            call(1, "log", json!({ "limit": 7 })),
+            // Arguments that do not match the tool: code 2, as a result.
+            call(2, "log", json!({ "limit": "seven" })),
+            call(3, "commit", json!({})),
+            call(4, "op_log", json!({ "bogus": true })),
+            // An unknown tool is an error of the protocol and writes no entry.
+            call(5, "purge", json!({})),
+            // A failure of the operation is a result with its code.
+            call(6, "pr_show", json!({ "pull": "9" })),
+        ],
+    );
+    let answers = answers(&output);
+    assert_eq!(answers.len(), 6);
+    for (answer, code) in [
+        (&answers[1], 2),
+        (&answers[2], 2),
+        (&answers[3], 2),
+        (&answers[5], 1),
+    ] {
+        let envelope = envelope(answer);
+        assert_eq!(envelope["code"], json!(code), "{envelope}");
+        assert!(envelope["message"].is_string(), "{envelope}");
+        assert!(envelope.get("result").is_none(), "{envelope}");
+    }
+    assert_eq!(answers[4]["error"]["code"], json!(-32602));
+    let entries = calls(dir.path());
+    let summary: Vec<(String, u8, usize)> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.operation().as_str().to_owned(),
+                entry.code(),
+                entry.arguments().len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("log".to_owned(), 0, 1),
+            ("log".to_owned(), 2, 0),
+            ("commit".to_owned(), 2, 0),
+            ("op-log".to_owned(), 2, 0),
+            ("pr-show".to_owned(), 1, 1),
+        ]
+    );
+    // The limit of the call, not the one more that the layer was asked for.
+    assert_eq!(entries[0].arguments()[0].recorded(), Some("7"));
+    // One process, one identifier, and the actor of the start.
+    assert!(entries
+        .iter()
+        .all(|entry| entry.process() == entries[0].process()));
+    assert!(entries.iter().all(|entry| entry.actor() == &agent()));
+    assert_eq!(entries[0].binding(), &stemma_core::calls::Binding::Claim);
+}
+
+#[test]
+fn protocol_errors_are_errors_of_json_rpc() {
+    let dir = repository();
+    let without_meta = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let mut old = request(2, "tools/list", json!({}));
+    old["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2025-11-25");
+    let unknown = request(3, "resources/list", json!({}));
+    let notification = json!({ "jsonrpc": "2.0", "method": "notifications/cancelled" });
+    let discover = request(4, "server/discover", json!({}));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))
+        .current_dir(dir.path())
+        .env("STEMMA_ACTOR", AGENT)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for message in [&without_meta, &old, &unknown, &notification, &discover] {
+            writeln!(stdin, "{message}").unwrap();
+        }
+        writeln!(stdin, "{{ not json").unwrap();
+    }
+    let answers = answers(&child.wait_with_output().unwrap());
+    // The notification gets no answer.
+    assert_eq!(answers.len(), 5);
+    assert_eq!(answers[0]["error"]["code"], json!(-32602));
+    assert_eq!(answers[1]["error"]["code"], json!(-32022));
+    assert_eq!(
+        answers[1]["error"]["data"],
+        json!({ "supported": ["2026-07-28"], "requested": "2025-11-25" })
+    );
+    assert_eq!(answers[2]["error"]["code"], json!(-32601));
+    assert_eq!(
+        answers[3]["result"]["supportedVersions"],
+        json!(["2026-07-28"])
+    );
+    assert_eq!(
+        answers[3]["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        json!("stemma-mcp")
+    );
+    assert_eq!(answers[4]["error"]["code"], json!(-32700));
+}
+
+/// The output of a server that ended at its start.
+fn refused(output: &Output) -> String {
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+#[test]
+fn the_start_refuses_a_session_that_looks_like_a_link() {
+    let dir = repository();
+    let actor = "agent claude-1 model=m session=https://example.org/t/1 sponsor=daniel";
+    let message = refused(&serve(dir.path(), actor, &["--read-only"], &[]));
+    assert!(message.contains("link to a transcript"), "{message}");
+    assert!(calls(dir.path()).is_empty());
+}
+
+#[test]
+fn the_start_refuses_another_owner_unless_read_only() {
+    let dir = repository();
+    let other = "agent claude-2 model=m session=s2 sponsor=daniel";
+    let message = refused(&serve(dir.path(), other, &[], &[]));
+    assert!(
+        message.contains("belongs to") && message.contains("stemma worktree add"),
+        "{message}"
+    );
+    let list = request(1, "tools/list", json!({}));
+    let answers = answers(&serve(dir.path(), other, &["--read-only"], &[list]));
+    assert_eq!(answers.len(), 1);
+}
+
+#[test]
+fn the_start_refuses_a_key_on_a_hardware_token() {
+    let dir = repository();
+    let keys = Scratch::new();
+    let key = keys.path().join("token.pub");
+    fs::write(
+        &key,
+        "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFm09YGZYtVgeW\
+         /T3vTXpKAbUH+xJ4DComHFmDyIvwd3AAAABHNzaDo=\n",
+    )
+    .unwrap();
+    let message = refused(&serve(
+        dir.path(),
+        AGENT,
+        &["--key", key.to_str().unwrap()],
+        &[],
+    ));
+    assert!(message.contains("hardware token"), "{message}");
+}
+
+#[test]
+fn the_start_needs_an_actor() {
+    let dir = repository();
+    let output = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))
+        .current_dir(dir.path())
+        .env_remove("STEMMA_ACTOR")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let message = refused(&output);
+    assert!(message.contains("actor"), "{message}");
+}

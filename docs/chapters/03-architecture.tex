@@ -32,8 +32,8 @@ und die Terminal-Oberfläche.
 Ein Befehl ohne \type{--json} bekommt sein JSON mit dem Werkzeug, das ihn anbietet.
 Die Schicht hängt nur von \type{stemma-core} und \type{stemma-remote} ab,
 der Kern bleibt ohne JSON und ohne Netzwerk.
-Ein \gl{mcp-server} für Agenten (\type{stemma-mcp}) soll sie als zweiter Aufrufer nutzen,
-als Vorschlag in \in{Kapitel}[chap:phase6] beschrieben.
+Ein \gl{mcp-server} für Agenten (\type{stemma-mcp}, \adr{035}) nutzt sie als zweiter Aufrufer,
+in einem Prozess je Arbeitskopie und Akteur (\in{Kapitel}[chap:phase6]).
 
 \startplacefigure[title={Schichtenmodell von Stemma},reference=fig:layers,location=here]
 \externalfigure[images/layers.pdf][width=\textwidth]

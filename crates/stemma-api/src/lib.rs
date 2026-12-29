@@ -6,7 +6,7 @@
 //! command writes with `--json` (ADR-018). An operation without `--json` gets its object with the
 //! tool that offers it (ADR-035, consequences). The crate also maps every failure of an operation to
 //! its exit code ([`Error`]), the failures of the merge gate and the lease among them (ADR-039).
-//! The CLI and, later, the MCP adapter link it and call it in their own process; neither calls
+//! The CLI and the MCP adapter (`stemma-mcp`) link it and call it in their own process; neither calls
 //! the core for an operation past it. The CLI keeps the parsing of the arguments, the text
 //! output, the writing of its output and the code of a write that fails, the signal codes, the
 //! pager, and the terminal interface of `diff --tui`.
@@ -32,6 +32,7 @@ use stemma_core::Actor;
 
 pub mod account;
 pub mod activity;
+pub mod agent;
 pub mod anchor;
 pub mod anchors;
 pub mod branch;

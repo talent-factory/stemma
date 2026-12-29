@@ -1,0 +1,26 @@
+[package]
+name = "stemma-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "stemma-mcp"
+path = "src/main.rs"
+
+# The MCP adapter (ADR-035, decision 10): it offers operations of `stemma-api` as tools over stdio,
+# in the revision 2026-07-28 of MCP, which has no sessions and no handshake. It speaks JSON-RPC
+# with a framing of its own on `serde_json` (one message per line), so it needs no crate of MCP
+# and no HTTP server. `stemma-cli` does not depend on it.
+[dependencies]
+# The arguments of the server; the same parser as the CLI.
+clap = { version = "4.6.7", features = ["derive", "env", "wrap_help"] }
+# The parsing and writing of the JSON-RPC messages and of the arguments of a tool (ADR-034,
+# decision 7). It is in `Cargo.lock` already, through `tree-sitter`.
+serde_json = "1.0.157"
+# The operations, their results, their JSON, their exit codes, and the writer of the call log.
+stemma-api = { path = "../stemma-api" }
+# The types of the requests (the name of a remote) and of the call log.
+stemma-core = { path = "../stemma-core" }

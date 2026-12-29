@@ -6,6 +6,7 @@ members = [
     "crates/stemma-cli",
     "crates/stemma-tui",
     "crates/stemma-remote",
+    "crates/stemma-mcp",
 ]
 # The fuzz targets need nightly and are built by `cargo fuzz` alone (`just fuzz`).
 exclude = ["fuzz"]
