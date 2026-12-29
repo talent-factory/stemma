@@ -452,6 +452,9 @@ Jeder Leser beginnt beim Start und prüft den Hash des ersten Eintrags gegen ihn
 denn dessen Glied nennt einen Eintrag, den es nicht mehr gibt.
 Ein Absturz zwischen beiden Schritten lässt Einträge liegen, die der Start schon ausschliesst;
 derselbe Befehl entfernt sie.
+Ein Leser ohne Sperre, der mitten in ein Kürzen gerät, findet einen Eintrag nicht mehr,
+den er eben noch gelistet hat; er liest das Log deshalb ein zweites Mal,
+bevor er einen Schaden meldet.
 Der letzte Eintrag bleibt immer, damit die Kette eine Spitze hat:
 
 \starttyping

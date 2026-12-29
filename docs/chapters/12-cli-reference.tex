@@ -3188,9 +3188,10 @@ eine Nummer vor dem ersten oder nach dem letzten Eintrag, ein leeres Log,
 eine Datei, die nicht gelesen oder geschrieben werden kann, bevor der Start steht,
 und ein Verzeichnis, das kein Repository ist.
 3, wenn der Start steht, aber ein späterer Schritt scheiterte:
-Das Log beginnt schon beim neuen Eintrag, ältere Einträge können noch liegen,
-oder die Ausgabe konnte nicht geschrieben werden;
+Das Log beginnt schon beim neuen Eintrag, ältere Einträge können noch liegen;
 derselbe Befehl noch einmal schliesst das Kürzen ab.
+3 auch, wenn der Befehl Einträge entfernt hat und die Ausgabe nicht schreiben kann;
+hat er nichts entfernt, ist es 1.
 5, wenn das Log beschädigt ist, wie bei \type{op calls}; der Befehl entfernt dann nichts.
 6, wenn ein anderer Prozess die Sperre länger als eine Sekunde hält.
 

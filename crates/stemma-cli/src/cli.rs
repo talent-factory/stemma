@@ -1294,6 +1294,8 @@ enum CliError {
     },
     /// The log was checked, but the result could not be written.
     VerifyOutput(io::Error),
+    /// A prune of the call log removed nothing, and its result could not be written.
+    PruneOutput(io::Error),
     /// The entries were read, but the output could not be written.
     Write {
         /// The number of the entry that was being written.
@@ -1388,6 +1390,7 @@ impl CliError {
             | Self::MergeOutput { .. }
             | Self::PurgeOutput(_)
             | Self::VerifyOutput(_)
+            | Self::PruneOutput(_)
             | Self::LogWrite { .. }
             | Self::TagWrite { .. }
             | Self::BranchWrite { .. }
@@ -1611,6 +1614,10 @@ impl fmt::Display for CliError {
                     "could not write commit {commit} to standard output: {source}"
                 )
             }
+            Self::PruneOutput(source) => write!(
+                f,
+                "the call log was unchanged, but the result could not be written: {source}"
+            ),
             Self::VerifyOutput(source) => write!(
                 f,
                 "checked the operation log, but could not write the result: {source}"
@@ -3022,7 +3029,11 @@ fn prune_calls(args: OpPruneCallsArgs, out: &mut dyn Write) -> Result<(), CliErr
         pruned.removed(),
         pruned.first()
     );
-    writeln!(out, "{made}").map_err(|source| CliError::PurgedOutput { made, source })
+    writeln!(out, "{made}").map_err(|source| match pruned.removed() {
+        // Nothing was removed: the start was in place already, and the call changed nothing.
+        0 => CliError::PruneOutput(source),
+        _ => CliError::PurgedOutput { made, source },
+    })
 }
 
 /// Shows the commits that lead to the working-copy commit, children before parents. The walk

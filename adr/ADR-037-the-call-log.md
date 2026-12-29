@@ -246,12 +246,14 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    for the operation `prune-calls` with the target `entry <n>`. The start file is
    `stemma-calls-start 1` with the lines `number`, `hash`, `actor`, and `time`, in this order and
    canonical. Under the lock the prune checks the whole chain, as `op calls` does, and writes the
-   tip for the last entry before the start, so a tip never names an entry before the start; a
-   reader that finds one reads the tip once more, and a tip that stays before the start is
-   damage. A reader ignores the entries before the start and checks the hash of the first kept
-   entry against it, as its link names an entry that is gone. A prune with the first entry that
-   the log already has removes what a stopped prune left, and a failure after the start is in
-   place answers code 3 (ADR-018). The prune writes no entry of the operation log: its actor and
+   tip for the last entry before the start, so a tip never names an entry before the start. A
+   reader ignores the entries before the start and checks the hash of the first kept entry
+   against it, as its link names an entry that is gone. A reader without the lock may meet a
+   prune at work (an entry it listed is gone, or a tip from before the prune meets a start from
+   after it), so a reader that finds damage reads the log once more and reports the damage only
+   if the second reading finds it too. A prune with the first entry that the log already has
+   flushes the start again and removes what a stopped prune left, and a failure after the start
+   is in place answers code 3 (ADR-018). The prune writes no entry of the operation log: its actor and
    time are in the start, and the operation log records changes of the repository, which a
    prune is not.
 10. **The command to read it is `stemma op calls`.** It has no actor, like `op log`: it lists
