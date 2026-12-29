@@ -427,9 +427,10 @@ fn damage_with_json_writes_no_json() {
     assert_eq!(result.stdout, "");
 }
 
-/// A lock of another host is not taken over (ADR-008): code 6, and nothing is written.
+/// A lock of another host is not taken over (ADR-008): code 6, and nothing is written. With
+/// `--json` the output holds the cause alone (ADR-039, decision 4).
 #[test]
-fn a_held_lock_is_code_6_and_writes_nothing() {
+fn a_held_lock_is_code_6_and_writes_only_the_cause_with_json() {
     let dir = repository();
     write(dir.path(), "a.txt", "one");
     track_ok(dir.path(), "a.txt");
@@ -437,15 +438,21 @@ fn a_held_lock_is_code_6_and_writes_nothing() {
     write(dir.path(), "a.txt", "two");
     let entries = operations(dir.path()).len();
 
-    for args in [
-        &["status", "--actor", "human daniel"][..],
-        &["status", "--actor", "human daniel", "--json"][..],
-    ] {
-        let result = run(dir.path(), args);
+    let result = run(dir.path(), &["status", "--actor", "human daniel"]);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert_eq!(result.stdout, "");
 
-        assert_eq!(result.code, 6, "{}", result.stderr);
-        assert_eq!(result.stdout, "");
-    }
+    let result = run(dir.path(), &["status", "--actor", "human daniel", "--json"]);
+    assert_eq!(result.code, 6, "{}", result.stderr);
+    assert!(
+        result
+            .stdout
+            .starts_with(r#"{"schema":1,"cause":{"kind":"locked","file":""#)
+            && result.stdout.ends_with("refs.lock\"}}\n")
+            && result.stdout.lines().count() == 1,
+        "{}",
+        result.stdout
+    );
     assert_eq!(operations(dir.path()).len(), entries);
 }
 

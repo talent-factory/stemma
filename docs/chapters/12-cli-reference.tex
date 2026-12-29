@@ -321,8 +321,10 @@ Jedes Objekt hat das Feld \type{schema}, eine ganze Zahl, heute 1.
 Ein neues Feld ändert sie nicht, und wer JSON liest, übergeht Felder, die er nicht kennt.
 Ein Feld zu entfernen, umzubenennen oder im Typ zu ändern hebt \type{schema} an;
 das Buch nennt die Änderung.
-Bei einem Fehler schreibt der Befehl kein JSON; es gelten der Exit-Code
+Bei einem Fehler schreibt der Befehl kein Objekt seines Ergebnisses; es gelten der Exit-Code
 und die Meldung auf der Fehlerausgabe.
+Hat der Fehler eine \gl{cause}, schreibt der Befehl sie als letzte Zeile
+auf die Standardausgabe (\adr{039}; siehe unten).
 Hat ein Befehl sein Ergebnis und scheitert nur das Sichern oder das Schreiben (Exit-Code 3),
 steht sein Objekt vor dem Fehler auf der Standardausgabe.
 Ebenso bei einem \type{fetch}, dessen Journal liegen blieb,
@@ -336,6 +338,112 @@ Die Befehle \type{tag}, \type{remote}, \type{clone}, \type{fetch}, \type{push},
 \type{namespace} schreiben mit \type{--json} ebenfalls JSON;
 ihre Abschnitte nennen die Felder.
 Die übrigen Befehle haben keine JSON-Form; sie folgt mit den Schnittstellen der Phase 6.
+
+{\bf Ursachenangabe.} Ein Befehl mit \type{--json}, der mit einem der Fehler von
+\in{Tabelle}[tab:cli-causes] endet, schreibt nach allen Zeilen, die er davor schrieb,
+als letzte Zeile ein Objekt mit den Feldern \type{schema} und \type{cause}
+auf die Standardausgabe; die Meldung steht wie sonst auf der Fehlerausgabe,
+und der Exit-Code ist der des Fehlers (\adr{039}, Entscheidung 4).
+\type{cause} hat das Feld \type{kind} und die Felder dieser Art.
+Ohne \type{--json} ändert sich nichts, und ein Fehler, der keiner dieser Fälle ist,
+schreibt weiterhin nichts auf die Standardausgabe.
+Ein Befehl, der mit Exit-Code 3 oder 5 endet, schreibt keine Ursachenangabe,
+auch wenn eine Sperre oder ein bewegter Zeiger dahinter steht: Dann entscheidet der Exit-Code.
+
+\starttyping
+{"schema":1,"cause":{"kind":"locked","file":"./.stemma/refs.lock"}}
+\stoptyping
+
+{\bf Änderung für Skripte.} Bis Version 0.5 schrieb ein Befehl mit \type{--json} bei einem Fehler
+nichts auf die Standardausgabe (\adr{018}).
+Jetzt kann nach einem Fehler eine Zeile mit \type{cause} dort stehen.
+Ein Skript, das die Ausgabe eines gescheiterten Aufrufs als Ergebnis liest,
+prüft zuerst den Exit-Code und erkennt die Zeile am Feld \type{cause}.
+Eine neue Art kommt ohne neues \type{schema} dazu, wie ein neues Feld;
+ein Skript, das eine Art nicht kennt, handelt nach dem Exit-Code.
+Eine Art oder eines ihrer Felder umzubenennen oder zu entfernen hebt \type{schema} an.
+
+\startplacetable[title={Die Arten der Ursachenangabe und ihre Felder},reference=tab:cli-causes,
+  location=split]
+\startxtable[frame=off,split=yes,option=stretch]
+\startxtablehead
+\startxrow[bottomframe=on]
+  \startxcell[width=0.22\textwidth] {\bf \type{kind}} \stopxcell
+  \startxcell[width=0.07\textwidth] {\bf Code} \stopxcell
+  \startxcell {\bf Felder} \stopxcell
+\stopxrow
+\stopxtablehead
+\startxtablenext
+\startxrow[bottomframe=on]
+  \startxcell[width=0.22\textwidth] {\bf \type{kind}} \stopxcell
+  \startxcell[width=0.07\textwidth] {\bf Code} \stopxcell
+  \startxcell {\bf Felder} \stopxcell
+\stopxrow
+\stopxtablenext
+\startxrow
+  \startxcell \type{locked} \stopxcell \startxcell 6 \stopxcell
+  \startxcell \type{file}, die Sperrdatei der Referenzen, wie die Meldung sie nennt;
+    \type{null}, wenn der Schreiber des Operation Log jedes Rennen um eine Nummer verlor
+    \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{stale} \stopxcell \startxcell 1 \stopxcell
+  \startxcell \type{refs}, je Referenz ein Objekt mit \type{ref} (\type{heads/NAME},
+    \type{HEAD} oder \type{working-copy}, vom Hub \type{heads/NAME} oder \type{tags/NAME}),
+    \type{expected} und \type{found}; vom Hub zusätzlich \type{remote},
+    \type{expected_entry} und \type{entry} \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{checked-out} \stopxcell \startxcell 1 \stopxcell
+  \startxcell \type{branch}, \type{worktree} \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{lease-held} \stopxcell \startxcell 1 \stopxcell
+  \startxcell \type{branch}, \type{expires} (Sekunden seit der Unix-Epoche) und
+    \type{holder} (lokal) oder \type{identity} mit \type{kind} und \type{id}
+    und \type{remote} (Hub) \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{no-lease} \stopxcell \startxcell 1 \stopxcell
+  \startxcell \type{branch} \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{not-owner} \stopxcell \startxcell 1 \stopxcell
+  \startxcell \type{owner}, der Akteur in der Form von \adr{002} \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{gate-conflict} \stopxcell \startxcell 1 \stopxcell
+  \startxcell \type{pull}, \type{tip} \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{not-checked} \stopxcell \startxcell 1 \stopxcell
+  \startxcell \type{pull}, \type{level}, \type{tip} \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{pull-moved} \stopxcell \startxcell 1 \stopxcell
+  \startxcell \type{pull} \stopxcell
+\stopxrow
+\startxrow
+  \startxcell \type{gate-contended} \stopxcell \startxcell 6 \stopxcell
+  \startxcell \type{pull}, \type{attempts} \stopxcell
+\stopxrow
+\stopxtable
+\stopplacetable
+
+\type{expected} und \type{found} sind eine Commit-ID, für HEAD der Name des Branches,
+den es nennt, oder \type{null}, wenn es keinen Wert gibt.
+Bei einem \type{commit}, dessen Branch sich bewegt hat, ist \type{expected} die Liste der
+Elternteile des Working-Copy-Commits und \type{found} die Spitze des Branches.
+Beim Hub ist \type{expected} der alte Stand und \type{expected_entry} der Eintrag,
+die das eigene Ref-Update nannte, also die Remote-Referenz des Klons,
+wie der Befehl sie vor dem Push las;
+\type{entry} ist der letzte Eintrag der Aufzeichnung, den der Hub hat.
+Heute treffen \type{commit}, \type{status} und \type{tag} mit \type{--json}
+auf \type{locked}, \type{not-owner} und \type{stale},
+\type{fetch}, \type{push}, \type{remote} und \type{op anchor} auf \type{locked}
+und \type{push} auch auf \type{stale} und \type{lease-held} eines Hubs.
+\type{switch}, \type{branch}, \type{worktree}, \type{lease} und \type{pr} haben noch kein
+\type{--json} und schreiben deshalb keine Ursachenangabe.
 
 {\bf Exit-Codes.} Ein Skript kann sich auf diese Werte verlassen.
 
@@ -1181,6 +1289,14 @@ first as entry 12
 
 Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6 und lässt sich wiederholen;
 ein Schaden am Log, an den Referenzen oder an einem Objekt beendet ihn mit Exit-Code 5.
+Mit \type{--json} schreibt der Befehl bei einer Sperre die Ursachenangabe \type{locked},
+bei einem Branch, der nicht beim Elternteil steht, \type{stale},
+und bei einem anderen Akteur als dem Besitzer der Arbeitskopie \type{not-owner}:
+
+\starttyping
+{"schema":1,"cause":{"kind":"stale","refs":[{"ref":"heads/main",
+"expected":["b3:9c1d2e..."],"found":"b3:4a0b66..."}]}}
+\stoptyping
 
 Hat ein anderer Prozess einen Zeiger zuerst bewegt, meldet der Befehl das,
 und der Aufruf lässt sich wiederholen. Scheitert die Zeigerbewegung, nachdem der Eintrag im Log
@@ -1779,7 +1895,8 @@ Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6.
 Ein Schaden endet mit Exit-Code 5: eine beschädigte Datei \type{working-copy} oder Referenz,
 ein Log mit Lücke, ein Objekt, das der Working-Copy-Commit nennt und das fehlt oder sich nicht
 lesen lässt.
-Mit \type{--json} schreibt der Befehl in beiden Fällen nichts auf die Standardausgabe.
+Mit \type{--json} schreibt der Befehl bei einer Sperre nur die Ursachenangabe \type{locked}
+auf die Standardausgabe, bei einem Schaden nichts.
 
 Scheitert das Lesen der Referenzen, der Commits oder der Bäume erst nach dem Snapshot,
 oder lässt sich die Ausgabe nicht schreiben, endet der Befehl mit Exit-Code 1
@@ -5539,6 +5656,10 @@ solange die Grenze bleibt, und nichts bewegte sich.
 Exit-Code 1 für ein veraltetes Ref-Update (409):
 Die Meldung nennt je Referenz den Stand auf dem Hub und \type{stemma fetch REMOTE};
 danach entscheidet der Akteur, was er noch pusht.
+Mit \type{--json} steht derselbe Stand in der Ursachenangabe \type{stale},
+je Referenz mit \type{remote}, \type{expected_entry} und \type{entry};
+lehnt der Hub ab, weil ein anderer Schreibinhaber den Branch hält,
+in \type{lease-held} mit \type{identity} und \type{remote}.
 Exit-Code 1 auch für ein Repository eines Namespace, dessen Regeln sich nicht bestimmen lassen
 (409, \type{update namespace-rules}), wie bei \type{remote add}; nichts bewegte sich.
 Exit-Code 1 für ein Repository, das auf dem Hub umbenannt wurde (\type{renamed}):

@@ -29,6 +29,7 @@ use stemma_core::repository::{
 use stemma_core::signature::SshKeygen;
 use stemma_remote::HttpTransport;
 
+use crate::cause::{of_anchor, of_hub_check};
 use crate::json::{quote, JSON_SCHEMA};
 use crate::network::{
     connect, hub_address, key_hint, renamed, renamed_address, renamed_to, unchanged, with_status,
@@ -109,6 +110,15 @@ impl Anchored {
 /// the list of references that a changed key of the hub asks for, is named with its new address
 /// (ADR-027).
 pub fn anchor_failure(
+    failure: &AnchorFailure,
+    remote: &RemoteName,
+    address: &RemoteAddress,
+    transport: &HttpTransport,
+) -> NetworkError {
+    anchor_failure_without_cause(failure, remote, address, transport).with_cause(of_anchor(failure))
+}
+
+fn anchor_failure_without_cause(
     failure: &AnchorFailure,
     remote: &RemoteName,
     address: &RemoteAddress,
@@ -229,6 +239,15 @@ pub fn record_json(remote: &RemoteName, check: &RecordCheck) -> String {
 /// repository that the hub answers as renamed, to the list of references or to a reading
 /// request, is named with its new address (ADR-027).
 pub fn check_failure(
+    error: &HubCheckError,
+    remote: &RemoteName,
+    address: &RemoteAddress,
+    transport: &HttpTransport,
+) -> NetworkError {
+    check_failure_without_cause(error, remote, address, transport).with_cause(of_hub_check(error))
+}
+
+fn check_failure_without_cause(
     error: &HubCheckError,
     remote: &RemoteName,
     address: &RemoteAddress,

@@ -23,7 +23,8 @@ mit \gl[actor]{Akteur}, Modell und Session (\adr{037}).
 Gebaut ist die API-Schicht für alle Befehle der Kommandozeile (\adr{034});
 ein JSON-Objekt haben in ihr die Befehle, die \type{--json} haben.
 Gebaut ist auch das Aufrufprotokoll mit seinem Schreiber, \type{stemma op calls}
-und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}).
+und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}),
+und aus \adr{039} die Ursachenangabe in der Schicht und mit \type{--json} in der Kommandozeile.
 Die übrigen Entscheidungen stehen in \adr{035}, \adr{036} und \adr{038} bis \adr{040}
 im Status \quotation{Vorgeschlagen}; die Abschnitte zu ihnen beschreiben deshalb einen Vorschlag,
 und der Server, der die Schicht einem Agenten anbietet, ist noch nicht gebaut.
@@ -564,6 +565,9 @@ und ein Mensch an der Kommandozeile ist nicht die Schleife, für die das Limit g
 \section[sec:parallel-agents]{Parallele Agenten und ihre Konflikte}
 
 Dieser Abschnitt beschreibt einen Vorschlag (\adr{039}).
+Gebaut ist die Ursachenangabe: Die API-Schicht bildet die Fehler des Kerns auf sie ab,
+und die Kommandozeile schreibt sie mit \type{--json};
+der Umschlag und die Beschreibungen der Werkzeuge kommen mit dem Server.
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
 an der Sperre der Referenzen, an einem \gl{pointer}, den ein anderer bewegt hat,
 an einem Branch, den ein anderer \gl{worktree} ausgecheckt hat, an der \gl{lease} eines anderen
@@ -590,7 +594,16 @@ ein Objekt mit einem Feld \type{kind} und den Feldern dieser Art.
 Sie steht im Umschlag im Feld \type{cause};
 die Kommandozeile schreibt sie mit \type{--json} als letzte Zeile
 \type{{"schema": 1, "cause": {...}}} auf die Standardausgabe.
-Der Exit-Code bleibt, wie er ist.
+Der Exit-Code bleibt, wie er ist,
+und nur ein Fehlschlag mit dem Code seiner Art trägt eine Ursachenangabe:
+Ein Fehlschlag mit Exit-Code 3, nach dem schon ein Zeiger bewegt ist, trägt keine,
+auch wenn eine Sperre dahinter steht.
+Die Schicht findet die Ursache hinter den Fehlern, in die der Kern sie verpackt,
+so wie sie die Art eines Fehlschlags findet;
+beim veralteten Ref-Update eines Hubs liest sie den erwarteten Stand
+vor dem Push aus der Remote-Referenz des Klons, aus der der Kern das Ref-Update baut,
+damit ein Fetch während des Pushs ihn nicht ändert.
+Die Felder jeder Art nennt \in{Anhang}[chap:cli].
 \in{Tabelle}[tab:causes] nennt die Arten und den Schritt,
 den die Beschreibung des Werkzeugs dem Agenten empfiehlt;
 die Empfehlungen sind keine Regeln des Kerns.

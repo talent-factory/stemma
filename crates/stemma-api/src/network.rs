@@ -35,8 +35,10 @@ use stemma_core::transport::{sign_in, SignInError, TransportError};
 use stemma_core::{Actor, AllowAll};
 use stemma_remote::{HttpTransport, Status, Timeouts};
 
+use crate::cause::{of_fetch, of_pin, of_remote_config};
 use crate::json::{json_or_null, quote, JSON_SCHEMA};
 use crate::review::not_flushed;
+use crate::Cause;
 use crate::{open, short_id, Error};
 
 /// Why an operation of the network fails: the message, and the exit code that it ends with.
@@ -44,6 +46,8 @@ use crate::{open, short_id, Error};
 pub struct NetworkError {
     message: String,
     code: u8,
+    /// Boxed, so that the error stays small.
+    cause: Option<Box<Cause>>,
 }
 
 impl NetworkError {
@@ -52,6 +56,7 @@ impl NetworkError {
         Self {
             message: message.into(),
             code: 1,
+            cause: None,
         }
     }
 
@@ -60,6 +65,7 @@ impl NetworkError {
         Self {
             message: message.into(),
             code: crate::by_kind(kind),
+            cause: None,
         }
     }
 
@@ -69,6 +75,7 @@ impl NetworkError {
         Self {
             message: format!("{context}: {}", self.message),
             code: self.code,
+            cause: self.cause,
         }
     }
 
@@ -77,6 +84,7 @@ impl NetworkError {
         Self {
             message: message.into(),
             code: 3,
+            cause: None,
         }
     }
 
@@ -86,6 +94,25 @@ impl NetworkError {
         self.code
     }
 
+    /// The same failure with the given cause (ADR-039, decision 3), or without one for `None`.
+    /// A cause is kept only with the code of its kind: a failure that ends with another code,
+    /// such as 3 after a pointer moved, has none.
+    #[must_use]
+    pub(crate) fn with_cause(self, cause: Option<Cause>) -> Self {
+        Self {
+            cause: cause
+                .filter(|cause| cause.code() == self.code)
+                .map(Box::new),
+            ..self
+        }
+    }
+
+    /// The cause of the failure, if it has one (ADR-039, decision 3).
+    #[must_use]
+    pub fn failure_cause(&self) -> Option<&Cause> {
+        self.cause.as_deref()
+    }
+
     /// The same failure with another message and the same exit code, for a command that
     /// reports it as part of another one (STEMMA-312).
     #[must_use]
@@ -93,6 +120,7 @@ impl NetworkError {
         Self {
             message: message(&self.message),
             code: self.code,
+            cause: self.cause,
         }
     }
 }
@@ -389,6 +417,14 @@ pub fn fingerprint_of(config: &RemoteConfig) -> Option<KeyFingerprint> {
 /// The failure of a change of the configuration of a remote: code 3 once its entry or file is
 /// written, the hint to pin a changed key of the hub, and the kind of the failure otherwise.
 pub fn remote_config_error(error: RemoteConfigError, remote: &RemoteName) -> NetworkError {
+    let cause = of_remote_config(&error);
+    remote_config_error_without_cause(error, remote).with_cause(cause)
+}
+
+fn remote_config_error_without_cause(
+    error: RemoteConfigError,
+    remote: &RemoteName,
+) -> NetworkError {
     match &error {
         RemoteConfigError::Written { .. } => NetworkError::incomplete(format!(
             "{error}; look at `remote list`, and run the command again if it does not show the \
@@ -410,6 +446,11 @@ pub fn remote_config_error(error: RemoteConfigError, remote: &RemoteName) -> Net
 
 /// The failure of `remote pin`: code 3 once its entry is in the log.
 pub fn pin_error(error: PinError) -> NetworkError {
+    let cause = of_pin(&error);
+    pin_error_without_cause(error).with_cause(cause)
+}
+
+fn pin_error_without_cause(error: PinError) -> NetworkError {
     let kind = match &error {
         PinError::Refs(inner) => inner.kind(),
         PinError::Remote(inner) => inner.kind(),
@@ -440,6 +481,16 @@ pub fn unchanged(remote: &RemoteName, new: &str, nothing: &str) -> String {
 /// The error of a fetch from `remote` at `address`; a renamed repository is named with its new
 /// address, and a `want` that the hub answers with `unknown-want` is code 6 ([`unknown_want`]).
 pub fn fetch_error(
+    error: FetchError,
+    remote: &RemoteName,
+    address: &RemoteAddress,
+    transport: &HttpTransport,
+) -> NetworkError {
+    let cause = of_fetch(&error);
+    fetch_error_without_cause(error, remote, address, transport).with_cause(cause)
+}
+
+fn fetch_error_without_cause(
     error: FetchError,
     remote: &RemoteName,
     address: &RemoteAddress,

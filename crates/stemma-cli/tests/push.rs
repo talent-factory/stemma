@@ -692,6 +692,107 @@ fn a_stale_push_is_code_1_with_a_hint_to_fetch_and_moves_nothing() {
     assert_eq!(world.hub.branch("feat"), Some(branch_commit(copy, "feat")));
 }
 
+/// With `--json` the stale update writes its cause last (ADR-039, decision 4): the update of the
+/// other clone expected no `feat`, as it has no remote reference of it, and the hub names its
+/// commit and its last record entry.
+#[test]
+fn a_stale_push_with_json_writes_the_cause_stale_with_the_remote() {
+    let Some(world) = World::new() else { return };
+    let other = world.clone_as("other");
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    ok(copy, &["switch", "--actor", ACTOR, "feat"]);
+    world.commit(copy, "one\n");
+    assert_eq!(world.push(copy, &["feat"]).code, 0);
+    ok(&other, &["branch", "--actor", ACTOR, "feat"]);
+    ok(&other, &["switch", "--actor", ACTOR, "feat"]);
+    world.commit(&other, "two\n");
+
+    let stale = world.push(&other, &["feat", "--json"]);
+
+    assert_eq!(stale.code, 1, "{}", stale.stderr);
+    let found = branch_commit(copy, "feat");
+    let prefix = format!(
+        "{{\"schema\":1,\"cause\":{{\"kind\":\"stale\",\"refs\":[{{\"ref\":\"heads/feat\",\
+         \"expected\":null,\"found\":\"{found}\",\"remote\":\"origin\",\"expected_entry\":null,\
+         \"entry\":\"b3:"
+    );
+    assert!(
+        stale.stdout.starts_with(&prefix)
+            && stale.stdout.ends_with("\"}]}}\n")
+            && stale.stdout.lines().count() == 1,
+        "{}",
+        stale.stdout
+    );
+    assert!(
+        stale.stderr.contains("stemma fetch origin"),
+        "{}",
+        stale.stderr
+    );
+}
+
+/// A clone that fetched `feat` before the hub moved it: the update expected the fetched commit
+/// and entry, which the remote reference of the clone holds, and the hub names the new ones.
+#[test]
+fn a_stale_push_after_a_fetch_expects_the_fetched_commit_and_entry() {
+    let Some(world) = World::new() else { return };
+    let other = world.clone_as("other");
+    let copy = &world.copy;
+    ok(copy, &["branch", "--actor", ACTOR, "feat"]);
+    ok(copy, &["switch", "--actor", ACTOR, "feat"]);
+    world.commit(copy, "one\n");
+    assert_eq!(world.push(copy, &["feat"]).code, 0);
+    ok(&other, &["fetch", "--actor", ACTOR, "origin"]);
+    let fetched = remote_feat(&other);
+    ok(
+        &other,
+        &[
+            "switch",
+            "--actor",
+            ACTOR,
+            "-c",
+            "feat",
+            "remotes/origin/heads/feat",
+        ],
+    );
+    world.commit(copy, "two\n");
+    assert_eq!(world.push(copy, &["feat"]).code, 0);
+    world.commit(&other, "three\n");
+
+    let stale = world.push(&other, &["feat", "--json"]);
+
+    assert_eq!(stale.code, 1, "{}", stale.stderr);
+    let (commit, entry) = fetched;
+    let found = branch_commit(copy, "feat");
+    let prefix = format!(
+        "{{\"schema\":1,\"cause\":{{\"kind\":\"stale\",\"refs\":[{{\"ref\":\"heads/feat\",\
+         \"expected\":\"{commit}\",\"found\":\"{found}\",\"remote\":\"origin\",\
+         \"expected_entry\":\"{entry}\",\"entry\":\"b3:"
+    );
+    assert!(
+        stale.stdout.starts_with(&prefix) && stale.stdout.lines().count() == 1,
+        "{}",
+        stale.stdout
+    );
+    assert!(
+        !stale.stdout.contains(&format!("\"entry\":\"{entry}\"")),
+        "{}",
+        stale.stdout
+    );
+}
+
+/// The commit and the record entry of `remotes/origin/heads/feat` in `dir`.
+fn remote_feat(dir: &Path) -> (String, String) {
+    let name: stemma_core::remote::RemoteRefName = "remotes/origin/heads/feat".parse().unwrap();
+    let remote = Repository::open(dir)
+        .unwrap()
+        .refs()
+        .remote_ref(&name)
+        .unwrap()
+        .expect("the fetch brought `feat`");
+    (remote.commit.to_string(), remote.entry.to_string())
+}
+
 #[test]
 fn a_refusal_of_the_hub_is_code_1_with_its_typed_reason_and_writes_nothing() {
     let Some(world) = World::new() else { return };

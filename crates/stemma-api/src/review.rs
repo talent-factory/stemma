@@ -24,11 +24,16 @@ use stemma_core::signature::{self, SshKeygen};
 use stemma_core::statements::SetError;
 use stemma_core::store::{ObjectStore, StoreError};
 
+use crate::cause::{of_check, of_gate, of_lease, of_pull};
+use crate::Cause;
+
 /// Why an operation of the review path fails: the message, and the exit code that it ends with.
 #[derive(Debug)]
 pub struct ReviewError {
     message: String,
     code: u8,
+    /// Boxed, so that the error stays small.
+    cause: Option<Box<Cause>>,
 }
 
 impl ReviewError {
@@ -37,6 +42,7 @@ impl ReviewError {
         Self {
             message: message.into(),
             code: 1,
+            cause: None,
         }
     }
 
@@ -45,6 +51,7 @@ impl ReviewError {
         Self {
             message: message.into(),
             code: crate::by_kind(kind),
+            cause: None,
         }
     }
 
@@ -53,6 +60,7 @@ impl ReviewError {
         Self {
             message: message.into(),
             code: 3,
+            cause: None,
         }
     }
 
@@ -60,6 +68,25 @@ impl ReviewError {
     #[must_use]
     pub fn code(&self) -> u8 {
         self.code
+    }
+
+    /// The same failure with the given cause (ADR-039, decision 3), or without one for `None`.
+    /// A cause is kept only with the code of its kind: a failure that ends with another code,
+    /// such as 3 after a pointer moved, has none.
+    #[must_use]
+    pub(crate) fn with_cause(self, cause: Option<Cause>) -> Self {
+        Self {
+            cause: cause
+                .filter(|cause| cause.code() == self.code)
+                .map(Box::new),
+            ..self
+        }
+    }
+
+    /// The cause of the failure, if it has one (ADR-039, decision 3).
+    #[must_use]
+    pub fn failure_cause(&self) -> Option<&Cause> {
+        self.cause.as_deref()
     }
 }
 
@@ -145,6 +172,11 @@ pub fn not_flushed(error: &OpLogError) -> bool {
 /// valid by the register (nothing is written then), and otherwise the code of its kind.
 #[must_use]
 pub fn pull_error(error: PullError) -> ReviewError {
+    let cause = of_pull(&error);
+    pull_error_without_cause(error).with_cause(cause)
+}
+
+fn pull_error_without_cause(error: PullError) -> ReviewError {
     if matches!(&error, PullError::Log(inner) if not_flushed(inner)) {
         return ReviewError::incomplete(error.to_string());
     }
@@ -218,6 +250,11 @@ pub fn register_of_hub(
 /// flushed), and otherwise the code of its kind: 5 for damage, 1 for a refusal.
 #[must_use]
 pub fn gate_error(error: GateError) -> ReviewError {
+    let cause = of_gate(&error);
+    gate_error_without_cause(error).with_cause(cause)
+}
+
+fn gate_error_without_cause(error: GateError) -> ReviewError {
     // A lock that is held, or a `main` that moves while the gate works: try again.
     if matches!(&error, GateError::Contended { .. }) {
         return ReviewError::of_kind(error.to_string(), FailureKind::Locked);
@@ -261,6 +298,11 @@ pub fn gate_failure(error: GateError, number: u64) -> ReviewError {
 /// (nothing is written then), and otherwise the code of its kind.
 #[must_use]
 pub fn check_error(error: CheckError) -> ReviewError {
+    let cause = of_check(&error);
+    check_error_without_cause(error).with_cause(cause)
+}
+
+fn check_error_without_cause(error: CheckError) -> ReviewError {
     if matches!(&error, CheckError::Log(inner) if not_flushed(inner)) {
         return ReviewError::incomplete(format!(
             "{error}; look at `check list`, and repeat the command if the entry is not there"
@@ -285,6 +327,11 @@ pub fn check_error(error: CheckError) -> ReviewError {
 /// damaged, 6 for a held lock, 1 for a refusal. A failed read wrote nothing.
 #[must_use]
 pub fn lease_error(error: LeaseError) -> ReviewError {
+    let cause = of_lease(&error);
+    lease_error_without_cause(error).with_cause(cause)
+}
+
+fn lease_error_without_cause(error: LeaseError) -> ReviewError {
     // Only a failed write can follow an entry; a failed read wrote nothing.
     let wrote = match &error {
         LeaseError::Io { operation, .. } => !operation.starts_with("read"),
