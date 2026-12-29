@@ -842,7 +842,7 @@ impl CallsStart {
     }
 
     /// Reads the start file in its canonical form only: the lines of [`encode`](Self::encode)
-    /// and nothing else.
+    /// and nothing else, with a number from 2 and an actor that is no agent, as a prune writes it.
     fn parse(bytes: &[u8]) -> Option<Self> {
         let text = std::str::from_utf8(bytes).ok()?;
         let rest = text.strip_prefix(START_HEADER)?.strip_prefix('\n')?;
@@ -850,10 +850,14 @@ impl CallsStart {
         let (hash, rest) = rest.strip_prefix("hash ")?.split_once('\n')?;
         let (actor, rest) = rest.strip_prefix("actor ")?.split_once('\n')?;
         let time = rest.strip_prefix("time ")?.strip_suffix('\n')?;
+        // As the writer: only a human prunes, and a prune that keeps entry 1 writes no start. A
+        // start can be written by hand, so the reader does not trust that a prune wrote it.
         let start = Self {
-            number: parse_number(number).filter(|number| (1..=MAX_NUMBER).contains(number))?,
+            number: parse_number(number).filter(|number| (2..=MAX_NUMBER).contains(number))?,
             hash: CallHash::from_str(hash).ok()?,
-            actor: Actor::from_str(actor).ok()?,
+            actor: Actor::from_str(actor)
+                .ok()
+                .filter(|actor| !matches!(actor.view(), ActorRef::Agent { .. }))?,
             time: parse_time(time)?,
         };
         (start.encode() == text).then_some(start)
@@ -1449,6 +1453,13 @@ impl FsCallLog {
             Err(error) => return Err(CallLogError::io("create the directory", &temp_dir)(error)),
         }
         self.write_tip(newest)?;
+        // The tip and the entries that the start keeps are flushed before the start can be: a
+        // start that survives a crash without them would name an entry that is lost, or leave a
+        // tip before it, which no command repairs.
+        for dir in [&self.root, &self.dir()] {
+            sync_directory(dir)
+                .map_err(|error| CallLogError::io("flush the directory", dir)(store_io(error)))?;
+        }
         let (mut file, mut temp) =
             create_temp(&temp_dir, &mut unique_temp_name).map_err(CallLogError::from_store)?;
         file.write_all(start.encode().as_bytes())
@@ -1468,9 +1479,11 @@ impl FsCallLog {
         })
     }
 
-    /// Removes the entries before `first`, the oldest first, and flushes the directory; the start
-    /// already names `first` and is flushed, so every failure here is
-    /// [`CallLogError::Unfinished`]. Returns how many it removed.
+    /// Removes the entries before `first`, the oldest first, and flushes the directory, also when
+    /// nothing is left to remove, so that a prune run again finishes one whose last flush failed.
+    /// The start already names `first` and is flushed, so a failure of the storage here is
+    /// [`CallLogError::Unfinished`]; damage that the listing finds stays damage, which no second
+    /// run repairs. Returns how many it removed.
     fn remove_before(&self, first: u64) -> Result<u64, CallLogError> {
         let unfinished = |operation, path: PathBuf| {
             move |source| CallLogError::Unfinished {
@@ -1493,19 +1506,11 @@ impl FsCallLog {
                     path,
                     source,
                 },
-                other => CallLogError::Unfinished {
-                    first,
-                    operation: "list the directory",
-                    path: self.dir(),
-                    source: io::Error::other(other.to_string()),
-                },
+                other => other,
             })?
             .into_iter()
             .take_while(|number| *number < first)
             .collect();
-        if older.is_empty() {
-            return Ok(0);
-        }
         for number in &older {
             let path = self.path_of(*number);
             fault::remove_file(&path).map_err(unfinished("remove the entry", path.clone()))?;
@@ -1670,7 +1675,7 @@ pub enum CallLogError {
         /// The number of the first entry.
         first: u64,
     },
-    /// The start file is not in canonical form.
+    /// The start file is not in canonical form, names entry 1, or names an agent as its actor.
     BadStart {
         /// The start file.
         path: PathBuf,
@@ -2698,6 +2703,15 @@ mod tests {
                 "stemma-calls-start 1\nnumber 2\nhash {}\nactor human  daniel\ntime 0\n",
                 entries[1].hash()
             ),
+            format!(
+                "stemma-calls-start 1\nnumber 2\nhash {}\nactor agent bot model=m session=s \
+                 sponsor=daniel\ntime 0\n",
+                entries[1].hash()
+            ),
+            format!(
+                "stemma-calls-start 1\nnumber 1\nhash {}\nactor human daniel\ntime 0\n",
+                entries[0].hash()
+            ),
         ] {
             fs::write(&start, text).unwrap();
             assert!(matches!(
@@ -2840,12 +2854,25 @@ mod tests {
     #[test]
     fn a_start_that_was_not_flushed_is_flushed_before_the_entries_go() {
         let dir = TempDir::new();
-        let (log, _) = log_of(&dir, 3);
+        let (log, entries) = log_of(&dir, 3);
         {
+            // The tip is flushed before the start is written: a failure there changes nothing.
             let _denied = fault::deny_reads_of(dir.path());
             let error = log.prune(3, &human(), &AllowAll, 0).unwrap_err();
-            assert!(error.pruned(), "{error}");
+            assert!(!error.pruned() && !error.is_damage(), "{error}");
+            assert!(!dir.path().join(START_FILE).exists());
+        }
+        // A start in place from a prune that stopped before its flush.
+        let start = CallsStart {
+            number: 3,
+            hash: entries[2].hash(),
+            actor: human(),
+            time: 0,
+        };
+        fs::write(dir.path().join(START_FILE), start.encode()).unwrap();
+        {
             // Run again while the flush still fails: the entries stay.
+            let _denied = fault::deny_reads_of(dir.path());
             let error = log.prune(3, &human(), &AllowAll, 0).unwrap_err();
             assert!(error.pruned(), "{error}");
             assert!(dir.path().join(DIR).join("000000000001").is_file());

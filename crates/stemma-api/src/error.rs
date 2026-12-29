@@ -182,7 +182,8 @@ pub enum Error {
     /// not be written although the check before it passed (ADR-037, decision 5): code 3.
     CallNotRecorded(CallLogError),
     /// The call log could not be pruned (ADR-037, decision 9): code 3 if its start is in place
-    /// but a later step failed, 5 for damage, 6 for a lock that stays held, and 1 otherwise.
+    /// but the storage failed in a later step, 5 for damage (also after the start, as a second
+    /// run does not repair it), 6 for a lock that stays held, and 1 otherwise.
     PruneCalls(CallLogError),
 }
 

@@ -4,11 +4,11 @@
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use stemma_core::calls::{CallEntry, FsCallLog, ProcessId, Pruned};
 use stemma_core::{Actor, ActorRef, AllowAll};
 
+use crate::calls::now;
 use crate::json::{json_or_null, quote, JSON_SCHEMA};
 use crate::{open, Error};
 
@@ -73,22 +73,15 @@ pub struct PruneCallsRequest {
 ///
 /// # Errors
 ///
-/// [`Error::Open`], and [`Error::PruneCalls`]: code 1 for an agent, a refusal, or a number
-/// outside the log, 5 for damage, 6 for a lock that stays held, and 3 if the start is in place
-/// but a later step failed.
+/// [`Error::Open`], and [`Error::PruneCalls`]: code 1 for an agent, a refusal, an empty log, a
+/// number outside the log, a lock file that cannot be made, and a failure of the storage before
+/// the start is in place; 3 for a failure of the storage after it; 5 for damage, also damage that
+/// the removal finds after the start is in place; and 6 for a lock that stays held.
 pub fn prune_calls(request: &PruneCallsRequest) -> Result<Pruned, Error> {
     let repository = open(&request.repository)?;
     FsCallLog::new(repository.metadata_dir())
         .prune(request.first, &request.actor, &AllowAll, now())
         .map_err(Error::PruneCalls)
-}
-
-/// The time now in seconds since the Unix epoch, negative before it.
-fn now() -> i64 {
-    match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
-        Err(before) => i64::try_from(before.duration().as_secs()).map_or(i64::MIN, |secs| -secs),
-    }
 }
 
 /// Whether the entry passes the filters of the request.

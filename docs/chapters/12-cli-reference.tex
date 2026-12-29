@@ -3153,7 +3153,7 @@ ohne die Option gilt \type{STEMMA_ACTOR}.
 Nur ein Mensch darf kürzen, und das legt der Kern fest wie beim \type{purge}:
 Das Aufrufprotokoll ist die Spur der Aufrufe von Agenten,
 und ein Agent soll seine eigene nicht entfernen.
-Ein Agent als Akteur endet mit Exit-Code 1, bevor der Befehl etwas liest.
+Ein Agent als Akteur endet mit Exit-Code 1, bevor der Befehl das Aufrufprotokoll liest.
 Danach fragt der Befehl den \gl{authorizer} nach der Operation \type{prune-calls}
 mit dem Ziel \type{entry <NUMMER>}.
 
@@ -3192,7 +3192,8 @@ Das Log beginnt schon beim neuen Eintrag, ältere Einträge können noch liegen;
 derselbe Befehl noch einmal schliesst das Kürzen ab.
 3 auch, wenn der Befehl Einträge entfernt hat und die Ausgabe nicht schreiben kann;
 hat er nichts entfernt, ist es 1.
-5, wenn das Log beschädigt ist, wie bei \type{op calls}; der Befehl entfernt dann nichts.
+5, wenn das Log beschädigt ist, wie bei \type{op calls};
+findet der Befehl den Schaden vor dem Start, entfernt er nichts.
 6, wenn ein anderer Prozess die Sperre länger als eine Sekunde hält.
 
 {\bf Beispiele.}
