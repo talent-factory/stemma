@@ -335,7 +335,8 @@ Ein anderes Exit-Code 3, etwa bei einem \type{commit}, der nur einen Zeiger bewe
 schreibt kein Objekt, denn es gibt noch kein Ergebnis.
 Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass der Befehl
 gelang; es entscheidet der Exit-Code.
-Die Befehle \type{diff}, \type{tag}, \type{branch} (die Liste), \type{worktree list},
+Die Befehle \type{track}, \type{switch}, \type{rebase}, \type{merge},
+\type{diff}, \type{tag}, \type{branch} (die Liste und das Anlegen), \type{worktree list},
 \type{op verify}, \type{remote}, \type{clone}, \type{fetch}, \type{push}, \type{pr list},
 \type{pr submit}, \type{pr show}, \type{check list}, \type{lease show}, \type{op anchor},
 \type{activity}, \type{account} und \type{namespace} schreiben mit \type{--json} ebenfalls JSON;
@@ -441,12 +442,14 @@ Elternteile des Working-Copy-Commits und \type{found} die Spitze des Branches.
 Beim Hub ist \type{expected} der alte Stand und \type{expected_entry} der Eintrag,
 die das eigene Ref-Update nannte, so wie es gesendet wurde;
 \type{entry} ist der letzte Eintrag der Aufzeichnung, den der Hub hat.
-Heute treffen \type{commit}, \type{status} und \type{tag} mit \type{--json}
-auf \type{locked}, \type{not-owner} und \type{stale},
+Heute treffen \type{commit}, \type{status}, \type{tag}, \type{track}, \type{switch},
+\type{rebase} und \type{merge} mit \type{--json}
+auf \type{locked}, \type{not-owner} und \type{stale}, \type{switch} auch auf \type{checked-out},
+das Anlegen mit \type{branch} auf \type{locked} und \type{stale},
 \type{fetch}, \type{push}, \type{remote} und \type{op anchor} auf \type{locked}
 und \type{push} auch auf \type{stale} und \type{lease-held} eines Hubs.
-\type{switch}, \type{branch}, \type{worktree}, \type{lease} und \type{pr} haben noch kein
-\type{--json} und schreiben deshalb keine Ursachenangabe.
+Ein Befehl und eine Form ohne \type{--json}, etwa \type{worktree add} oder \type{lease take},
+schreiben keine Ursachenangabe.
 
 {\bf Exit-Codes.} Ein Skript kann sich auf diese Werte verlassen.
 
@@ -1076,7 +1079,7 @@ stemma commit -m "Add the actor register" --actor "human daniel"
 Bestätigt Dateien: Von jetzt an speichert ein Snapshot sie (\adr{010}).
 
 \starttyping
-stemma track [-C VERZEICHNIS] --actor AKTEUR [--take-over] PFAD...
+stemma track [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--json] PFAD...
 \stoptyping
 
 \startitemize
@@ -1091,6 +1094,7 @@ Die Pfade sind relativ dazu.
 \item {\bf \type{--actor} AKTEUR:} Siehe oben.
 \item {\bf \type{--take-over}:} Übernimmt die Arbeitskopie im Snapshot des Befehls
 (siehe {\bf Eigentümer der Arbeitskopie} oben).
+\item {\bf \type{--json}:} Schreibt ein JSON-Objekt statt der Zeilen (siehe unten).
 \stopitemize
 
 {\bf Verhalten.} Eine Datei, die nicht im Baum des Working-Copy-Commits steht,
@@ -1126,6 +1130,16 @@ tracked src/main.rs
 Ein Pfad, der schon verfolgt wird,
 ist kein Fehler und ändert nichts; ändert sich weder der Baum noch eine verfolgte Datei,
 entsteht weder ein Commit noch ein Eintrag.
+
+{\bf JSON-Form.} Mit \type{--json} schreibt der Befehl statt der Zeilen ein Objekt
+mit den Feldern \type{schema} (1) und \type{added}, der Liste der neu verfolgten Dateien,
+nach Pfad sortiert, von der Wurzel aus und ohne Maskierung; sie ist leer,
+wenn jede Datei schon verfolgt war.
+Sind die Dateien verfolgt, aber nicht gesichert (Exit-Code 3), steht das Objekt vor dem Fehler.
+
+\starttyping
+{"schema":1,"added":["docs/plan.md","src/main.rs"]}
+\stoptyping
 
 {\bf Fehler.} Ein Pfad, den es nicht gibt, ein Pfad, der absolut ist, auf \type{.stemma} zeigt
 oder ein \type{..} enthält, das nicht am Anfang steht oder aus dem Repository hinausführt,
@@ -1217,6 +1231,7 @@ stemma track src/main.rs --actor "human daniel"
 stemma track . --actor "human daniel"
 stemma track docs/ ./README.md
 stemma track -C projekt src
+stemma track src/main.rs --json --actor "human daniel"
 \stoptyping
 
 \section{commit}
@@ -1355,12 +1370,11 @@ Wechselt den Branch, auf den HEAD zeigt, oder löst HEAD vom Branch (\adr{010}).
 
 \starttyping
 stemma switch NAME [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--discard]
-    [--dry-run]
+    [--dry-run | --json]
 stemma switch -c NAME [START] [-C VERZEICHNIS] --actor AKTEUR [--take-over]
-    [--discard] [--dry-run]
+    [--discard] [--dry-run | --json]
 stemma switch --detach REVISION [-C VERZEICHNIS] --actor AKTEUR [--take-over]
-    [--discard] [--dry-run]
-    [--discard] [--dry-run]
+    [--discard] [--dry-run | --json]
 \stoptyping
 
 \startitemize
@@ -1414,9 +1428,10 @@ Ohne Änderungen hat die Option keine Wirkung.
 Snapshot; nur Objekte, die kein Commit nennt, kann er speichern.
 Der Plan geht vom gesicherten Working-Copy-Commit aus.
 Zusammen mit \type{--discard} zeigt er den Plan des Zurücklassens.
+\item {\bf \type{--json}:} Schreibt ein JSON-Objekt statt des Textes (siehe unten).
+Ein Plan hat keine JSON-Form: Mit \type{--dry-run} zusammen ist es ein Aufruffehler
+(Exit-Code 2).
 \stopitemize
-
-Der Befehl hat keine JSON-Form.
 
 {\bf Verhalten.} Der Befehl löst das Ziel auf und prüft alles, was nichts schreibt;
 dazu gehört, dass keine Datei im Weg steht, die kein Commit verfolgt.
@@ -1497,6 +1512,31 @@ Zeigt HEAD schon auf den Branch, schreibt auch der Plan \type{Already on NAME};
 für eine zurückgebliebene Arbeitskopie beginnt er mit
 \type{Would bring the working copy to the tip of branch NAME; nothing is written}.
 
+{\bf JSON-Form.} Mit \type{--json} schreibt der Befehl statt des Textes ein Objekt mit den
+Feldern \type{schema} (1), \type{already_on}, \type{branch}, \type{commit},
+\type{working_copy}, \type{snapshot}, \type{entry}, \type{changes} und \type{conflicts}.
+\type{already_on} ist \type{true} bei \type{Already on NAME}; dann ist nur \type{branch}
+gesetzt, die anderen Felder sind \type{null}, \type{changes} ist \type{none}
+und \type{conflicts} leer.
+Sonst ist \type{branch} der Branch, den HEAD danach nennt, \type{null} für einen abgekoppelten
+HEAD, \type{commit} der Commit des Ziels und \type{working_copy} der neue Working-Copy-Commit.
+\type{snapshot} ist die Nummer des Eintrags des Snapshots, \type{null} ohne einen,
+und \type{entry} die Nummer des Eintrags des Wechsels, die \type{op restore} nimmt.
+\type{changes} sagt, was aus den Änderungen wurde: \type{none} (es gab keine),
+\type{carried} (mitgenommen) oder \type{discarded} (zurückgelassen).
+\type{conflicts} nennt die Pfade im Konflikt mit der Zahl ihrer Seiten,
+in derselben Form wie \type{status --json};
+ein Konflikt ändert den Exit-Code nicht (\adr{039}, Entscheidung 7).
+Scheitert der Befehl, nachdem ein Zeiger bewegt ist (Exit-Code 3), schreibt er kein Objekt;
+die Meldung nennt die Einträge.
+Das Beispiel ist umbrochen, die Kennungen sind gekürzt:
+
+\starttyping
+{"schema":1,"already_on":false,"branch":"feature","commit":"b3:4a0b66...",
+"working_copy":"b3:9c1e20...","snapshot":7,"entry":8,"changes":"carried",
+"conflicts":[{"path":"a.txt","sides":2}]}
+\stoptyping
+
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl bei einem unbekannten Branch (die Meldung nennt
 \type{switch -c}), bei einem bestehenden Namen mit \type{-c}, bei einem Namen mit \type{-c},
 der mit \type{heads/}, \type{tags/} oder \type{remotes/} beginnt,
@@ -1542,6 +1582,7 @@ stemma switch --detach main -C projekt --actor "human daniel"
 stemma switch --detach tags/v1 --actor "human daniel"
 stemma switch feature --dry-run --actor "human daniel"
 stemma switch feature --discard --actor "human daniel"
+stemma switch -c fix main --json --actor "human daniel"
 \stoptyping
 
 \section{rebase}
@@ -1550,7 +1591,7 @@ Spielt die Commits des aktuellen Branchs auf ein Ziel neu auf und bewegt den Bra
 Ergebnis (\adr{010}).
 
 \starttyping
-stemma rebase ZIEL [-C VERZEICHNIS] --actor AKTEUR [--take-over]
+stemma rebase ZIEL [-C VERZEICHNIS] --actor AKTEUR [--take-over] [--json]
 \stoptyping
 
 \startitemize
@@ -1567,9 +1608,8 @@ Eintrag des Aufspielens tragen diesen Akteur.
 bei der Wiederholung eines abgebrochenen Aufspielens, vor den Dateien
 (siehe {\bf Eigentümer der Arbeitskopie} oben).
 Ohne die Option lehnt auch die Wiederholung einen anderen Akteur ab, und ein Agent übernimmt nie.
+\item {\bf \type{--json}:} Schreibt ein JSON-Objekt statt des Textes (siehe unten).
 \stopitemize
-
-Der Befehl hat keine JSON-Form.
 
 {\bf Verhalten.} Der Befehl braucht einen Branch: Zeigt HEAD auf einen Commit, lehnt er ab.
 Er sucht den besten gemeinsamen Vorfahren von Spitze und Ziel (die \gl{merge-base})
@@ -1614,6 +1654,28 @@ Hat der Snapshot einen Eintrag geschrieben, steht davor die Zeile
 Ein Konflikt ändert den Exit-Code nicht: Der Befehl endet mit 0, und \type{stemma status}
 nennt die Pfade, bis ein Snapshot sie aufgelöst hat.
 
+{\bf JSON-Form.} Mit \type{--json} schreibt der Befehl statt des Textes ein Objekt mit den
+Feldern \type{schema} (1), \type{up_to_date}, \type{branch}, \type{old_tip}, \type{new_tip},
+\type{working_copy}, \type{snapshot}, \type{entry}, \type{replayed} und \type{conflicts}.
+\type{up_to_date} ist \type{true}, wenn der Branch das Ziel schon hat;
+dann sind die anderen Felder \type{null} und die Listen leer.
+Sonst nennt \type{branch} den bewegten Branch, \type{old_tip} und \type{new_tip} seine Spitze
+davor und danach, \type{working_copy} den neuen Working-Copy-Commit
+und \type{snapshot} und \type{entry} die Einträge wie bei \type{switch}.
+\type{replayed} listet die neuen Commits über dem Ziel, der älteste zuerst,
+je mit \type{commit} und \type{conflicts};
+\type{conflicts} nennt die Pfade im Konflikt im neuen Working-Copy-Commit.
+Beide Listen der Konflikte haben die Form von \type{status --json}, mit \type{path} und
+\type{sides}, und ein Konflikt lässt den Exit-Code bei 0 (\adr{039}, Entscheidung 7).
+Nach einem Fehlschlag mit Exit-Code 3 schreibt der Befehl kein Objekt.
+
+\starttyping
+{"schema":1,"up_to_date":false,"branch":"feature","old_tip":"b3:7d9e21...",
+"new_tip":"b3:52c0aa...","working_copy":"b3:e4f310...","snapshot":null,"entry":12,
+"replayed":[{"commit":"b3:52c0aa...","conflicts":[{"path":"a.txt","sides":2}]}],
+"conflicts":[{"path":"a.txt","sides":2}]}
+\stoptyping
+
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl bei einem HEAD, der einen Commit nennt,
 bei einem Branch ohne Commit, bei einem unbekannten Namen, einem \type{heads/NAME} ohne Branch,
 einem \type{tags/NAME} ohne Tag, einer Remote-Referenz, die der Klon nicht hat,
@@ -1657,6 +1719,7 @@ stemma rebase main --actor "human daniel"
 stemma rebase b3:4a0b66... -C projekt --actor "human daniel"
 stemma rebase tags/v1 --actor "human daniel"
 stemma rebase heads/main --actor "human daniel"
+stemma rebase main --json --actor "human daniel"
 \stoptyping
 
 \section{merge}
@@ -1665,6 +1728,7 @@ Führt einen Branch in den Branch ein, auf den HEAD zeigt (\adr{010}, \adr{005})
 
 \starttyping
 stemma merge BRANCH [-m NACHRICHT] [-C VERZEICHNIS] --actor AKTEUR [--take-over]
+    [--json]
 \stoptyping
 
 \startitemize
@@ -1684,9 +1748,8 @@ der Eintrag tragen diesen Akteur.
 bei der Wiederholung eines abgebrochenen Merges, vor den Dateien
 (siehe {\bf Eigentümer der Arbeitskopie} oben).
 Ohne die Option lehnt auch die Wiederholung einen anderen Akteur ab, und ein Agent übernimmt nie.
+\item {\bf \type{--json}:} Schreibt ein JSON-Objekt statt des Textes (siehe unten).
 \stopitemize
-
-Der Befehl hat keine JSON-Form.
 
 {\bf Verhalten.} HEAD muss auf einen Branch zeigen, und der Autorisierer wird nach der Operation
 \type{merge} gefragt, zuerst mit dem Branch von HEAD als Ziel, dem Branch, der sich bewegt,
@@ -1732,6 +1795,26 @@ Hat der Snapshot einen Eintrag geschrieben, steht davor die Zeile
 Ist der andere Branch ein Vorfahre, schreibt der Befehl \type{Already up to date with BRANCH}
 und endet mit Exit-Code 0, ohne einen Eintrag für den Merge.
 
+{\bf JSON-Form.} Mit \type{--json} schreibt der Befehl statt des Textes ein Objekt mit den
+Feldern \type{schema} (1), \type{up_to_date}, \type{branch}, \type{kind}, \type{commit},
+\type{working_copy}, \type{snapshot}, \type{entry} und \type{conflicts}.
+\type{up_to_date} ist \type{true} bei \type{Already up to date}; dann ist nur \type{snapshot}
+gesetzt, wenn der Snapshot einen Eintrag schrieb, die anderen Felder sind \type{null}
+und \type{conflicts} leer.
+Sonst nennt \type{branch} den Branch von HEAD, der sich bewegt hat,
+\type{kind} die Art (\type{fast-forward} oder \type{merge-commit}),
+\type{commit} seine neue Spitze und \type{working_copy} den neuen Working-Copy-Commit;
+\type{snapshot} und \type{entry} sind die Einträge wie bei \type{switch}.
+\type{conflicts} nennt die Pfade im Konflikt in der Form von \type{status --json};
+ein Konflikt lässt den Exit-Code bei 0 (\adr{039}, Entscheidung 7).
+Nach einem Fehlschlag mit Exit-Code 3 schreibt der Befehl kein Objekt.
+
+\starttyping
+{"schema":1,"up_to_date":false,"branch":"main","kind":"merge-commit",
+"commit":"b3:2e8139...","working_copy":"b3:9bc75b...","snapshot":null,"entry":11,
+"conflicts":[{"path":"a.txt","sides":2}]}
+\stoptyping
+
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl bei einem unbekannten Branch, bei einem HEAD ohne
 Branch (die Meldung nennt \type{switch}), bei einem Branch von HEAD ohne Commit,
 bei einer leeren Nachricht und bei einem offenen Purge.
@@ -1767,6 +1850,7 @@ hat der Snapshot einen Eintrag geschrieben, und nach einem Merge, endet er mit E
 stemma merge feature --actor "human daniel"
 stemma merge other -m "Both edits" --actor "human daniel"
 stemma merge fix -C projekt --actor "human daniel"
+stemma merge feature --json --actor "human daniel"
 \stoptyping
 
 \section{status}
@@ -2462,7 +2546,7 @@ Legt einen Branch an, benennt einen um, löscht einen oder listet die Branches, 
 folgt (\adr{008}).
 
 \starttyping
-stemma branch [-C VERZEICHNIS] [--actor AKTEUR] NAME [START]
+stemma branch [-C VERZEICHNIS] [--actor AKTEUR] [--json] NAME [START]
 stemma branch [-C VERZEICHNIS] [--actor AKTEUR] -m ALT NEU
 stemma branch [-C VERZEICHNIS] [--actor AKTEUR] -d NAME
 stemma branch [-C VERZEICHNIS] [-n ANZAHL] [--json]
@@ -2497,15 +2581,16 @@ Auflisten braucht der Befehl keinen Akteur.
 \item {\bf \type{-n}, \type{--limit} ANZAHL:} Wie viele Zeilen die Liste zeigt, die ersten:
 ein abgekoppelter HEAD, dann die Branches nach Name. Ohne die Option zeigt sie alle.
 Null ist ein Aufruffehler (Exit-Code 2).
-\item {\bf \type{--json}:} Schreibt je Zeile der Liste ein JSON-Objekt statt Text.
+\item {\bf \type{--json}:} Schreibt je Zeile der Liste ein JSON-Objekt statt Text,
+und beim Anlegen ein Objekt statt der Zeile \type{Created branch}.
 \stopitemize
 
 Die Optionen \type{-m} und \type{-d} schliessen sich gegenseitig und mit NAME aus; ein NAME
 ohne gültige Form, ein START ohne gültige Form (etwa \type{remotes/origin/main} oder eine
 falsche Commit-ID) und eine Option ohne ihre Namen sind Aufruffehler (Exit-Code 2).
-\type{-n} und \type{--json} gehören zur Liste: Zusammen mit NAME, \type{-m} oder \type{-d}
-sind sie Aufruffehler (Exit-Code 2). Das Anlegen, Umbenennen und Löschen hat noch keine
-JSON-Form; sie kommt mit dem Werkzeug \type{branch_create} (\adr{035}).
+\type{-n} gehört zur Liste: Zusammen mit NAME, \type{-m} oder \type{-d} ist es ein Aufruffehler
+(Exit-Code 2), ebenso \type{--json} mit \type{-m} oder \type{-d}:
+Das Umbenennen und das Löschen haben noch keine JSON-Form.
 
 Jede Änderung ist ein Aufruf mit genau einem Eintrag im Log und dem Operationsnamen
 \type{branch}. Der Kern fragt den Autorisierer nach dieser Operation und übergibt ihm den
@@ -2551,6 +2636,14 @@ nennt und der noch keinen Commit hat, fehlt in der Liste.
 Branch von HEAD und für einen abgekoppelten HEAD), \type{commit} und \type{message},
 die ganze Nachricht des Commits, unverändert.
 
+{\bf JSON-Form des Anlegens.} Mit NAME und \type{--json} schreibt der Befehl ein Objekt mit den
+Feldern \type{schema} (1), \type{branch}, dem Namen, und \type{commit}, wo er beginnt,
+wie \type{tag} einen Tag schreibt:
+
+\starttyping
+{"schema":1,"branch":"fix","commit":"b3:4a0b66..."}
+\stoptyping
+
 {\bf Fehler.} Mit Exit-Code 1 endet der Befehl bei einem fehlenden \type{--actor}, einem Branch,
 den es nicht gibt (\type{there is no branch `NAME`}; auch ein Name, der nur ein Verzeichnis von
 Branches ist), einem START, der zu keinem Commit führt (etwa
@@ -2573,6 +2666,7 @@ Exit-Code 1; schliesst der Leser die Pipe früh, endet der Befehl ohne Meldung m
 
 \starttyping
 stemma branch topic --actor "human daniel"
+stemma branch topic main --json --actor "human daniel"
 stemma branch fix b3:4a0b66...3b65 --actor "human daniel"
 stemma branch feat remotes/origin/heads/feat --actor "human daniel"
 stemma branch -m topic feature/topic --actor "human daniel"
@@ -6696,13 +6790,32 @@ wie \type{diff --json} mit zwei Kennungen; nimmt keinen Snapshot und schreibt ni
 Die Antwort trägt jede Zeile jedes Hunks; einen grossen Diff engt \type{paths} ein.
 Die Pfade gelten von der Wurzel aus, wie in der Antwort.
 \item \type{status}: wie \type{status --json}; nimmt einen Snapshot, liest also nicht nur.
+\item \type{diff_working_copy} mit \type{commits} (keine oder eine Kennung) und \type{paths}:
+wie \type{diff --json} ohne oder mit einer Kennung; nimmt zuerst einen Snapshot.
+Die Pfade gelten von der Wurzel aus.
+\item \type{track} mit \type{paths} (mindestens ein Pfad, von der Wurzel aus):
+wie \type{track --json}.
 \item \type{commit} mit \type{message}: wie \type{commit --json}.
+\item \type{switch} mit \type{name} und wahlweise \type{create} mit \type{start}
+oder \type{detach}: wie \type{switch --json}; die Änderungen der Arbeitskopie
+nimmt es immer mit, \type{--discard} und \type{--dry-run} gibt es als Werkzeug nicht.
+\item \type{branch_create} mit \type{name} und \type{start}: wie \type{branch NAME --json}.
+\item \type{merge} mit \type{branch} und \type{message}: wie \type{merge --json}.
+\item \type{rebase} mit \type{target}: wie \type{rebase --json}.
 \stopitemize
+
+Kein Werkzeug nimmt \type{take_over}.
+Ein Konflikt nach \type{switch}, \type{merge} oder \type{rebase} endet mit Code 0;
+\type{conflicts} im Ergebnis nennt die Pfade mit der Zahl ihrer Seiten wie \type{status}.
+Ein Schritt, der schon einen Zeiger bewegt hat und danach scheitert, endet mit Code 3
+ohne \type{result}; die Meldung nennt die Einträge, mit denen \type{op restore} ihn
+zurücknimmt.
 
 \type{limit} ist eine Zahl von 1 bis 500, Standard 50, und behält dieselben Einträge wie
 \type{--limit} des Befehls: bei \type{pr_list} und \type{check_list} die neuesten,
 bei den Listen nach Name die ersten.
-Mit \type{--read-only} fehlen \type{status} und \type{commit}.
+Mit \type{--read-only} fehlen \type{status}, \type{diff_working_copy} und die schreibenden
+Werkzeuge.
 
 {\bf Antwort.} Das Ergebnis eines Werkzeugs trägt den Umschlag in \type{structuredContent}
 und denselben Text als Inhalt:
@@ -6739,7 +6852,9 @@ ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag 
 Limite der Policy der Spitze von \type{main} (\in{Abschnitt}[sec:limit-per-actor]).
 Ohne Zeile \type{limit} gelten 120 Aufrufe je Minute und 2400 je Stunde,
 davon 30 und 300 Schreibvorgänge, je Akteur;
-Jedes Werkzeug ausser \type{commit} zählt als Lesen, auch \type{status}.
+\type{track}, \type{commit}, \type{switch}, \type{branch_create}, \type{merge} und \type{rebase}
+zählen als Schreiben, jedes andere Werkzeug als Lesen, auch \type{status}
+und \type{diff_working_copy}.
 Ein Aufruf über einem Limit läuft nicht, antwortet mit Code 6 und dem Feld \type{limit},
 und sein Eintrag trägt die Zeile \type{limited}:
 

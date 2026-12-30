@@ -18,6 +18,7 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
+use super::conflicted::ConflictedFile;
 use super::rewrite::{Carried, RewriteError};
 use super::snapshot::{read_any_commit, SnapshotError};
 use super::{now, Repository, UnfollowedError, UpdateError, WriteLock};
@@ -69,9 +70,9 @@ pub enum Merged {
         commit: CommitId,
         /// The new working-copy commit, a child of `commit`.
         working_copy: CommitId,
-        /// The paths that are an open conflict in the new working-copy commit, sorted. Empty if
-        /// the merge was clean.
-        conflicts: Vec<String>,
+        /// The paths that are an open conflict in the new working-copy commit, sorted, with the
+        /// number of their sides. Empty if the merge was clean.
+        conflicts: Vec<ConflictedFile>,
     },
 }
 
@@ -84,8 +85,9 @@ pub struct MergeResult {
     pub kind: MergeKind,
     /// The commit that the branch names now.
     pub commit: CommitId,
-    /// The paths that are an open conflict in the new working-copy commit, sorted.
-    pub conflicts: Vec<String>,
+    /// The paths that are an open conflict in the new working-copy commit, sorted, with the
+    /// number of their sides.
+    pub conflicts: Vec<ConflictedFile>,
 }
 
 /// What is decided before anything is written under the lock.
@@ -924,7 +926,7 @@ mod tests {
                 entry: *entry,
                 kind,
                 commit,
-                conflicts,
+                conflicts: conflicts.into_iter().map(|file| file.path).collect(),
             },
             other => panic!("expected a merge, got {other:?}"),
         }

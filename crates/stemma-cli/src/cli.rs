@@ -117,11 +117,11 @@ use stemma_core::oplog::{self};
 use stemma_core::refs::{BranchName, Head, RefError};
 use stemma_core::register::{self};
 use stemma_core::repository::{
-    Aborted, Changes, Committed, Comparison, Content, Diff, FollowPurgePlan, Handled, InitError,
-    MergeKind, Merged, MovedAway, Planned, PurgePlan, Purged, Rebased, ReservedPrefix,
-    RestoreError, RestorePlan, Revision, StatementsVerified, Status, SwitchPlan, SwitchTarget,
-    Switched, TagPolicy, TrackError, Tracking, UpdateError, WorktreeBranch, BRANCH_PREFIX,
-    REMOTE_PREFIX, TAG_PREFIX,
+    Aborted, Changes, Committed, Comparison, ConflictedFile, Content, Diff, FollowPurgePlan,
+    Handled, InitError, MergeKind, Merged, MovedAway, Planned, PurgePlan, Purged, Rebased,
+    ReservedPrefix, RestoreError, RestorePlan, Revision, StatementsVerified, Status, SwitchPlan,
+    SwitchTarget, Switched, TagPolicy, TrackError, Tracking, UpdateError, WorktreeBranch,
+    BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX,
 };
 
 /// How many of the files that `worktree remove --force` deleted with the directory the output
@@ -572,9 +572,10 @@ struct BranchArgs {
     #[arg(short = 'n', long, value_name = "N", conflicts_with_all = ["name", "rename", "delete"])]
     limit: Option<NonZeroUsize>,
 
-    /// Write one JSON object per branch instead of text (the schema of ADR-018). Only for the
-    /// list
-    #[arg(long, conflicts_with_all = ["name", "rename", "delete"])]
+    /// Write JSON instead of text (the schema of ADR-018): one object per branch for the list,
+    /// and one object with `branch` and `commit` for a branch that is created. Not for `--move`
+    /// and `--delete`
+    #[arg(long, conflicts_with_all = ["rename", "delete"])]
     json: bool,
 }
 
@@ -870,6 +871,11 @@ struct TrackArgs {
     /// its entry, and make the actor the owner, so that a working copy of another actor is saved
     #[arg(long)]
     take_over: bool,
+
+    /// Write one JSON object instead of text (the schema of ADR-018): `added`, the files that
+    /// are tracked now and were not before
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -958,6 +964,11 @@ struct SwitchArgs {
     /// its entry, and make the actor the owner, so that a working copy of another actor is saved
     #[arg(long, conflicts_with = "dry_run")]
     take_over: bool,
+
+    /// Write one JSON object instead of text (the schema of ADR-018), with the paths in conflict
+    /// and their sides as `status --json` lists them
+    #[arg(long, conflicts_with = "dry_run")]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -987,6 +998,11 @@ struct RebaseArgs {
     /// its entry, and make the actor the owner, so that a working copy of another actor is saved
     #[arg(long)]
     take_over: bool,
+
+    /// Write one JSON object instead of text (the schema of ADR-018), with the paths in conflict
+    /// and their sides as `status --json` lists them
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1019,6 +1035,11 @@ struct MergeArgs {
     /// its entry, and make the actor the owner, so that a working copy of another actor is saved
     #[arg(long)]
     take_over: bool,
+
+    /// Write one JSON object instead of text (the schema of ADR-018), with the paths in conflict
+    /// and their sides as `status --json` lists them
+    #[arg(long)]
+    json: bool,
 }
 
 /// Reads a revision argument: a commit ID, `heads/NAME`, `tags/NAME`, a remote reference
@@ -1989,6 +2010,18 @@ fn switch(args: SwitchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     }
     let (switched, _note) = with_note(api::switch::switch(&request));
     match switched {
+        Ok(switched) if args.json => {
+            let (entry, snapshot) = match &switched {
+                Switched::AlreadyOn(_) => (None, None),
+                Switched::Done {
+                    snapshot, entry, ..
+                } => (
+                    Some(entry.number()),
+                    snapshot.as_deref().map(oplog::Entry::number),
+                ),
+            };
+            write_switch(out, &api::switch::switched_json(&switched), entry, snapshot)
+        }
         Ok(Switched::AlreadyOn(name)) => {
             write_switch(out, &format!("Already on {name}\n"), None, None)
         }
@@ -2004,7 +2037,9 @@ fn switch(args: SwitchArgs, out: &mut dyn Write) -> Result<(), CliError> {
             snapshot.as_deref().map(oplog::Entry::number),
         ),
         Err(api::Error::Switch(error)) => {
-            if error.made() {
+            // With `--json`, a switch that was made and then failed writes no object: the
+            // message names its entries (ADR-018, code 3 without a result).
+            if error.made() && !args.json {
                 if let Some(entry) = error.entry() {
                     // The message of the error names the entries too, so a failure to write is
                     // not reported on top of it.
@@ -2085,6 +2120,18 @@ fn rebase(args: RebaseArgs, out: &mut dyn Write) -> Result<(), CliError> {
         take_over: args.take_over,
     }));
     match rebased {
+        Ok(rebased) if args.json => {
+            let (entry, snapshot) = match &rebased {
+                Rebased::UpToDate => (None, None),
+                Rebased::Done {
+                    snapshot, entry, ..
+                } => (
+                    Some(entry.number()),
+                    snapshot.as_deref().map(oplog::Entry::number),
+                ),
+            };
+            write_rebase(out, &api::switch::rebased_json(&rebased), entry, snapshot)
+        }
         Ok(Rebased::UpToDate) => write_rebase(
             out,
             &format!("Already up to date with {}\n", qualified(&args.target)),
@@ -2106,7 +2153,8 @@ fn rebase(args: RebaseArgs, out: &mut dyn Write) -> Result<(), CliError> {
             )
         }
         Err(api::Error::Rebase(error)) => {
-            if error.made() {
+            // With `--json`, as for `switch`: the message names the entries.
+            if error.made() && !args.json {
                 if let Some(entry) = error.entry() {
                     // The message of the error names the entries too, so a failure to write is
                     // not reported on top of it.
@@ -2181,9 +2229,10 @@ fn rebased_text(target: &Revision, done: &Rebased) -> String {
             ));
         }
     }
-    for path in conflicts {
+    for file in conflicts {
         text.push_str(&format!(
-            "The working copy has an open conflict in {path}\n"
+            "The working copy has an open conflict in {}\n",
+            file.path
         ));
     }
     text.push_str(&format!(
@@ -2209,11 +2258,11 @@ fn handled_text(handled: &Handled, done: bool) -> String {
             } else {
                 "    carry the changes of the working copy to the new base\n".to_owned()
             };
-            for path in conflicts {
+            for file in conflicts {
                 text.push_str(&format!(
                     "{}conflict {}\n",
                     if done { "C " } else { "    " },
-                    escape_path(path)
+                    escape_path(&file.path)
                 ));
             }
             text
@@ -2282,6 +2331,20 @@ fn merge(args: MergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
         take_over: args.take_over,
     }));
     match merged {
+        Ok(merged) if args.json => {
+            let (entry, snapshot) = match &merged {
+                Merged::UpToDate { snapshot } => {
+                    (None, snapshot.as_deref().map(oplog::Entry::number))
+                }
+                Merged::Done {
+                    snapshot, entry, ..
+                } => (
+                    Some(entry.number()),
+                    snapshot.as_deref().map(oplog::Entry::number),
+                ),
+            };
+            write_merge(out, &api::switch::merged_json(&merged), entry, snapshot)
+        }
         Ok(Merged::UpToDate { snapshot }) => write_merge(
             out,
             &format!(
@@ -2307,7 +2370,8 @@ fn merge(args: MergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             )
         }
         Err(api::Error::Merge(error)) => {
-            if error.made() {
+            // With `--json`, as for `switch`: the message names the entries.
+            if error.made() && !args.json {
                 if let (Some(entry), Some(result)) = (error.entry(), error.result()) {
                     // The message of the error names the entries too, so a failure to write is
                     // not reported on top of it.
@@ -2383,7 +2447,7 @@ fn merge_result_text(
     entry: &oplog::Entry,
     branches: (&BranchName, &BranchName),
     (kind, commit): (MergeKind, CommitId),
-    conflicts: &[String],
+    conflicts: &[ConflictedFile],
 ) -> String {
     let (branch, merged) = branches;
     let what = match kind {
@@ -2399,8 +2463,8 @@ fn merge_result_text(
     );
     if !conflicts.is_empty() {
         text.push_str("Conflicts:\n");
-        for path in conflicts {
-            text.push_str(&format!("C {}\n", escape_path(path)));
+        for file in conflicts {
+            text.push_str(&format!("C {}\n", escape_path(&file.path)));
         }
     }
     text.push_str(&format!(
@@ -3275,21 +3339,36 @@ fn track(args: TrackArgs, out: &mut dyn Write) -> Result<(), CliError> {
         paths: args.paths,
         take_over: args.take_over,
     }));
-    finish_track(result, out)
+    finish_track_as(result, args.json, out)
 }
 
-/// Writes what `track` did. If the files are tracked but a directory could not be flushed, the
+/// The text form of [`finish_track_as`], for tests.
+#[cfg(test)]
+fn finish_track(result: Result<Tracking, api::Error>, out: &mut dyn Write) -> Result<(), CliError> {
+    finish_track_as(result, false, out)
+}
+
+/// Writes what `track` did, as text or as the JSON object of ADR-018. If the files are tracked but a directory could not be flushed, the
 /// list is written first, like the announcement of `init`, so that a script finds what exists
 /// before it reads the error. If the list cannot be written, the error names the files and keeps
 /// the flush error (`CliError::TrackOutput`). A closed pipe ends the output quietly, as it does
 /// for `op log`; the flush error is still returned.
-fn finish_track(result: Result<Tracking, api::Error>, out: &mut dyn Write) -> Result<(), CliError> {
+fn finish_track_as(
+    result: Result<Tracking, api::Error>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
     let (added, late) = match result {
         Ok(tracking) => (tracking.added, None),
         Err(api::Error::Track(TrackError::NotDurable { added, error })) => (added, Some(error)),
         Err(error) => return Err(error.into()),
     };
-    match out.write_all(track_text(&added).as_bytes()) {
+    let text = if json {
+        api::track::tracked_json(&added)
+    } else {
+        track_text(&added)
+    };
+    match out.write_all(text.as_bytes()) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
         Err(source) => {
@@ -3530,11 +3609,12 @@ fn branch(args: BranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
         name: name.clone(),
         start: args.start,
     })?;
-    finish_branch(
-        &format!("Created branch {name} at {start}\n"),
-        &format!("{name} at {start}"),
-        out,
-    )
+    let text = if args.json {
+        api::branch::created_json(&name, start)
+    } else {
+        format!("Created branch {name} at {start}\n")
+    };
+    finish_branch(&text, &format!("{name} at {start}"), out)
 }
 
 /// Writes the result of a change of a branch. The change is made and recorded already, so a

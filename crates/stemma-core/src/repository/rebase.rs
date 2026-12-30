@@ -73,8 +73,9 @@ pub enum Rebased {
         replayed: Vec<Replayed>,
         /// The new working-copy commit, a child of `new_tip`.
         working_copy: CommitId,
-        /// The paths that are an open conflict in the new working-copy commit, sorted.
-        conflicts: Vec<String>,
+        /// The paths that are an open conflict in the new working-copy commit, sorted, with the
+        /// number of their sides.
+        conflicts: Vec<ConflictedFile>,
     },
 }
 
@@ -1028,7 +1029,7 @@ mod tests {
                 new_tip,
                 replayed,
                 working_copy,
-                conflicts,
+                conflicts: conflicts.into_iter().map(|file| file.path).collect(),
             },
             other => panic!("expected a rebase, got {other:?}"),
         }

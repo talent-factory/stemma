@@ -166,7 +166,20 @@ fn the_list_has_every_tool_and_the_read_only_mode_only_those_with_read_only_hint
     let all = answers(&serve(dir.path(), AGENT, &[], std::slice::from_ref(&list)));
     assert_eq!(
         tool_names(&all[0]),
-        [READS.as_slice(), &["status", "commit"]].concat()
+        [
+            READS.as_slice(),
+            &[
+                "status",
+                "diff_working_copy",
+                "track",
+                "commit",
+                "switch",
+                "branch_create",
+                "merge",
+                "rebase",
+            ]
+        ]
+        .concat()
     );
     let read_only = answers(&serve(dir.path(), AGENT, &["--read-only"], &[list]));
     assert_eq!(tool_names(&read_only[0]), READS);

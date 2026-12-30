@@ -27,7 +27,8 @@ und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}),
 und aus \adr{039} die Ursachenangabe in der Schicht, mit \type{--json} in der Kommandozeile
 und im Umschlag des Servers.
 Gebaut ist der MCP-Server \type{stemma-mcp} mit seinen Prüfungen beim Start,
-den Werkzeugen, die ohne Snapshot lesen, und \type{status} und \type{commit} (\adr{035}),
+den Werkzeugen, die lesen, und denen, die in die Arbeitskopie und die Branches schreiben
+(\adr{035}),
 dazu aus \adr{036} der Beweis beim Start, dass der Server seinen Schlüssel hält,
 und das Aufruflimit, das er vor jeder Operation aus dem Aufrufprotokoll zählt (\adr{038}).
 Die übrige Entscheidung steht in \adr{040}
@@ -145,9 +146,10 @@ und bekommt dieselben Objekte und Exit-Codes.
 \section[sec:mcp-tools]{Die Werkzeuge des MCP-Servers}
 
 Die Entscheidung ist angenommen (\adr{035}).
-Gebaut sind der Server, die ganze Gruppe \quotation{Lesen ohne Snapshot}
-der \in{Tabelle}[tab:first-tools] sowie \type{status} und \type{commit}.
-Die übrigen Werkzeuge der Tabelle kommen mit ihren Befehlen.
+Gebaut sind der Server und die ersten drei Gruppen der \in{Tabelle}[tab:first-tools]:
+die beiden Gruppen, die lesen, und die Gruppe, die in die Arbeitskopie und die Branches schreibt.
+Die Werkzeuge der Pull Requests, der Prüfungen und des Austauschs mit einem Hub
+kommen mit ihren Befehlen.
 Das Model Context Protocol (MCP) bietet einem Sprachmodell Werkzeuge an:
 Jedes hat einen Namen, ein Schema seiner Argumente und Hinweise,
 etwa ob es nur liest.
@@ -281,6 +283,30 @@ Die Pfade gelten von der Wurzel des Repositorys aus, wie die Pfade der Antwort,
 auch wenn der Server in einem Verzeichnis darunter läuft.
 Das Protokoll der Aufrufe nennt die beiden Kennungen nur, wenn der Speicher beide als Commits
 hält; die Kennung eines Blobs oder Baums, aus Versehen gegeben, bleibt zurückgehalten.
+\type{diff_working_copy} nimmt dieselben Felder, mit keiner oder einer Kennung in \type{commits}:
+Ohne Kennung vergleicht es die Arbeitskopie mit ihrem Elternteil,
+mit einer den Commit mit der Arbeitskopie.
+Es sichert die verfolgten Dateien zuerst in einem Snapshot,
+dessen Eintrag im Feld \type{entry} des Ergebnisses steht.
+
+Die schreibenden Werkzeuge nehmen ebenfalls die Argumente ihres Befehls:
+\type{track} die Liste \type{paths}, \type{commit} die Nachricht \type{message},
+\type{switch} den Namen \type{name} mit \type{create} und \type{start} oder mit \type{detach},
+\type{branch_create} \type{name} und \type{start},
+\type{merge} den Branch \type{branch} und \type{message}, \type{rebase} das Ziel \type{target}.
+Die Pfade von \type{track} gelten wie die von \type{diff_commits} von der Wurzel aus.
+Ihre Befehle haben dafür \type{--json} bekommen;
+das Objekt nennt die Commits, die Einträge des Operation Logs, mit denen
+\type{op restore} den Schritt zurücknimmt, und bei \type{switch}, ob die Änderungen
+mitgenommen wurden.
+\type{switch --discard} und \type{--take-over} fehlen,
+weil sie erweitern, was ein Aufruf darf, und \type{switch --dry-run} kommt später.
+Ein Konflikt nach \type{merge}, \type{rebase} oder \type{switch} ist kein Fehlschlag:
+Das Werkzeug endet mit Exit-Code 0, und das Ergebnis listet die Pfade im Konflikt
+mit der Zahl ihrer Seiten in denselben Feldern wie \type{status} (\adr{039}).
+\type{rebase} nennt zusätzlich die Konflikte jedes neu geschriebenen Commits.
+Der Agent löst einen Konflikt, indem er die Dateien schreibt
+und \type{commit} oder \type{status} aufruft.
 
 Mit \type{--read-only} bietet der Server nur die Werkzeuge an, die nichts ändern;
 \type{status} und \type{diff_working_copy} fehlen dann, weil sie einen \gl{snapshot} nehmen.
@@ -702,9 +728,11 @@ Gebaut ist die Ursachenangabe: Die API-Schicht bildet die Fehler des Kerns auf s
 die Kommandozeile schreibt sie mit \type{--json},
 und der Umschlag des Servers trägt sie im Feld \type{cause}.
 Die Beschreibung von \type{cause} im \type{outputSchema} jedes Werkzeugs
-und die Beschreibungen von \type{status} und \type{commit} nennen den Schritt
-zu den Arten, die diese Werkzeuge treffen: \type{locked}, \type{stale} und \type{not-owner}.
-Auf \type{locked} trifft jedes Werkzeug an der Sperre des Aufrufprotokolls;
+und die Beschreibung jedes Werkzeugs, das einen Snapshot nimmt oder einen Zeiger bewegt,
+nennen den Schritt zu den Arten, die dieses Werkzeug trifft:
+	ype{locked}, 	ype{stale} und 	ype{not-owner},
+bei 	ype{switch} auch 	ype{checked-out}, bei 	ype{branch_create} nur die ersten beiden.
+Auf 	ype{locked} trifft jedes Werkzeug an der Sperre des Aufrufprotokolls;
 für Code 6 nennt jede Beschreibung den Schritt.
 Gebaut ist auch die Abweisung eines anderen Eigentümers der Arbeitskopie beim Start des Servers.
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
@@ -894,8 +922,8 @@ Lesen und Vorschau schreiben nichts in die Aufzeichnung.
 \startitemize
 \item Die Annahme von \adr{040}.
 Bis dahin ist der Abschnitt zu ihm ein Vorschlag.
-\item Die übrigen 23 Werkzeuge der ersten Liste, je mit dem Objekt ihres Befehls
-und, für eine Liste, mit \type{--limit} der Kommandozeile.
+\item Die übrigen acht Werkzeuge der ersten Liste, der Pull Requests, der Prüfungen
+und des Austauschs mit einem Hub, je mit dem Objekt ihres Befehls.
 \item Ob die API eine eigene Leitung bekommt, etwa HTTP für viele Aufrufe in der Sekunde,
 und wie sich ein Aufrufer dort anmeldet.
 \item Wie ein Server die Berührung eines Hardware-Tokens ankündigt,

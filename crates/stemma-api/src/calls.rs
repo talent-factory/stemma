@@ -455,7 +455,10 @@ pub(crate) fn now() -> i64 {
 
 /// The classes of the arguments of the requests of the layer (ADR-037, decision 6).
 mod classes {
+    use stemma_core::repository::{Changes, Revision, SwitchTarget};
+
     use super::{Arguments, Recorded};
+    use crate::branch::BranchRequest;
     use crate::commit::CommitRequest;
     use crate::lease::LeaseShowRequest;
     use crate::log::LogRequest;
@@ -465,7 +468,123 @@ mod classes {
     use crate::push::PushRequest;
     use crate::statements::{PrShowRequest, PrSubmitRequest};
     use crate::status::StatusRequest;
+    use crate::switch::{MergeRequest, RebaseRequest, SwitchRequest};
+    use crate::track::TrackRequest;
     use crate::verify::VerifyRequest;
+
+    /// A revision as given: a name of a branch, a tag, or a remote reference is recordable; the
+    /// ID of a commit is withheld, as the request cannot tell whether it names a commit or a blob
+    /// or a tree given by mistake (ADR-037, decision 6).
+    fn revision(arguments: &mut Arguments, name: &str, revision: &Revision) {
+        match revision {
+            Revision::Commit(_) => arguments.withheld(name),
+            Revision::Name(_) | Revision::Branch(_) | Revision::Tag(_) | Revision::Remote(_) => {
+                arguments.value(name, revision);
+            }
+        }
+    }
+
+    // The local writes of ADR-035, decision 3: every change that they make has its entry in the
+    // operation log, so none changes anything without one (`WRITES` is false); ADR-038 counts
+    // them as writes all the same (`is_write`).
+    impl Recorded for TrackRequest {
+        const OPERATION: &'static str = "track";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                paths,
+                take_over,
+            } = self;
+            arguments.withheld_list("paths", paths);
+            arguments.flag("take-over", *take_over);
+        }
+    }
+
+    impl Recorded for SwitchRequest {
+        const OPERATION: &'static str = "switch";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                target,
+                changes,
+                take_over,
+            } = self;
+            match target {
+                SwitchTarget::Existing(name) => arguments.value("name", name),
+                SwitchTarget::Create { name, start } => {
+                    arguments.value("name", name);
+                    arguments.flag("create", true);
+                    if let Some(start) = start {
+                        revision(arguments, "start", start);
+                    }
+                }
+                SwitchTarget::Detach(target) => {
+                    revision(arguments, "name", target);
+                    arguments.flag("detach", true);
+                }
+            }
+            arguments.flag("discard", matches!(changes, Changes::Discard));
+            arguments.flag("take-over", *take_over);
+        }
+    }
+
+    impl Recorded for BranchRequest {
+        const OPERATION: &'static str = "branch-create";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                name,
+                start,
+            } = self;
+            arguments.value("name", name);
+            if let Some(start) = start {
+                revision(arguments, "start", start);
+            }
+        }
+    }
+
+    impl Recorded for MergeRequest {
+        const OPERATION: &'static str = "merge";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                branch,
+                message,
+                take_over,
+            } = self;
+            arguments.value("branch", branch);
+            arguments.withheld_if_given("message", message.as_ref());
+            arguments.flag("take-over", *take_over);
+        }
+    }
+
+    impl Recorded for RebaseRequest {
+        const OPERATION: &'static str = "rebase";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                target,
+                take_over,
+            } = self;
+            revision(arguments, "target", target);
+            arguments.flag("take-over", *take_over);
+        }
+    }
 
     impl Recorded for CommitRequest {
         const OPERATION: &'static str = "commit";

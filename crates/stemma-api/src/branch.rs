@@ -161,6 +161,17 @@ pub fn create(request: &BranchRequest) -> Result<ObjectId, Error> {
     Ok(start)
 }
 
+/// A branch that [`create`] made as one JSON object and a newline (`schema`, ADR-018): `branch`,
+/// its name, and `commit`, where it starts, as `tag` writes a tag.
+#[must_use]
+pub fn created_json(name: &BranchName, start: ObjectId) -> String {
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"branch\":{},\"commit\":{}}}\n",
+        quote(name.as_str()),
+        quote(&start.to_string())
+    )
+}
+
 /// Renames the branch at the tip that it has now.
 ///
 /// # Errors

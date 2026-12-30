@@ -21,12 +21,17 @@ use stemma_api::log::{self, Log, LogRequest};
 use stemma_api::op_log::{self, OpLog, OpLogRequest};
 use stemma_api::statements::{self, PrShowRequest, PrShown};
 use stemma_api::status::{self, StatusRequest};
-use stemma_api::track::{self, DiffRequest};
+use stemma_api::switch::{self as switching, MergeRequest, RebaseRequest, SwitchRequest};
+use stemma_api::track::{self, DiffRequest, TrackRequest};
 use stemma_api::verify::{self, VerifyRequest};
 use stemma_api::{branch, check, network, pr, tag, worktree, Answer, Error, TakenOver};
 use stemma_core::object::ObjectId;
+use stemma_core::refs::BranchName;
 use stemma_core::remote::RemoteName;
-use stemma_core::repository::{Comparison, Diff};
+use stemma_core::repository::{
+    Changes, Comparison, Diff, Merged, Rebased, Revision, SwitchTarget, Switched, TrackError,
+    Tracking,
+};
 
 use crate::Server;
 
@@ -46,14 +51,16 @@ const CODES: &str = "The answer is an envelope: `code` is the exit code of the c
      failure that has a cause carries `cause` as well, never inside `result`: its `kind` and the \
      fields of that kind; for a kind you do not know, act on `code`.";
 
-/// The next step for each kind of cause that the tools of this list can meet (ADR-039,
-/// decision 8): recommendations, not rules of the core.
-const CAUSE_STEPS: &str = "`locked`: call again after a short wait, a few times; then report. \
-     `stale`: a reference moved between the read and the swap; for the reference \
-     `working-copy`, another call saved the working copy first: call again; for a branch, read \
-     it with `log` and rebase your work onto it or start a branch of your own, and report to \
-     your human if no tool of yours can. `not-owner`: stop and report to your human; never take \
-     over.";
+/// The next step for each kind of cause that a tool can meet (ADR-039, decision 8):
+/// recommendations, not rules of the core. [`Tool::cause_steps`] names those of a tool.
+const LOCKED_STEP: &str = "`locked`: call again after a short wait, a few times; then report.";
+const STALE_STEP: &str = "`stale`: a reference moved between the read and the swap; for the \
+     reference `working-copy`, another call saved the working copy first: call again; for a \
+     branch, read it with `log`, and either rebase your work onto it with `rebase` or start a \
+     branch of your own with `branch_create` and `switch`.";
+const NOT_OWNER_STEP: &str = "`not-owner`: stop and report to your human; never take over.";
+const CHECKED_OUT_STEP: &str = "`checked-out`: another worktree has the branch checked out; \
+     create a branch of your own with `branch_create` and switch to it, or report to your human.";
 
 /// A tool of the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,13 +91,25 @@ pub enum Tool {
     DiffCommits,
     /// `status`: saves the tracked files and reports the changes.
     Status,
+    /// `diff_working_copy`: saves the tracked files and shows their changes.
+    DiffWorkingCopy,
+    /// `track`: tracks files.
+    Track,
     /// `commit`: records the working copy as a commit.
     Commit,
+    /// `switch`: changes the branch, makes a branch and changes to it, or detaches HEAD.
+    Switch,
+    /// `branch_create`: creates a branch without switching to it.
+    BranchCreate,
+    /// `merge`: merges a branch into the branch of HEAD.
+    Merge,
+    /// `rebase`: replays the commits of the current branch on a target.
+    Rebase,
 }
 
 impl Tool {
     /// Every tool, in the order of the list: the groups of ADR-035, decision 3.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 20] = [
         Self::Log,
         Self::OpLog,
         Self::OpVerify,
@@ -104,7 +123,13 @@ impl Tool {
         Self::CheckList,
         Self::DiffCommits,
         Self::Status,
+        Self::DiffWorkingCopy,
+        Self::Track,
         Self::Commit,
+        Self::Switch,
+        Self::BranchCreate,
+        Self::Merge,
+        Self::Rebase,
     ];
 
     /// The name of the tool: the command in snake case (ADR-035, decision 1).
@@ -124,7 +149,13 @@ impl Tool {
             Self::CheckList => "check_list",
             Self::DiffCommits => "diff_commits",
             Self::Status => "status",
+            Self::DiffWorkingCopy => "diff_working_copy",
+            Self::Track => "track",
             Self::Commit => "commit",
+            Self::Switch => "switch",
+            Self::BranchCreate => "branch_create",
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
         }
     }
 
@@ -144,12 +175,19 @@ impl Tool {
             Self::CheckList => CheckListCall::OPERATION,
             Self::DiffCommits => DiffCommitsCall::OPERATION,
             Self::Status => StatusRequest::OPERATION,
+            Self::DiffWorkingCopy => DiffWorkingCopyCall::OPERATION,
+            Self::Track => TrackRequest::OPERATION,
             Self::Commit => CommitRequest::OPERATION,
+            Self::Switch => SwitchRequest::OPERATION,
+            Self::BranchCreate => branch::BranchRequest::OPERATION,
+            Self::Merge => MergeRequest::OPERATION,
+            Self::Rebase => RebaseRequest::OPERATION,
         }
     }
 
-    /// `readOnlyHint`: whether the tool changes nothing. `status` takes a snapshot, so it is not
-    /// read-only (ADR-035, decision 3); `diff_commits` compares two commits and takes none. The
+    /// `readOnlyHint`: whether the tool changes nothing. `status` and `diff_working_copy` take a
+    /// snapshot, so they are not read-only (ADR-035, decision 3); `diff_commits` compares two
+    /// commits and takes none. The
     /// match names every tool, so that a new one is not offered by `--read-only` by default.
     #[must_use]
     pub fn read_only(self) -> bool {
@@ -166,7 +204,14 @@ impl Tool {
             | Self::PrShow
             | Self::CheckList
             | Self::DiffCommits => true,
-            Self::Status | Self::Commit => false,
+            Self::Status
+            | Self::DiffWorkingCopy
+            | Self::Track
+            | Self::Commit
+            | Self::Switch
+            | Self::BranchCreate
+            | Self::Merge
+            | Self::Rebase => false,
         }
     }
 
@@ -205,7 +250,13 @@ impl Tool {
             Self::CheckList => "Check results",
             Self::DiffCommits => "Diff of two commits",
             Self::Status => "Status of the working copy",
+            Self::DiffWorkingCopy => "Diff of the working copy",
+            Self::Track => "Track files",
             Self::Commit => "Commit",
+            Self::Switch => "Switch",
+            Self::BranchCreate => "Create a branch",
+            Self::Merge => "Merge a branch",
+            Self::Rebase => "Rebase",
         }
     }
 
@@ -277,9 +328,57 @@ impl Tool {
                  conflicts, the changes, the untracked files, and the leftovers, as `stemma \
                  status --json`."
             }
+            Self::DiffWorkingCopy => {
+                "Saves the tracked files of the working copy as a snapshot and shows their \
+                 changes, with their hunks and lines, as `stemma diff --json`. Without \
+                 `commits`, the working copy is compared with its parent; with one commit ID in \
+                 `commits`, that commit is compared with the working copy. `paths` are the files \
+                 and directories that the diff is limited to, relative to the root of the \
+                 repository, as the paths of the answer are. `entry` in the result is the entry of \
+                 the snapshot. The answer holds every line of every hunk without a bound, so \
+                 narrow a large diff with `paths`."
+            }
+            Self::Track => {
+                "Tracks the files and directories of `paths`, relative to the root of the \
+                 repository, and saves them with the tracked files as a snapshot, as `stemma \
+                 track --json`; a directory stands for the files below it. `added` in the result \
+                 lists the files that were not tracked before."
+            }
             Self::Commit => {
                 "Records the working copy as a commit on the current branch with `message`, as \
                  `stemma commit --json`. A change since the last call is part of the commit."
+            }
+            Self::Switch => {
+                "Saves the working copy, then changes to the branch `name`, as `stemma switch \
+                 --json`; the changes of the working copy are carried to the target. With \
+                 `create`, it makes the branch `name` at `start` (by default the commit that HEAD \
+                 leads to) and changes to it; with `detach`, `name` is a branch, a tag \
+                 (`tags/NAME`), a remote reference, or a commit ID, and HEAD is detached at it. A \
+                 carried change that conflicts is no failure: the code is 0, and `conflicts` \
+                 lists the paths with their sides, as `status` does; resolve them by writing the \
+                 files and calling `commit` or `status`. `entry` is the entry of the switch."
+            }
+            Self::BranchCreate => {
+                "Creates the branch `name` at `start` without switching to it, as `stemma branch \
+                 NAME --json`. `start` is a branch, a tag (`tags/NAME`), a remote reference, or a \
+                 commit ID; by default the commit that HEAD leads to."
+            }
+            Self::Merge => {
+                "Saves the working copy, then merges the branch `branch` into the branch that \
+                 HEAD names, as `stemma merge --json`: a fast-forward, nothing if it is merged \
+                 already, or a merge commit with `message` (by default the core writes one). A \
+                 conflict is no failure: the code is 0, the merge commit records it, and \
+                 `conflicts` lists the paths with their sides, as `status` does; resolve them by \
+                 writing the files and calling `commit`. `entry` is the entry of the merge."
+            }
+            Self::Rebase => {
+                "Saves the working copy, then replays the commits of the current branch on \
+                 `target`, a branch, a tag (`tags/NAME`), a remote reference, or a commit ID, as \
+                 `stemma rebase --json`. A conflict is no failure: the code is 0, `replayed` \
+                 names the conflicts of each new commit, and `conflicts` those of the working \
+                 copy with their sides, as `status` does; resolve them by writing the files and \
+                 calling `commit` or `status`. The change IDs stay. `entry` is the entry of the \
+                 rebase."
             }
             Self::PrShow => {
                 "A pull request of this clone and its statements, as `stemma pr show --json`. \
@@ -340,8 +439,79 @@ impl Tool {
                 },
             }),
             Self::Status => json!({}),
+            Self::DiffWorkingCopy => json!({
+                "commits": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 1,
+                    "description": "Empty or absent to compare the working copy with its \
+                                    parent; the ID of one commit, `b3:` and 64 hexadecimal \
+                                    digits, to compare that commit with the working copy.",
+                },
+                "paths": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The files and directories to show; every file that \
+                                    differs without it.",
+                },
+            }),
+            Self::Track => json!({
+                "paths": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 1,
+                    "description": "The files and directories to track, relative to the root \
+                                    of the repository.",
+                },
+            }),
             Self::Commit => json!({
                 "message": { "type": "string", "description": "The message of the commit." },
+            }),
+            Self::Switch => json!({
+                "name": {
+                    "type": "string",
+                    "description": "The branch to change to; with `create` the name of the new \
+                                    branch; with `detach` the revision to detach HEAD at.",
+                },
+                "create": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Make the branch `name` and change to it.",
+                },
+                "start": {
+                    "type": "string",
+                    "description": "With `create`: where the new branch starts.",
+                },
+                "detach": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Detach HEAD at `name` instead of changing to a branch.",
+                },
+            }),
+            Self::BranchCreate => json!({
+                "name": { "type": "string", "description": "The name of the new branch." },
+                "start": {
+                    "type": "string",
+                    "description": "Where the branch starts; by default the commit that HEAD \
+                                    leads to.",
+                },
+            }),
+            Self::Merge => json!({
+                "branch": {
+                    "type": "string",
+                    "description": "The branch to merge into the branch that HEAD names.",
+                },
+                "message": {
+                    "type": "string",
+                    "description": "The message of a merge commit; a fast-forward makes none.",
+                },
+            }),
+            Self::Rebase => json!({
+                "target": {
+                    "type": "string",
+                    "description": "The branch, the tag, the remote reference, or the commit to \
+                                    replay the current branch on.",
+                },
             }),
             Self::PrShow => json!({
                 "pull": {
@@ -357,6 +527,10 @@ impl Tool {
         };
         let required: &[&str] = match self {
             Self::Commit => &["message"],
+            Self::Track => &["paths"],
+            Self::Switch | Self::BranchCreate => &["name"],
+            Self::Merge => &["branch"],
+            Self::Rebase => &["target"],
             Self::PrShow => &["pull"],
             Self::LeaseShow => &["branch"],
             Self::DiffCommits => &["commits"],
@@ -442,7 +616,44 @@ impl Tool {
                 "untracked",
                 "leftovers",
             ]),
+            Self::DiffWorkingCopy => object(&["schema", "old", "new", "entry", "differs", "files"]),
+            Self::Track => object(&["schema", "added"]),
             Self::Commit => object(&["schema", "commit", "branch", "resumed"]),
+            Self::Switch => object(&[
+                "schema",
+                "already_on",
+                "branch",
+                "commit",
+                "working_copy",
+                "snapshot",
+                "entry",
+                "changes",
+                "conflicts",
+            ]),
+            Self::BranchCreate => object(&["schema", "branch", "commit"]),
+            Self::Merge => object(&[
+                "schema",
+                "up_to_date",
+                "branch",
+                "kind",
+                "commit",
+                "working_copy",
+                "snapshot",
+                "entry",
+                "conflicts",
+            ]),
+            Self::Rebase => object(&[
+                "schema",
+                "up_to_date",
+                "branch",
+                "old_tip",
+                "new_tip",
+                "working_copy",
+                "snapshot",
+                "entry",
+                "replayed",
+                "conflicts",
+            ]),
             Self::PrShow => object(&[
                 "schema",
                 "pull",
@@ -483,7 +694,8 @@ impl Tool {
                     "The cause of a failure as data (ADR-039): `kind` and the fields of that \
                      kind, the object that the command line writes with `--json` in its line \
                      `{{\"schema\":1,\"cause\":{{...}}}}`; present only on a failure that has \
-                     one and ends with the code of its kind. {CAUSE_STEPS}"
+                     one and ends with the code of its kind. {}",
+                    self.cause_steps()
                 ),
             },
         });
@@ -516,6 +728,18 @@ impl Tool {
         })
     }
 
+    /// The next step for each kind of cause that the tool can return (ADR-039, decision 8). A
+    /// read without a snapshot names the steps of the tools that take one, as the reads of the
+    /// list did before.
+    fn cause_steps(self) -> String {
+        let steps: &[&str] = match self {
+            Self::Switch => &[LOCKED_STEP, STALE_STEP, NOT_OWNER_STEP, CHECKED_OUT_STEP],
+            Self::BranchCreate => &[LOCKED_STEP, STALE_STEP],
+            _ => &[LOCKED_STEP, STALE_STEP, NOT_OWNER_STEP],
+        };
+        steps.join(" ")
+    }
+
     /// The definition of the tool in `tools/list`.
     #[must_use]
     pub fn definition(self) -> Value {
@@ -530,12 +754,13 @@ impl Tool {
             annotations["destructiveHint"] = json!(false);
         }
         // Every tool can meet `locked` at the lock of the call log, and `CODES` names the step for
-        // code 6. A tool that takes a snapshot also meets `stale` and `not-owner`, so its
-        // description names the step for each kind.
-        let description = if matches!(self, Self::Status | Self::Commit) {
-            format!("{} {CODES} {CAUSE_STEPS}", self.summary())
-        } else {
+        // code 6. A tool that takes a snapshot or moves a reference meets the other kinds of
+        // `cause_steps` as well, so its description names the step for each kind (ADR-039,
+        // decision 8).
+        let description = if self.read_only() {
             format!("{} {CODES}", self.summary())
+        } else {
+            format!("{} {CODES} {}", self.summary(), self.cause_steps())
         };
         json!({
             "name": self.name(),
@@ -623,10 +848,65 @@ impl Tool {
                 actor: server.actor.clone(),
                 take_over: false,
             }),
+            Self::DiffWorkingCopy => {
+                let commit = given.commit()?;
+                Request::DiffWorkingCopy(DiffWorkingCopyCall {
+                    recordable: commit
+                        .is_some_and(|id| track::holds_commits(&server.repository, &[id])),
+                    commit,
+                    paths: given.texts("paths")?,
+                })
+            }
+            Self::Track => {
+                let paths = given.texts("paths")?;
+                if paths.is_empty() {
+                    return Err("`paths` holds at least one path".to_owned());
+                }
+                Request::Track(TrackRequest {
+                    repository: server.repository.clone(),
+                    actor: server.actor.clone(),
+                    paths,
+                    take_over: false,
+                })
+            }
             Self::Commit => Request::Commit(CommitRequest {
                 repository: server.repository.clone(),
                 actor: server.actor.clone(),
                 message: given.required_text("message")?,
+                take_over: false,
+            }),
+            Self::Switch => {
+                let name = given.revision("name")?;
+                let create = given.flag("create")?;
+                let detach = given.flag("detach")?;
+                let start = given.optional_revision("start")?;
+                Request::Switch(SwitchRequest {
+                    repository: server.repository.clone(),
+                    actor: server.actor.clone(),
+                    target: switch_target(name, create, detach, start)?,
+                    // `switch --discard` widens what a call may do and is left out (ADR-035,
+                    // decision 2).
+                    changes: Changes::Carry,
+                    take_over: false,
+                })
+            }
+            Self::BranchCreate => Request::BranchCreate(branch::BranchRequest {
+                repository: server.repository.clone(),
+                actor: server.actor.clone(),
+                name: given.branch_name("name")?,
+                start: given.optional_revision("start")?,
+            }),
+            Self::Merge => Request::Merge(MergeRequest {
+                repository: server.repository.clone(),
+                actor: server.actor.clone(),
+                branch: given.branch_name("branch")?,
+                message: given.text("message")?,
+                take_over: false,
+            }),
+            Self::Rebase => Request::Rebase(RebaseRequest {
+                repository: server.repository.clone(),
+                actor: server.actor.clone(),
+                target: given.revision("target")?,
                 take_over: false,
             }),
             Self::PrShow => {
@@ -733,11 +1013,82 @@ impl Given {
             .ok_or_else(|| format!("`{name}` is required"))
     }
 
+    /// `commits` of `diff_working_copy`: none, or the ID of one commit.
+    fn commit(&mut self) -> Result<Option<ObjectId>, String> {
+        let texts = self.texts("commits")?;
+        match <[String; 1]>::try_from(texts) {
+            Ok([text]) => text.parse::<ObjectId>().map(Some).map_err(|error| {
+                format!("`commits` holds `{text}`, which is no commit ID: {error}")
+            }),
+            Err(texts) if texts.is_empty() => Ok(None),
+            Err(_) => {
+                Err("`commits` holds one commit at most; `diff_commits` compares two".to_owned())
+            }
+        }
+    }
+
+    /// A revision, read as the command line reads it: a commit ID, `heads/NAME`, `tags/NAME`, a
+    /// remote reference, or a name.
+    fn revision(&mut self, name: &str) -> Result<Revision, String> {
+        let text = self.required_text(name)?;
+        parse_revision(name, &text)
+    }
+
+    fn optional_revision(&mut self, name: &str) -> Result<Option<Revision>, String> {
+        self.text(name)?
+            .map(|text| parse_revision(name, &text))
+            .transpose()
+    }
+
+    fn branch_name(&mut self, name: &str) -> Result<BranchName, String> {
+        let text = self.required_text(name)?;
+        BranchName::try_new(&text)
+            .map_err(|error| format!("`{name}` is not a branch name: {error}"))
+    }
+
     fn finish(self) -> Result<(), String> {
         match self.0.keys().next() {
             None => Ok(()),
             Some(name) => Err(format!("the tool has no argument `{name}`")),
         }
+    }
+}
+
+fn parse_revision(name: &str, text: &str) -> Result<Revision, String> {
+    text.parse::<Revision>()
+        .map_err(|error| format!("`{name}` is not a revision: {error}"))
+}
+
+/// The target of `switch` from its arguments, by the rules of `stemma switch`: `create` makes a
+/// branch with a plain name, `detach` takes any revision, and without either `name` is a branch.
+fn switch_target(
+    name: Revision,
+    create: bool,
+    detach: bool,
+    start: Option<Revision>,
+) -> Result<SwitchTarget, String> {
+    if create && detach {
+        return Err("`create` and `detach` do not go together".to_owned());
+    }
+    if start.is_some() && !create {
+        return Err("`start` needs `create`".to_owned());
+    }
+    match name {
+        target if detach => Ok(SwitchTarget::Detach(target)),
+        Revision::Name(name) if create => Ok(SwitchTarget::Create { name, start }),
+        other if create => Err(format!(
+            "`name` is the name of the new branch and has no prefix, not `{other}`"
+        )),
+        Revision::Name(name) | Revision::Branch(name) => Ok(SwitchTarget::Existing(name)),
+        Revision::Tag(name) => Err(format!(
+            "tags/{name} is a tag and not a branch name; `detach` detaches HEAD at it"
+        )),
+        Revision::Remote(name) => Err(format!(
+            "{name} is a remote reference and not a branch name; `detach` detaches HEAD at it"
+        )),
+        Revision::Commit(id) => Err(format!(
+            "{id} is a commit and not a branch name; `detach` detaches HEAD at it"
+        )),
     }
 }
 
@@ -998,6 +1349,56 @@ impl DiffCommitsCall {
     }
 }
 
+/// The arguments of `diff_working_copy`: the form of `diff` with no commit or one, which takes a
+/// snapshot of the working copy first (ADR-035, decisions 1 and 2).
+#[derive(Debug)]
+struct DiffWorkingCopyCall {
+    /// The commit that is compared with the working copy, or `None` for its parent.
+    commit: Option<ObjectId>,
+    /// Whether the store holds `commit` as a commit, so that the call log may record it, as for
+    /// [`DiffCommitsCall`].
+    recordable: bool,
+    /// The files and directories that the diff is limited to, relative to the root.
+    paths: Vec<String>,
+}
+
+impl Recorded for DiffWorkingCopyCall {
+    const OPERATION: &'static str = "diff-working-copy";
+    const WRITES: bool = false;
+
+    fn arguments(&self, arguments: &mut Arguments) {
+        let Self {
+            commit,
+            recordable,
+            paths,
+        } = self;
+        if let Some(commit) = commit {
+            if *recordable {
+                arguments.value("commits", commit);
+            } else {
+                arguments.withheld("commits");
+            }
+        }
+        arguments.withheld_list("paths", paths);
+    }
+}
+
+impl DiffWorkingCopyCall {
+    /// The diff of the working copy, after a snapshot in the name of the actor of the server.
+    fn run(&self, server: &Server) -> Answer<Diff> {
+        let commit = self.commit.map(|id| id.to_string());
+        track::diff_from_root(&DiffRequest {
+            repository: server.repository.clone(),
+            actor: server.actor.clone(),
+            comparison: commit
+                .as_deref()
+                .map_or(Comparison::WithParent, Comparison::WithWorkingCopy),
+            paths: self.paths.clone(),
+            take_over: false,
+        })
+    }
+}
+
 /// A call whose arguments were parsed.
 enum Request {
     Log(LogCall),
@@ -1013,7 +1414,13 @@ enum Request {
     CheckList(CheckListCall),
     DiffCommits(DiffCommitsCall),
     Status(StatusRequest),
+    DiffWorkingCopy(DiffWorkingCopyCall),
+    Track(TrackRequest),
     Commit(CommitRequest),
+    Switch(SwitchRequest),
+    BranchCreate(branch::BranchRequest),
+    Merge(MergeRequest),
+    Rebase(RebaseRequest),
 }
 
 impl Request {
@@ -1128,6 +1535,76 @@ impl Request {
                     }
                 },
             ),
+            Self::DiffWorkingCopy(call) => {
+                // As for `diff_commits`: a tool has no `--exit-code`.
+                let code = taken_over_code(|_: &Diff| 0);
+                answer(
+                    writer.call(call, code, |call| call.run(server)),
+                    code,
+                    |diff, envelope| envelope.object(&track::diff_json(&diff.result)),
+                )
+            }
+            Self::Track(request) => {
+                let code = taken_over_code(|_: &Tracking| 0);
+                let called = writer.call(request, code, track::track_from_root);
+                // Files that are tracked but not flushed are a result with code 3 (ADR-034,
+                // decision 2): the object comes with the failure, as `track --json` writes it.
+                let late = called
+                    .as_ref()
+                    .ok()
+                    .and_then(|called| match &called.result {
+                        Err(failure) => match &failure.result {
+                            Error::Track(TrackError::NotDurable { added, .. }) => {
+                                Some(added.clone())
+                            }
+                            _ => None,
+                        },
+                        Ok(_) => None,
+                    });
+                let mut envelope = answer(called, code, |tracked, envelope| {
+                    envelope.object(&track::tracked_json(&tracked.result.added));
+                });
+                if let Some(added) = late {
+                    envelope.object(&track::tracked_json(&added));
+                }
+                envelope
+            }
+            Self::Switch(request) => {
+                let code = taken_over_code(|_: &Switched| 0);
+                answer(
+                    writer.call(request, code, switching::switch),
+                    code,
+                    |switched, envelope| {
+                        envelope.object(&switching::switched_json(&switched.result));
+                    },
+                )
+            }
+            Self::BranchCreate(request) => {
+                let code = |result: &Result<ObjectId, Error>| plain_code(result);
+                answer(
+                    writer.call(request, code, branch::create),
+                    code,
+                    |start, envelope| {
+                        envelope.object(&branch::created_json(&request.name, *start));
+                    },
+                )
+            }
+            Self::Merge(request) => {
+                let code = taken_over_code(|_: &Merged| 0);
+                answer(
+                    writer.call(request, code, switching::merge),
+                    code,
+                    |merged, envelope| envelope.object(&switching::merged_json(&merged.result)),
+                )
+            }
+            Self::Rebase(request) => {
+                let code = taken_over_code(|_: &Rebased| 0);
+                answer(
+                    writer.call(request, code, switching::rebase),
+                    code,
+                    |rebased, envelope| envelope.object(&switching::rebased_json(&rebased.result)),
+                )
+            }
             Self::PrShow(request) => {
                 let code = |result: &Result<PrShown, Error>| plain_code(result);
                 answer(
@@ -1448,11 +1925,20 @@ mod tests {
     #[test]
     fn every_tool_is_counted_in_the_class_of_adr_038() {
         for tool in Tool::ALL {
-            // `status` is a read of ADR-038, though it takes a snapshot and so has no
-            // `readOnlyHint`; `commit` is the one write among the tools.
+            // `status` and `diff_working_copy` are reads of ADR-038, though they take a snapshot
+            // and so have no `readOnlyHint`; the writes to the working copy and the branches
+            // are the writes among the tools.
             assert_eq!(
                 is_write(tool.operation()),
-                tool == Tool::Commit,
+                matches!(
+                    tool,
+                    Tool::Track
+                        | Tool::Commit
+                        | Tool::Switch
+                        | Tool::BranchCreate
+                        | Tool::Merge
+                        | Tool::Rebase
+                ),
                 "{}",
                 tool.name()
             );

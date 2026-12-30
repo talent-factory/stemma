@@ -231,7 +231,7 @@ mod tests {
     use crate::object::CommitId;
     use crate::oplog::OperationName;
     use crate::repository::snapshot::read_any_commit;
-    use crate::repository::{InitOptions, SnapshotError, WorktreeBranch};
+    use crate::repository::{ConflictedFile, InitOptions, SnapshotError, WorktreeBranch};
     use crate::testutil::TempDir;
     use crate::AllowAll;
 
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!(
             handled,
             Handled::Carried {
-                conflicts: vec!["b.txt".to_owned()]
+                conflicts: vec![ConflictedFile::new("b.txt", 2)]
             }
         );
         assert_eq!(parents_of_working_copy(&repository), [tip]);
