@@ -511,6 +511,37 @@ fn a_failure_with_a_cause_carries_it_in_the_envelope_as_the_line_of_the_command_
 }
 
 #[test]
+fn a_held_lock_of_the_call_log_gives_the_cause_locked_with_its_file() {
+    let dir = repository();
+    // Another process holds the lock of the call log, as two servers of parallel agents meet it.
+    fs::write(
+        dir.path().join(".stemma").join("calls.lock"),
+        "stemma-lock 1\nhost other-host\npid 4711\ntoken 1-0-left\n",
+    )
+    .unwrap();
+    let output = serve(dir.path(), AGENT, &[], &[call(1, "status", json!({}))]);
+    let answers = answers(&output);
+    let envelope = envelope(&answers[0]);
+    assert_eq!(envelope["code"], json!(6), "{envelope}");
+    assert_eq!(envelope["cause"]["kind"], json!("locked"), "{envelope}");
+    assert!(
+        envelope["cause"]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("calls.lock"),
+        "{envelope}"
+    );
+    assert!(envelope.get("result").is_none(), "{envelope}");
+    assert!(envelope["message"]
+        .as_str()
+        .unwrap()
+        .contains("the call log is locked"));
+    // The check before the operation refused the call, so it wrote no entry.
+    fs::remove_file(dir.path().join(".stemma").join("calls.lock")).unwrap();
+    assert!(calls(dir.path()).is_empty());
+}
+
+#[test]
 fn a_working_copy_taken_over_after_the_start_gives_the_cause_not_owner() {
     let dir = repository();
     let mut child = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))

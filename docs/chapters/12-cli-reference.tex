@@ -385,7 +385,8 @@ Eine Art oder eines ihrer Felder umzubenennen oder zu entfernen hebt \type{schem
 \stopxtablenext
 \startxrow
   \startxcell \type{locked} \stopxcell \startxcell 6 \stopxcell
-  \startxcell \type{file}, die Sperrdatei der Referenzen, wie die Meldung sie nennt;
+  \startxcell \type{file}, die Sperrdatei der Referenzen oder beim MCP-Server
+    die des Aufrufprotokolls (\type{calls.lock}), wie die Meldung sie nennt;
     \type{null}, wenn der Schreiber des Operation Log jedes Rennen um eine Nummer verlor
     \stopxcell
 \stopxrow
@@ -6728,7 +6729,9 @@ Argumente, die nicht zum Werkzeug passen, sind Code 2 mit einer Meldung.
 Jeder Aufruf eines bekannten Werkzeugs schreibt einen Eintrag ins Aufrufprotokoll,
 auch einer mit Code 2.
 Kann das Protokoll den Eintrag vor der Operation nicht nehmen, läuft sie nicht,
-und der Server antwortet mit dessen Fehlschlag, Code 5 bei Schaden, sonst 1;
+und der Server antwortet mit dessen Fehlschlag, Code 5 bei Schaden,
+Code 6 mit der Ursachenangabe \type{locked} und der Datei \type{calls.lock},
+wenn ein anderer Prozess deren Sperre länger als eine Sekunde hält, sonst 1;
 ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag des Protokolls
 (\in{Abschnitt}[sec:call-log]).
 

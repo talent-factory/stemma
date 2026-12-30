@@ -33,6 +33,7 @@
 
 use std::path::PathBuf;
 
+use stemma_core::calls::CallLogError;
 use stemma_core::lease::Held;
 use stemma_core::object::CommitId;
 use stemma_core::oplog::OpLogError;
@@ -60,12 +61,12 @@ use crate::json::{quote, JSON_SCHEMA};
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Cause {
-    /// Another call holds the lock of the references, or the writer of the operation log lost
-    /// every race for a number.
+    /// Another call holds the lock of the references or of the call log, or the writer of the
+    /// operation log lost every race for a number.
     Locked {
-        /// The lock file of the references, as the message names it. `None` is no unknown file:
-        /// it is the writer of the operation log, which takes no lock file and lost every race
-        /// for a number.
+        /// The lock file of the references or of the call log, as the message names it. `None` is
+        /// no unknown file: it is the writer of the operation log, which takes no lock file and
+        /// lost every race for a number.
         file: Option<PathBuf>,
     },
     /// A reference moved between the read and the swap, locally or on a hub.
@@ -383,6 +384,16 @@ pub(crate) fn of_ref(error: &RefError) -> Option<Cause> {
 pub(crate) fn of_log(error: &OpLogError) -> Option<Cause> {
     match error {
         OpLogError::Contended { .. } => Some(Cause::Locked { file: None }),
+        _ => None,
+    }
+}
+
+/// The cause of an error of the call log (ADR-037): `locked` for a lock of the call log that
+/// another process held for longer than one second, with the lock file it names.
+#[must_use]
+pub(crate) fn of_call_log(error: &CallLogError) -> Option<Cause> {
+    match error {
+        CallLogError::Locked(error) => of_ref(error),
         _ => None,
     }
 }
@@ -927,6 +938,61 @@ pub(crate) mod tests {
             of_hub_check(&check),
         ] {
             assert_eq!(cause.map(|cause| cause.kind()), Some("locked"));
+        }
+    }
+
+    /// A lock of the call log that stays held is `locked` with its lock file, wherever the call
+    /// log fails with code 6; every other failure of the call log keeps its code and has no cause.
+    #[test]
+    fn a_held_lock_of_the_call_log_is_locked_with_code_6() {
+        let held = || {
+            CallLogError::Locked(Box::new(RefError::Locked {
+                path: PathBuf::from(".stemma/calls.lock"),
+                holder: LockHolder::Running { process: None },
+            }))
+        };
+        let errors = [
+            Error::CallLog(held()),
+            Error::PruneCalls(held()),
+            Error::LimitCount {
+                error: held(),
+                warning: None,
+            },
+        ];
+        for error in errors {
+            assert_eq!(error.code(), 6, "{error}");
+            assert_eq!(
+                line(&error).unwrap(),
+                "{\"schema\":1,\"cause\":{\"kind\":\"locked\",\"file\":\".stemma/calls.lock\"}}\n",
+                "{error}"
+            );
+        }
+        // An entry that could not be written after the operation ends with 3, not with the code of
+        // the lock, so it has no cause.
+        let error = Error::CallNotRecorded(held());
+        assert_eq!(error.code(), 3);
+        assert_eq!(error.failure_cause(), None);
+        let gap = || CallLogError::Gap {
+            path: PathBuf::from(".stemma/calls"),
+            missing: 2,
+        };
+        let others = [
+            (Error::CallLog(gap()), 5),
+            (Error::PruneCalls(gap()), 5),
+            (Error::CallLog(CallLogError::Lock(Box::new(locked()))), 1),
+            (Error::CallLog(CallLogError::Full), 1),
+            (
+                Error::CallLog(CallLogError::Io {
+                    operation: "write the entry",
+                    path: PathBuf::from(".stemma/calls/1"),
+                    source: std::io::Error::other("disk"),
+                }),
+                1,
+            ),
+        ];
+        for (error, code) in others {
+            assert_eq!(error.code(), code, "{error}");
+            assert_eq!(error.failure_cause(), None, "{error}");
         }
     }
 

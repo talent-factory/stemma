@@ -22,6 +22,12 @@ field `cause` in the envelope of `stemma-mcp` and in the `outputSchema` of each 
 description, like those of `status` and `commit`, names the next step for the kinds that the
 five tools meet: `locked`, `stale`, and `not-owner` (decision 8; STEMMA-489). The steps for the
 other kinds come with the tools that meet them.
+Amended on 2026-12-30 with STEMMA-490, with the approval of the author, in one point that a
+review of STEMMA-489 found: the lock of the call log (`calls.lock`, ADR-037) that another process
+held for longer than one second failed with code 6 but without a cause, while a held lock of the
+references gave `locked`. Two servers of parallel agents that write the call log at once are a
+case of this ADR, so `Locked` of the call log is a further source of `locked` in the table of
+decision 3, with `file` naming `calls.lock`.
 
 ## Context
 
@@ -120,7 +126,7 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
 
    | `kind` | From | Code | Fields |
    |---|---|---|---|
-   | `locked` | `Locked` of the references, `Contended` of the log writer | 6 | `file` (the lock file), or none for the log writer |
+   | `locked` | `Locked` of the references, `Locked` of the call log (amended by STEMMA-490), `Contended` of the log writer | 6 | `file` (the lock file), or none for the log writer |
    | `stale` | `Stale`, `StaleHead`, `StaleWorkingCopy`, `BranchMoved` of `commit`, the `stale` answer of a hub | 1 | `refs`: one item per reference with `ref`, `expected`, `found`; for a hub also `remote`, `expected_entry`, and `entry` |
    | `checked-out` | `CheckedOut` | 1 | `branch`, `worktree` |
    | `lease-held` | `Held` of the local lease, the refusal `leased` of a hub | 1 | `branch`, `expires`; `holder` (local) or `identity` and `remote` (hub) |
@@ -204,6 +210,7 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
 | An agent opens a pull request for a branch whose lease it does not hold | Lease (ADR-004), `pr open` | Code 1 with `no-lease` |
 | An agent writes a branch whose lease another actor holds, once writes take the lease | Lease (ADR-004, rule 1, not yet built) | Code 1 with `lease-held` |
 | Two calls at the same moment | Lock of the references (ADR-008) | Code 6 with `locked` |
+| Two servers write the call log at the same moment | Lock of the call log (ADR-037) | Code 6 with `locked` after one second |
 | Another change merged first | Merge gate (ADR-019) | A merge that lands, or code 1 with `gate-conflict` or `not-checked` |
 | Many changes merge at once | Merge gate (ADR-019, ADR-025) | Code 6 with `gate-contended` |
 | Another actor pushed first | Ref update on the hub (ADR-025) | Code 1 with `stale` and `remote` |
