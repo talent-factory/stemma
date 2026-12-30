@@ -209,7 +209,8 @@ What the sources and the repository say:
    and a maximum of 500, where the CLI shows all items, or 20 entries for `op log`, and has no
    maximum. The adapter takes that many items, from the iterator of the layer for `log` and
    `op log` (ADR-034, decision 2) and from the list of the layer for the others, and sets
-   `truncated` to true if one more exists. A bound keeps the newest items: `log` writes each
+   `truncated` to true if one more exists. `pr_list` passes the bound into the layer, which
+   recounts the approvals of the kept pull requests only. A bound keeps the newest items: `log` writes each
    commit before its parents and `op log` the newest entry first, as the CLI does; `pr_list`
    and `check_list` keep the order of the openings and of the records but take the last items,
    so that a new pull request is never cut off; the lists by name (`branch_list`, `tag_list`,

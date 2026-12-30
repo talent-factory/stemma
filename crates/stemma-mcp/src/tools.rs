@@ -809,9 +809,11 @@ impl OpLogCall {
     }
 }
 
-/// The call of a list tool whose layer returns the whole list: the adapter bounds it at the end
-/// that the option `--limit` of its command keeps (ADR-035, decision 8), with the default bound
-/// of the tool, and the call log records the `limit` of the call.
+/// The call of a list tool, bounded at the end that the option `--limit` of its command keeps
+/// (ADR-035, decision 8), with the default bound of the tool; the call log records the `limit`
+/// of the call. The adapter bounds the whole list of the layer with [`lines`], except for
+/// `pr_list`, whose layer takes the bound so that it recounts the approvals of the kept pull
+/// requests only.
 macro_rules! list_call {
     ($(#[$doc:meta])* $name:ident, $operation:literal) => {
         $(#[$doc])*
