@@ -466,9 +466,10 @@ und der Zwischenspeicher \type{calls-tmp/}.
 Eine Sperre, die ein beendeter Prozess liegen liess, übernimmt der nächste Schreiber
 über ihren Wächter, wie bei der Sperre der Referenzen.
 Ist die Sperre gehalten, versucht er es eine Sekunde lang;
-bleibt sie gehalten, endet ein Lesen mit Exit-Code 6 und der Ursachenangabe \type{locked}
-und eine Änderung mit Exit-Code 3,
-wie bei jedem Eintrag, der nach der Operation nicht geschrieben werden kann.
+bleibt sie gehalten, endet ein gelungenes Lesen mit Exit-Code 6
+und der Ursachenangabe \type{locked} und eine Änderung mit Exit-Code 3,
+wie bei jedem Eintrag, der nach der Operation nicht geschrieben werden kann;
+ein gescheiterter Aufruf, der nichts änderte, behält seinen Code und seine Ursachenangabe.
 Ein Leser nimmt jede unbekannte Zeile als Schaden:
 
 \starttyping
@@ -703,9 +704,12 @@ und der Umschlag des Servers trägt sie im Feld \type{cause}.
 Die Beschreibung von \type{cause} im \type{outputSchema} jedes Werkzeugs
 und die Beschreibungen von \type{status} und \type{commit} nennen den Schritt
 zu den Arten, die diese Werkzeuge treffen: \type{locked}, \type{stale} und \type{not-owner}.
+Auf \type{locked} trifft jedes Werkzeug an der Sperre des Aufrufprotokolls;
+für Code 6 nennt jede Beschreibung den Schritt.
 Gebaut ist auch die Abweisung eines anderen Eigentümers der Arbeitskopie beim Start des Servers.
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
-an der Sperre der Referenzen, an einem \gl{pointer}, den ein anderer bewegt hat,
+an der Sperre der Referenzen oder des Aufrufprotokolls,
+an einem \gl{pointer}, den ein anderer bewegt hat,
 an einem Branch, den ein anderer \gl{worktree} ausgecheckt hat, an der \gl{lease} eines anderen
 oder am \gl{merge-gate}.
 Jujutsu nimmt gleichzeitige Operationen an und führt sie danach zusammen;

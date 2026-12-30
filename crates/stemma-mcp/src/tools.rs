@@ -529,7 +529,9 @@ impl Tool {
             // the operation log (ADR-035, decision 3).
             annotations["destructiveHint"] = json!(false);
         }
-        // A tool that takes a snapshot can fail with a cause; its description names the steps.
+        // Every tool can meet `locked` at the lock of the call log, and `CODES` names the step for
+        // code 6. A tool that takes a snapshot also meets `stale` and `not-owner`, so its
+        // description names the step for each kind.
         let description = if matches!(self, Self::Status | Self::Commit) {
             format!("{} {CODES} {CAUSE_STEPS}", self.summary())
         } else {
