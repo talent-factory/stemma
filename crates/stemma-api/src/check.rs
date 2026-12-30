@@ -4,8 +4,8 @@
 //! `check record` hands a signer to the core, which signs the statement of the check and checks
 //! the signature against the register before it writes anything; with `--remote` the statement
 //! goes to the hub after its entry ([`Delivery`](crate::pr::Delivery)). `check list` has its JSON
-//! object ([`json`]); `check record` has its result type, and its object comes with its tool
-//! (ADR-035, consequences).
+//! object ([`json`]), and `check record` has [`Recorded::json`] (ADR-035, consequences;
+//! STEMMA-483).
 
 use std::path::{Path, PathBuf};
 
@@ -45,6 +45,11 @@ pub struct CheckRecordRequest {
 pub struct Recorded {
     /// The commit that the revision named.
     pub commit: CommitId,
+    /// The result of the run.
+    pub result: CheckResult,
+    /// The tip of `main` that the commit was merged onto for the run, as the revision named it;
+    /// `None` if the commit was tested as it is.
+    pub base: Option<CommitId>,
     /// The entry and its submission.
     pub stated: Stated,
 }
@@ -122,12 +127,31 @@ pub fn check_record(request: &CheckRecordRequest) -> Result<Recorded, Error> {
     };
     Ok(Recorded {
         commit,
+        result: request.result,
+        base,
         stated: Stated {
             entry,
             delivery,
             failure,
         },
     })
+}
+
+impl Recorded {
+    /// The result of `check record` as one JSON object and a newline (ADR-018): `commit`,
+    /// `result` (`pass` or `fail`), `base` (`null` for a run on the commit as it is), as
+    /// `check list --json` names them, and the fields of the entry and its submission that
+    /// `pr open --json` has: `entry`, `statement`, and `submission`.
+    #[must_use]
+    pub fn json(&self) -> String {
+        format!(
+            "{{\"schema\":{JSON_SCHEMA},\"commit\":{},\"result\":{},\"base\":{},{}}}\n",
+            quote(&self.commit.to_string()),
+            quote(self.result.name()),
+            json_value(self.base.as_ref()),
+            self.stated.fields()
+        )
+    }
 }
 
 /// The results of the checks, in the order of their entries. It only reads.

@@ -144,6 +144,9 @@ Stemma takes no code and no protocol from Scion.
   is a measured number of repetitions of a merge because of `Stale` at which merges regularly
   fail at the bound of the loop; it would then need an ADR of its own, because it changes the
   sentence that the hub never creates a commit.
+  Answered by ADR-040 (accepted on 2026-12-30): phase 6 builds no request for agents without a
+  clone; the requests are fixed in the direction above, the preview carries the merge tree, the
+  gate checks the merge again, and each request comes with its trigger.
   Measured in STEMMA-323 (`docs/research/store-measurement.md`): of k merges that start at
   the same moment, the i-th lands in attempt i, so the bound of 8 attempts fails the ninth of
   nine; four writers at once landed every merge in attempts 1 to 4, and a repetition costs

@@ -247,8 +247,9 @@ const INSTRUCTIONS: &str = "Stemma version control, bound to one working copy an
      success, 1 failure, 2 invalid arguments, 3 made but not finished: read the message, 5 \
      damage: do not retry, 6 a lock is held or a limit is reached: retry later), `result` the \
      object of `--json`, `message` what the command line writes to its error stream, `limit`, \
-     with code 6 only, the limit that was reached and `retry_after` in seconds, and `cause`, on \
-     a failure that has one, its `kind` and the fields of that kind (`locked`, `stale`, or \
-     `not-owner` for the tools of this server), so that the cases of one code differ without \
-     reading the message; for a kind you do not know, act on `code`. Calls are limited per \
-     actor, as the policy of the repository sets it.";
+     with code 6 only, the limit that was reached, `retry_after` in seconds, and, after a 429 of \
+     a hub to a tool that wrote its statement first, `retry_tool`, the tool to call instead of \
+     the same one, and `cause`, on a failure that has one, its `kind` and the fields of that kind \
+     (the description of each tool names the kinds it can meet and the next step for each), so \
+     that the cases of one code differ without reading the message; for a kind you do not know, \
+     act on `code`. Calls are limited per actor, as the policy of the repository sets it.";

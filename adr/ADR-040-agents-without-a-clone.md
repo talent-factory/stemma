@@ -1,6 +1,6 @@
 # ADR-040: Agents without a clone
 
-**Status:** Proposed
+**Status:** Accepted
 
 Proposed in STEMMA-427, a design ticket of the map STEMMA-419 (plan phase 6, agent interfaces),
 on ADR-034 to ADR-037 and the research note `docs/research/agent-interfaces.md` (STEMMA-420),
@@ -12,6 +12,9 @@ answers the open item of ADR-031 on the request of a preview, the question of AD
 (decision 3) of how the hub reaches the result types of the API, and the question of ADR-037
 of what the hub records of these requests. ADR-015 and ADR-031 note the answers in their history
 when this ADR is accepted.
+Accepted on 2026-12-30 with STEMMA-483, the last slice of the local API of phase 6: as decision
+1 says, phase 6 builds none of its requests, and each comes with its trigger (decision 9).
+ADR-015 and ADR-031 note the answers in their open items.
 
 ## Context
 

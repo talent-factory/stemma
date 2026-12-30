@@ -36,6 +36,12 @@ commands get `--json` (`track`, `switch` without `--dry-run`, `branch NAME`, `me
 `rebase`); a conflict after `switch`, `merge`, or `rebase` is code 0 with the paths and their
 sides as `status --json` lists them (ADR-039, decision 7). The paths of `track` and
 `diff_working_copy` are relative to the root, as for `diff_commits`.
+STEMMA-483 adds the groups "Pull requests and checks" and "Exchange with a hub": `pr_open`,
+`pr_approve`, `pr_close`, `pr_merge`, `pr_submit`, `check_record`, `fetch`, and `push`, with
+`--json` for `pr open`, `pr approve`, `pr close`, `pr merge`, and `check record`. A result that
+stands although the command failed after its entry, such as a statement whose submission did not
+finish, is in `result` next to the failure, and `pr_merge` passes the key of the server for a pull
+request of a hub only, since the command refuses `--key` for one of a clone.
 
 ## Context
 

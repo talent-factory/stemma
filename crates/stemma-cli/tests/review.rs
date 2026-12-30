@@ -89,6 +89,90 @@ fn a_pull_request_goes_from_open_to_merged() {
     );
 }
 
+/// The value of the field `name` in a line of JSON, as it stands there: up to the next `,` or
+/// `}` of the same level, which holds for numbers, strings without commas, and `null`.
+fn field<'a>(line: &'a str, name: &str) -> &'a str {
+    let rest = line
+        .split(&format!("\"{name}\":"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no field `{name}` in {line}"));
+    let end = rest.find([',', '}']).unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// `pr open`, `pr approve`, `check record`, `pr merge`, and `pr close` write one JSON object with
+/// `--json`, whose fields name what `pr list --json` and `check list --json` name (STEMMA-483).
+#[test]
+fn the_commands_of_a_pull_request_write_one_json_object_with_json() {
+    let dir = with_feature_branch();
+    let path = dir.path();
+    let opened = ok(path, &["pr", "open", "feat", "--actor", ACTOR, "--json"]).stdout;
+    assert_eq!(opened.lines().count(), 1, "{opened}");
+    assert!(opened.starts_with("{\"schema\":1,\"pull\":"), "{opened}");
+    let number = field(&opened, "pull").to_owned();
+    assert_eq!(field(&opened, "entry"), number);
+    assert_eq!(field(&opened, "branch"), "\"feat\"");
+    assert!(opened.ends_with(",\"submission\":null}\n"), "{opened}");
+    let listed = ok(path, &["pr", "list", "--json"]).stdout;
+    assert_eq!(field(&opened, "statement"), field(&listed, "id"));
+
+    let approved = ok(
+        path,
+        &["pr", "approve", &number, "--actor", OTHER, "--json"],
+    )
+    .stdout;
+    for name in ["pull", "id", "branch", "head"] {
+        assert_eq!(field(&approved, name), field(&listed, name), "{name}");
+    }
+    assert_ne!(field(&approved, "entry"), number);
+
+    let recorded = ok(
+        path,
+        &[
+            "check", "record", "feat", "--base", "main", "--result", "pass", "--actor", OTHER,
+            "--json",
+        ],
+    )
+    .stdout;
+    let checks = ok(path, &["check", "list", "--json"]).stdout;
+    for name in ["commit", "result", "base"] {
+        assert_eq!(field(&recorded, name), field(&checks, name), "{name}");
+    }
+    assert_eq!(field(&recorded, "commit"), field(&listed, "head"));
+    assert_eq!(field(&recorded, "entry"), field(&checks, "number"));
+
+    let merged = ok(
+        path,
+        &[
+            "pr", "merge", &number, "--level", "2", "--actor", ACTOR, "--json",
+        ],
+    )
+    .stdout;
+    assert_eq!(field(&merged, "pull"), number);
+    assert_eq!(field(&merged, "tip"), field(&recorded, "base"));
+    assert_eq!(field(&merged, "remote"), "null");
+    assert_eq!(field(&merged, "main_followed"), "true");
+    // The working copy is on `feat`: no worktree has `main` checked out.
+    assert_eq!(field(&merged, "state"), "\"no-worktree\"");
+
+    // A second pull request, closed.
+    write(path, "b.txt", "b, again\n");
+    ok(path, &["commit", "-m", "more", "--actor", ACTOR]);
+    let second = field(
+        &ok(path, &["pr", "open", "feat", "--actor", ACTOR, "--json"]).stdout,
+        "pull",
+    )
+    .to_owned();
+    let closed = ok(path, &["pr", "close", &second, "--actor", ACTOR, "--json"]).stdout;
+    assert_eq!(field(&closed, "pull"), second);
+    assert_eq!(field(&closed, "branch"), "\"feat\"");
+    assert_eq!(field(&closed, "submission"), "null");
+    // A refusal writes the line of its cause, if it has one, and no object.
+    let refused = run(path, &["pr", "close", &second, "--actor", ACTOR, "--json"]);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    assert!(!refused.stdout.contains("\"pull\""), "{}", refused.stdout);
+}
+
 #[test]
 fn a_merge_without_a_check_is_refused_and_leaves_the_pull_request_open() {
     let dir = with_feature_branch();

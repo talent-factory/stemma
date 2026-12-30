@@ -3,8 +3,8 @@
 //! The operations, and the mapping of the failures of the merge gate, of a check, and of the
 //! lease to their exit codes, are in the layer (`stemma_api::pr`, `stemma_api::check`,
 //! `stemma_api::lease`, and `stemma_api::review`; ADR-034, ADR-039). This module reads the
-//! arguments, builds the request, and prints the result as text, or, for `pr list`, `check list`,
-//! and `lease show`, with `--json` as the JSON of the layer.
+//! arguments, builds the request, and prints the result as text, or, for the commands of `pr` and
+//! `check` and for `lease show`, with `--json` as the JSON of the layer.
 //!
 //! Exit codes follow the rest of the program: 1 for a refusal, 5 for damage, 6 for a lock that is
 //! held (try again), and 3 if an entry is written and the rest of the command could not finish: a
@@ -136,6 +136,10 @@ pub(super) struct PrOpenArgs {
 
     #[command(flatten)]
     submitting: Submitting,
+
+    /// Write one JSON object instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -151,6 +155,10 @@ pub(super) struct PrNumberArgs {
 
     #[command(flatten)]
     submitting: Submitting,
+
+    /// Write one JSON object instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -166,6 +174,10 @@ pub(super) struct PrApproveArgs {
 
     #[command(flatten)]
     submitting: Submitting,
+
+    /// Write one JSON object instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -192,6 +204,10 @@ pub(super) struct PrMergeArgs {
     /// `main` on the hub, the anchor of the log, and the sign-in of a remote that asks for one
     #[arg(long, value_name = "KEY_FILE")]
     key: Option<PathBuf>,
+
+    /// Write one JSON object instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -248,6 +264,10 @@ pub(super) struct CheckRecordArgs {
 
     #[command(flatten)]
     submitting: Submitting,
+
+    /// Write one JSON object instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -378,6 +398,7 @@ pub(super) fn pr(command: PrCommand, out: &mut dyn Write) -> Result<(), CliError
 /// `pr open`: the operation is [`api::pr::pr_open`].
 fn pr_open(args: PrOpenArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let branch = args.branch.clone();
+    let json = args.json;
     let stated = api::pr::pr_open(&api::pr::PrOpenRequest {
         actor: actor(args.common.actor)?,
         repository: args.common.repository,
@@ -387,6 +408,10 @@ fn pr_open(args: PrOpenArgs, out: &mut dyn Write) -> Result<(), CliError> {
         repairs: args.repairs,
         submitting: args.submitting.request(),
     })?;
+    if json {
+        let text = stated.opened_json(&branch);
+        return finish(out, text, stated, false);
+    }
     let entry = &stated.entry;
     let id = entry
         .statement()
@@ -396,13 +421,13 @@ fn pr_open(args: PrOpenArgs, out: &mut dyn Write) -> Result<(), CliError> {
         "Opened pull request {}{id} for branch {branch}.\n",
         entry.number()
     );
-    finish(out, text, stated)
+    finish(out, text, stated, true)
 }
 
 /// The lines of the submission of a statement for a hub.
 fn delivery_text(delivery: &Delivery) -> String {
     match delivery {
-        Delivery::Kept { later, to } => {
+        Delivery::Kept { later, to, .. } => {
             format!("The statement counts in this clone; {later} sends it to {to}.\n")
         }
         Delivery::Sent {
@@ -418,12 +443,18 @@ fn delivery_text(delivery: &Delivery) -> String {
     }
 }
 
-/// Writes the line of a command that wrote an entry, with the lines of its submission, and ends
-/// with the failure of the submission if it did not finish or the hub refused the statement of
-/// the command.
-fn finish(out: &mut dyn Write, mut text: String, stated: Stated) -> Result<(), CliError> {
-    if let Some(delivery) = &stated.delivery {
-        text.push_str(&delivery_text(delivery));
+/// Writes the line of a command that wrote an entry, with the lines of its submission if
+/// `delivery` asks for them (the object of `--json` holds its submission itself), and ends with
+/// the failure of the submission if it did not finish or the hub refused the statement of the
+/// command.
+fn finish(
+    out: &mut dyn Write,
+    mut text: String,
+    stated: Stated,
+    delivery: bool,
+) -> Result<(), CliError> {
+    if let (true, Some(submitted)) = (delivery, &stated.delivery) {
+        text.push_str(&delivery_text(submitted));
     }
     match stated.failure {
         Some(error) => {
@@ -456,24 +487,32 @@ fn act_request(
 fn pr_close(args: PrNumberArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let request = act_request(args.common, args.signing, args.pull, &args.submitting)?;
     let closed = api::pr::pr_close(&request)?;
+    if args.json {
+        let text = closed.json();
+        return finish(out, text, closed.stated, false);
+    }
     let text = format!(
         "Closed pull request {} ({}).\n",
         closed.pull.number(),
         short_name(closed.pull.id())
     );
-    finish(out, text, closed.stated)
+    finish(out, text, closed.stated, true)
 }
 
 /// `pr approve`: the operation is [`api::pr::pr_approve`].
 fn pr_approve(args: PrApproveArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let request = act_request(args.common, args.signing, args.pull, &args.submitting)?;
     let approved = api::pr::pr_approve(&request)?;
+    if args.json {
+        let text = approved.json();
+        return finish(out, text, approved.stated, false);
+    }
     let text = format!(
         "Approved the head of pull request {} ({}).\n",
         approved.pull.number(),
         short_name(approved.pull.id())
     );
-    finish(out, text, approved.stated)
+    finish(out, text, approved.stated, true)
 }
 
 /// The line of a merge by the local gate.
@@ -531,6 +570,7 @@ fn remote_merge_text(number: u64, remote: &RemoteName, merged: &RemoteMerge) -> 
 /// command still ends with 0; a failure of that step after the merge (code 3) comes after the
 /// lines of the merge.
 fn pr_merge(args: PrMergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let json = args.json;
     let merged = api::pr::pr_merge(&api::pr::PrMergeRequest {
         actor: actor(args.common.actor)?,
         repository: args.common.repository,
@@ -542,6 +582,17 @@ fn pr_merge(args: PrMergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
         key: args.key,
     })?;
     let number = merged.number;
+    if json {
+        let text = merged.json();
+        return match merged.failure {
+            // The message of the error names the entry of the merge, as below.
+            Some(error) => {
+                let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+                Err(error.into())
+            }
+            None => write_out(out, &text, Some(merged.entry)),
+        };
+    }
     let mut text = match &merged.merge {
         Merge::Local(done) => local_merge_text(number, done),
         Merge::Hub { remote, merged } => remote_merge_text(number, remote, merged),
@@ -693,6 +744,7 @@ fn check_record(args: CheckRecordArgs, out: &mut dyn Write) -> Result<(), CliErr
     } else {
         CheckResult::Fail
     };
+    let json = args.json;
     let recorded = api::check::check_record(&api::check::CheckRecordRequest {
         actor: actor(args.common.actor)?,
         repository: args.common.repository,
@@ -702,13 +754,17 @@ fn check_record(args: CheckRecordArgs, out: &mut dyn Write) -> Result<(), CliErr
         base: args.base,
         submitting: args.submitting.request(),
     })?;
+    if json {
+        let text = recorded.json();
+        return finish(out, text, recorded.stated, false);
+    }
     let text = format!(
         "Recorded {} for {} in entry {}.\n",
         result.name(),
         short_id(recorded.commit),
         recorded.stated.entry.number()
     );
-    finish(out, text, recorded.stated)
+    finish(out, text, recorded.stated, true)
 }
 
 /// `check list`: the operation is [`api::check::checks`].

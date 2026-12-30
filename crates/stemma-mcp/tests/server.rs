@@ -31,6 +31,18 @@ const READS: [&str; 12] = [
     "diff_commits",
 ];
 
+/// The tools of pull requests, checks, and the exchange with a hub, in their order.
+const HUB: [&str; 8] = [
+    "pr_open",
+    "pr_approve",
+    "pr_close",
+    "pr_merge",
+    "pr_submit",
+    "check_record",
+    "fetch",
+    "push",
+];
+
 /// A directory that is removed when the value is dropped.
 struct Scratch(PathBuf);
 
@@ -177,7 +189,8 @@ fn the_list_has_every_tool_and_the_read_only_mode_only_those_with_read_only_hint
                 "branch_create",
                 "merge",
                 "rebase",
-            ]
+            ],
+            HUB.as_slice(),
         ]
         .concat()
     );
@@ -904,4 +917,74 @@ fn the_tools_name_the_field_limit_in_their_schema() {
             .unwrap()
             .contains("a limit is reached"));
     }
+}
+
+#[test]
+fn the_tools_of_a_hub_are_open_world_and_name_their_next_steps() {
+    let answers = answers(&serve(
+        repository().path(),
+        AGENT,
+        &[],
+        &[request(1, "tools/list", json!({}))],
+    ));
+    let tools = answers[0]["result"]["tools"].as_array().unwrap();
+    let tool = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool["name"] == json!(name))
+            .unwrap_or_else(|| panic!("no tool {name}"))
+    };
+    for name in HUB {
+        let annotations = &tool(name)["annotations"];
+        assert_eq!(annotations["readOnlyHint"], json!(false), "{name}");
+        assert_eq!(annotations["openWorldHint"], json!(true), "{name}");
+        // `push` and `pr_close` take something back that cannot be had again (ADR-035,
+        // decision 3).
+        assert_eq!(
+            annotations["destructiveHint"],
+            json!(name == "push" || name == "pr_close"),
+            "{name}"
+        );
+        // Neither `--offline`, `--level`, `--delete`, `--take-over`, nor a key is an argument
+        // (decision 2).
+        let properties = tool(name)["inputSchema"]["properties"].as_object().unwrap();
+        for left_out in ["offline", "level", "delete", "take_over", "key", "actor"] {
+            assert!(!properties.contains_key(left_out), "{name}: {left_out}");
+        }
+    }
+    for name in ["status", "commit"] {
+        assert_eq!(tool(name)["annotations"]["openWorldHint"], json!(false));
+        assert_eq!(tool(name)["annotations"]["destructiveHint"], json!(false));
+    }
+    let description = |name: &str| tool(name)["description"].as_str().unwrap().to_owned();
+    // The tools that make a statement name `pr_submit` for a failure after their entry
+    // (ADR-038, decision 8).
+    for name in ["pr_open", "pr_approve", "pr_close", "check_record"] {
+        assert!(description(name).contains("call `pr_submit`"), "{name}");
+    }
+    // The next step for each kind of cause (ADR-039, decision 8).
+    assert!(description("pr_open").contains("`no-lease`"));
+    for kind in [
+        "`gate-conflict`",
+        "`not-checked`",
+        "`pull-moved`",
+        "`gate-contended`",
+        "`stale` with `remote`",
+    ] {
+        assert!(description("pr_merge").contains(kind), "{kind}");
+        assert!(
+            tool("pr_merge")["outputSchema"]["properties"]["cause"]["description"]
+                .as_str()
+                .unwrap()
+                .contains(kind),
+            "{kind}"
+        );
+    }
+    for kind in ["`stale` with `remote`", "`lease-held` with `remote`"] {
+        assert!(description("push").contains(kind), "{kind}");
+    }
+    assert!(tool("push")["inputSchema"]["required"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("references")));
 }

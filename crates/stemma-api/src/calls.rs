@@ -453,6 +453,8 @@ pub(crate) fn now() -> i64 {
     }
 }
 
+pub use classes::act_arguments;
+
 /// The classes of the arguments of the requests of the layer (ADR-037, decision 6).
 mod classes {
     use stemma_core::repository::{Changes, Revision, SwitchTarget};
@@ -461,12 +463,14 @@ mod classes {
 
     use super::{Arguments, Recorded};
     use crate::branch::BranchRequest;
+    use crate::check::CheckRecordRequest;
     use crate::commit::CommitRequest;
     use crate::lease::LeaseShowRequest;
     use crate::log::LogRequest;
     use crate::network::FetchRequest;
     use crate::op_calls::OpCallsRequest;
     use crate::op_log::OpLogRequest;
+    use crate::pr::{PrActRequest, PrMergeRequest, PrOpenRequest, Submitting};
     use crate::push::PushRequest;
     use crate::statements::{PrShowRequest, PrSubmitRequest};
     use crate::status::StatusRequest;
@@ -725,6 +729,103 @@ mod classes {
         }
     }
 
+    /// The branch as given: a name of a branch is recordable, any other text is not.
+    fn branch(arguments: &mut Arguments, name: &str, branch: &str) {
+        if crate::review::branch_name(branch).is_ok() {
+            arguments.value(name, branch);
+        } else {
+            arguments.withheld(name);
+        }
+    }
+
+    /// Where the statement goes: the remote is a name, `--offline` a flag.
+    fn submitting(arguments: &mut Arguments, submitting: &Submitting) {
+        let Submitting { remote, offline } = submitting;
+        arguments.value_if_given("remote", remote.as_ref());
+        arguments.flag("offline", *offline);
+    }
+
+    impl Recorded for PrOpenRequest {
+        const OPERATION: &'static str = "pr-open";
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                key,
+                branch: given,
+                reviewers,
+                repairs,
+                submitting: to,
+            } = self;
+            arguments.withheld_if_given("key", key.as_ref());
+            branch(arguments, "branch", given);
+            // A reviewer is an actor line, free text as given.
+            arguments.withheld_list("reviewers", reviewers);
+            // A revision as given, which the operation resolves.
+            arguments.withheld_if_given("repairs", repairs.as_ref());
+            submitting(arguments, to);
+        }
+    }
+
+    /// The arguments of `pr close` and `pr approve`, which [`PrActRequest`] serves both: a
+    /// caller that records them names the operation itself (`pr-close` or `pr-approve`).
+    pub fn act_arguments(request: &PrActRequest, arguments: &mut Arguments) {
+        let PrActRequest {
+            repository: _,
+            actor: _,
+            key,
+            pull: _,
+            submitting: to,
+        } = request;
+        arguments.withheld_if_given("key", key.as_ref());
+        // The pull request as given: a number or a prefix of a hash, which the operation
+        // resolves.
+        arguments.withheld("pull");
+        submitting(arguments, to);
+    }
+
+    impl Recorded for PrMergeRequest {
+        const OPERATION: &'static str = "pr-merge";
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                pull: _,
+                level,
+                remote,
+                key,
+            } = self;
+            arguments.withheld("pull");
+            arguments.value_if_given("level", level.map(|level| level.number()));
+            arguments.value_if_given("remote", remote.as_ref());
+            arguments.withheld_if_given("key", key.as_ref());
+        }
+    }
+
+    impl Recorded for CheckRecordRequest {
+        const OPERATION: &'static str = "check-record";
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                key,
+                commit: _,
+                result,
+                base,
+                submitting: to,
+            } = self;
+            arguments.withheld_if_given("key", key.as_ref());
+            // The commit and the base are revisions as given, which the operation resolves.
+            arguments.withheld("commit");
+            arguments.value("result", result.name());
+            arguments.withheld_if_given("base", base.as_ref());
+            submitting(arguments, to);
+        }
+    }
+
     impl Recorded for VerifyRequest {
         const OPERATION: &'static str = "op-verify";
         const WRITES: bool = false;
@@ -752,12 +853,7 @@ mod classes {
                 repository: _,
                 branch,
             } = self;
-            // The branch as given: a name of a branch is recordable, any other text is not.
-            if crate::review::branch_name(branch).is_ok() {
-                arguments.value("branch", branch);
-            } else {
-                arguments.withheld("branch");
-            }
+            self::branch(arguments, "branch", branch);
         }
     }
 

@@ -42,7 +42,7 @@ use crate::Cause;
 use crate::{open, short_id, Error};
 
 /// Why an operation of the network fails: the message, and the exit code that it ends with.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct NetworkError {
     message: String,
     code: u8,

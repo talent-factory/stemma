@@ -27,12 +27,12 @@ und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}),
 und aus \adr{039} die Ursachenangabe in der Schicht, mit \type{--json} in der Kommandozeile
 und im Umschlag des Servers.
 Gebaut ist der MCP-Server \type{stemma-mcp} mit seinen Prüfungen beim Start,
-den Werkzeugen, die lesen, und denen, die in die Arbeitskopie und die Branches schreiben
-(\adr{035}),
+den Werkzeugen, die lesen, denen, die in die Arbeitskopie und die Branches schreiben,
+und den Werkzeugen der Pull Requests, der Prüfungen und des Austauschs mit einem Hub (\adr{035}),
 dazu aus \adr{036} der Beweis beim Start, dass der Server seinen Schlüssel hält,
 und das Aufruflimit, das er vor jeder Operation aus dem Aufrufprotokoll zählt (\adr{038}).
-Die übrige Entscheidung steht in \adr{040}
-im Status \quotation{Vorgeschlagen}; der Abschnitt zu ihr beschreibt deshalb einen Vorschlag.
+Angenommen ist auch \adr{040};
+seine Anfragen für Agenten ohne Klon kommen erst mit ihren Auslösern.
 Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
 und die Befehle kommen mit ihrer Umsetzung in \in{Anhang}[chap:cli].
 Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone} baut Phase 6 nicht
@@ -146,10 +146,9 @@ und bekommt dieselben Objekte und Exit-Codes.
 \section[sec:mcp-tools]{Die Werkzeuge des MCP-Servers}
 
 Die Entscheidung ist angenommen (\adr{035}).
-Gebaut sind der Server und die ersten drei Gruppen der \in{Tabelle}[tab:first-tools]:
-die beiden Gruppen, die lesen, und die Gruppe, die in die Arbeitskopie und die Branches schreibt.
-Die Werkzeuge der Pull Requests, der Prüfungen und des Austauschs mit einem Hub
-kommen mit ihren Befehlen.
+Gebaut sind der Server und alle fünf Gruppen der \in{Tabelle}[tab:first-tools]:
+die beiden Gruppen, die lesen, die Gruppe, die in die Arbeitskopie und die Branches schreibt,
+und die Gruppen \quotation{Pull Requests und Prüfungen} und \quotation{Austausch mit einem Hub}.
 Das Model Context Protocol (MCP) bietet einem Sprachmodell Werkzeuge an:
 Jedes hat einen Namen, ein Schema seiner Argumente und Hinweise,
 etwa ob es nur liest.
@@ -308,6 +307,32 @@ mit der Zahl ihrer Seiten in denselben Feldern wie \type{status} (\adr{039}).
 \type{rebase} nennt zusätzlich die Konflikte jedes neu geschriebenen Commits.
 Der Agent löst einen Konflikt, indem er die Dateien schreibt
 und \type{commit} oder \type{status} aufruft.
+
+Die Werkzeuge der Pull Requests und Prüfungen nehmen die Argumente ihres Befehls:
+\type{pr_open} den Branch \type{branch}, wahlweise \type{reviewers}, \type{repairs}
+und \type{remote}, \type{pr_approve}, \type{pr_close}, \type{pr_merge} und \type{pr_submit}
+die Nummer \type{pull} und wahlweise \type{remote},
+\type{check_record} den Commit \type{commit}, das Ergebnis \type{result}
+(\type{pass} oder \type{fail}) und wahlweise \type{base} und \type{remote}.
+\type{fetch} nimmt \type{remote}, \type{push} dazu die Liste \type{references}.
+Was einen Aufruf erweitert, fehlt:
+\type{--offline}, \type{push --delete} und \type{pr merge --level},
+sodass für einen Pull Request des Klons die strengste Stufe 3 gilt.
+Jedes Ergebnis ist das Objekt des Befehls mit \type{--json}.
+Ein Werkzeug, das eine Erklärung macht, schreibt seinen Eintrag, bevor es sie dem Hub sendet.
+Scheitert danach das Senden, trägt der Umschlag beides:
+das Objekt mit dem Feld \type{submission}, dessen \type{complete} falsch ist,
+und den Fehlschlag mit seinem Exit-Code 3 oder 6.
+Das Modell ruft dann nicht dasselbe Werkzeug noch einmal auf, das eine zweite Erklärung machte,
+sondern \type{pr_submit}.
+\type{pr_merge} gibt den Schlüssel des Servers nur einem Pull Request eines Hubs mit,
+denn der Befehl weist ihn für einen Pull Request des Klons ab.
+Den Schlüssel gibt der Server weiter, wo der Befehl \type{--key} nimmt;
+das Token einer Anmeldung am Hub hält er nur für die eine Anfrage
+und nennt es in keiner Antwort und keiner Meldung (\adr{036}).
+\type{push} und \type{pr_close} tragen den Hinweis \type{destructiveHint},
+denn ein Push kann einen Branch des Hubs auf einen Commit setzen, der nicht vom alten abstammt,
+und ein geschlossener Pull Request öffnet sich nicht wieder.
 
 Mit \type{--read-only} bietet der Server nur die Werkzeuge an, die nichts ändern;
 \type{status} und \type{diff_working_copy} fehlen dann, weil sie einen \gl{snapshot} nehmen.
@@ -699,8 +724,8 @@ und behält Exit-Code 6 ohne das Feld.
 Haben \type{pr_open}, \type{pr_approve}, \type{pr_close} oder \type{check_record}
 ihren Eintrag und ihre Erklärung vor dem Senden schon geschrieben,
 nennt \type{retry_tool} das Werkzeug \type{pr_submit},
-damit das Modell nicht einen zweiten Pull Request öffnet;
-das Feld kommt mit diesen Werkzeugen.
+damit das Modell nicht einen zweiten Pull Request öffnet,
+und die Meldung nennt \type{pr_submit} wie die Meldung des Befehls \type{stemma pr submit}.
 
 \startinfobox
 {\bf Wie weit das Limit trägt.}
@@ -729,10 +754,15 @@ Gebaut ist die Ursachenangabe: Die API-Schicht bildet die Fehler des Kerns auf s
 die Kommandozeile schreibt sie mit \type{--json},
 und der Umschlag des Servers trägt sie im Feld \type{cause}.
 Die Beschreibung von \type{cause} im \type{outputSchema} jedes Werkzeugs
-und die Beschreibung jedes Werkzeugs, das einen Snapshot nimmt oder einen Zeiger bewegt,
-nennen den Schritt zu den Arten, die dieses Werkzeug trifft:
+und die Beschreibung jedes Werkzeugs, das einen Snapshot nimmt, einen Zeiger bewegt
+oder einen Hub ändert, nennen den Schritt zu den Arten, die dieses Werkzeug trifft:
 \type{locked}, \type{stale} und \type{not-owner},
-bei \type{switch} auch \type{checked-out}, bei \type{branch_create} nur die ersten beiden.
+bei \type{switch} auch \type{checked-out}, bei \type{branch_create} nur die ersten beiden;
+\type{pr_open} \type{locked} und \type{no-lease},
+\type{pr_merge} \type{locked}, \type{gate-conflict}, \type{not-checked}, \type{pull-moved},
+\type{gate-contended} und \type{stale} mit \type{remote},
+\type{push} \type{locked}, \type{stale} und \type{lease-held} mit \type{remote},
+die übrigen Werkzeuge der Pull Requests, der Prüfungen und \type{fetch} \type{locked}.
 Auf \type{locked} trifft jedes Werkzeug an der Sperre des Aufrufprotokolls;
 für Code 6 nennt jede Beschreibung den Schritt.
 Gebaut ist auch die Abweisung eines anderen Eigentümers der Arbeitskopie beim Start des Servers.
@@ -876,7 +906,8 @@ eine Antwort trägt nur eines der beiden Felder.
 
 \section[sec:agents-without-clone]{Agenten ohne Klon}
 
-Dieser Abschnitt beschreibt einen Vorschlag (\adr{040}).
+Die Entscheidung ist angenommen (\adr{040});
+gebaut wird keine ihrer Anfragen, bevor ein Auslöser erreicht ist.
 Phase 5 hat die Richtung für Agenten ohne Klon festgelegt (\adr{015}):
 Der Hub rechnet und liefert, der Akteur setzt den Commit zusammen und signiert,
 und der Hub erzeugt nie einen Commit.
@@ -921,10 +952,6 @@ Lesen und Vorschau schreiben nichts in die Aufzeichnung.
 \section[sec:phase6-open]{Offene Fragen}
 
 \startitemize
-\item Die Annahme von \adr{040}.
-Bis dahin ist der Abschnitt zu ihm ein Vorschlag.
-\item Die übrigen acht Werkzeuge der ersten Liste, der Pull Requests, der Prüfungen
-und des Austauschs mit einem Hub, je mit dem Objekt ihres Befehls.
 \item Ob die API eine eigene Leitung bekommt, etwa HTTP für viele Aufrufe in der Sekunde,
 und wie sich ein Aufrufer dort anmeldet.
 \item Wie ein Server die Berührung eines Hardware-Tokens ankündigt,
