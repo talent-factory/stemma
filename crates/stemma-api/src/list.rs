@@ -24,8 +24,8 @@ pub struct Bounded<T> {
 }
 
 impl<T> Bounded<T> {
-    /// The bound with `f` applied to each kept item, in their order: work done per item, such
-    /// as a recount, is done only for the items that the bound keeps.
+    /// The bound with `f` applied to each kept item, in their order, and `truncated` as it
+    /// was.
     #[must_use]
     pub fn map<U>(self, f: impl FnMut(T) -> U) -> Bounded<U> {
         Bounded {

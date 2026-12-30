@@ -532,8 +532,17 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// The errors of [`pull_requests`](Self::pull_requests). The failure of one recount is
-    /// no error of the call: it is the recount of its pull request.
+    /// The errors of [`pull_requests`](Self::pull_requests): [`PullError::Log`] and
+    /// [`PullError::Statements`]. On a bare repository the call is refused before anything
+    /// else, with the error [`Bare`](crate::refs::RefError::Bare) of the references; see
+    /// [`is_bare`](crate::repository::Repository::is_bare).
+    ///
+    /// The failure of one recount is no error of the call but the recount of its pull request:
+    /// [`PullError::NoSuchBranch`], [`PullError::NoSuchHead`], [`PullError::UnclearHead`],
+    /// [`PullError::Remote`], and the errors of reading the references and the history. The
+    /// errors that name a pull request that is not there or not open
+    /// ([`recount_approvals`](Self::recount_approvals)) do not occur, as the pull requests come
+    /// from the same evidence.
     pub fn pull_requests_recounted(
         &self,
         register: Option<&Register>,
@@ -2016,6 +2025,28 @@ mod tests {
             .pull_requests_recounted(None, |_| Vec::new())
             .unwrap()
             .is_empty());
+
+        // A recount that fails is the recount of its row, not an error of the list.
+        let head = repository.refs().branch(&feature()).unwrap().unwrap();
+        let operation = crate::oplog::OperationName::try_new("branch").unwrap();
+        repository
+            .delete_branch(
+                &operation,
+                &feature(),
+                head.object_id(),
+                &daniel(),
+                &AllowAll,
+            )
+            .unwrap();
+        let listed = repository
+            .pull_requests_recounted(None, |pulls| pulls)
+            .unwrap();
+        assert!(listed[0].1.is_none());
+        assert!(
+            matches!(listed[1].1, Some(Err(PullError::NoSuchBranch { .. }))),
+            "{:?}",
+            listed[1].1
+        );
     }
 
     #[test]
