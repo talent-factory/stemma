@@ -36,3 +36,9 @@ pub fn json_or_null(value: Option<String>) -> String {
 pub fn json_value<T: Display>(value: Option<&T>) -> String {
     value.map_or_else(|| "null".to_owned(), |v| quote(&v.to_string()))
 }
+
+/// A number for JSON, or `null` without one.
+#[must_use]
+pub fn json_number<T: Display>(value: Option<T>) -> String {
+    value.map_or_else(|| "null".to_owned(), |n| n.to_string())
+}

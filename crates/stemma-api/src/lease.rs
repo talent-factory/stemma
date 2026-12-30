@@ -9,8 +9,9 @@
 //! prove its entry. The lease is taken over then, so a repeat is refused: `lease release` and
 //! then `lease take` hold the branch without that entry ([`HOLD_WITHOUT_PROOF`]). Its key is
 //! tried against the register before anything is written, but a token key needs a second touch
-//! for the proof, which can be missing. None of these commands has `--json` yet: each has its
-//! result type, and its object comes with its tool (ADR-035, consequences).
+//! for the proof, which can be missing. `lease show` has its JSON object ([`Leased::json`]); the
+//! others have their result types, and their objects come with their tools (ADR-035,
+//! consequences).
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,8 @@ use stemma_core::repository::{Claimed, Repository};
 use stemma_core::signature::{self, PayloadKind, PublicKey, SshKeygen};
 use stemma_core::{Actor, AllowAll};
 
+use crate::calls::now;
+use crate::json::{json_value, quote, JSON_SCHEMA};
 use crate::review::{branch_name, lease_error, missing_key, register_of, ReviewError};
 use crate::{open, Error};
 
@@ -88,6 +91,29 @@ pub struct Leased<T> {
     pub branch: BranchName,
     /// What the command read or wrote.
     pub result: T,
+}
+
+impl Leased<Option<Lease>> {
+    /// The lease that `lease show` read, as one JSON object and a newline (`schema`, ADR-018):
+    /// `branch`, `holder` (the actor line, `null` without a lease), `acquired` and `expires`
+    /// (seconds since the Unix epoch, `null` without a lease), and `expired` (whether the lease
+    /// has ended by now, so that the next writer takes it over; `false` without a lease).
+    #[must_use]
+    pub fn json(&self) -> String {
+        let lease = self.result.as_ref();
+        let time = |of: fn(&Lease) -> i64| {
+            lease.map_or_else(|| "null".to_owned(), |lease| of(lease).to_string())
+        };
+        format!(
+            "{{\"schema\":{JSON_SCHEMA},\"branch\":{},\"holder\":{},\"acquired\":{},\
+             \"expires\":{},\"expired\":{}}}\n",
+            quote(self.branch.as_str()),
+            json_value(lease.map(Lease::holder)),
+            time(Lease::acquired),
+            time(Lease::expires),
+            lease.is_some_and(|lease| lease.is_expired(now()))
+        )
+    }
 }
 
 /// A repository with a lease needs a register that lists more than one identity: in an open

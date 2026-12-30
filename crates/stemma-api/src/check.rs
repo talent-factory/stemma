@@ -3,9 +3,9 @@
 //!
 //! `check record` hands a signer to the core, which signs the statement of the check and checks
 //! the signature against the register before it writes anything; with `--remote` the statement
-//! goes to the hub after its entry ([`Delivery`](crate::pr::Delivery)). Neither command has
-//! `--json` yet: each has its result type, and its object comes with its tool (ADR-035,
-//! consequences).
+//! goes to the hub after its entry ([`Delivery`](crate::pr::Delivery)). `check list` has its JSON
+//! object ([`json`]); `check record` has its result type, and its object comes with its tool
+//! (ADR-035, consequences).
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,7 @@ use stemma_core::oplog::CheckResult;
 use stemma_core::repository::Revision;
 use stemma_core::{Actor, AllowAll};
 
+use crate::json::{json_value, quote, JSON_SCHEMA};
 use crate::pr::{destination_named, own_statement, submit_after, Stated, Submitting};
 use crate::review::{as_signer, check_error, commit_of, register_of, signer_of};
 use crate::{open, Error};
@@ -137,4 +138,24 @@ pub fn check_record(request: &CheckRecordRequest) -> Result<Recorded, Error> {
 pub fn checks(repository: &Path) -> Result<Vec<Check>, Error> {
     let repository = open(repository)?;
     Ok(repository.checks().map_err(check_error)?)
+}
+
+/// A check of `check list` as one JSON object and a newline (`schema`, ADR-018): `number` (the
+/// number of its entry), `time` (seconds since the Unix epoch), `result` (`pass` or `fail`),
+/// `commit`, `base` (the tip of `main` that the commit was merged onto for the run, `null` for a
+/// run on the commit as it is), `writer` (the actor line), and `stand_in` (true for a failing run
+/// that stands in for a statement that could not be read).
+#[must_use]
+pub fn json(check: &Check) -> String {
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"number\":{},\"time\":{},\"result\":{},\"commit\":{},\
+         \"base\":{},\"writer\":{},\"stand_in\":{}}}\n",
+        check.number(),
+        check.time(),
+        quote(check.result().name()),
+        quote(&check.commit().to_string()),
+        json_value(check.base()),
+        quote(&check.writer().to_string()),
+        check.is_stand_in()
+    )
 }

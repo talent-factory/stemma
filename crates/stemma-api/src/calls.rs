@@ -35,13 +35,23 @@ use crate::{discover, Error, TakenOver};
 /// tools of the group "Reads" of ADR-035, among them the two reads that take a snapshot,
 /// `status` and `diff-working-copy`. Every other operation counts as a write, also one that a
 /// later program adds and this one does not know, until its slice names its class here.
-const READS: [&str; 6] = [
+const READS: [&str; 15] = [
     "status",
     "diff-working-copy",
     "log",
     "op-log",
     "op-calls",
     "pr-show",
+    // The reads without a snapshot of STEMMA-137.
+    "op-verify",
+    "branch-list",
+    "tag-list",
+    "worktree-list",
+    "remote-list",
+    "lease-show",
+    "pr-list",
+    "check-list",
+    "diff-commits",
 ];
 
 /// Whether the operation of the layer counts as a write for the limits (ADR-038, decision 3).
@@ -446,6 +456,7 @@ pub(crate) fn now() -> i64 {
 mod classes {
     use super::{Arguments, Recorded};
     use crate::commit::CommitRequest;
+    use crate::lease::LeaseShowRequest;
     use crate::log::LogRequest;
     use crate::network::FetchRequest;
     use crate::op_calls::OpCallsRequest;
@@ -453,6 +464,7 @@ mod classes {
     use crate::push::PushRequest;
     use crate::statements::{PrShowRequest, PrSubmitRequest};
     use crate::status::StatusRequest;
+    use crate::verify::VerifyRequest;
 
     impl Recorded for CommitRequest {
         const OPERATION: &'static str = "commit";
@@ -584,6 +596,42 @@ mod classes {
             // The pull request as given: a number or a branch, which the operation resolves.
             arguments.withheld("pull");
             arguments.value_if_given("remote", remote.as_ref());
+        }
+    }
+
+    impl Recorded for VerifyRequest {
+        const OPERATION: &'static str = "op-verify";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                anchor,
+                hub,
+                key,
+            } = self;
+            // An anchor is the hash of an entry, which no slice has named recordable yet.
+            arguments.withheld_if_given("anchor", anchor.as_ref());
+            arguments.value_if_given("hub", hub.as_ref());
+            arguments.withheld_if_given("key", key.as_ref());
+        }
+    }
+
+    impl Recorded for LeaseShowRequest {
+        const OPERATION: &'static str = "lease-show";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                branch,
+            } = self;
+            // The branch as given: a name of a branch is recordable, any other text is not.
+            if crate::review::branch_name(branch).is_ok() {
+                arguments.value("branch", branch);
+            } else {
+                arguments.withheld("branch");
+            }
         }
     }
 
@@ -1009,13 +1057,34 @@ mod tests {
         let expected = vec![withheld("key"), withheld("pull"), value("remote", "origin")];
         assert_eq!(listed(&submit), expected);
         let show = PrShowRequest {
-            repository: dir,
+            repository: dir.clone(),
             actor: Some(OsString::from(SECRET)),
             key: Some(key()),
             pull: SECRET.to_owned(),
             remote: Some(origin()),
         };
         assert_eq!(listed(&show), expected);
+        let verify = crate::verify::VerifyRequest {
+            repository: dir.clone(),
+            anchor: Some(format!("3:b3:{}", "ab".repeat(32)).parse().unwrap()),
+            hub: Some(origin()),
+            key: Some(key()),
+        };
+        assert_eq!(
+            listed(&verify),
+            vec![withheld("anchor"), value("hub", "origin"), withheld("key")]
+        );
+        let lease = crate::lease::LeaseShowRequest {
+            repository: dir.clone(),
+            branch: "main".to_owned(),
+        };
+        assert_eq!(listed(&lease), vec![value("branch", "main")]);
+        // Text that names no branch is withheld, although the call fails anyway.
+        let lease = crate::lease::LeaseShowRequest {
+            repository: dir,
+            branch: format!("not a branch: {SECRET}"),
+        };
+        assert_eq!(listed(&lease), vec![withheld("branch")]);
     }
 
     #[test]

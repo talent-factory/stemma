@@ -3,8 +3,8 @@
 //! The operations, and the mapping of the failures of the merge gate, of a check, and of the
 //! lease to their exit codes, are in the layer (`stemma_api::pr`, `stemma_api::check`,
 //! `stemma_api::lease`, and `stemma_api::review`; ADR-034, ADR-039). This module reads the
-//! arguments, builds the request, and prints the result as text; none of these commands has
-//! `--json` yet.
+//! arguments, builds the request, and prints the result as text, or, for `pr list`, `check list`,
+//! and `lease show`, with `--json` as the JSON of the layer.
 //!
 //! Exit codes follow the rest of the program: 1 for a refusal, 5 for damage, 6 for a lock that is
 //! held (try again), and 3 if an entry is written and the rest of the command could not finish: a
@@ -18,12 +18,14 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Subcommand};
 
 use stemma_api as api;
+use stemma_api::list::{bound, Keep};
 use stemma_api::pr::{Delivery, Merge, Stated};
 use stemma_core::lease::DEFAULT_MINUTES;
 use stemma_core::oplog::CheckResult;
@@ -196,6 +198,22 @@ pub(super) struct PrMergeArgs {
 pub(super) struct PrListArgs {
     #[command(flatten)]
     common: Common,
+
+    #[command(flatten)]
+    listing: Listing,
+}
+
+/// The options of a list in the order of its entries (`pr list`, `check list`).
+#[derive(Debug, Args)]
+pub(super) struct Listing {
+    /// The number of items to list, the newest ones, still in their order; without it, every
+    /// item is listed
+    #[arg(short = 'n', long, value_name = "N")]
+    limit: Option<NonZeroUsize>,
+
+    /// Write one JSON object per item instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -236,18 +254,35 @@ pub(super) struct CheckRecordArgs {
 pub(super) struct CheckListArgs {
     #[command(flatten)]
     common: Common,
+
+    #[command(flatten)]
+    listing: Listing,
 }
 
 #[derive(Debug, Subcommand)]
 pub(super) enum LeaseCommand {
     /// Show who holds the lease of a branch
-    Show(LeaseBranchArgs),
+    Show(LeaseShowArgs),
     /// Take the lease of a branch: acquire it if it is free or expired, renew it if you hold it
     Take(LeaseTakeArgs),
     /// Give the lease back
     Release(LeaseBranchArgs),
     /// Take the lease from another actor (owner only), and say why
     Override(LeaseOverrideArgs),
+}
+
+#[derive(Debug, Args)]
+pub(super) struct LeaseShowArgs {
+    #[command(flatten)]
+    common: Common,
+
+    /// The branch
+    #[arg(value_name = "BRANCH")]
+    branch: String,
+
+    /// Write one JSON object instead of text (the schema of ADR-018)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -593,8 +628,18 @@ fn pr_merge(args: PrMergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
 
 /// `pr list`: the operation is [`api::pr::pr_list`].
 fn pr_list(args: PrListArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let listing = args.listing;
+    let pulls = bound(
+        api::pr::pr_list(&args.common.repository)?,
+        listing.limit,
+        Keep::Last,
+    );
     let mut text = String::new();
-    for listed in api::pr::pr_list(&args.common.repository)? {
+    for listed in pulls.items {
+        if listing.json {
+            text.push_str(&listed.json());
+            continue;
+        }
         let pull = &listed.pull;
         let state = match pull.state() {
             PullState::Open => "open",
@@ -672,8 +717,18 @@ fn check_record(args: CheckRecordArgs, out: &mut dyn Write) -> Result<(), CliErr
 
 /// `check list`: the operation is [`api::check::checks`].
 fn check_list(args: CheckListArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let listing = args.listing;
+    let checks = bound(
+        api::check::checks(&args.common.repository)?,
+        listing.limit,
+        Keep::Last,
+    );
     let mut text = String::new();
-    for check in &api::check::checks(&args.common.repository)? {
+    for check in &checks.items {
+        if listing.json {
+            text.push_str(&api::check::json(check));
+            continue;
+        }
         let base = check.base().map_or_else(
             || "as it is".to_owned(),
             |base| format!("on {}", short_id(*base)),
@@ -703,11 +758,14 @@ fn minutes_left(expires: i64) -> i64 {
 }
 
 /// `lease show`: the operation is [`api::lease::lease_show`].
-fn lease_show(args: LeaseBranchArgs, out: &mut dyn Write) -> Result<(), CliError> {
+fn lease_show(args: LeaseShowArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let shown = api::lease::lease_show(&api::lease::LeaseShowRequest {
         repository: args.common.repository,
         branch: args.branch,
     })?;
+    if args.json {
+        return write_out(out, &shown.json(), None);
+    }
     let branch = &shown.branch;
     let text = match &shown.result {
         None => format!("{branch} has no lease.\n"),

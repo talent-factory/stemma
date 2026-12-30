@@ -2,14 +2,31 @@
 //! not to the root of the repository. Each finds the repository above the directory, takes the
 //! paths into the root, and may take the working copy over (`--take-over`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use stemma_core::diff::{Edit, Hunk};
+use stemma_core::object::ObjectId;
 use stemma_core::repository::{
-    normalize_path_in, Comparison, Diff, Discovered, Repository, TrackError, Tracking,
+    normalize_path_in, Comparison, Content, Diff, Discovered, FileDiff, Repository, Side, TextDiff,
+    TrackError, Tracking,
 };
+use stemma_core::store::ObjectStore;
 use stemma_core::{Actor, AllowAll};
 
-use crate::{discover, taking_over, Answer, Error, TakenOver};
+use crate::json::{json_number, quote, JSON_SCHEMA};
+use crate::{discover, open, taking_over, Answer, Error, TakenOver};
+
+/// Whether the store of the repository in `repository` holds every one of `ids` as a commit. It
+/// opens the repository once and only reads, and any failure counts as no: a caller asks it
+/// before it records IDs that it was given, so that the ID of a blob or a tree is withheld
+/// (ADR-037, decision 6).
+#[must_use]
+pub fn holds_commits(repository: &Path, ids: &[ObjectId]) -> bool {
+    open(repository).is_ok_and(|repository| {
+        ids.iter()
+            .all(|id| matches!(repository.objects().get_commit_object(id), Ok(Some(_))))
+    })
+}
 
 /// The arguments of `track`.
 #[derive(Debug, Clone)]
@@ -115,6 +132,119 @@ pub fn diff(request: &DiffRequest<'_>) -> Answer<Diff> {
                 .diff_paths(&request.actor, &AllowAll, request.comparison, paths)
                 .map_err(Error::Diff)
         },
+    )
+}
+
+/// [`diff`] with `paths` relative to the root of the repository, wherever below the root
+/// `repository` is. A caller whose paths come from an earlier answer, which names the files from
+/// the root, uses it, as the tool `diff_commits` does (ADR-035).
+///
+/// # Errors
+///
+/// [`Error::Open`] and [`Error::Diff`].
+pub fn diff_from_root(request: &DiffRequest<'_>) -> Answer<Diff> {
+    let paths: Vec<String> = request
+        .paths
+        .iter()
+        .map(|path| normalize_path_in("", path))
+        .collect();
+    let Discovered { repository, .. } = discover(&request.repository).map_err(TakenOver::before)?;
+    let repository = taking_over(repository, request.take_over);
+    TakenOver::of(&repository, |repository| {
+        repository
+            .diff_paths(&request.actor, &AllowAll, request.comparison, &paths)
+            .map_err(Error::Diff)
+    })
+}
+
+/// The diff as one JSON object and a newline (`schema`, ADR-018), built on the hunk structure of
+/// the core (chapter 5):
+///
+/// - `old` and `new`: the sides, each an object with `commit` and `working_copy` (true for the
+///   working-copy commit); `old` is `null` when the working-copy commit has no parent.
+/// - `entry`: the entry of the snapshot that the diff took of the working copy before it
+///   compared, or `null` (always for two commits).
+/// - `differs`: whether a file differs, the condition of `--exit-code`.
+/// - `files`: the files that differ, sorted by path, each with `path`, `old_exists`,
+///   `new_exists`, `conflict`, `content` (`text`, `binary`, `too_large`, or `other` for a kind
+///   that this version cannot show), and `hunks`, empty unless the content is `text`.
+/// - A hunk has `old_start` and `new_start`, the zero-based index of its first line on each
+///   side, `old_len` and `new_len`, and `lines`, its lines in order: each with `kind`
+///   (`context`, `delete`, or `insert`), `old` and `new` (the line numbers from 1, `null` on the
+///   side where the line is not), and `text`, the line as stored, with its line end.
+#[must_use]
+pub fn diff_json(diff: &Diff) -> String {
+    let files: Vec<String> = diff.files().iter().map(file_json).collect();
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"old\":{},\"new\":{},\"entry\":{},\"differs\":{},\
+         \"files\":[{}]}}\n",
+        diff.old_side().map_or_else(|| "null".to_owned(), side_json),
+        side_json(diff.new_side()),
+        json_number(diff.saved_entry()),
+        !diff.files().is_empty(),
+        files.join(",")
+    )
+}
+
+fn side_json(side: Side) -> String {
+    format!(
+        "{{\"commit\":{},\"working_copy\":{}}}",
+        quote(&side.commit().to_string()),
+        matches!(side, Side::WorkingCopy(_))
+    )
+}
+
+fn file_json(file: &FileDiff) -> String {
+    let (content, hunks) = match file.content() {
+        Content::Text(text) => (
+            "text",
+            text.hunks()
+                .iter()
+                .map(|hunk| hunk_json(text, hunk))
+                .collect(),
+        ),
+        Content::Binary => ("binary", Vec::new()),
+        Content::TooLarge => ("too_large", Vec::new()),
+        // A kind of content that this version does not know how to show.
+        _ => ("other", Vec::new()),
+    };
+    format!(
+        "{{\"path\":{},\"old_exists\":{},\"new_exists\":{},\"conflict\":{},\
+         \"content\":\"{content}\",\"hunks\":[{}]}}",
+        quote(file.path()),
+        file.old_exists(),
+        file.new_exists(),
+        file.conflict(),
+        hunks.join(",")
+    )
+}
+
+fn hunk_json(text: &TextDiff, hunk: &Hunk) -> String {
+    let (old_lines, new_lines) = (text.old_lines(), text.new_lines());
+    let lines: Vec<String> = hunk
+        .edits
+        .iter()
+        .map(|edit| {
+            let (kind, old, new, line) = match *edit {
+                Edit::Equal { old, new } => ("context", Some(old), Some(new), &old_lines[old]),
+                Edit::Delete { old } => ("delete", Some(old), None, &old_lines[old]),
+                Edit::Insert { new } => ("insert", None, Some(new), &new_lines[new]),
+            };
+            format!(
+                "{{\"kind\":\"{kind}\",\"old\":{},\"new\":{},\"text\":{}}}",
+                json_number(old.map(|index| index + 1)),
+                json_number(new.map(|index| index + 1)),
+                quote(line)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"old_start\":{},\"old_len\":{},\"new_start\":{},\"new_len\":{},\"lines\":[{}]}}",
+        hunk.old_start,
+        hunk.old_len,
+        hunk.new_start,
+        hunk.new_len,
+        lines.join(",")
     )
 }
 

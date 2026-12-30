@@ -65,10 +65,10 @@ hat sich eine verfolgte Datei geändert, schreibt er dazu einen \gl{entry} ins \
 dieselben Fehler melden wie \type{status}. Mit zwei Kennungen schreibt er nichts.
 \item Der Diff liest beide Seiten bei jedem Aufruf neu und legt nichts unter
 \type{.stemma/derived/} ab (\adr{017}). Ein Cache folgt erst mit einer Abfrage, die ihn braucht.
-\item Keine JSON-Form für \type{diff} in Phase 2 (\adr{018}). Der Text des Diffs ist für Menschen
-bestimmt und kann sich ändern. Ein Skript wertet den Exit-Code aus: \type{--exit-code} liefert 4,
-wenn sich eine Datei unterscheidet. Die Hunk-Struktur im Kern besteht aus reinen Daten, auf die
-das Format aus Phase 6 aufsetzen kann (\in{Kapitel}[chap:phase6]).
+\item Der Text des Diffs ist für Menschen bestimmt und kann sich ändern.
+Ein Skript liest stattdessen die JSON-Form, \type{diff --json} (\adr{018}),
+die die Hunk-Struktur des Kerns mit ihren Zeilen trägt (\in{Abschnitt}[sec:diff-json]),
+oder wertet den Exit-Code aus: \type{--exit-code} liefert 4, wenn sich eine Datei unterscheidet.
 \stopitemize
 
 \section[sec:myers]{Der Myers-Diff}
@@ -388,6 +388,60 @@ verfolgten Dateien.
 \item Ein Pfad im \gl{conflict} (\in{Abschnitt}[sec:conflict-commands])
 erscheint wie eine gewöhnliche Datei, mit dem Text der Markierungen als Inhalt;
 der Kopf nennt den Pfad mit \type{(conflict)}.
+\stopitemize
+\stopinfobox
+
+\section[sec:diff-json]{Der Diff als JSON}
+
+Ein Programm oder ein \gl{agent} soll einen Diff lesen, ohne den Text zu zerlegen,
+der sich für Menschen ändern darf.
+\type{diff --json} schreibt deshalb ein einziges JSON-Objekt nach \adr{018},
+das die Daten des Kerns wiedergibt: die Seiten, die Dateien, die Hunks
+(\in{Abschnitt}[sec:hunks]) und ihre Zeilen.
+Dasselbe Objekt liefert das Werkzeug \type{diff_commits} des MCP-Servers
+(\in{Kapitel}[chap:phase6]).
+
+\startitemize[n]
+\item Der Befehl rechnet den Diff wie ohne \type{--json}, mit dem Snapshot, wenn eine Seite
+der Working-Copy-Commit ist.
+\item Statt des Textes schreibt er das Objekt und einen Zeilenumbruch,
+ohne Farbe und ohne Pager.
+\item Der Exit-Code bleibt derselbe; mit \type{--exit-code} ist er 4, wenn sich eine Datei
+unterscheidet, und das Objekt sagt es mit \type{differs} ebenfalls.
+\stopitemize
+
+Das Objekt hat diese Felder:
+
+\startitemize
+\item \type{old} und \type{new}: die Seiten, je mit \type{commit} und \type{working_copy}
+(wahr für den Working-Copy-Commit). \type{old} ist \type{null},
+wenn der Working-Copy-Commit keinen Elternteil hat.
+\item \type{entry}: die Nummer des Eintrags, den der Snapshot schrieb, sonst \type{null}.
+\item \type{differs} und \type{files}: ob sich eine Datei unterscheidet,
+und die Dateien nach Pfad sortiert, je mit \type{path}, \type{old_exists}, \type{new_exists},
+\type{conflict}, \type{content} (\type{text}, \type{binary} oder \type{too_large},
+dazu \type{other} für eine Art, die erst eine spätere Version kennt)
+und \type{hunks}, die nur bei \type{text} Einträge haben.
+\item Ein Hunk trägt \type{old_start} und \type{new_start}, den Index seiner ersten Zeile
+ab 0 wie im Kern, \type{old_len} und \type{new_len}, und \type{lines} in ihrer Reihenfolge.
+Eine Zeile hat \type{kind} (\type{context}, \type{delete} oder \type{insert}),
+ihre Zeilennummern \type{old} und \type{new} ab 1, \type{null} auf der Seite,
+auf der sie fehlt, und \type{text}, die Zeile wie gespeichert, mit ihrem Zeilenende.
+\stopitemize
+
+Das Objekt hält, was der Text hält, ausser der Farbe der verschobenen Zeilen
+(\in{Abschnitt}[sec:moved]); ein Leser kann die Erkennung selbst anwenden.
+Es entsteht nach dem Vergleich und ändert nichts, so gelten die Garantien
+von \in{Abschnitt}[sec:diff-command] unverändert.
+
+\startinfobox
+{\bf Grenzfälle der JSON-Form.}
+\startitemize
+\item \type{--json} und \type{--tui} schliessen einander aus; der Aufruf endet mit Exit-Code 2.
+\item Die letzte Zeile einer Datei ohne abschliessenden Zeilenumbruch hat in \type{text}
+kein Zeilenende; der Text zeigt dafür die Markierung von Git.
+\item Das Objekt einer grossen Änderung ist gross: Es trägt jede Zeile jedes Hunks.
+Eine Beschränkung mit Pfaden verkleinert es.
 \stopitemize
 \stopinfobox
 
@@ -1106,6 +1160,4 @@ Die folgenden Fragen sind offen.
 \startitemize
 \item Eine Option oder Variable für die Farbe, etwa \type{NO_COLOR}, und die Wahl des Pagers
 über die Einstellungen von Git.
-\item Eine JSON-Form für \type{diff} und die übrigen Befehle ohne \type{--json},
-mit der Schnittstelle der Phase 6 (\adr{018}).
 \stopitemize

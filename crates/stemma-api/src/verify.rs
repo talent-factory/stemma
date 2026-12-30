@@ -10,6 +10,7 @@ use stemma_core::remote::RemoteName;
 use stemma_core::repository::{AnchorCheck, StatementsVerified};
 
 use crate::anchor::Anchor;
+use crate::json::{json_number, json_value, JSON_SCHEMA};
 use crate::{open, Error};
 
 /// The arguments of `op verify`.
@@ -43,6 +44,33 @@ pub struct Verified {
     pub hub: Option<AnchorCheck>,
     /// The anchor of the newest entry, if it is in the hash chain.
     pub last: Option<Anchor>,
+}
+
+impl Verified {
+    /// What the local checks found, as one JSON object and a newline (`schema`, ADR-018):
+    /// `entries`, `chain_start` (`null` if no entry is in the hash chain yet), `checked` (the
+    /// anchor of the request, `<number>:<hash>`, which holds, or `null`), `proofs` (`null` in an
+    /// open repository), `statements` (an object with `statements`, `unnamed`, `unsigned`, and
+    /// `unproven`), and `anchor` (the anchor of the newest entry, or `null` if it is not in the
+    /// chain). The check against the anchors of a hub has no object yet (ADR-035, decision 5).
+    #[must_use]
+    pub fn json(&self) -> String {
+        let statements = &self.statements;
+        format!(
+            "{{\"schema\":{JSON_SCHEMA},\"entries\":{},\"chain_start\":{},\"checked\":{},\
+             \"proofs\":{},\"statements\":{{\"statements\":{},\"unnamed\":{},\"unsigned\":{},\
+             \"unproven\":{}}},\"anchor\":{}}}\n",
+            self.entries,
+            json_number(self.chain_start),
+            json_value(self.anchor.as_ref()),
+            json_number(self.proofs),
+            statements.statements,
+            statements.unnamed,
+            statements.unsigned,
+            statements.unproven,
+            json_value(self.last.as_ref())
+        )
+    }
 }
 
 /// Checks the log, the anchor, the register, the statements, and the anchors of the hub, in this
