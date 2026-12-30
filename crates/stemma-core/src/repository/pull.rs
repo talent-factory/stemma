@@ -977,11 +977,11 @@ pub(crate) fn pull_of(pulls: &[PullRequest], name: PullName) -> Result<&PullRequ
     Ok(pull)
 }
 
-/// The pull request that `name` names if it is open (see [`pull_of`]).
 /// The pull requests of [`Repository::pull_requests_recounted`], each with the recount of its
 /// approvals if it is open.
 pub type ListedPulls = Vec<(PullRequest, Option<Result<Recount, PullError>>)>;
 
+/// The pull request that `name` names if it is open (see [`pull_of`]).
 pub(super) fn open_pull_of(
     pulls: &[PullRequest],
     name: PullName,
