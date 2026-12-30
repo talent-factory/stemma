@@ -63,6 +63,9 @@ const STALE_STEP: &str = "`stale`: a reference moved between the read and the sw
 /// the swap, so the name is taken.
 const STALE_CREATE_STEP: &str = "`stale`: another call created a branch of this name first; \
      read it with `branch_list` and choose another name, or report to your human.";
+/// `stale` for `switch` with `create`: as for `branch_create`, the new branch may be taken.
+const STALE_SWITCH_CREATE_STEP: &str = "With `create`, `stale` on the new branch means that \
+     another call created a branch of this name first: choose another name.";
 const NOT_OWNER_STEP: &str = "`not-owner`: stop and report to your human; never take over.";
 const CHECKED_OUT_STEP: &str = "`checked-out`: another worktree has the branch checked out; \
      create a branch of your own with `branch_create` and switch to it, or report to your human.";
@@ -741,7 +744,13 @@ impl Tool {
     /// list did before.
     fn cause_steps(self) -> String {
         let steps: &[&str] = match self {
-            Self::Switch => &[LOCKED_STEP, STALE_STEP, NOT_OWNER_STEP, CHECKED_OUT_STEP],
+            Self::Switch => &[
+                LOCKED_STEP,
+                STALE_STEP,
+                STALE_SWITCH_CREATE_STEP,
+                NOT_OWNER_STEP,
+                CHECKED_OUT_STEP,
+            ],
             Self::BranchCreate => &[LOCKED_STEP, STALE_CREATE_STEP],
             _ => &[LOCKED_STEP, STALE_STEP, NOT_OWNER_STEP],
         };

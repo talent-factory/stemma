@@ -731,9 +731,9 @@ und der Umschlag des Servers trägt sie im Feld \type{cause}.
 Die Beschreibung von \type{cause} im \type{outputSchema} jedes Werkzeugs
 und die Beschreibung jedes Werkzeugs, das einen Snapshot nimmt oder einen Zeiger bewegt,
 nennen den Schritt zu den Arten, die dieses Werkzeug trifft:
-	ype{locked}, 	ype{stale} und 	ype{not-owner},
-bei 	ype{switch} auch 	ype{checked-out}, bei 	ype{branch_create} nur die ersten beiden.
-Auf 	ype{locked} trifft jedes Werkzeug an der Sperre des Aufrufprotokolls;
+\type{locked}, \type{stale} und \type{not-owner},
+bei \type{switch} auch \type{checked-out}, bei \type{branch_create} nur die ersten beiden.
+Auf \type{locked} trifft jedes Werkzeug an der Sperre des Aufrufprotokolls;
 für Code 6 nennt jede Beschreibung den Schritt.
 Gebaut ist auch die Abweisung eines anderen Eigentümers der Arbeitskopie beim Start des Servers.
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:

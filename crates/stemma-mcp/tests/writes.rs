@@ -533,6 +533,7 @@ fn the_descriptions_name_the_steps_of_the_causes_of_each_tool() {
         }
     }
     assert!(description("switch").contains("`checked-out`"));
+    assert!(description("switch").contains("choose another name"));
     assert!(!description("merge").contains("`checked-out`"));
     let branch_create = description("branch_create");
     assert!(branch_create.contains("`locked`") && branch_create.contains("`stale`"));
