@@ -169,6 +169,10 @@ pub enum Switched {
         working_copy: CommitId,
         /// What became of the changes of the old working-copy commit.
         handled: Handled,
+        /// The paths that are an open conflict in the new working-copy commit, sorted, with the
+        /// number of their sides: those of the carried changes, or, without them, those that
+        /// the commit at the target records itself.
+        conflicts: Vec<ConflictedFile>,
     },
 }
 
@@ -374,6 +378,7 @@ impl Repository {
             commit: resolved.tip,
             working_copy: next.id,
             handled: handled.clone(),
+            conflicts: next.conflicts.clone(),
         };
         match logged {
             Err(error) => Err(wrap(SwitchError::Refs(error), snapshot_late.take())),

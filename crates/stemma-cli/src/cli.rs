@@ -3357,9 +3357,10 @@ fn finish_track(result: Result<Tracking, api::Error>, out: &mut dyn Write) -> Re
 
 /// Writes what `track` did, as text or as the JSON object of ADR-018. If the files are tracked
 /// but a directory could not be flushed, the list is written first, like the announcement of
-/// `init`, so that a script finds what exists before it reads the error. If the list cannot be written, the error names the files and keeps
-/// the flush error (`CliError::TrackOutput`). A closed pipe ends the output quietly, as it does
-/// for `op log`; the flush error is still returned.
+/// `init`, so that a script finds what exists before it reads the error. If the list cannot be
+/// written, the error names the files and keeps the flush error (`CliError::TrackOutput`). A
+/// closed pipe ends the output quietly, as it does for `op log`; the flush error is still
+/// returned.
 fn finish_track_as(
     result: Result<Tracking, api::Error>,
     json: bool,

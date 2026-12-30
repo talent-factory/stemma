@@ -394,7 +394,6 @@ fn arguments_that_the_command_line_refuses_are_code_2() {
             "switch",
             json!({ "name": "x", "create": true, "detach": true }),
         ),
-        ("switch", json!({ "name": "heads/x", "create": true })),
         ("switch", json!({ "name": "main", "discard": true })),
         ("track", json!({ "paths": [] })),
         ("track", json!({})),
@@ -538,4 +537,84 @@ fn the_descriptions_name_the_steps_of_the_causes_of_each_tool() {
     let branch_create = description("branch_create");
     assert!(branch_create.contains("`locked`") && branch_create.contains("`stale`"));
     assert!(!branch_create.contains("`not-owner`"), "{branch_create}");
+}
+
+#[test]
+fn a_switch_without_changes_reports_the_conflicts_that_its_target_records() {
+    let (tools, layer) = (twin(), twin());
+    // `main` ends with a merge commit that records the conflict in `a.txt`; the working copy
+    // is clean on `feature` again.
+    for dir in [&tools, &layer] {
+        let path = dir.path();
+        switch::switch(&switch_request(path, SwitchTarget::Existing(name("main")))).unwrap();
+        switch::merge(&MergeRequest {
+            repository: path.to_owned(),
+            actor: agent(),
+            branch: name("feature"),
+            message: None,
+            take_over: false,
+        })
+        .unwrap();
+        switch::switch(&switch_request(
+            path,
+            SwitchTarget::Existing(name("feature")),
+        ))
+        .unwrap();
+    }
+    let answers = serve(
+        tools.path(),
+        &[call(1, "switch", json!({ "name": "main" }))],
+    );
+    let switched = switch::switch(&switch_request(
+        layer.path(),
+        SwitchTarget::Existing(name("main")),
+    ))
+    .unwrap();
+    let expected = object(&switch::switched_json(&switched.result));
+    // The message may hold a warning: the limits cannot read the policy from a `main` whose tip
+    // records a conflict, which this test does not cover.
+    let envelope = envelope(&answers[0]);
+    assert_eq!(envelope["code"], json!(0), "{envelope}");
+    assert_eq!(masked(&envelope["result"]), expected, "{envelope}");
+    assert_eq!(expected["changes"], json!("none"));
+    assert_eq!(
+        expected["conflicts"],
+        json!([{ "path": "a.txt", "sides": 2 }])
+    );
+}
+
+#[test]
+fn a_new_branch_with_a_reserved_prefix_is_refused_as_by_the_command_line() {
+    let dir = twin();
+    let answers = serve(
+        dir.path(),
+        &[
+            call(1, "switch", json!({ "name": "heads/x", "create": true })),
+            call(2, "switch", json!({ "name": "tags/x", "create": true })),
+        ],
+    );
+    for answer in &answers {
+        let envelope = envelope(answer);
+        assert_eq!(envelope["code"], json!(1), "{envelope}");
+        assert!(
+            !envelope["message"]
+                .as_str()
+                .unwrap()
+                .contains("invalid arguments"),
+            "{envelope}"
+        );
+    }
+    // The message is the refusal of the core for that name; the command line ends with 1 too.
+    let refused = switch::switch(&switch_request(
+        dir.path(),
+        SwitchTarget::Create {
+            name: name("heads/x"),
+            start: None,
+        },
+    ))
+    .unwrap_err();
+    assert_eq!(
+        envelope(&answers[0])["message"],
+        json!(format!("stemma: {}", refused.result))
+    );
 }

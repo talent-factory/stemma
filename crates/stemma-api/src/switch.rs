@@ -197,45 +197,51 @@ fn entry_number(entry: Option<&Entry>) -> String {
 /// - `changes`: what became of the changes of the working copy, `none`, `carried`, or
 ///   `discarded`.
 /// - `conflicts`: the paths in conflict in the new working-copy commit, with the number of their
-///   sides, as `status` lists them (ADR-039, decision 7).
+///   sides, as `status` lists them (ADR-039, decision 7): those of the carried changes, or,
+///   without them, those that the commit at the target records itself.
 #[must_use]
 pub fn switched_json(switched: &Switched) -> String {
-    let (already_on, branch, commit, working_copy, snapshot, entry, handled) = match switched {
-        Switched::AlreadyOn(name) => (true, Some(name), None, None, None, None, &Handled::Nothing),
-        Switched::Done {
-            snapshot,
-            entry,
-            head,
-            commit,
-            working_copy,
-            handled,
-        } => (
-            false,
-            match head {
-                Head::Branch(name) => Some(name),
-                Head::Detached(_) => None,
-            },
-            Some(commit),
-            Some(working_copy),
-            snapshot.as_deref(),
-            Some(&**entry),
-            handled,
-        ),
-    };
-    let (changes, conflicts) = match handled {
-        Handled::Nothing => ("none", conflicts_json(&[])),
-        Handled::Carried { conflicts } => ("carried", conflicts_json(conflicts)),
-        Handled::Discarded => ("discarded", conflicts_json(&[])),
-    };
+    let (already_on, branch, commit, working_copy, snapshot, entry, changes, conflicts) =
+        match switched {
+            Switched::AlreadyOn(name) => {
+                (true, Some(name), None, None, None, None, "none", &[][..])
+            }
+            Switched::Done {
+                snapshot,
+                entry,
+                head,
+                commit,
+                working_copy,
+                handled,
+                conflicts,
+            } => (
+                false,
+                match head {
+                    Head::Branch(name) => Some(name),
+                    Head::Detached(_) => None,
+                },
+                Some(commit),
+                Some(working_copy),
+                snapshot.as_deref(),
+                Some(&**entry),
+                match handled {
+                    Handled::Nothing => "none",
+                    Handled::Carried { .. } => "carried",
+                    Handled::Discarded => "discarded",
+                },
+                conflicts.as_slice(),
+            ),
+        };
     format!(
         "{{\"schema\":{JSON_SCHEMA},\"already_on\":{already_on},\"branch\":{},\"commit\":{},\
          \"working_copy\":{},\"snapshot\":{},\"entry\":{},\"changes\":\"{changes}\",\
-         \"conflicts\":{conflicts}}}\n",
+         \"conflicts\":{}}}\n",
         json_value(branch),
         json_value(commit),
         json_value(working_copy),
         entry_number(snapshot),
         entry_number(entry),
+        conflicts_json(conflicts),
     )
 }
 

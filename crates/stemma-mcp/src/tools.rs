@@ -57,7 +57,12 @@ const LOCKED_STEP: &str = "`locked`: call again after a short wait, a few times;
 const STALE_STEP: &str = "`stale`: a reference moved between the read and the swap; for the \
      reference `working-copy`, another call saved the working copy first: call again; for a \
      branch, read it with `log`, and either rebase your work onto it with `rebase` or start a \
-     branch of your own with `branch_create` and `switch`.";
+     branch of your own with `branch_create` and `switch`; report to your human if no tool of \
+     yours can.";
+/// `stale` for `branch_create`: the branch was created by another call between the read and
+/// the swap, so the name is taken.
+const STALE_CREATE_STEP: &str = "`stale`: another call created a branch of this name first; \
+     read it with `branch_list` and choose another name, or report to your human.";
 const NOT_OWNER_STEP: &str = "`not-owner`: stop and report to your human; never take over.";
 const CHECKED_OUT_STEP: &str = "`checked-out`: another worktree has the branch checked out; \
      create a branch of your own with `branch_create` and switch to it, or report to your human.";
@@ -335,8 +340,9 @@ impl Tool {
                  `commits`, that commit is compared with the working copy. `paths` are the files \
                  and directories that the diff is limited to, relative to the root of the \
                  repository, as the paths of the answer are. `entry` in the result is the entry of \
-                 the snapshot, or `null` if the working copy had no unsaved change. The answer holds every line of every hunk without a bound, so \
-                 narrow a large diff with `paths`."
+                 the snapshot, or `null` if the working copy had no unsaved change. The answer \
+                 holds every line of every hunk without a bound, so narrow a large diff with \
+                 `paths`."
             }
             Self::Track => {
                 "Tracks the files and directories of `paths`, relative to the root of the \
@@ -369,8 +375,9 @@ impl Tool {
                  already, or a merge commit with `message` (by default the core writes one). A \
                  conflict is no failure: the code is 0, the merge commit records it, and \
                  `conflicts` lists the paths with their sides, as `status` does; resolve them by \
-                 writing the files and calling `commit`. `entry` is the entry of the merge. A merge that was made and could not be \
-                 flushed is code 3 with its object; do not repeat it."
+                 writing the files and calling `commit`. `entry` is the entry of the merge. A \
+                 merge that was made and could not be flushed is code 3 with its object; do not \
+                 repeat it."
             }
             Self::Rebase => {
                 "Saves the working copy, then replays the commits of the current branch on \
@@ -735,7 +742,7 @@ impl Tool {
     fn cause_steps(self) -> String {
         let steps: &[&str] = match self {
             Self::Switch => &[LOCKED_STEP, STALE_STEP, NOT_OWNER_STEP, CHECKED_OUT_STEP],
-            Self::BranchCreate => &[LOCKED_STEP, STALE_STEP],
+            Self::BranchCreate => &[LOCKED_STEP, STALE_CREATE_STEP],
             _ => &[LOCKED_STEP, STALE_STEP, NOT_OWNER_STEP],
         };
         steps.join(" ")
@@ -877,14 +884,15 @@ impl Tool {
                 take_over: false,
             }),
             Self::Switch => {
-                let name = given.revision("name")?;
+                let text = given.required_text("name")?;
+                let name = parse_revision("name", &text)?;
                 let create = given.flag("create")?;
                 let detach = given.flag("detach")?;
                 let start = given.optional_revision("start")?;
                 Request::Switch(SwitchRequest {
                     repository: server.repository.clone(),
                     actor: server.actor.clone(),
-                    target: switch_target(name, create, detach, start)?,
+                    target: switch_target(&text, name, create, detach, start)?,
                     // `switch --discard` widens what a call may do and is left out (ADR-035,
                     // decision 2).
                     changes: Changes::Carry,
@@ -1062,7 +1070,10 @@ fn parse_revision(name: &str, text: &str) -> Result<Revision, String> {
 
 /// The target of `switch` from its arguments, by the rules of `stemma switch`: `create` makes a
 /// branch with a plain name, `detach` takes any revision, and without either `name` is a branch.
+/// A new branch named with a reserved prefix (`heads/`, `tags/`, `remotes/`) goes to the core as
+/// written, which refuses it with code 1 as the command line does; `text` is `name` as given.
 fn switch_target(
+    text: &str,
     name: Revision,
     create: bool,
     detach: bool,
@@ -1077,9 +1088,9 @@ fn switch_target(
     match name {
         target if detach => Ok(SwitchTarget::Detach(target)),
         Revision::Name(name) if create => Ok(SwitchTarget::Create { name, start }),
-        other if create => Err(format!(
-            "`name` is the name of the new branch and has no prefix, not `{other}`"
-        )),
+        other if create => BranchName::try_new(text)
+            .map(|name| SwitchTarget::Create { name, start })
+            .map_err(|_| format!("`name` is the name of the new branch, not `{other}`")),
         Revision::Name(name) | Revision::Branch(name) => Ok(SwitchTarget::Existing(name)),
         Revision::Tag(name) => Err(format!(
             "tags/{name} is a tag and not a branch name; `detach` detaches HEAD at it"
