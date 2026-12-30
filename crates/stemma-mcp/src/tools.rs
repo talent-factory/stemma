@@ -529,7 +529,9 @@ impl Tool {
             // the operation log (ADR-035, decision 3).
             annotations["destructiveHint"] = json!(false);
         }
-        // A tool that takes a snapshot can fail with a cause; its description names the steps.
+        // Every tool can meet `locked` at the lock of the call log, and `CODES` names the step for
+        // code 6. A tool that takes a snapshot also meets `stale` and `not-owner`, so its
+        // description names the step for each kind.
         let description = if matches!(self, Self::Status | Self::Commit) {
             format!("{} {CODES} {CAUSE_STEPS}", self.summary())
         } else {
@@ -1423,6 +1425,20 @@ mod tests {
         assert_eq!(value["code"], json!(6), "{value}");
         assert_eq!(value["cause"]["kind"], json!("locked"), "{value}");
         assert!(value["message"].as_str().unwrap().starts_with("stemma: "));
+        // A held lock of the call log that only kept the entry from being written does not
+        // replace the cause of the operation.
+        let value = answered(Error::CallLog(CallLogError::Locked(Box::new(
+            RefError::Locked {
+                path: PathBuf::from(".stemma/calls.lock"),
+                holder: LockHolder::ThisProcess,
+            },
+        ))));
+        assert_eq!(value["code"], json!(6), "{value}");
+        assert_eq!(
+            value["cause"]["file"],
+            json!(".stemma/refs.lock"),
+            "{value}"
+        );
     }
 
     #[test]
