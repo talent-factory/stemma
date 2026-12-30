@@ -5,10 +5,11 @@
 //! call whose arguments do not match its tool writes its entry with code 2 and no argument, and
 //! every other call writes its entry after the operation, before the answer.
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
@@ -1288,26 +1289,18 @@ impl Tool {
             }),
             Self::PrApprove => Request::PrApprove(PrApproveCall(given.act(server)?)),
             Self::PrClose => Request::PrClose(PrCloseCall(given.act(server)?)),
-            Self::PrMerge => {
-                let pull = given.required_text("pull")?;
-                let remote = given.remote()?;
-                // `pr merge` refuses a key for a pull request of this clone, which the local gate
-                // merges unsigned: the key of the server goes with a pull request of a hub only.
-                // A pull request that cannot be resolved fails in the operation, with its code.
-                let key = pr::lands_on_hub(&server.repository, &pull, remote.as_ref())
-                    .unwrap_or(false)
-                    .then(|| server.key.clone())
-                    .flatten();
-                Request::PrMerge(PrMergeRequest {
+            Self::PrMerge => Request::PrMerge(KeyedCall::new(
+                PrMergeRequest {
                     repository: server.repository.clone(),
                     actor: server.actor.clone(),
-                    pull,
+                    pull: given.required_text("pull")?,
                     // The default level 3 holds for a pull request of a clone (decision 2).
                     level: None,
-                    remote,
-                    key,
-                })
-            }
+                    remote: given.remote()?,
+                    key: None,
+                },
+                server,
+            )),
             Self::PrSubmit => Request::PrSubmit(PrSubmitRequest {
                 repository: server.repository.clone(),
                 actor: server.actor.clone(),
@@ -1328,27 +1321,17 @@ impl Tool {
                 base: given.optional_revision("base")?,
                 submitting: given.submitting()?,
             }),
-            Self::Fetch => {
-                let remote = given
-                    .remote()?
-                    .ok_or_else(|| "`remote` is required".to_owned())?;
-                // The key signs in to a remote that asks for a sign-in only; without one, the
-                // request has none, so the call log names no key that the call did not use.
-                // If the remotes cannot be read, which another damaged remote can cause, the key
-                // goes along, so that the fetch reads the named remote itself and fails, if at
-                // all, with the cause of that remote, not with a missing key.
-                let sign_in = network::remote_list(&server.repository).map_or(true, |remotes| {
-                    remotes
-                        .iter()
-                        .any(|listed| listed.name == remote && listed.config.sign_in)
-                });
-                Request::Fetch(FetchRequest {
+            Self::Fetch => Request::Fetch(KeyedCall::new(
+                FetchRequest {
                     repository: server.repository.clone(),
                     actor: server.actor.clone(),
-                    remote,
-                    key: sign_in.then(|| server.key.clone()).flatten(),
-                })
-            }
+                    remote: given
+                        .remote()?
+                        .ok_or_else(|| "`remote` is required".to_owned())?,
+                    key: None,
+                },
+                server,
+            )),
             Self::Push => {
                 let remote = given
                     .remote()?
@@ -1907,6 +1890,70 @@ act_call!(
     "pr-close"
 );
 
+/// A request of the layer that takes the key of the server only where the operation uses it.
+trait TakesKey: Recorded + Clone {
+    fn with_key(&self, key: Option<PathBuf>) -> Self;
+}
+
+impl TakesKey for PrMergeRequest {
+    fn with_key(&self, key: Option<PathBuf>) -> Self {
+        Self {
+            key,
+            ..self.clone()
+        }
+    }
+}
+
+impl TakesKey for FetchRequest {
+    fn with_key(&self, key: Option<PathBuf>) -> Self {
+        Self {
+            key,
+            ..self.clone()
+        }
+    }
+}
+
+/// A call of `pr_merge` or `fetch`, whose key goes along only where the operation uses it: for a
+/// pull request of a hub, and for a remote that asks for a sign-in. That takes a read of the
+/// repository, which runs with the operation, after the check of the call log and the limit,
+/// not while the arguments are parsed: a call that is refused reads nothing. The call log names
+/// the key only if the call passed it (ADR-037, decision 6).
+#[derive(Debug)]
+struct KeyedCall<R> {
+    /// The request, without a key.
+    request: R,
+    /// The key of the server.
+    key: Option<PathBuf>,
+    /// Whether the call passed the key to the operation.
+    passed: Cell<bool>,
+}
+
+impl<R: TakesKey> KeyedCall<R> {
+    fn new(request: R, server: &Server) -> Self {
+        Self {
+            request,
+            key: server.key.clone(),
+            passed: Cell::new(false),
+        }
+    }
+
+    /// The request with the key of the server if `uses` says that the operation uses it.
+    fn keyed(&self, uses: bool) -> R {
+        let key = self.key.clone().filter(|_| uses);
+        self.passed.set(key.is_some());
+        self.request.with_key(key)
+    }
+}
+
+impl<R: TakesKey> Recorded for KeyedCall<R> {
+    const OPERATION: &'static str = R::OPERATION;
+    const WRITES: bool = R::WRITES;
+
+    fn arguments(&self, arguments: &mut Arguments) {
+        self.keyed(self.passed.get()).arguments(arguments);
+    }
+}
+
 /// The failure of an operation whose result may stand although it failed after its entry: the
 /// statement is written and its submission did not finish, the worktree of `main` did not follow a
 /// merge, or a step after a fetch failed. The envelope then carries both, `result` and the failure
@@ -1981,10 +2028,10 @@ enum Request {
     PrOpen(PrOpenRequest),
     PrApprove(PrApproveCall),
     PrClose(PrCloseCall),
-    PrMerge(PrMergeRequest),
+    PrMerge(KeyedCall<PrMergeRequest>),
     PrSubmit(PrSubmitRequest),
     CheckRecord(CheckRecordRequest),
-    Fetch(FetchRequest),
+    Fetch(KeyedCall<FetchRequest>),
     Push(PushRequest),
 }
 
@@ -2209,9 +2256,21 @@ impl Request {
                 split(pr::pr_close(&call.0), |acted| acted.stated.failure.take())
             }))
             .retried(Tool::PrClose),
-            Self::PrMerge(request) => answer(
-                writer.call(request, partial_code, |request| {
-                    split(pr::pr_merge(request), |merged| merged.failure.take())
+            Self::PrMerge(call) => answer(
+                writer.call(call, partial_code, |call| {
+                    // `pr merge` refuses a key for a pull request of this clone, which the local
+                    // gate merges unsigned: the key goes with a pull request of a hub only. A
+                    // pull request that cannot be resolved fails in the operation, with its code.
+                    let request = &call.request;
+                    let hub = pr::lands_on_hub(
+                        &request.repository,
+                        &request.pull,
+                        request.remote.as_ref(),
+                    )
+                    .unwrap_or(false);
+                    split(pr::pr_merge(&call.keyed(hub)), |merged| {
+                        merged.failure.take()
+                    })
                 }),
                 partial_code,
                 |merged, envelope| envelope.object(&merged.json()),
@@ -2235,9 +2294,20 @@ impl Request {
                 |recorded, envelope| envelope.object(&recorded.json()),
             )
             .retried(Tool::CheckRecord),
-            Self::Fetch(request) => answer(
-                writer.call(request, partial_code, |request| {
-                    split(network::fetch(request), |fetched| {
+            Self::Fetch(call) => answer(
+                writer.call(call, partial_code, |call| {
+                    // The key signs in to a remote that asks for a sign-in only. If the remotes
+                    // cannot be read, which another damaged remote can cause, the key goes
+                    // along, so that the fetch reads the named remote itself and fails, if at
+                    // all, with the cause of that remote, not with a missing key.
+                    let remote = &call.request.remote;
+                    let sign_in =
+                        network::remote_list(&call.request.repository).map_or(true, |remotes| {
+                            remotes
+                                .iter()
+                                .any(|listed| &listed.name == remote && listed.config.sign_in)
+                        });
+                    split(network::fetch(&call.keyed(sign_in)), |fetched| {
                         fetched.late.take().map(Error::from)
                     })
                 }),
