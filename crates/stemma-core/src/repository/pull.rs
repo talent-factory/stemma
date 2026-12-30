@@ -518,6 +518,49 @@ impl Repository {
         // Only an open pull request is counted: the authors are the commits that `main` lacks,
         // and after a merge `main` has all of them, so no author would be found.
         let pull = open_pull_of(&evidence.pulls, pull.into())?;
+        self.recount_of(pull, &evidence.approvals, register)
+    }
+
+    /// The pull requests that `keep` takes from all of them, each with the recount of its
+    /// approvals ([`recount_approvals`](Self::recount_approvals)) if it is open, and `None` if
+    /// it has ended. `keep` gets the pull requests in the order of their openings and returns
+    /// those to list, for example the newest of a bound; only these are recounted.
+    ///
+    /// The log is read once: the list and every recount come from the same evidence, so the
+    /// cost does not grow with a read of the log per pull request, and a pull request that is
+    /// listed as open is recounted as open even if it ends while the call runs.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`pull_requests`](Self::pull_requests). The failure of one recount is
+    /// no error of the call: it is the recount of its pull request.
+    pub fn pull_requests_recounted(
+        &self,
+        register: Option<&Register>,
+        keep: impl FnOnce(Vec<PullRequest>) -> Vec<PullRequest>,
+    ) -> Result<ListedPulls, PullError> {
+        self.require_oplog("read the pull requests")?;
+        let evidence = self.evidence(register)?;
+        let approvals = evidence.approvals;
+        Ok(keep(evidence.pulls)
+            .into_iter()
+            .map(|pull| {
+                let recount = pull
+                    .is_open()
+                    .then(|| self.recount_of(&pull, &approvals, register));
+                (pull, recount)
+            })
+            .collect())
+    }
+
+    /// The recount of the approvals of the open pull request `pull` against `approvals`, the
+    /// approvals of the evidence that `pull` comes from.
+    fn recount_of(
+        &self,
+        pull: &PullRequest,
+        approvals: &[Approval],
+        register: Option<&Register>,
+    ) -> Result<Recount, PullError> {
         let head = self.pull_head(pull, None)?;
         let hub = pull.repository().map(|repository| (repository, None));
         let authors = self.pull_authors(&head, hub)?;
@@ -530,13 +573,7 @@ impl Repository {
             )
             .map_err(|error| error.to_string())
         };
-        Ok(pull::recount(
-            pull,
-            &head,
-            &authors,
-            &evidence.approvals,
-            &proof,
-        ))
+        Ok(pull::recount(pull, &head, &authors, approvals, &proof))
     }
 
     /// The head of the open pull request `pull`: the tip of its branch in this clone.
@@ -941,6 +978,10 @@ pub(crate) fn pull_of(pulls: &[PullRequest], name: PullName) -> Result<&PullRequ
 }
 
 /// The pull request that `name` names if it is open (see [`pull_of`]).
+/// The pull requests of [`Repository::pull_requests_recounted`], each with the recount of its
+/// approvals if it is open.
+pub type ListedPulls = Vec<(PullRequest, Option<Result<Recount, PullError>>)>;
+
 pub(super) fn open_pull_of(
     pulls: &[PullRequest],
     name: PullName,
@@ -1924,6 +1965,57 @@ mod tests {
         // No proof files in open mode, and the pull request stays open.
         assert_eq!(proof_files(&dir), 0);
         assert!(repository.pull_requests(None).unwrap()[0].is_open());
+    }
+
+    #[test]
+    fn the_recounted_list_recounts_only_the_kept_open_pull_requests() {
+        let dir = TempDir::new();
+        let (repository, _) = repository(&dir);
+        let first = repository
+            .open_pull(&feature(), &daniel(), vec![], None, None, None, &AllowAll)
+            .unwrap()
+            .number();
+        repository
+            .close_pull(first, &daniel(), None, None, &AllowAll)
+            .unwrap();
+        // A new head, so that the branch may be opened again.
+        push_commit(&repository, &daniel());
+        let second = repository
+            .open_pull(&feature(), &daniel(), vec![], None, None, None, &AllowAll)
+            .unwrap()
+            .number();
+        repository
+            .approve_pull(second, &mia(), None, None, &AllowAll)
+            .unwrap();
+
+        let mut offered = Vec::new();
+        let listed = repository
+            .pull_requests_recounted(None, |pulls| {
+                offered = pulls.iter().map(PullRequest::number).collect();
+                pulls
+            })
+            .unwrap();
+        assert_eq!(offered, [first, second]);
+        assert_eq!(listed.len(), 2);
+        // The closed one has no recount; the open one has the recount of its own call.
+        assert!(listed[0].1.is_none());
+        let recount = listed[1].1.as_ref().unwrap().as_ref().unwrap();
+        let alone = repository.recount_approvals(second, None).unwrap();
+        assert_eq!(recount.count(), 1);
+        assert_eq!(recount.counted(), alone.counted());
+        assert_eq!(recount.void(), alone.void());
+
+        // Only what `keep` returns is listed and recounted.
+        let kept = repository
+            .pull_requests_recounted(None, |mut pulls| pulls.split_off(1))
+            .unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].0.number(), second);
+        assert!(kept[0].1.as_ref().unwrap().is_ok());
+        assert!(repository
+            .pull_requests_recounted(None, |_| Vec::new())
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

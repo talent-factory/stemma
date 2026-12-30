@@ -858,15 +858,23 @@ impl Listed {
 pub fn pr_list(repository: &Path, limit: Option<NonZeroUsize>) -> Result<Bounded<Listed>, Error> {
     let repository = open(repository)?;
     let register = register_of(&repository)?;
-    let pulls = repository
-        .pull_requests(register.as_ref())
+    // The list and the recounts come from one reading of the log; the bound is taken before
+    // the recount, so that only the kept pull requests are recounted.
+    let mut truncated = false;
+    let listed = repository
+        .pull_requests_recounted(register.as_ref(), |pulls| {
+            let kept = bound(pulls, limit, Keep::Last);
+            truncated = kept.truncated;
+            kept.items
+        })
         .map_err(pull_error)?;
-    Ok(bound(pulls, limit, Keep::Last).map(|pull| {
-        let approvals = pull
-            .is_open()
-            .then(|| repository.recount_approvals(pull.id(), register.as_ref()));
-        Listed { pull, approvals }
-    }))
+    Ok(Bounded {
+        items: listed
+            .into_iter()
+            .map(|(pull, approvals)| Listed { pull, approvals })
+            .collect(),
+        truncated,
+    })
 }
 
 #[cfg(test)]
