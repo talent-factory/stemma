@@ -424,3 +424,118 @@ fn arguments_that_the_command_line_refuses_are_code_2() {
     }
     assert_eq!(entries(), before, "no call wrote an entry");
 }
+
+/// The tip of `main` in the repository of `dir`.
+fn main_tip(dir: &Path) -> String {
+    Repository::open(dir)
+        .unwrap()
+        .refs()
+        .branch(&name("main"))
+        .unwrap()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn below_the_root_track_takes_its_paths_from_the_root_and_a_diff_takes_one_commit() {
+    let (tools, layer) = (twin(), twin());
+    for dir in [&tools, &layer] {
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub/x.txt"), "x\n").unwrap();
+    }
+    // The server runs in `sub`, and the paths are still those of the answers, from the root.
+    let answers = serve(
+        &tools.path().join("sub"),
+        &[
+            call(1, "track", json!({ "paths": ["sub/x.txt"] })),
+            call(
+                2,
+                "diff_working_copy",
+                json!({ "commits": [main_tip(tools.path())] }),
+            ),
+            call(3, "switch", json!({ "name": "main", "detach": true })),
+        ],
+    );
+    let path = layer.path();
+    let tracked = track::track(&TrackRequest {
+        repository: path.to_owned(),
+        actor: agent(),
+        paths: vec!["sub/x.txt".to_owned()],
+        take_over: false,
+    })
+    .unwrap();
+    let main = main_tip(path);
+    let diff = track::diff(&DiffRequest {
+        repository: path.to_owned(),
+        actor: agent(),
+        comparison: Comparison::WithWorkingCopy(&main),
+        paths: Vec::new(),
+        take_over: false,
+    })
+    .unwrap();
+    let detached = switch::switch(&switch_request(
+        path,
+        SwitchTarget::Detach(revision("main")),
+    ))
+    .unwrap();
+    let expected = [
+        object(&track::tracked_json(&tracked.result.added)),
+        object(&track::diff_json(&diff.result)),
+        object(&switch::switched_json(&detached.result)),
+    ];
+    for (answer, expected) in answers.iter().zip(&expected) {
+        let envelope = succeeded(answer);
+        assert_eq!(&masked(&envelope["result"]), expected, "{envelope}");
+    }
+    assert_eq!(expected[0]["added"], json!(["sub/x.txt"]));
+    // `main` and the working copy differ in `a.txt` and `sub/x.txt`.
+    assert_eq!(expected[1]["files"].as_array().unwrap().len(), 2);
+    assert!(expected[2]["branch"].is_null(), "a detached HEAD");
+    // The store holds the commit, so the call log records it.
+    let entries = FsCallLog::new(tools.path().join(".stemma"))
+        .entries()
+        .unwrap();
+    let commits = entries[1]
+        .arguments()
+        .iter()
+        .find(|argument| argument.name() == "commits")
+        .unwrap();
+    assert_eq!(commits.recorded(), Some(main_tip(tools.path()).as_str()));
+}
+
+#[test]
+fn the_descriptions_name_the_steps_of_the_causes_of_each_tool() {
+    let dir = twin();
+    let list = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        } },
+    });
+    let answers = serve(dir.path(), &[list]);
+    let description = |tool: &str| {
+        answers[0]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == tool)
+            .unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for tool in ["diff_working_copy", "track", "switch", "merge", "rebase"] {
+        let text = description(tool);
+        for kind in ["`locked`", "`stale`", "`not-owner`"] {
+            assert!(text.contains(kind), "{tool}: {text}");
+        }
+    }
+    assert!(description("switch").contains("`checked-out`"));
+    assert!(!description("merge").contains("`checked-out`"));
+    let branch_create = description("branch_create");
+    assert!(branch_create.contains("`locked`") && branch_create.contains("`stale`"));
+    assert!(!branch_create.contains("`not-owner`"), "{branch_create}");
+}

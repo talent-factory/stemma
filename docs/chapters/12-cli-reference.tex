@@ -1807,7 +1807,9 @@ Sonst nennt \type{branch} den Branch von HEAD, der sich bewegt hat,
 \type{snapshot} und \type{entry} sind die Einträge wie bei \type{switch}.
 \type{conflicts} nennt die Pfade im Konflikt in der Form von \type{status --json};
 ein Konflikt lässt den Exit-Code bei 0 (\adr{039}, Entscheidung 7).
-Nach einem Fehlschlag mit Exit-Code 3 schreibt der Befehl kein Objekt.
+Ist der Merge gemacht und scheitert nur das Sichern (Exit-Code 3),
+steht das Objekt vor dem Fehler, mit \type{working_copy} \type{null};
+der Merge ist nicht zu wiederholen.
 
 \starttyping
 {"schema":1,"up_to_date":false,"branch":"main","kind":"merge-commit",
@@ -6807,9 +6809,11 @@ nimmt es immer mit, \type{--discard} und \type{--dry-run} gibt es als Werkzeug n
 Kein Werkzeug nimmt \type{take_over}.
 Ein Konflikt nach \type{switch}, \type{merge} oder \type{rebase} endet mit Code 0;
 \type{conflicts} im Ergebnis nennt die Pfade mit der Zahl ihrer Seiten wie \type{status}.
-Ein Schritt, der schon einen Zeiger bewegt hat und danach scheitert, endet mit Code 3
-ohne \type{result}; die Meldung nennt die Einträge, mit denen \type{op restore} ihn
-zurücknimmt.
+Ein \type{switch} oder \type{rebase}, der schon einen Zeiger bewegt hat und danach scheitert,
+endet mit Code 3 ohne \type{result}; die Meldung nennt die Einträge, mit denen
+\type{op restore} ihn zurücknimmt.
+\type{track} und \type{merge} tragen in diesem Fall ihr Objekt in \type{result},
+wie ihre Befehle es vor dem Fehler schreiben.
 
 \type{limit} ist eine Zahl von 1 bis 500, Standard 50, und behält dieselben Einträge wie
 \type{--limit} des Befehls: bei \type{pr_list} und \type{check_list} die neuesten,

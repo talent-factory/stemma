@@ -287,7 +287,8 @@ hält; die Kennung eines Blobs oder Baums, aus Versehen gegeben, bleibt zurückg
 Ohne Kennung vergleicht es die Arbeitskopie mit ihrem Elternteil,
 mit einer den Commit mit der Arbeitskopie.
 Es sichert die verfolgten Dateien zuerst in einem Snapshot,
-dessen Eintrag im Feld \type{entry} des Ergebnisses steht.
+dessen Eintrag im Feld \type{entry} des Ergebnisses steht,
+oder \type{null}, wenn die Arbeitskopie keine ungesicherte Änderung hatte.
 
 Die schreibenden Werkzeuge nehmen ebenfalls die Argumente ihres Befehls:
 \type{track} die Liste \type{paths}, \type{commit} die Nachricht \type{message},

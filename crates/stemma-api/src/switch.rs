@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use stemma_core::oplog::Entry;
 use stemma_core::refs::{BranchName, Head};
 use stemma_core::repository::{
-    Changes, Handled, MergeKind, Merged, Planned, Rebased, RestorePlan, Restored, Revision,
-    SwitchTarget, Switched,
+    Changes, Handled, MergeBranchError, MergeKind, Merged, Planned, Rebased, RestorePlan, Restored,
+    Revision, SwitchTarget, Switched,
 };
 use stemma_core::{Actor, AllowAll};
 
@@ -186,8 +186,8 @@ fn entry_number(entry: Option<&Entry>) -> String {
 /// The switch as one JSON object and a newline (`schema`, ADR-018):
 ///
 /// - `already_on`: true if HEAD named the branch already and the working-copy commit stood on
-///   its tip, so that nothing was written; every other field but `branch` is then `null`, or
-///   empty for `conflicts`.
+///   its tip, so that nothing was written; every other field but `branch` is then `null`,
+///   `changes` is `none`, and `conflicts` is empty.
 /// - `branch`: the branch that HEAD names afterwards, or `null` for a detached HEAD.
 /// - `commit`: the commit at the target, the parent of the new working-copy commit.
 /// - `working_copy`: the new working-copy commit.
@@ -306,6 +306,8 @@ pub fn rebased_json(rebased: &Rebased) -> String {
 /// - `snapshot` and `entry`: the numbers of the entries, as for `switch`.
 /// - `conflicts`: the paths in conflict in the new working-copy commit, with the number of their
 ///   sides, as `status` lists them (ADR-039, decision 7).
+///
+/// A merge that was made and whose flush failed has the same object ([`merge_failure_json`]).
 #[must_use]
 pub fn merged_json(merged: &Merged) -> String {
     match merged {
@@ -329,15 +331,42 @@ pub fn merged_json(merged: &Merged) -> String {
              \"commit\":{},\"working_copy\":{},\"snapshot\":{},\"entry\":{},\
              \"conflicts\":{}}}\n",
             quote(branch.as_str()),
-            match kind {
-                MergeKind::FastForward => "fast-forward",
-                MergeKind::MergeCommit => "merge-commit",
-            },
+            kind_name(*kind),
             quote(&commit.to_string()),
             quote(&working_copy.to_string()),
             entry_number(snapshot.as_deref()),
             entry.number(),
             conflicts_json(conflicts),
         ),
+    }
+}
+
+/// The merge of a failure that made it (code 3: the merge took effect and only the flush failed)
+/// as the object of [`merged_json`], so that a caller that must not repeat the merge still learns
+/// how the branch moved and which paths are in conflict. The failure does not know the new
+/// working-copy commit, so `working_copy` is `null`. `None` for a failure that made nothing.
+#[must_use]
+pub fn merge_failure_json(error: &MergeBranchError) -> Option<String> {
+    let (true, Some(entry), Some(result)) = (error.made(), error.entry(), error.result()) else {
+        return None;
+    };
+    Some(format!(
+        "{{\"schema\":{JSON_SCHEMA},\"up_to_date\":false,\"branch\":{},\"kind\":\"{}\",\
+         \"commit\":{},\"working_copy\":null,\"snapshot\":{},\"entry\":{},\
+         \"conflicts\":{}}}\n",
+        quote(result.branch.as_str()),
+        kind_name(result.kind),
+        quote(&result.commit.to_string()),
+        entry_number(error.snapshot()),
+        entry.number(),
+        conflicts_json(&result.conflicts),
+    ))
+}
+
+/// The name of a kind of merge in JSON.
+fn kind_name(kind: MergeKind) -> &'static str {
+    match kind {
+        MergeKind::FastForward => "fast-forward",
+        MergeKind::MergeCommit => "merge-commit",
     }
 }

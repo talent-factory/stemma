@@ -2370,8 +2370,15 @@ fn merge(args: MergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
             )
         }
         Err(api::Error::Merge(error)) => {
-            // With `--json`, as for `switch`: the message names the entries.
-            if error.made() && !args.json {
+            // With `--json`, a merge that was made writes its object before the error: unlike
+            // `switch` and `rebase`, the failure still knows the result and its conflicts.
+            if args.json {
+                if let Some(json) = api::switch::merge_failure_json(&error) {
+                    // The message of the error names the entries too, so a failure to write is
+                    // not reported on top of it.
+                    let _ = out.write_all(json.as_bytes());
+                }
+            } else if error.made() {
                 if let (Some(entry), Some(result)) = (error.entry(), error.result()) {
                     // The message of the error names the entries too, so a failure to write is
                     // not reported on top of it.
@@ -3348,9 +3355,9 @@ fn finish_track(result: Result<Tracking, api::Error>, out: &mut dyn Write) -> Re
     finish_track_as(result, false, out)
 }
 
-/// Writes what `track` did, as text or as the JSON object of ADR-018. If the files are tracked but a directory could not be flushed, the
-/// list is written first, like the announcement of `init`, so that a script finds what exists
-/// before it reads the error. If the list cannot be written, the error names the files and keeps
+/// Writes what `track` did, as text or as the JSON object of ADR-018. If the files are tracked
+/// but a directory could not be flushed, the list is written first, like the announcement of
+/// `init`, so that a script finds what exists before it reads the error. If the list cannot be written, the error names the files and keeps
 /// the flush error (`CliError::TrackOutput`). A closed pipe ends the output quietly, as it does
 /// for `op log`; the flush error is still returned.
 fn finish_track_as(

@@ -1199,6 +1199,85 @@ mod tests {
             branch: "main".to_owned(),
         };
         assert_eq!(listed(&lease), vec![value("branch", "main")]);
+
+        // The local writes of STEMMA-482: names are recorded, paths, messages, and commit IDs
+        // given as revisions are withheld.
+        use stemma_core::refs::BranchName;
+        use stemma_core::repository::{Changes, Revision, SwitchTarget};
+        let branch = |text: &str| BranchName::try_new(text).unwrap();
+        let revision = |text: &str| text.parse::<Revision>().unwrap();
+        let id = format!("b3:{}", "ab".repeat(32));
+        let track = crate::track::TrackRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            paths: vec![SECRET.to_owned()],
+            take_over: false,
+        };
+        assert_eq!(listed(&track), vec![withheld("paths")]);
+        let switch = |target, changes| crate::switch::SwitchRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            target,
+            changes,
+            take_over: true,
+        };
+        assert_eq!(
+            listed(&switch(
+                SwitchTarget::Create {
+                    name: branch("fix"),
+                    start: Some(revision(&id)),
+                },
+                Changes::Carry,
+            )),
+            vec![
+                value("create", "true"),
+                value("name", "fix"),
+                withheld("start"),
+                value("take-over", "true"),
+            ]
+        );
+        assert_eq!(
+            listed(&switch(
+                SwitchTarget::Detach(revision("tags/v1")),
+                Changes::Discard
+            )),
+            vec![
+                value("detach", "true"),
+                value("discard", "true"),
+                value("name", "tags/v1"),
+                value("take-over", "true"),
+            ]
+        );
+        let created = crate::branch::BranchRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            name: branch("side"),
+            start: Some(revision("main")),
+        };
+        assert_eq!(
+            listed(&created),
+            vec![value("name", "side"), value("start", "main")]
+        );
+        let merge = crate::switch::MergeRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            branch: branch("feature"),
+            message: Some(SECRET.to_owned()),
+            take_over: false,
+        };
+        assert_eq!(
+            listed(&merge),
+            vec![value("branch", "feature"), withheld("message")]
+        );
+        let rebase = |target: &str| crate::switch::RebaseRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            target: revision(target),
+            take_over: false,
+        };
+        assert_eq!(listed(&rebase("main")), vec![value("target", "main")]);
+        assert_eq!(listed(&rebase(&id)), vec![withheld("target")]);
+
         // Text that names no branch is withheld, although the call fails anyway.
         let lease = crate::lease::LeaseShowRequest {
             repository: dir,

@@ -187,8 +187,8 @@ impl Tool {
 
     /// `readOnlyHint`: whether the tool changes nothing. `status` and `diff_working_copy` take a
     /// snapshot, so they are not read-only (ADR-035, decision 3); `diff_commits` compares two
-    /// commits and takes none. The
-    /// match names every tool, so that a new one is not offered by `--read-only` by default.
+    /// commits and takes none. The match names every tool, so that a new one is not offered by
+    /// `--read-only` by default.
     #[must_use]
     pub fn read_only(self) -> bool {
         match self {
@@ -335,7 +335,7 @@ impl Tool {
                  `commits`, that commit is compared with the working copy. `paths` are the files \
                  and directories that the diff is limited to, relative to the root of the \
                  repository, as the paths of the answer are. `entry` in the result is the entry of \
-                 the snapshot. The answer holds every line of every hunk without a bound, so \
+                 the snapshot, or `null` if the working copy had no unsaved change. The answer holds every line of every hunk without a bound, so \
                  narrow a large diff with `paths`."
             }
             Self::Track => {
@@ -365,11 +365,12 @@ impl Tool {
             }
             Self::Merge => {
                 "Saves the working copy, then merges the branch `branch` into the branch that \
-                 HEAD names, as `stemma merge --json`: a fast-forward, nothing if it is merged \
+                 HEAD names, as `stemma merge --json`: a fast-forward, no merge if it is merged \
                  already, or a merge commit with `message` (by default the core writes one). A \
                  conflict is no failure: the code is 0, the merge commit records it, and \
                  `conflicts` lists the paths with their sides, as `status` does; resolve them by \
-                 writing the files and calling `commit`. `entry` is the entry of the merge."
+                 writing the files and calling `commit`. `entry` is the entry of the merge. A merge that was made and could not be \
+                 flushed is code 3 with its object; do not repeat it."
             }
             Self::Rebase => {
                 "Saves the working copy, then replays the commits of the current branch on \
@@ -1591,11 +1592,26 @@ impl Request {
             }
             Self::Merge(request) => {
                 let code = taken_over_code(|_: &Merged| 0);
-                answer(
-                    writer.call(request, code, switching::merge),
-                    code,
-                    |merged, envelope| envelope.object(&switching::merged_json(&merged.result)),
-                )
+                let called = writer.call(request, code, switching::merge);
+                // A merge that was made and whose flush failed is a result with code 3, as for
+                // `track`: the object names the conflicts, and the merge must not be repeated.
+                let late = called
+                    .as_ref()
+                    .ok()
+                    .and_then(|called| match &called.result {
+                        Err(failure) => match &failure.result {
+                            Error::Merge(error) => switching::merge_failure_json(error),
+                            _ => None,
+                        },
+                        Ok(_) => None,
+                    });
+                let mut envelope = answer(called, code, |merged, envelope| {
+                    envelope.object(&switching::merged_json(&merged.result));
+                });
+                if let Some(json) = late {
+                    envelope.object(&json);
+                }
+                envelope
             }
             Self::Rebase(request) => {
                 let code = taken_over_code(|_: &Rebased| 0);
