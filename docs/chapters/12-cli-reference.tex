@@ -5218,6 +5218,10 @@ $ stemma remote list
 origin https://hub.example/talent-factory/stemma SHA256:6zzhw7QG...
 \stoptyping
 
+\starttyping
+stemma remote list --json -n 5
+\stoptyping
+
 \section{remote remove}
 
 Entfernt ein Remote: seine Konfiguration und alle seine Remote-Referenzen.
@@ -6689,6 +6693,7 @@ mit \type{remote} liest es den Hub und nimmt den Schlüssel des Servers.
 \item \type{diff_commits} mit \type{commits} (genau zwei Kennungen) und \type{paths}:
 wie \type{diff --json} mit zwei Kennungen; nimmt keinen Snapshot und schreibt nichts.
 Die Antwort trägt jede Zeile jedes Hunks; einen grossen Diff engt \type{paths} ein.
+Die Pfade gelten von der Wurzel aus, wie in der Antwort.
 \item \type{status}: wie \type{status --json}; nimmt einen Snapshot, liest also nicht nur.
 \item \type{commit} mit \type{message}: wie \type{commit --json}.
 \stopitemize

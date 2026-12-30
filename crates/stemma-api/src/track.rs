@@ -16,13 +16,16 @@ use stemma_core::{Actor, AllowAll};
 use crate::json::{json_number, quote, JSON_SCHEMA};
 use crate::{discover, open, taking_over, Answer, Error, TakenOver};
 
-/// Whether the store of the repository in `repository` holds `id` as a commit. It only reads,
-/// and any failure counts as no: a caller asks it before it records an ID that it was given,
-/// so that the ID of a blob or a tree is withheld (ADR-037, decision 6).
+/// Whether the store of the repository in `repository` holds every one of `ids` as a commit. It
+/// opens the repository once and only reads, and any failure counts as no: a caller asks it
+/// before it records IDs that it was given, so that the ID of a blob or a tree is withheld
+/// (ADR-037, decision 6).
 #[must_use]
-pub fn holds_commit(repository: &Path, id: &ObjectId) -> bool {
-    open(repository)
-        .is_ok_and(|repository| matches!(repository.objects().get_commit_object(id), Ok(Some(_))))
+pub fn holds_commits(repository: &Path, ids: &[ObjectId]) -> bool {
+    open(repository).is_ok_and(|repository| {
+        ids.iter()
+            .all(|id| matches!(repository.objects().get_commit_object(id), Ok(Some(_))))
+    })
 }
 
 /// The arguments of `track`.
@@ -130,6 +133,28 @@ pub fn diff(request: &DiffRequest<'_>) -> Answer<Diff> {
                 .map_err(Error::Diff)
         },
     )
+}
+
+/// [`diff`] with `paths` relative to the root of the repository, wherever below the root
+/// `repository` is. A caller whose paths come from an earlier answer, which names the files from
+/// the root, uses it, as the tool `diff_commits` does (ADR-035).
+///
+/// # Errors
+///
+/// [`Error::Open`] and [`Error::Diff`].
+pub fn diff_from_root(request: &DiffRequest<'_>) -> Answer<Diff> {
+    let paths: Vec<String> = request
+        .paths
+        .iter()
+        .map(|path| normalize_path_in("", path))
+        .collect();
+    let Discovered { repository, .. } = discover(&request.repository).map_err(TakenOver::before)?;
+    let repository = taking_over(repository, request.take_over);
+    TakenOver::of(&repository, |repository| {
+        repository
+            .diff_paths(&request.actor, &AllowAll, request.comparison, &paths)
+            .map_err(Error::Diff)
+    })
 }
 
 /// The diff as one JSON object and a newline (`schema`, ADR-018), built on the hunk structure of

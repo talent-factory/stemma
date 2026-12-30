@@ -424,6 +424,26 @@ fn a_bound_keeps_the_first_items_by_name_and_the_newest_entries() {
 }
 
 #[test]
+fn diff_commits_takes_its_paths_from_the_root_when_the_server_runs_below_it() {
+    let fixture = fixture();
+    let below = fixture.dir.path().join("sub");
+    fs::create_dir(&below).unwrap();
+    let (first, second) = (fixture.first.to_string(), fixture.second.to_string());
+    let answers = serve(
+        &below,
+        &[],
+        &[call(
+            1,
+            "diff_commits",
+            json!({ "commits": [first, second], "paths": ["a.txt"] }),
+        )],
+    );
+    let diff = envelope(&answers[0]);
+    assert_eq!(diff["code"], json!(0), "{diff}");
+    assert_eq!(diff["result"]["files"][0]["path"], json!("a.txt"), "{diff}");
+}
+
+#[test]
 fn arguments_that_do_not_fit_are_code_2_and_a_failure_keeps_its_code() {
     let fixture = fixture();
     let first = fixture.first.to_string();

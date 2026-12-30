@@ -269,7 +269,7 @@ impl Tool {
                 "The changes between two commits, with their hunks and lines, as `stemma diff \
                  --json` with two commits. `commits` are the IDs of the old and the new commit, \
                  `paths` the files and directories that the diff is limited to, relative to the \
-                 working copy. It takes no snapshot and writes nothing. The answer holds every \
+                 root of the repository, as the paths of the answer are. It takes no snapshot and writes nothing. The answer holds every \
                  line of every hunk without a bound, so narrow a large diff with `paths`."
             }
             Self::Status => {
@@ -611,9 +611,7 @@ impl Tool {
             Self::DiffCommits => {
                 let commits = given.commits()?;
                 Request::DiffCommits(DiffCommitsCall {
-                    recordable: commits
-                        .iter()
-                        .all(|id| track::holds_commit(&server.repository, id)),
+                    recordable: track::holds_commits(&server.repository, &commits),
                     commits,
                     paths: given.texts("paths")?,
                 })
@@ -955,7 +953,8 @@ struct DiffCommitsCall {
     /// Whether the store holds both as commits, so that the call log may record them: the ID of
     /// a blob or a tree given by mistake is withheld (ADR-037, decision 6).
     recordable: bool,
-    /// The files and directories that the diff is limited to, relative to the working copy.
+    /// The files and directories that the diff is limited to, relative to the root of the
+    /// repository, as in the answer, even when the server runs in a directory below the root.
     paths: Vec<String>,
 }
 
@@ -983,7 +982,7 @@ impl DiffCommitsCall {
     /// of the server is named, but nothing is written in its name.
     fn run(&self, server: &Server) -> Answer<Diff> {
         let [old, new] = self.commits.map(|id| id.to_string());
-        track::diff(&DiffRequest {
+        track::diff_from_root(&DiffRequest {
             repository: server.repository.clone(),
             actor: server.actor.clone(),
             comparison: Comparison::Commits(&old, &new),

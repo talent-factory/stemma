@@ -277,6 +277,8 @@ damit weder \type{--} noch die Vorsilbe \type{b3:} sie trennen muss.
 Es vergleicht zwei Commits, nimmt keinen Snapshot und schreibt nichts.
 Sein Ergebnis ist das JSON von \type{diff}, das die Hunks des Kerns mit ihren Zeilen trägt
 (\in{Abschnitt}[sec:diff-json]), ohne Grenze; einen grossen Diff engt \type{paths} ein.
+Die Pfade gelten von der Wurzel des Repositorys aus, wie die Pfade der Antwort,
+auch wenn der Server in einem Verzeichnis darunter läuft.
 Das Protokoll der Aufrufe nennt die beiden Kennungen nur, wenn der Speicher beide als Commits
 hält; die Kennung eines Blobs oder Baums, aus Versehen gegeben, bleibt zurückgehalten.
 
