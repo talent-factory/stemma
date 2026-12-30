@@ -102,9 +102,13 @@ const STEP_PULL_MOVED: &str = "`pull-moved`: the branch moved after the opening:
 /// `gate-contended`, for `pr_merge`.
 const STEP_GATE_CONTENDED: &str =
     "`gate-contended`: too many changes merged at once: call `pr_merge` again later.";
-/// `stale` with `remote`, for the tools that move a reference on a hub.
+/// `stale` with `remote`, for `push`.
 const STEP_STALE_REMOTE: &str = "`stale` with `remote`: the hub has a newer state of the \
      reference: call `fetch`, rebase onto the fetched branch, and push again.";
+/// `stale` with `remote`, for `pr_merge`, which fetches and tries again itself.
+const STEP_STALE_MERGE: &str = "`stale` with `remote`: `main` on the hub kept moving while the \
+     merge tried again: call `pr_merge` again later; do not push your branch, which would give \
+     the pull request a new head.";
 /// `lease-held` with `remote`, for `push`.
 const STEP_LEASE_HELD_REMOTE: &str = "`lease-held` with `remote`: another actor writes the \
      branch on the hub: do not wait and do not take over; create a branch of your own from the \
@@ -1071,7 +1075,7 @@ impl Tool {
                 STEP_NOT_CHECKED,
                 STEP_PULL_MOVED,
                 STEP_GATE_CONTENDED,
-                STEP_STALE_REMOTE,
+                STEP_STALE_MERGE,
             ],
             Self::Push => &[LOCKED_STEP, STEP_STALE_REMOTE, STEP_LEASE_HELD_REMOTE],
             Self::PrApprove | Self::PrClose | Self::PrSubmit | Self::CheckRecord | Self::Fetch => {
@@ -2410,15 +2414,26 @@ impl Envelope {
         if self.code == 0 || result["submission"]["complete"] != json!(false) {
             return;
         }
-        let which = match result.get("pull").and_then(Value::as_u64) {
-            Some(pull) => format!("with `pull` {pull}"),
-            // A check belongs to no pull request: `pr_submit` sends the checks of the heads of
-            // a pull request.
-            None => "for a pull request whose head is this commit".to_owned(),
+        // The hash of the opening names the pull request in every clone, also where one fetch
+        // brought two of the same number: `id` of `pr_approve` and `pr_close`, `statement` of
+        // `pr_open`, whose statement is the opening.
+        let opening = result
+            .get("id")
+            .or_else(|| result.get("pull").and(result.get("statement")))
+            .and_then(Value::as_str);
+        let which = match opening {
+            Some(opening) => format!("with `pull` \"{opening}\""),
+            // A check belongs to no pull request: only `pr_submit` of a pull request whose head
+            // is this commit sends it.
+            None => "for a pull request whose head is this commit, if one exists; only such a \
+                     call sends the check,"
+                .to_owned(),
         };
         // Code 3 is a hub out of reach; another code keeps the cause of the failure, such as a
         // blocked key, which the message names.
-        let mut when = if self.code == 3 {
+        // Without a remote, the statements could not be collected or no remote was found: the
+        // message names the cause.
+        let mut when = if self.code == 3 && result["submission"]["remote"].is_string() {
             "once the hub can be reached"
         } else {
             "once the cause in this message is fixed"

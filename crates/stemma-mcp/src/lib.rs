@@ -250,6 +250,7 @@ const INSTRUCTIONS: &str = "Stemma version control, bound to one working copy an
      with code 6 only, the limit that was reached, `retry_after` in seconds, and, after a 429 of \
      a hub to a tool that wrote its statement first, `retry_tool`, the tool to call instead of \
      the same one, and `cause`, on a failure that has one, its `kind` and the fields of that kind \
-     (the description of each tool names the kinds it can meet and the next step for each), so \
+     (the description of each tool that writes, and the description of `cause` in the output \
+     schema of every tool, name the kinds and the next step for each), so \
      that the cases of one code differ without reading the message; for a kind you do not know, \
      act on `code`. Calls are limited per actor, as the policy of the repository sets it.";

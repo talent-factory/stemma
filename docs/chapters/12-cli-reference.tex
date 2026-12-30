@@ -4358,9 +4358,13 @@ Hubs oder \type{null}), \type{main_followed} (ob das lokale \type{main} auf \typ
 \type{push --json}, sonst \type{null}) und \type{followed}, das Nachziehen des Worktrees,
 der \type{main} ausgecheckt hat:
 ein Objekt mit \type{state} (\type{no-worktree}, \type{up-to-date}, \type{done},
-\type{behind}, \type{unknown} oder \type{failed}), \type{worktree}, \type{entry} (der Eintrag
-seines Wechsels), \type{snapshot} (der Eintrag, der seine Änderungen vorher sicherte)
-und \type{reason}, jeweils \type{null}, wo es nichts zu nennen gibt.
+\type{behind}, \type{unknown} oder \type{failed}), \type{worktree}, \type{path} (sein
+Verzeichnis, in dem \type{op restore} des Eintrags läuft), \type{entry} (der Eintrag
+seines Wechsels), \type{snapshot} (der Eintrag, der seine Änderungen vorher sicherte),
+\type{handled} (bei \type{done} \type{nothing}, \type{carried} oder \type{discarded}),
+\type{conflicts} (die Pfade, die das Mitnehmen als offenen Konflikt liess,
+mit \type{path} und \type{sides} wie bei \type{status --json})
+und \type{reason}, jeweils \type{null} oder leer, wo es nichts zu nennen gibt.
 Ein Wechsel, der gemacht ist, dessen Sicherung auf der Platte aber nicht feststeht,
 ist \type{done}: Er wird nicht wiederholt, und der Befehl endet mit Exit-Code 3.
 Ein Fehlschlag ohne Eintrag schreibt kein Objekt, mit \type{--json} aber die Zeile seiner

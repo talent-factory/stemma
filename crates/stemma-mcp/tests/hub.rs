@@ -851,11 +851,13 @@ fn a_429_after_the_entry_names_pr_submit_as_the_tool_to_call() {
         json!({ "scope": "hub", "retry_after": RETRY_AFTER, "retry_tool": "pr_submit" })
     );
     // The entry is written: the result stands, with the submission that did not finish.
-    let pull = opened["result"]["pull"].as_u64().unwrap();
+    // The message names the pull request by the hash of its opening, which every clone knows.
+    let opening = opened["result"]["statement"].as_str().unwrap().to_owned();
     assert_eq!(opened["result"]["submission"]["complete"], json!(false));
     let message = opened["message"].as_str().unwrap();
     assert!(
-        message.contains("`pr_submit` with `pull` ") && message.contains("do not call `pr_open`"),
+        message.contains(&format!("`pr_submit` with `pull` \"{opening}\""))
+            && message.contains("do not call `pr_open`"),
         "{message}"
     );
     // A tool whose call made no statement retries itself: no `retry_tool`.
@@ -884,8 +886,7 @@ fn a_429_after_the_entry_names_pr_submit_as_the_tool_to_call() {
     }
     // Once the hub takes requests again, `pr_submit` sends the opening.
     world.hub.set(Mode::Serve);
-    let answered =
-        answers(&world.serve(&[call(4, "pr_submit", json!({ "pull": pull.to_string() }))]));
+    let answered = answers(&world.serve(&[call(4, "pr_submit", json!({ "pull": opening }))]));
     let submitted = envelope(&answered[0]);
     assert_eq!(submitted["code"], json!(0), "{submitted}");
     // The opening and the check of its head.

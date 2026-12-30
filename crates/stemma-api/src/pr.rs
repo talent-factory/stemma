@@ -26,8 +26,8 @@ use stemma_core::pull::{NotCounted, PullRequest, PullState, Recount};
 use stemma_core::register::Mode;
 use stemma_core::remote::{RemoteAddress, RemoteName};
 use stemma_core::repository::{
-    Behind, Followed, GateMerge, PullError, RemoteMerge, RemoteMergeError, Repository, Revision,
-    Submission, WorktreeError,
+    Behind, Followed, GateMerge, Handled, PullError, RemoteMerge, RemoteMergeError, Repository,
+    Revision, Submission, WorktreeError,
 };
 use stemma_core::signature::SshKeygen;
 use stemma_core::{Actor, AllowAll};
@@ -46,6 +46,7 @@ use crate::statements::{
     hashes_of_pull, named_remote, remote_of_pull, resolve_acted_on, send, short_name,
     submission_json, Destination,
 };
+use crate::status::conflicts_json;
 use crate::{mask_controls, open, Cause, Error};
 
 /// What became of the statement for a hub that a command made, after its entry was written.
@@ -648,9 +649,12 @@ impl PrMerged {
     /// request of this clone and for a repair), and `followed`: what became of the worktree that
     /// has `main` checked out, an object with `state` (`no-worktree`, `up-to-date`, `done`,
     /// `behind`, `unknown`, or `failed`; `done` also for a switch that is made and whose flush is
-    /// not known), `worktree` (its name, or `null`), `entry` (the entry of its switch, or
-    /// `null`), `snapshot` (the entry that saved its changes first, or `null`), and `reason`
-    /// (why it stays behind, did not finish, or could not be looked for, or `null`).
+    /// not known), `worktree` (its name, or `null`), `path` (its directory, where `op restore`
+    /// of `entry` runs, or `null`), `entry` (the entry of its switch, or `null`), `snapshot` (the
+    /// entry that saved its changes first, or `null`), `handled` (for `done`: `nothing`,
+    /// `carried`, or `discarded`, what became of the changes of its working-copy commit;
+    /// otherwise `null`), `conflicts` (each path that the carry left as an open conflict, with
+    /// `path` and `sides` as `status --json` lists it), and `reason` (why it stays behind, did not finish, or could not be looked for, or `null`).
     #[must_use]
     pub fn json(&self) -> String {
         let (commit, tip, repaired, attempts, remote, record_entry, main_followed, anchor) =
@@ -698,66 +702,91 @@ impl PrMerged {
 /// the rest.
 fn followed_json(followed: &Result<Followed, WorktreeError>) -> String {
     let number = |entry: Option<&Entry>| entry.map(Entry::number);
-    let (state, worktree, entry, snapshot, reason): (
-        &str,
-        Option<&str>,
-        Option<u64>,
-        Option<u64>,
-        Option<String>,
-    ) = match followed {
-        Ok(Followed::NoWorktree) => ("no-worktree", None, None, None, None),
-        Ok(Followed::UpToDate { worktree }) => ("up-to-date", Some(worktree), None, None, None),
+    let mut shown = Shown::default();
+    let state = match followed {
+        Ok(Followed::NoWorktree) => "no-worktree",
+        Ok(Followed::UpToDate { worktree }) => {
+            shown.worktree = Some(worktree);
+            "up-to-date"
+        }
         Ok(Followed::Done {
             worktree,
+            path,
             entry,
             snapshot,
-            ..
-        }) => (
-            "done",
-            Some(worktree),
-            Some(entry.number()),
-            number(snapshot.as_deref()),
-            None,
-        ),
+            handled,
+        }) => {
+            shown.worktree = Some(worktree);
+            shown.path = Some(path);
+            shown.entry = Some(entry.number());
+            shown.snapshot = number(snapshot.as_deref());
+            shown.handled = Some(handled);
+            "done"
+        }
         Ok(Followed::Behind {
             worktree,
-            reason: Behind::Failed(error),
-            ..
-        }) => (
-            if error.made() { "done" } else { "behind" },
-            Some(worktree),
-            number(error.entry()),
-            number(error.snapshot()),
-            Some(error.to_string()),
-        ),
-        Ok(Followed::Behind {
-            worktree, reason, ..
-        }) => (
-            "behind",
-            Some(worktree),
-            None,
-            None,
-            Some(reason.to_string()),
-        ),
-        Ok(Followed::Unknown { damaged }) => (
-            "unknown",
-            None,
-            None,
-            None,
-            Some(format!(
+            path,
+            reason,
+        }) => {
+            shown.worktree = Some(worktree);
+            shown.path = Some(path);
+            shown.reason = Some(reason.to_string());
+            match reason {
+                Behind::Failed(error) => {
+                    shown.entry = number(error.entry());
+                    shown.snapshot = number(error.snapshot());
+                    if error.made() {
+                        "done"
+                    } else {
+                        "behind"
+                    }
+                }
+                _ => "behind",
+            }
+        }
+        Ok(Followed::Unknown { damaged }) => {
+            shown.reason = Some(format!(
                 "the state of these worktrees cannot be read: {}",
                 damaged.join(", ")
-            )),
-        ),
-        Err(error) => ("failed", None, None, None, Some(error.to_string())),
+            ));
+            "unknown"
+        }
+        Err(error) => {
+            shown.reason = Some(error.to_string());
+            "failed"
+        }
+    };
+    let (handled, conflicts) = match shown.handled {
+        None => ("null".to_owned(), conflicts_json(&[])),
+        Some(Handled::Nothing) => (quote("nothing"), conflicts_json(&[])),
+        Some(Handled::Discarded) => (quote("discarded"), conflicts_json(&[])),
+        Some(Handled::Carried { conflicts }) => (quote("carried"), conflicts_json(conflicts)),
     };
     format!(
-        "{{\"state\":\"{state}\",\"worktree\":{},\"entry\":{},\"snapshot\":{},\"reason\":{}}}",
-        worktree.map_or_else(|| "null".to_owned(), quote),
-        json_number(entry),
-        json_number(snapshot),
-        reason.map_or_else(|| "null".to_owned(), |reason| quote(&reason))
+        "{{\"state\":\"{state}\",\"worktree\":{},\"path\":{},\"entry\":{},\"snapshot\":{},\
+         \"handled\":{handled},\"conflicts\":{conflicts},\"reason\":{}}}",
+        shown.worktree.map_or_else(|| "null".to_owned(), quote),
+        shown.path.map_or_else(
+            || "null".to_owned(),
+            |path| quote(&path.display().to_string())
+        ),
+        json_number(shown.entry),
+        json_number(shown.snapshot),
+        shown
+            .reason
+            .map_or_else(|| "null".to_owned(), |reason| quote(&reason))
     )
+}
+
+/// The fields of [`followed_json`] that a state has; `None` where it has nothing to name.
+#[derive(Default)]
+struct Shown<'a> {
+    worktree: Option<&'a str>,
+    path: Option<&'a Path>,
+    entry: Option<u64>,
+    snapshot: Option<u64>,
+    handled: Option<&'a Handled>,
+    reason: Option<String>,
 }
 
 /// Whether the pull request `pull` lands on `main` of a hub: whether its opening names the
