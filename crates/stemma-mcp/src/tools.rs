@@ -926,9 +926,11 @@ impl RemoteListCall {
 #[allow(clippy::result_large_err)]
 impl PrListCall {
     fn run(&self, repository: &Path) -> Result<Bounded<String>, Error> {
-        lines(pr::pr_list(repository)?, self.limit, Keep::Last, |listed| {
-            Ok(listed.json())
-        })
+        // The bound goes into the layer, so that only the kept pull requests are recounted.
+        Ok(
+            pr::pr_list(repository, NonZeroUsize::new(bound(self.limit)))?
+                .map(|listed| listed.json()),
+        )
     }
 }
 

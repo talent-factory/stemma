@@ -629,11 +629,7 @@ fn pr_merge(args: PrMergeArgs, out: &mut dyn Write) -> Result<(), CliError> {
 /// `pr list`: the operation is [`api::pr::pr_list`].
 fn pr_list(args: PrListArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let listing = args.listing;
-    let pulls = bound(
-        api::pr::pr_list(&args.common.repository)?,
-        listing.limit,
-        Keep::Last,
-    );
+    let pulls = api::pr::pr_list(&args.common.repository, listing.limit)?;
     let mut text = String::new();
     for listed in pulls.items {
         if listing.json {

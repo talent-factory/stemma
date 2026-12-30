@@ -14,6 +14,7 @@
 //! and their objects come with the slice that offers their tools (ADR-035, consequences).
 
 use std::io::{self, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use stemma_core::failure::FailureKind;
@@ -33,6 +34,7 @@ use stemma_remote::HttpTransport;
 
 use crate::cause::of_push;
 use crate::json::{quote, JSON_SCHEMA};
+use crate::list::{bound, Bounded, Keep};
 use crate::network::{connect, fetch_error, hub_address, read_public_key, NetworkError};
 use crate::push::{busy, push_failure, warn_anchor};
 use crate::review::{
@@ -846,27 +848,25 @@ impl Listed {
 }
 
 /// The pull requests, in the order of their openings, with the approvals of the open ones. It
-/// only reads.
+/// only reads. With a `limit`, only the newest `limit` pull requests are kept (`Keep::Last`,
+/// ADR-035, decision 8), and only their approvals are recounted.
 ///
 /// # Errors
 ///
 /// A repository that cannot be opened, a register that cannot be read, and a failure to read the
 /// pull requests (`pull_error`).
-pub fn pr_list(repository: &Path) -> Result<Vec<Listed>, Error> {
+pub fn pr_list(repository: &Path, limit: Option<NonZeroUsize>) -> Result<Bounded<Listed>, Error> {
     let repository = open(repository)?;
     let register = register_of(&repository)?;
     let pulls = repository
         .pull_requests(register.as_ref())
         .map_err(pull_error)?;
-    Ok(pulls
-        .into_iter()
-        .map(|pull| {
-            let approvals = pull
-                .is_open()
-                .then(|| repository.recount_approvals(pull.id(), register.as_ref()));
-            Listed { pull, approvals }
-        })
-        .collect())
+    Ok(bound(pulls, limit, Keep::Last).map(|pull| {
+        let approvals = pull
+            .is_open()
+            .then(|| repository.recount_approvals(pull.id(), register.as_ref()));
+        Listed { pull, approvals }
+    }))
 }
 
 #[cfg(test)]

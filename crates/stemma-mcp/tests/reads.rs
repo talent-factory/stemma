@@ -244,8 +244,9 @@ fn expected(fixture: &Fixture) -> Expected {
         .iter()
         .map(network::ListedRemote::json)
         .collect();
-    let pull_lines: Vec<String> = pr::pr_list(path)
+    let pull_lines: Vec<String> = pr::pr_list(path, None)
         .unwrap()
+        .items
         .iter()
         .map(pr::Listed::json)
         .collect();
