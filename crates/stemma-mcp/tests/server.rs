@@ -532,10 +532,13 @@ fn a_held_lock_of_the_call_log_gives_the_cause_locked_with_its_file() {
         "{envelope}"
     );
     assert!(envelope.get("result").is_none(), "{envelope}");
-    assert!(envelope["message"]
-        .as_str()
-        .unwrap()
-        .contains("the call log is locked"));
+    assert!(
+        envelope["message"]
+            .as_str()
+            .unwrap()
+            .contains("the call log is locked"),
+        "{envelope}"
+    );
     // The check before the operation refused the call, so it wrote no entry.
     fs::remove_file(dir.path().join(".stemma").join("calls.lock")).unwrap();
     assert!(calls(dir.path()).is_empty());

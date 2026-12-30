@@ -8,8 +8,9 @@
 //!
 //! The kinds and their fields:
 //!
-//! - `locked` (code 6): `file`, the lock file of the references, or `null` for the writer of the
-//!   operation log that lost every race for a number.
+//! - `locked` (code 6): `file`, the lock file of the references or of the call log
+//!   (`calls.lock`), or `null` for the writer of the operation log that lost every race for a
+//!   number.
 //! - `stale` (code 1): `refs`, one item per reference with `ref`, `expected`, and `found`; an item
 //!   of a hub also has `remote`, `expected_entry`, and `entry`.
 //! - `checked-out` (code 1): `branch`, `worktree`.
@@ -941,8 +942,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// A lock of the call log that stays held is `locked` with its lock file, wherever the call
-    /// log fails with code 6; every other failure of the call log keeps its code and has no cause.
+    /// A lock of the call log that stays held is `locked` with its lock file, for the check
+    /// before the operation, the entry of a read, and a prune; every other failure of the call
+    /// log keeps its code and has no cause. The count against the limits takes no lock.
     #[test]
     fn a_held_lock_of_the_call_log_is_locked_with_code_6() {
         let held = || {
@@ -951,14 +953,7 @@ pub(crate) mod tests {
                 holder: LockHolder::Running { process: None },
             }))
         };
-        let errors = [
-            Error::CallLog(held()),
-            Error::PruneCalls(held()),
-            Error::LimitCount {
-                error: held(),
-                warning: None,
-            },
-        ];
+        let errors = [Error::CallLog(held()), Error::PruneCalls(held())];
         for error in errors {
             assert_eq!(error.code(), 6, "{error}");
             assert_eq!(
@@ -967,8 +962,8 @@ pub(crate) mod tests {
                 "{error}"
             );
         }
-        // An entry that could not be written after the operation ends with 3, not with the code of
-        // the lock, so it has no cause.
+        // The entry of a change that could not be written after the operation is
+        // `CallNotRecorded`: code 3, without a cause.
         let error = Error::CallNotRecorded(held());
         assert_eq!(error.code(), 3);
         assert_eq!(error.failure_cause(), None);

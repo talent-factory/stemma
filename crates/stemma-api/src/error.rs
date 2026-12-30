@@ -332,9 +332,7 @@ impl Error {
                 cause::of_ref(error)
             }
             Self::OpLog(error) => cause::of_log(error),
-            Self::CallLog(error) | Self::PruneCalls(error) | Self::LimitCount { error, .. } => {
-                cause::of_call_log(error)
-            }
+            Self::CallLog(error) | Self::PruneCalls(error) => cause::of_call_log(error),
             Self::Purge(error) => cause::of_purge(error),
             Self::ApplyPurge(error) => cause::of_apply_purge(error),
             Self::FollowPurge(error) => cause::of_follow_purge(error),

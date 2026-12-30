@@ -210,7 +210,7 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
 | An agent opens a pull request for a branch whose lease it does not hold | Lease (ADR-004), `pr open` | Code 1 with `no-lease` |
 | An agent writes a branch whose lease another actor holds, once writes take the lease | Lease (ADR-004, rule 1, not yet built) | Code 1 with `lease-held` |
 | Two calls at the same moment | Lock of the references (ADR-008) | Code 6 with `locked` |
-| Two servers write the call log at the same moment | Lock of the call log (ADR-037) | Code 6 with `locked` after one second |
+| Two servers write the call log at the same moment | Lock of the call log (ADR-037) | Code 6 with `locked` after one second; code 3 without a cause for a change whose entry fails after the operation |
 | Another change merged first | Merge gate (ADR-019) | A merge that lands, or code 1 with `gate-conflict` or `not-checked` |
 | Many changes merge at once | Merge gate (ADR-019, ADR-025) | Code 6 with `gate-contended` |
 | Another actor pushed first | Ref update on the hub (ADR-025) | Code 1 with `stale` and `remote` |

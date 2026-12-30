@@ -237,8 +237,9 @@ impl CallWriter {
     }
 
     /// Runs one call (ADR-037, decision 5). Before the operation runs, the log is checked: damage
-    /// refuses the call with code 5, a failure of the storage with code 1, and the operation does
-    /// not run, also for a write. Then the calls of the actor are counted against the limits
+    /// refuses the call with code 5, a lock of the call log that stays held with code 6 and the
+    /// cause `locked`, a failure of the storage with code 1, and the operation does not run, also
+    /// for a write. Then the calls of the actor are counted against the limits
     /// (ADR-038, decision 2): a call over a limit writes its entry with code 6 and the line
     /// `limited`, and is refused with [`Error::Limited`] without running. Damage that the count
     /// finds in the entries of the window refuses the call as well ([`Error::LimitCount`]).

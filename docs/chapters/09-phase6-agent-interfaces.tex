@@ -466,7 +466,8 @@ und der Zwischenspeicher \type{calls-tmp/}.
 Eine Sperre, die ein beendeter Prozess liegen liess, übernimmt der nächste Schreiber
 über ihren Wächter, wie bei der Sperre der Referenzen.
 Ist die Sperre gehalten, versucht er es eine Sekunde lang;
-bleibt sie gehalten, endet ein Lesen mit Exit-Code 6 und eine Änderung mit Exit-Code 3,
+bleibt sie gehalten, endet ein Lesen mit Exit-Code 6 und der Ursachenangabe \type{locked}
+und eine Änderung mit Exit-Code 3,
 wie bei jedem Eintrag, der nach der Operation nicht geschrieben werden kann.
 Ein Leser nimmt jede unbekannte Zeile als Schaden:
 
@@ -763,8 +764,7 @@ die Empfehlungen sind keine Regeln des Kerns.
 \stopxtablenext
 \startxrow
   \startxcell \type{locked} \stopxcell \startxcell 6 \stopxcell
-  \startxcell Ein anderer Aufruf hält die Sperre der Referenzen
-    oder des Aufrufprotokolls. \stopxcell
+  \startxcell Ein anderer Aufruf hält eine Sperre. \stopxcell
   \startxcell Nach kurzer Pause einige Male erneut aufrufen, dann melden. \stopxcell
 \stopxrow
 \startxrow

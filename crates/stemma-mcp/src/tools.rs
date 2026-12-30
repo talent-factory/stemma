@@ -1423,6 +1423,20 @@ mod tests {
         assert_eq!(value["code"], json!(6), "{value}");
         assert_eq!(value["cause"]["kind"], json!("locked"), "{value}");
         assert!(value["message"].as_str().unwrap().starts_with("stemma: "));
+        // A held lock of the call log that only kept the entry from being written does not
+        // replace the cause of the operation.
+        let value = answered(Error::CallLog(CallLogError::Locked(Box::new(
+            RefError::Locked {
+                path: PathBuf::from(".stemma/calls.lock"),
+                holder: LockHolder::ThisProcess,
+            },
+        ))));
+        assert_eq!(value["code"], json!(6), "{value}");
+        assert_eq!(
+            value["cause"]["file"],
+            json!(".stemma/refs.lock"),
+            "{value}"
+        );
     }
 
     #[test]
