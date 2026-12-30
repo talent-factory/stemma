@@ -849,7 +849,7 @@ impl Listed {
 
 /// The pull requests, in the order of their openings, with the approvals of the open ones. It
 /// only reads. With a `limit`, only the newest `limit` pull requests are kept (`Keep::Last`,
-/// ADR-035, decision 8), and only their approvals are recounted.
+/// ADR-035, decision 8), and only the open ones among them have their approvals recounted.
 ///
 /// # Errors
 ///
