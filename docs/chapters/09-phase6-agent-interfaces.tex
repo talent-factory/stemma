@@ -322,9 +322,13 @@ Jedes Ergebnis ist das Objekt des Befehls mit \type{--json}.
 Ein Werkzeug, das eine Erklärung macht, schreibt seinen Eintrag, bevor es sie dem Hub sendet.
 Scheitert danach das Senden, trägt der Umschlag beides:
 das Objekt mit dem Feld \type{submission}, dessen \type{complete} falsch ist,
-und den Fehlschlag mit seinem Exit-Code 3 oder 6.
+und den Fehlschlag mit seinem Exit-Code,
+3 für einen Hub, der nicht erreichbar ist, 6 nach einem Status 429,
+sonst den Code seiner Ursache, etwa 1 für einen gesperrten Schlüssel.
 Das Modell ruft dann nicht dasselbe Werkzeug noch einmal auf, das eine zweite Erklärung machte,
-sondern \type{pr_submit}.
+sondern \type{pr_submit}, sobald der Hub erreichbar oder die Ursache behoben ist.
+Lehnt der Hub die Erklärung ab, ist die Übermittlung zu Ende,
+und ein zweites Senden hilft nicht.
 \type{pr_merge} gibt den Schlüssel des Servers nur einem Pull Request eines Hubs mit,
 denn der Befehl weist ihn für einen Pull Request des Klons ab.
 Den Schlüssel gibt der Server weiter, wo der Befehl \type{--key} nimmt;

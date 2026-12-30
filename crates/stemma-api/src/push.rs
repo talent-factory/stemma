@@ -406,7 +406,8 @@ pub fn anchor_hint(failure: &AnchorFailure) -> &'static str {
     }
 }
 
-fn anchor_json(anchor: Option<&Result<HeldAnchor, AnchorFailure>>) -> String {
+/// The anchor after a move of a hub: `null` for none sent, otherwise `held` and `error`.
+pub(crate) fn anchor_json(anchor: Option<&Result<HeldAnchor, AnchorFailure>>) -> String {
     match anchor {
         None => "null".to_owned(),
         Some(Ok(_)) => "{\"held\":true,\"error\":null}".to_owned(),

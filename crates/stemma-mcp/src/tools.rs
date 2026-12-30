@@ -962,6 +962,7 @@ impl Tool {
                 "remote",
                 "record_entry",
                 "main_followed",
+                "anchor",
                 "followed",
             ]),
             Self::PrSubmit => object(&["schema", "pull", "id", "remote", "complete", "statements"]),
@@ -1328,12 +1329,15 @@ impl Tool {
                     .remote()?
                     .ok_or_else(|| "`remote` is required".to_owned())?;
                 // The key signs in to a remote that asks for a sign-in only; without one, the
-                // request has none, so the call log names no key that the call did not use. A
-                // remote that cannot be read fails in the operation, with its code.
-                let sign_in = network::remote_list(&server.repository)
-                    .ok()
-                    .and_then(|remotes| remotes.into_iter().find(|listed| listed.name == remote))
-                    .is_some_and(|listed| listed.config.sign_in);
+                // request has none, so the call log names no key that the call did not use.
+                // If the remotes cannot be read, which another damaged remote can cause, the key
+                // goes along, so that the fetch reads the named remote itself and fails, if at
+                // all, with the cause of that remote, not with a missing key.
+                let sign_in = network::remote_list(&server.repository).map_or(true, |remotes| {
+                    remotes
+                        .iter()
+                        .any(|listed| listed.name == remote && listed.config.sign_in)
+                });
                 Request::Fetch(FetchRequest {
                     repository: server.repository.clone(),
                     actor: server.actor.clone(),
@@ -2392,33 +2396,42 @@ impl Envelope {
         }
     }
 
-    /// After a 429 of a hub to a tool that wrote its statement before it sent it: names
-    /// `pr_submit` in `limit` as the tool to call instead, and in the message, as the message of
-    /// the command names `stemma pr submit` (ADR-038, decision 8). Calling the same tool again
-    /// would make a second statement.
+    /// After a tool that wrote its statement and could not send it all: names `pr_submit` in
+    /// the message as the call to make instead of this one, as the message of the command names
+    /// `stemma pr submit`, and, after a 429 of a hub, in `limit` as `retry_tool` (ADR-038,
+    /// decision 8). Calling the same tool again would make a second statement. The decision
+    /// rests on the submission in the result, not on the code, which may be 3 when the entry of
+    /// the call could not be written; a submission that finished, whose statement the hub
+    /// refused, gets no such line, as sending it again does not help.
     fn retry_with_submit(&mut self, tool: Tool) {
-        let Some(limit) = self.limit.as_mut() else {
+        let Some(result) = &self.result else {
             return;
         };
-        if limit["scope"] != json!("hub") {
+        if self.code == 0 || result["submission"]["complete"] != json!(false) {
             return;
         }
-        limit["retry_tool"] = json!("pr_submit");
-        let pull = self
-            .result
-            .as_ref()
-            .and_then(|result| result.get("pull"))
-            .and_then(Value::as_u64);
-        let which = match (tool, pull) {
-            (_, Some(pull)) => format!("with `pull` {pull}"),
+        let which = match result.get("pull").and_then(Value::as_u64) {
+            Some(pull) => format!("with `pull` {pull}"),
             // A check belongs to no pull request: `pr_submit` sends the checks of the heads of
             // a pull request.
-            _ => "for a pull request whose head is this commit".to_owned(),
+            None => "for a pull request whose head is this commit".to_owned(),
         };
+        // Code 3 is a hub out of reach; another code keeps the cause of the failure, such as a
+        // blocked key, which the message names.
+        let mut when = if self.code == 3 {
+            "once the hub can be reached"
+        } else {
+            "once the cause in this message is fixed"
+        };
+        if let Some(limit) = self.limit.as_mut() {
+            if limit["scope"] == json!("hub") {
+                limit["retry_tool"] = json!("pr_submit");
+                when = "once `retry_after` has passed";
+            }
+        }
         self.say(format!(
             "the statement is written and counts in this clone: do not call `{}` again, which \
-             would make a second one; call the tool `pr_submit` {which} once `retry_after` has \
-             passed",
+             would make a second one; call the tool `pr_submit` {which} {when}",
             tool.name()
         ));
     }

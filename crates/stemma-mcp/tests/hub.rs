@@ -646,6 +646,53 @@ fn envelope(answer: &Value) -> Value {
     envelope
 }
 
+/// The fields that the `outputSchema` of each tool names as required in `result`, from
+/// `tools/list` of a server in `dir`.
+fn required(answers: &[Value]) -> std::collections::HashMap<String, Vec<String>> {
+    answers[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            let fields = tool["outputSchema"]["properties"]["result"]["required"]
+                .as_array()
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|field| field.as_str().unwrap().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            (tool["name"].as_str().unwrap().to_owned(), fields)
+        })
+        .collect()
+}
+
+/// Checks that the `result` of `envelope`, the answer of `tool`, has every field that the
+/// schema of the tool requires, so that a client that checks the contract takes it.
+fn fits(required: &std::collections::HashMap<String, Vec<String>>, tool: &str, envelope: &Value) {
+    for field in &required[tool] {
+        assert!(
+            envelope["result"].get(field).is_some(),
+            "{tool}: no `{field}` in {envelope}"
+        );
+    }
+}
+
+fn list_tools() -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "tools/list",
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        },
+    })
+}
+
 /// Every file below `dir`, read as bytes.
 fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut found = Vec::new();
@@ -665,6 +712,7 @@ fn push_and_fetch_answer_with_the_objects_of_json() {
     let Some(world) = World::new() else { return };
     world.feature();
     let answered = answers(&world.serve(&[
+        list_tools(),
         call(
             1,
             "push",
@@ -679,8 +727,11 @@ fn push_and_fetch_answer_with_the_objects_of_json() {
         ),
         call(4, "push", json!({ "remote": "origin", "references": [] })),
     ]));
+    let required = required(&answered);
+    let answered = &answered[1..];
     let pushed = envelope(&answered[0]);
     assert_eq!(pushed["code"], json!(0), "{pushed}");
+    fits(&required, "push", &pushed);
     let result = &pushed["result"];
     assert_eq!(result["remote"], json!("origin"));
     assert_eq!(result["pushed"], json!(true));
@@ -688,6 +739,7 @@ fn push_and_fetch_answer_with_the_objects_of_json() {
     assert_eq!(world.hub.branch("feat"), Some(world.branch("feat")));
     let fetched = envelope(&answered[1]);
     assert_eq!(fetched["code"], json!(0), "{fetched}");
+    fits(&required, "fetch", &fetched);
     assert_eq!(fetched["result"]["remote"], json!("origin"));
     // The push moved the remote reference already, so the fetch brings nothing new.
     assert_eq!(fetched["result"]["references"], json!([]), "{fetched}");
@@ -745,8 +797,7 @@ fn a_pull_request_of_a_hub_goes_through_the_tools() {
     let pull = pull.to_string();
     let answered = answers(&world.serve(&[
         call(4, "pr_submit", json!({ "pull": pull })),
-        // The hub path of `pr_merge` gets the key of the server: the gate judges the change,
-        // and does not refuse it for a missing key.
+        // The hub path of `pr_merge` gets the key of the server.
         call(5, "pr_merge", json!({ "pull": pull })),
         call(6, "pr_merge", json!({ "pull": pull, "level": 0 })),
     ]));
@@ -754,9 +805,22 @@ fn a_pull_request_of_a_hub_goes_through_the_tools() {
     assert_eq!(submitted["code"], json!(0), "{submitted}");
     assert_eq!(submitted["result"]["complete"], json!(true));
     assert_eq!(submitted["result"]["remote"], json!("origin"));
-    let merged = envelope(&answered[1]);
-    let message = merged["message"].as_str().unwrap_or_default();
-    assert!(!message.contains("--key"), "{merged}");
+    // The gate judges the change and may refuse it; the call log shows that the key of the
+    // server went along, as a pull request of a hub needs it.
+    let _merged = envelope(&answered[1]);
+    let merge = world
+        .calls()
+        .into_iter()
+        .find(|entry| entry.operation().to_string() == "pr-merge")
+        .unwrap();
+    assert!(
+        merge
+            .arguments()
+            .iter()
+            .any(|argument| argument.name() == "key" && argument.recorded().is_none()),
+        "{:?}",
+        merge.arguments()
+    );
     let level = envelope(&answered[2]);
     assert_eq!(level["code"], json!(2), "{level}");
 }
@@ -774,6 +838,11 @@ fn a_429_after_the_entry_names_pr_submit_as_the_tool_to_call() {
             json!({ "branch": "feat", "remote": "origin" }),
         ),
         call(2, "fetch", json!({ "remote": "origin" })),
+        call(
+            3,
+            "check_record",
+            json!({ "commit": "feat", "result": "pass", "remote": "origin" }),
+        ),
     ]));
     let opened = envelope(&answered[0]);
     assert_eq!(opened["code"], json!(6), "{opened}");
@@ -796,8 +865,19 @@ fn a_429_after_the_entry_names_pr_submit_as_the_tool_to_call() {
         fetched["limit"],
         json!({ "scope": "hub", "retry_after": RETRY_AFTER })
     );
+    // A check belongs to no pull request: the message names one whose head is the commit.
+    let recorded = envelope(&answered[2]);
+    assert_eq!(recorded["code"], json!(6), "{recorded}");
+    assert_eq!(recorded["limit"]["retry_tool"], json!("pr_submit"));
+    assert_eq!(recorded["result"]["submission"]["sent"], json!(false));
+    let message = recorded["message"].as_str().unwrap();
+    assert!(
+        message.contains("do not call `check_record`")
+            && message.contains("for a pull request whose head is this commit"),
+        "{message}"
+    );
     let calls = world.calls();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 3);
     for entry in &calls {
         assert_eq!(entry.code(), 6);
         assert_eq!(entry.limited(), Some(Limited::Hub));
@@ -805,10 +885,11 @@ fn a_429_after_the_entry_names_pr_submit_as_the_tool_to_call() {
     // Once the hub takes requests again, `pr_submit` sends the opening.
     world.hub.set(Mode::Serve);
     let answered =
-        answers(&world.serve(&[call(3, "pr_submit", json!({ "pull": pull.to_string() }))]));
+        answers(&world.serve(&[call(4, "pr_submit", json!({ "pull": pull.to_string() }))]));
     let submitted = envelope(&answered[0]);
     assert_eq!(submitted["code"], json!(0), "{submitted}");
-    assert_eq!(world.hub.statements(), 1);
+    // The opening and the check of its head.
+    assert_eq!(world.hub.statements(), 2);
 }
 
 #[test]

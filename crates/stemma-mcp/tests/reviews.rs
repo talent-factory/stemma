@@ -178,6 +178,53 @@ fn envelope(answer: &Value) -> Value {
     envelope
 }
 
+/// The fields that the `outputSchema` of each tool names as required in `result`, from
+/// `tools/list` of a server in `dir`.
+fn required(answers: &[Value]) -> std::collections::HashMap<String, Vec<String>> {
+    answers[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            let fields = tool["outputSchema"]["properties"]["result"]["required"]
+                .as_array()
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|field| field.as_str().unwrap().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            (tool["name"].as_str().unwrap().to_owned(), fields)
+        })
+        .collect()
+}
+
+/// Checks that the `result` of `envelope`, the answer of `tool`, has every field that the
+/// schema of the tool requires, so that a client that checks the contract takes it.
+fn fits(required: &std::collections::HashMap<String, Vec<String>>, tool: &str, envelope: &Value) {
+    for field in &required[tool] {
+        assert!(
+            envelope["result"].get(field).is_some(),
+            "{tool}: no `{field}` in {envelope}"
+        );
+    }
+}
+
+fn list_tools() -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "tools/list",
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        },
+    })
+}
+
 /// The objects of `pr list --json`, as the layer writes them.
 fn pulls(dir: &Path) -> Vec<Value> {
     pr::pr_list(dir, None)
@@ -213,6 +260,7 @@ fn a_pull_request_of_this_clone_is_opened_approved_checked_and_merged_through_th
     let path = &work(&dir);
     let main = branch(path, "main");
     let feature = branch(path, "feature");
+    let required = required(&serve(path, AGENT, &[list_tools()]));
     let opened = serve(
         path,
         AGENT,
@@ -225,6 +273,7 @@ fn a_pull_request_of_this_clone_is_opened_approved_checked_and_merged_through_th
     for (answer, listed) in opened.iter().zip(&listed) {
         let answer = envelope(answer);
         assert_eq!(answer["code"], json!(0), "{answer}");
+        fits(&required, "pr_open", &answer);
         let result = &answer["result"];
         assert_eq!(result["pull"], listed["pull"]);
         assert_eq!(result["entry"], listed["pull"]);
@@ -257,8 +306,10 @@ fn a_pull_request_of_this_clone_is_opened_approved_checked_and_merged_through_th
         assert_eq!(approved["result"][field], listed[0][field], "{field}");
     }
     assert_eq!(approved["result"]["submission"], Value::Null);
+    fits(&required, "pr_approve", &approved);
     let recorded = envelope(&reviewed[1]);
     assert_eq!(recorded["code"], json!(0), "{recorded}");
+    fits(&required, "check_record", &recorded);
     let found = checks(path).pop().unwrap();
     assert_eq!(recorded["result"]["commit"], found["commit"]);
     assert_eq!(recorded["result"]["commit"], json!(feature));
@@ -268,6 +319,7 @@ fn a_pull_request_of_this_clone_is_opened_approved_checked_and_merged_through_th
     assert_eq!(recorded["result"]["entry"], found["number"]);
     let merged = envelope(&reviewed[2]);
     assert_eq!(merged["code"], json!(0), "{merged}");
+    fits(&required, "pr_merge", &merged);
     let result = &merged["result"];
     assert_eq!(result["pull"].to_string(), pull);
     assert_eq!(result["tip"], json!(main));
@@ -285,6 +337,7 @@ fn a_pull_request_of_this_clone_is_opened_approved_checked_and_merged_through_th
     );
     let closed = envelope(&closed[0]);
     assert_eq!(closed["code"], json!(0), "{closed}");
+    fits(&required, "pr_close", &closed);
     for field in ["pull", "id", "branch", "head"] {
         assert_eq!(closed["result"][field], listed[1][field], "{field}");
     }

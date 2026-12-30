@@ -4342,8 +4342,9 @@ Das von \type{close} und \type{approve} hat \type{schema}, \type{pull}, \type{id
 \type{branch} und \type{head} wie \type{list}, dazu \type{entry}, \type{statement} (der Hash
 der Erklärung des Befehls) und \type{submission}.
 \type{submission} ist \type{null} für eine Erklärung nur dieses Klons, sonst ein Objekt mit
-\type{remote} (das Remote oder \type{null}), \type{sent} (ob die Erklärungen hinausgingen;
-\type{false} mit \type{--offline}), \type{complete} (ob die Übermittlung zu Ende kam) und
+\type{remote} (das Remote oder \type{null}), \type{sent} (ob der Hub eine Erklärung beantwortet
+hat oder die Übermittlung zu Ende kam; \type{false} mit \type{--offline} und für einen Hub,
+der nicht erreichbar war), \type{complete} (ob die Übermittlung zu Ende kam) und
 \type{statements}, den Antworten des Hubs wie bei \type{submit}.
 Scheitert die Übermittlung nach dem Eintrag, steht das Objekt auf der Standardausgabe,
 und der Befehl endet danach mit dem Exit-Code des Fehlschlags.
@@ -4352,11 +4353,16 @@ Das JSON-Objekt von \type{merge} hat die Felder \type{schema}, \type{pull}, \typ
 \type{tip} (die Spitze, auf die gemerged wurde), \type{repaired} (ob der Aufruf nur einen Merge
 festhielt, den \type{main} schon hatte), \type{attempts}, \type{remote} (das Remote eines Pull
 Requests eines Hubs, sonst \type{null}), \type{record_entry} (der Eintrag der Aufzeichnung des
-Hubs oder \type{null}), \type{main_followed} (ob das lokale \type{main} auf \type{commit} steht)
-und \type{followed}, das Nachziehen des Worktrees, der \type{main} ausgecheckt hat:
+Hubs oder \type{null}), \type{main_followed} (ob das lokale \type{main} auf \type{commit} steht),
+\type{anchor} (beim Pull Request eines Hubs der Anker danach, \type{held} und \type{error} wie bei
+\type{push --json}, sonst \type{null}) und \type{followed}, das Nachziehen des Worktrees,
+der \type{main} ausgecheckt hat:
 ein Objekt mit \type{state} (\type{no-worktree}, \type{up-to-date}, \type{done},
 \type{behind}, \type{unknown} oder \type{failed}), \type{worktree}, \type{entry} (der Eintrag
-seines Wechsels) und \type{reason}, jeweils \type{null}, wo es nichts zu nennen gibt.
+seines Wechsels), \type{snapshot} (der Eintrag, der seine Änderungen vorher sicherte)
+und \type{reason}, jeweils \type{null}, wo es nichts zu nennen gibt.
+Ein Wechsel, der gemacht ist, dessen Sicherung auf der Platte aber nicht feststeht,
+ist \type{done}: Er wird nicht wiederholt, und der Befehl endet mit Exit-Code 3.
 Ein Fehlschlag ohne Eintrag schreibt kein Objekt, mit \type{--json} aber die Zeile seiner
 \gl{cause}, wenn er eine hat.
 
@@ -6867,9 +6873,12 @@ wie ihre Befehle es vor dem Fehler schreiben.
 Die Werkzeuge der Pull Requests, der Prüfungen und des Austauschs tragen
 \type{openWorldHint}; \type{push} und \type{pr_close} zudem \type{destructiveHint}.
 Sie nehmen weder \type{--offline} noch \type{push --delete} noch \type{pr merge --level}.
-Scheitert ein Werkzeug nach seinem Eintrag, etwa beim Senden einer Erklärung,
-trägt der Umschlag das Objekt in \type{result} und den Fehlschlag mit seinem Code;
-dann ruft man \type{pr_submit} auf statt desselben Werkzeugs.
+Scheitert ein Werkzeug nach seinem Eintrag, trägt der Umschlag das Objekt in \type{result}
+und den Fehlschlag mit seinem Code.
+Kam bei \type{pr_open}, \type{pr_approve}, \type{pr_close} oder \type{check_record}
+die Übermittlung nicht zu Ende (\type{complete} ist falsch),
+nennt die Meldung \type{pr_submit} als nächsten Aufruf statt desselben Werkzeugs,
+das eine zweite Erklärung machte.
 Das Token einer Anmeldung am Hub steht in keiner Antwort und keiner Meldung (\adr{036}).
 
 \type{limit} ist eine Zahl von 1 bis 500, Standard 50, und behält dieselben Einträge wie

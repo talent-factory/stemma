@@ -37,7 +37,7 @@ use crate::cause::of_push;
 use crate::json::{json_number, json_value, quote, JSON_SCHEMA};
 use crate::list::{bound, Bounded, Keep};
 use crate::network::{connect, fetch_error, hub_address, read_public_key, NetworkError};
-use crate::push::{busy, push_failure, warn_anchor};
+use crate::push::{anchor_json, busy, push_failure, warn_anchor};
 use crate::review::{
     as_signer, branch_name, commit_of, gate_error, gate_failure, pull_error, register_of,
     register_of_hub, signer_of, ReviewError,
@@ -293,9 +293,10 @@ fn stated(entry: Entry, submitted: Option<(Delivery, Option<Error>)>) -> Stated 
 
 impl Delivery {
     /// The submission as a JSON object: `remote` (the remote, `null` if none was known), `sent`
-    /// (whether the statements went to the hub; false for `--offline` and for a submission that
-    /// could not start), `complete` (whether the submission finished), and `statements`, the
-    /// answers of the hub as `pr submit --json` writes them.
+    /// (whether the hub answered a statement, or the submission finished; false for `--offline`
+    /// and for a submission that broke off before the first answer, such as a hub out of
+    /// reach), `complete` (whether the submission finished), and `statements`, the answers of
+    /// the hub as `pr submit --json` writes them.
     #[must_use]
     pub fn json(&self) -> String {
         let (remote, sent, complete, statements) = match self {
@@ -306,7 +307,7 @@ impl Delivery {
                 finished,
             } => (
                 Some(remote),
-                true,
+                *finished || !submitted.is_empty(),
                 *finished,
                 submitted
                     .iter()
@@ -642,14 +643,17 @@ impl PrMerged {
     /// recorded a merge that `main` held already), `attempts`, `remote` (the remote of a pull
     /// request of a hub, `null` for one of this clone), `record_entry` (the record entry of the
     /// hub, `null` for a pull request of this clone and for a repair), `main_followed` (whether
-    /// the local `main` names `commit`), and `followed`: what became of the worktree that has
-    /// `main` checked out, an object with `state` (`no-worktree`, `up-to-date`, `done`, `behind`,
-    /// `unknown`, or `failed`), `worktree` (its name, or `null`), `entry` (the entry of its
-    /// switch, or `null`), and `reason` (why it stays behind or could not be looked for, or
-    /// `null`).
+    /// the local `main` names `commit`), `anchor` (for a pull request of a hub the anchor that
+    /// followed the merge, `{"held", "error"}` as `push --json` writes it, `null` for a pull
+    /// request of this clone and for a repair), and `followed`: what became of the worktree that
+    /// has `main` checked out, an object with `state` (`no-worktree`, `up-to-date`, `done`,
+    /// `behind`, `unknown`, or `failed`; `done` also for a switch that is made and whose flush is
+    /// not known), `worktree` (its name, or `null`), `entry` (the entry of its switch, or
+    /// `null`), `snapshot` (the entry that saved its changes first, or `null`), and `reason`
+    /// (why it stays behind, did not finish, or could not be looked for, or `null`).
     #[must_use]
     pub fn json(&self) -> String {
-        let (commit, tip, repaired, attempts, remote, record_entry, main_followed) =
+        let (commit, tip, repaired, attempts, remote, record_entry, main_followed, anchor) =
             match &self.merge {
                 Merge::Local(merged) => (
                     merged.commit,
@@ -659,6 +663,7 @@ impl PrMerged {
                     None,
                     None,
                     true,
+                    None,
                 ),
                 Merge::Hub { remote, merged } => (
                     merged.commit,
@@ -668,58 +673,89 @@ impl PrMerged {
                     Some(remote),
                     merged.receipt.as_ref().map(|receipt| receipt.number()),
                     merged.main_followed,
+                    merged.anchor.as_ref(),
                 ),
             };
         format!(
             "{{\"schema\":{JSON_SCHEMA},\"pull\":{},\"entry\":{},\"commit\":{},\"tip\":{},\
              \"repaired\":{repaired},\"attempts\":{attempts},\"remote\":{},\"record_entry\":{},\
-             \"main_followed\":{main_followed},\"followed\":{}}}\n",
+             \"main_followed\":{main_followed},\"anchor\":{},\"followed\":{}}}\n",
             self.number,
             self.entry,
             quote(&commit.to_string()),
             quote(&tip.to_string()),
             json_value(remote),
             json_number(record_entry),
+            anchor_json(anchor),
             followed_json(&self.followed)
         )
     }
 }
 
 /// What became of the worktree that has `main` checked out, as the field `followed` of
-/// [`PrMerged::json`].
+/// [`PrMerged::json`]. A switch that is made and whose flush is not known counts as `done`, as
+/// the command says, since it is not to be repeated; the failure of [`PrMerged::failure`] says
+/// the rest.
 fn followed_json(followed: &Result<Followed, WorktreeError>) -> String {
-    let (state, worktree, entry, reason): (&str, Option<&str>, Option<u64>, Option<String>) =
-        match followed {
-            Ok(Followed::NoWorktree) => ("no-worktree", None, None, None),
-            Ok(Followed::UpToDate { worktree }) => ("up-to-date", Some(worktree), None, None),
-            Ok(Followed::Done {
-                worktree, entry, ..
-            }) => ("done", Some(worktree), Some(entry.number()), None),
-            Ok(Followed::Behind {
-                worktree, reason, ..
-            }) => {
-                // A switch that wrote its entry names it, whether it finished or not.
-                let entry = match reason {
-                    Behind::Failed(error) => error.entry().map(Entry::number),
-                    _ => None,
-                };
-                ("behind", Some(worktree), entry, Some(reason.to_string()))
-            }
-            Ok(Followed::Unknown { damaged }) => (
-                "unknown",
-                None,
-                None,
-                Some(format!(
-                    "the state of these worktrees cannot be read: {}",
-                    damaged.join(", ")
-                )),
-            ),
-            Err(error) => ("failed", None, None, Some(error.to_string())),
-        };
+    let number = |entry: Option<&Entry>| entry.map(Entry::number);
+    let (state, worktree, entry, snapshot, reason): (
+        &str,
+        Option<&str>,
+        Option<u64>,
+        Option<u64>,
+        Option<String>,
+    ) = match followed {
+        Ok(Followed::NoWorktree) => ("no-worktree", None, None, None, None),
+        Ok(Followed::UpToDate { worktree }) => ("up-to-date", Some(worktree), None, None, None),
+        Ok(Followed::Done {
+            worktree,
+            entry,
+            snapshot,
+            ..
+        }) => (
+            "done",
+            Some(worktree),
+            Some(entry.number()),
+            number(snapshot.as_deref()),
+            None,
+        ),
+        Ok(Followed::Behind {
+            worktree,
+            reason: Behind::Failed(error),
+            ..
+        }) => (
+            if error.made() { "done" } else { "behind" },
+            Some(worktree),
+            number(error.entry()),
+            number(error.snapshot()),
+            Some(error.to_string()),
+        ),
+        Ok(Followed::Behind {
+            worktree, reason, ..
+        }) => (
+            "behind",
+            Some(worktree),
+            None,
+            None,
+            Some(reason.to_string()),
+        ),
+        Ok(Followed::Unknown { damaged }) => (
+            "unknown",
+            None,
+            None,
+            None,
+            Some(format!(
+                "the state of these worktrees cannot be read: {}",
+                damaged.join(", ")
+            )),
+        ),
+        Err(error) => ("failed", None, None, None, Some(error.to_string())),
+    };
     format!(
-        "{{\"state\":\"{state}\",\"worktree\":{},\"entry\":{},\"reason\":{}}}",
+        "{{\"state\":\"{state}\",\"worktree\":{},\"entry\":{},\"snapshot\":{},\"reason\":{}}}",
         worktree.map_or_else(|| "null".to_owned(), quote),
         json_number(entry),
+        json_number(snapshot),
         reason.map_or_else(|| "null".to_owned(), |reason| quote(&reason))
     )
 }
