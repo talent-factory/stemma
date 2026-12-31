@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Read-only check of a run made by launch.sh: is it worth driving?
+#
+# Usage: doctor.sh <env-file>
+# Exit code 0 when every check holds, 1 otherwise. Changes nothing.
+set -uo pipefail
+
+[ $# -eq 1 ] || { echo "usage: doctor.sh <env-file>" >&2; exit 2; }
+# shellcheck disable=SC1090
+. "$1" || { echo "doctor: cannot read $1" >&2; exit 1; }
+
+status=0
+ok() { echo "ok    $1"; }
+bad() { echo "FAIL  $1"; status=1; }
+
+for bin in "$STEMMA_BIN" "$STEMMA_MCP_BIN"; do
+    if [ -x "$bin" ]; then ok "binary $bin"; else bad "binary $bin is missing"; fi
+done
+
+want=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' "$REPO/Cargo.toml")
+for bin in "$STEMMA_BIN" "$STEMMA_MCP_BIN"; do
+    got=$("$bin" --version 2>/dev/null | awk '{print $2}')
+    if [ "$got" = "$want" ]; then ok "$(basename "$bin") --version is $got"
+    else bad "$(basename "$bin") --version is '$got', Cargo.toml says $want"; fi
+done
+
+newer=$(find "$REPO/crates" -name '*.rs' -newer "$STEMMA_BIN" -print -quit 2>/dev/null)
+if [ -z "$newer" ]; then ok "binaries are newer than every source under crates/"
+else bad "source $newer is newer than the binary; run launch.sh again"; fi
+
+case "$SCRATCH/" in "$REPO"/*) bad "scratch $SCRATCH lies inside the checkout" ;;
+    *) ok "scratch $SCRATCH lies outside the checkout" ;; esac
+if git -C "$SCRATCH" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    bad "scratch $SCRATCH lies in a Git work tree"
+else ok "scratch is in no Git work tree"; fi
+dir=$(dirname "$SCRATCH")
+while [ "$dir" != "/" ]; do
+    [ -e "$dir/.stemma" ] && bad "scratch lies below the Stemma repository $dir"
+    dir=$(dirname "$dir")
+done
+
+if [ -d "$WC" ]; then ok "working copy $WC exists"; else bad "working copy $WC is missing"; fi
+if [ -f "$WC/.stemma/working-copy" ]; then
+    owner=$(sed -n 's/^owner //p' "$WC/.stemma/working-copy")
+    if [ "$owner" = "$STEMMA_ACTOR" ]; then ok "the run's actor owns the working copy"
+    else bad "the working copy belongs to '$owner', not to the run's actor"; fi
+else
+    ok "working copy is not initialized yet (no .stemma)"
+fi
+
+if [ -d "$EVIDENCE" ] && [ -w "$EVIDENCE" ]; then ok "evidence directory $EVIDENCE is writable"
+else bad "evidence directory $EVIDENCE is not writable"; fi
+
+[ $status -eq 0 ] && echo "doctor: run $RUN_ID is worth driving" || echo "doctor: do not drive"
+exit $status
