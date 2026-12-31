@@ -28,6 +28,13 @@ held for longer than one second failed with code 6 but without a cause, while a 
 references gave `locked`. Two servers of parallel agents that write the call log at once are a
 case of this ADR, so `Locked` of the call log is a further source of `locked` in the table of
 decision 3, with `file` naming `calls.lock`.
+Amended on 2026-12-31 with STEMMA-492, with the approval of the author, in one point that a
+review of STEMMA-490 found: `locked` was the same for a lock that a running call holds and for a
+lock that stemma cannot tell waiting releases (one that a command on another host made, a lock
+file of another form, perhaps left from a crash, or a lock whose guard could not be taken), and
+the step of decision 8 told the agent to call again a few times in both. `locked` gets the field `retry`
+(decision 3), and the step tells the agent to report at once when it is false (decision 8). A
+new field comes without a new `schema`.
 
 ## Context
 
@@ -126,7 +133,7 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
 
    | `kind` | From | Code | Fields |
    |---|---|---|---|
-   | `locked` | `Locked` of the references, `Locked` of the call log (amended by STEMMA-490), `Contended` of the log writer | 6 | `file` (the lock file), or none for the log writer |
+   | `locked` | `Locked` of the references, `Locked` of the call log (amended by STEMMA-490), `Contended` of the log writer | 6 | `file` (the lock file), or none for the log writer; `retry` (amended by STEMMA-492) |
    | `stale` | `Stale`, `StaleHead`, `StaleWorkingCopy`, `BranchMoved` of `commit`, the `stale` answer of a hub | 1 | `refs`: one item per reference with `ref`, `expected`, `found`; for a hub also `remote`, `expected_entry`, and `entry` |
    | `checked-out` | `CheckedOut` | 1 | `branch`, `worktree` |
    | `lease-held` | `Held` of the local lease, the refusal `leased` of a hub | 1 | `branch`, `expires`; `holder` (local) or `identity` and `remote` (hub) |
@@ -147,7 +154,13 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
    hub has, so that a caller sees which of the two differed. `holder` and `owner` are the actor in
    the form of ADR-002, as the operation log writes it; `identity` is the identity of the register
    that the hub names, as an object with its kind (human or agent) and its ID (ADR-025). `expires`
-   is in seconds since the Unix epoch. The list is part of the contract: a new kind is added without
+   is in seconds since the Unix epoch. `retry` is whether stemma knows that waiting can release
+   the lock: `true` when a running process holds it (`LockHolder::Running`), also another call
+   of the same process (`LockHolder::ThisProcess`), and for the log writer; `false` for a lock of
+   another host, a lock file of another form (such as the empty one that a crash leaves), and a
+   lock whose guard could not be taken. Then stemma cannot tell whether the holder still runs, so
+   a human checks it before removing the file.
+   The list is part of the contract: a new kind is added without
    raising `schema`, as a new field is (ADR-018), and a caller that meets a kind it does not know
    acts on the code. Renaming or removing a kind or one of its fields raises `schema`. The other
    failures have no cause and stay as they are.
@@ -188,7 +201,7 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
 
    | Case | `kind` | What the agent does next |
    |---|---|---|
-   | Another call holds the lock | `locked` | Calls again after a short wait, a few times; then reports. |
+   | Another call holds the lock | `locked` | With `retry` true, calls again after a short wait, a few times; then reports. With `retry` false, reports at once (amended by STEMMA-492). |
    | A reference moved between the read and the swap | `stale` | Reads the branch (`log`), and either rebases its work onto it (`rebase`) or starts a branch of its own. |
    | Another worktree has the branch checked out | `checked-out` | Creates a branch of its own (`branch_create`) and switches to it, or reports to its human. |
    | Another actor holds the lease | `lease-held` | Does not wait and does not take over: creates a branch of its own from the tip (`branch_create`) and moves its work there (`switch`), or reports to its human. |
@@ -209,8 +222,9 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
 | Two agents in two worktrees of one repository want the same branch | One worktree per branch (ADR-009) | Code 1 with `checked-out` |
 | An agent opens a pull request for a branch whose lease it does not hold | Lease (ADR-004), `pr open` | Code 1 with `no-lease` |
 | An agent writes a branch whose lease another actor holds, once writes take the lease | Lease (ADR-004, rule 1, not yet built) | Code 1 with `lease-held` |
-| Two calls at the same moment | Lock of the references (ADR-008) | Code 6 with `locked` |
-| Two servers write the call log at the same moment | Lock of the call log (ADR-037) | Code 6 with `locked` after one second; code 3 without a cause for a change whose entry fails after the operation |
+| Two calls at the same moment | Lock of the references (ADR-008) | Code 6 with `locked` and `retry` true |
+| A lock that a command on another host made, or a lock file of another form, such as the empty one that a crash leaves | Lock of the references or of the call log (ADR-008) | Code 6 with `locked` and `retry` false |
+| Two servers write the call log at the same moment | Lock of the call log (ADR-037) | Code 6 with `locked` and `retry` true after one second; code 3 without a cause for a change whose entry fails after the operation |
 | Another change merged first | Merge gate (ADR-019) | A merge that lands, or code 1 with `gate-conflict` or `not-checked` |
 | Many changes merge at once | Merge gate (ADR-019, ADR-025) | Code 6 with `gate-contended` |
 | Another actor pushed first | Ref update on the hub (ADR-025) | Code 1 with `stale` and `remote` |

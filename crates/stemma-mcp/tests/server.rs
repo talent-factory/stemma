@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use stemma_api::{commit, log, op_log, status};
@@ -567,6 +568,8 @@ fn a_failure_with_a_cause_carries_it_in_the_envelope_as_the_line_of_the_command_
             .as_str()
             .unwrap()
             .ends_with("refs.lock"));
+        // A command on another host made the lock, which waiting does not release.
+        assert_eq!(envelope["cause"]["retry"], json!(false), "{envelope}");
         // The cause stands next to `result`, never in it: a failure has no result.
         assert!(envelope.get("result").is_none(), "{envelope}");
         assert!(envelope["message"]
@@ -579,10 +582,67 @@ fn a_failure_with_a_cause_carries_it_in_the_envelope_as_the_line_of_the_command_
     assert_eq!(codes, [6, 6]);
 }
 
+/// Holds the lock of the references as a running process does: the lock file and its guard,
+/// which the server, a process of its own, finds held.
+fn hold_the_guard(dir: &Path) -> fs::File {
+    let stemma = dir.join(".stemma");
+    fs::write(
+        stemma.join("refs.lock"),
+        format!(
+            "stemma-lock 1\nhost this-host\npid {}\ntoken 1-0-held\n",
+            std::process::id()
+        ),
+    )
+    .unwrap();
+    let guard = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(stemma.join("refs.lock.guard"))
+        .unwrap();
+    let start = Instant::now();
+    loop {
+        match guard.try_lock() {
+            Ok(()) => return guard,
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => panic!("the guard cannot be held: {error}"),
+        }
+    }
+}
+
+#[test]
+fn a_lock_that_a_running_process_holds_asks_for_a_retry() {
+    let dir = repository();
+    let guard = hold_the_guard(dir.path());
+    let output = serve(
+        dir.path(),
+        AGENT,
+        &["-C", dir.path().to_str().unwrap()],
+        &[call(1, "status", json!({}))],
+    );
+    drop(guard);
+    let answers = answers(&output);
+    let envelope = envelope(&answers[0]);
+    assert_eq!(envelope["code"], json!(6), "{envelope}");
+    assert_eq!(envelope["cause"]["kind"], json!("locked"), "{envelope}");
+    assert!(
+        envelope["cause"]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("refs.lock"),
+        "{envelope}"
+    );
+    // Waiting can release the lock, so the agent calls again.
+    assert_eq!(envelope["cause"]["retry"], json!(true), "{envelope}");
+}
+
 #[test]
 fn a_held_lock_of_the_call_log_gives_the_cause_locked_with_its_file() {
     let dir = repository();
-    // Another process holds the lock of the call log, as two servers of parallel agents meet it.
+    // A command on another host made the lock of the call log, which waiting does not release.
     fs::write(
         dir.path().join(".stemma").join("calls.lock"),
         "stemma-lock 1\nhost other-host\npid 4711\ntoken 1-0-left\n",
@@ -600,6 +660,8 @@ fn a_held_lock_of_the_call_log_gives_the_cause_locked_with_its_file() {
             .ends_with("calls.lock"),
         "{envelope}"
     );
+    // The lock names another host: waiting does not release it, so the agent reports at once.
+    assert_eq!(envelope["cause"]["retry"], json!(false), "{envelope}");
     assert!(envelope.get("result").is_none(), "{envelope}");
     assert!(
         envelope["message"]

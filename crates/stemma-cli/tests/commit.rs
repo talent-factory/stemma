@@ -493,7 +493,7 @@ fn a_held_lock_with_json_writes_only_its_cause() {
         result
             .stdout
             .starts_with(r#"{"schema":1,"cause":{"kind":"locked","file":""#)
-            && result.stdout.ends_with("refs.lock\"}}\n")
+            && result.stdout.ends_with("refs.lock\",\"retry\":false}}\n")
             && result.stdout.lines().count() == 1,
         "{}",
         result.stdout

@@ -52,7 +52,8 @@ const MAX_LIMIT: usize = 500;
 /// decision 7).
 const CODES: &str = "The answer is an envelope: `code` is the exit code of the command line \
      (0 success; 1 failure; 2 invalid arguments; 3 made, but not finished: read the message; 5 \
-     damage, do not retry; 6 a lock is held or a limit is reached, retry later), `result` the \
+     damage, do not retry; 6 a lock is held or a limit is reached, retry later, but report at \
+     once on `locked` with `retry` false), `result` the \
      object of `--json`, `message` what the command line writes to its error stream, and \
      `limit`, with code 6 only, the limit that was reached and `retry_after` in seconds. A \
      failure that has a cause carries `cause` as well, never inside `result`: its `kind` and the \
@@ -60,7 +61,11 @@ const CODES: &str = "The answer is an envelope: `code` is the exit code of the c
 
 /// The next step for each kind of cause that a tool can meet (ADR-039, decision 8):
 /// recommendations, not rules of the core. [`Tool::cause_steps`] names those of a tool.
-const LOCKED_STEP: &str = "`locked`: call again after a short wait, a few times; then report.";
+const LOCKED_STEP: &str = "`locked`: with `retry` true, another call holds the lock: call \
+     again after a short wait, a few times; then report. With `retry` false, stemma cannot tell \
+     that waiting releases it (a lock of another host, a lock file of another form, a guard that \
+     could not be taken): report to your human at once, do not call again; the holder may still \
+     run, so the human checks it before removing the file.";
 const STALE_STEP: &str = "`stale`: a reference moved between the read and the swap; for the \
      reference `working-copy`, another call saved the working copy first: call again; for a \
      branch, read it with `log`, and either rebase your work onto it with `rebase` or start a \
@@ -1021,7 +1026,7 @@ impl Tool {
                 "description": "The exit code of the command line: 0 success; 1 failure; 2 \
                                 invalid arguments; 3 made, but not finished: read the message; \
                                 5 damage, do not retry; 6 a lock is held or a limit is reached, \
-                                retry later.",
+                                retry later, but report at once on `locked` with `retry` false.",
             },
             "result": self.result_schema(),
             "message": {
@@ -2738,7 +2743,7 @@ mod tests {
         let value = envelope.value();
         assert_eq!(
             value["cause"],
-            json!({ "kind": "locked", "file": ".stemma/refs.lock" })
+            json!({ "kind": "locked", "file": ".stemma/refs.lock", "retry": true })
         );
         assert!(value.get("result").is_none(), "{value}");
         // The call changed something and its entry could not be written: the answer ends with
