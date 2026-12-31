@@ -723,17 +723,21 @@ und zählt, wird aber nicht gegen das Limit geprüft, denn er führt keine Opera
 \stopinfobox
 
 {\bf Invariante.}
-Das Urteil ist eine Funktion des Aufrufprotokolls und der Zeit $\mathit{now}$.
+Das Urteil ist eine Funktion des Aufrufprotokolls, der Limite der Policy, der Klasse des Aufrufs
+und der Zeit $\mathit{now}$.
 Ein Eintrag zählt in einem Fenster genau dann, wenn seine Zeit in $(\mathit{now}-w,
-\mathit{now}]$ liegt, er zum Akteur und zur Klasse des Limits passt
+\mathit{now}]$ liegt, er zum Akteur oder Sponsor und zur Klasse des Limits passt
 und nicht das Limit selbst ihn abgewiesen hat.
-Zwei Prozesse, die dasselbe Protokoll zur selben Zeit lesen, urteilen deshalb gleich,
-und ein Neustart ändert nichts.
-Weil das Fenster mit der Zeit nur nach rechts gleitet,
-verlässt ein Eintrag es höchstens einmal und kehrt nicht zurück.
+Zwei Prozesse, die dasselbe Protokoll mit derselben Policy zur selben Zeit lesen,
+urteilen deshalb gleich, und ein Neustart ändert nichts.
 Brechen würde die Invariante ein Zähler neben dem Protokoll, der nach einem Absturz von ihm
-abweicht, und eine Uhr, die zurückgestellt wird;
-nach ihr liegen Einträge scheinbar in der Zukunft, zählen nicht, und das Limit bremst weniger.
+abweicht.
+Solange die Uhr nur vorwärts läuft, gleitet das Fenster nur nach rechts,
+und ein Eintrag verlässt es höchstens einmal und kehrt nicht zurück.
+Diese Eigenschaft bricht eine Uhr, die zurückgestellt wird:
+Einträge, die das Fenster schon verlassen hatten, treten wieder ein,
+und neuere liegen scheinbar in der Zukunft, zählen nicht,
+bis die Zeit sie einholt, und treten dann ein, ohne dass ein Eintrag dazukam.
 
 {\bf Die Kosten der Zählung.}
 Ein Aufruf liest das Protokoll bis zum Beginn der letzten Stunde zurück,
@@ -753,21 +757,24 @@ das Limit weist also jeden Aufruf ab.
 Zum Zeitpunkt $t + w$ haben die Einträge $t_1, \dots, t_{c-a+1}$ das Fenster verlassen,
 weil es links offen ist, und höchstens $a - 1$ bleiben.
 \type{retry_after} ist damit die kürzeste Wartezeit, nach der ein Aufruf durchgeht,
-sofern kein neuer Eintrag dazukommt.
+sofern kein neuer Eintrag dazukommt, keiner eine Zeit nach $\mathit{now}$ trägt
+und die Uhr nicht zurückgestellt wird;
+sonst ist sie eine untere Schranke.
 Sie ist mindestens eine Sekunde, weil $t > \mathit{now} - w$ und die Zeiten ganze Sekunden sind.
 Nach einer Überschreitung durch gleichzeitige Aufrufe ist $c > a$,
 und der älteste Eintrag zu verlassen genügte nicht.
-Weil eine Zählung ohne neue Einträge mit der Zeit nur fallen kann,
-liegt jedes Limit nach seiner Wartezeit unter seiner Grenze und bleibt dort;
+Unter derselben Annahme kann eine Zählung mit der Zeit nur fallen;
+also liegt jedes Limit nach seiner Wartezeit unter seiner Grenze und bleibt dort;
 die längste Wartezeit ist also die kürzeste, nach der alle Limite den Aufruf zulassen,
 und das Feld \type{limit} nennt sie deshalb.
 
 {\bf Literatur.}
 Das Buch von Sedgewick und Wayne behandelt das gleitende Fenster nicht;
 das Finden des Eintrags an der Stelle $c - a + 1$ ist die Auswahl des $j$-kleinsten Elements
-aus Abschnitt 2.5 \cite[sedgewick2011algorithms].
+mit $j = c - a + 1$ aus Abschnitt 2.5 \cite[sedgewick2011algorithms],
+die ohne Sortieren im Mittel lineare Zeit braucht.
 Datar und andere zeigen, dass eine genaue Zählung in einem gleitenden Fenster Speicher braucht,
-der mit der Zahl der Einträge im Fenster wächst, und dass erst eine Näherung mit weniger
+der mit der Grösse des Fensters wächst, und dass erst eine Näherung mit weniger
 auskommt \cite[datar2002sliding].
 Stemma hält diesen Speicher nicht selbst, sondern liest ihn aus dem Aufrufprotokoll
 (\in{Tabelle}[tab:algorithms]).

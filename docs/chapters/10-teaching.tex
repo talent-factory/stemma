@@ -975,7 +975,8 @@ Warum kann die Lehrperson als Owner des Namespace die Referenzen nicht selbst zu
 
 \subsection{Phase 6}
 
-Die Übungen der Phase 6 stützen sich auf \in{Kapitel}[chap:phase6].
+Die Übungen der Phase 6 stützen sich auf \in{Kapitel}[chap:phase6];
+die Verfahren stehen in \in{Tabelle}[tab:algorithms].
 Die Übungen der DUA brauchen nur das Aufrufprotokoll und die Funktionen des Kerns,
 die es lesen, kürzen und zählen.
 Die Übungen der AISE verbinden einen Agenten über den MCP-Server \type{stemma-mcp}
@@ -988,18 +989,21 @@ Beweisen Sie, dass \type{retry_after} die kürzeste ganze Wartezeit ist,
 nach der ein Aufruf durchgeht, wenn kein neuer Eintrag dazukommt.
 Konstruieren Sie eine Folge gleichzeitiger Aufrufe, nach der die Wartezeit aus dem ältesten
 Eintrag zu kurz wäre.
-Ein festes Fenster setzt einen Zähler zu jeder vollen Minute zurück.
-Zeigen Sie, dass es in $w$ Sekunden bis zu $2a$ Aufrufe zulässt, das gleitende Fenster nicht.
+Ein festes Fenster setzt einen Zähler zu Beginn jedes Abschnitts von $w$ Sekunden zurück.
+Zeigen Sie, dass es in $w$ Sekunden bis zu $2a$ Aufrufe zulässt,
+das gleitende Fenster nicht, solange die Aufrufe nacheinander kommen.
 Was würde sich ändern, wenn das Fenster auch links geschlossen wäre?
 \item (DUA) Die Zählung sortiert die Zeiten jedes Limits und kostet $O(l\,k \log k)$.
-Senken Sie die Kosten auf $O(l\,k)$ mit der Auswahl aus Abschnitt 2.5 von Sedgewick und Wayne
-\cite[sedgewick2011algorithms], und beschreiben Sie einen Zähler mit einer Warteschlange je
-Limit, der jeden Aufruf in amortisiert konstanter Zeit beantwortet.
-Datar und andere zeigen, dass eine genaue Zählung Speicher proportional zur Zahl der Einträge
-im Fenster braucht \cite[datar2002sliding].
+Senken Sie die Kosten im Mittel auf $O(l\,k)$ mit der Auswahl aus Abschnitt 2.5 von Sedgewick
+und Wayne \cite[sedgewick2011algorithms];
+welches Verfahren der Auswahl hält die Schranke auch im schlimmsten Fall?
+Beschreiben Sie einen Zähler mit einer Warteschlange je Limit,
+der jeden Aufruf in amortisiert konstanter Zeit beantwortet.
+Datar und andere zeigen, dass eine genaue Zählung Speicher braucht, der mit der Grösse des
+Fensters wächst \cite[datar2002sliding].
 Begründen Sie, warum der Server diesen Speicher trotzdem nicht im Prozess hält:
 Was geschähe bei einem Neustart und bei zwei Servern desselben Akteurs in zwei Worktrees?
-\item (DUA) Das Kürzen des Aufrufprotokolls schreibt zuerst \type{calls-start}
+\item (DUA) Das Kürzen des Aufrufprotokolls schreibt zuerst die Spitze, dann \type{calls-start}
 und entfernt danach die älteren Einträge (\in{Abschnitt}[sec:call-log]).
 Formulieren Sie die Invariante, die ein Leser nach jedem Schritt vorfindet,
 und zeigen Sie, dass ein Absturz an jeder Stelle ein Log hinterlässt, das der Leser annimmt
@@ -1381,18 +1385,21 @@ und eine Aussage ohne Primärquelle ist als ungeprüft markiert.
 Ein Agent, der eine Entscheidung auf diese Notiz stützt, weiss so,
 welche Zahl er an der Quelle nachprüfen muss.
 
-Danach liefen sieben Entwurfsaufgaben in einer Welle nebeneinander,
-je eine für ein ADR von \adr{034} bis \adr{040}:
-die Schicht der API, die Werkzeuge, die Anmeldung, das Aufrufprotokoll, das Aufruflimit,
-die parallelen Agenten und die Agenten ohne Klon.
-Jeder Entwurf baute auf den früheren und auf der Notiz auf und nannte,
+Danach liefen sieben Entwurfsaufgaben, je eine für ein ADR von \adr{034} bis \adr{040},
+in drei Wellen:
+zuerst die Schicht der API allein,
+dann nebeneinander die Werkzeuge, die Anmeldung und das Aufrufprotokoll,
+zuletzt das Aufruflimit, die parallelen Agenten und die Agenten ohne Klon.
+Jeder Entwurf baute auf den gemergten der früheren Wellen und auf der Notiz auf und nannte,
 welche Frage er einem anderen überliess.
 Eine Aufgabe danach trug die Entwürfe in \in{Kapitel}[chap:phase6] und legte die Scheiben an.
-Angenommen hat der Mensch jedes ADR erst mit der Scheibe, die es baute;
-der Kopf des ADR nennt das Datum, die Scheibe und das, was sie gebaut hat.
+Angenommen hat der Mensch ein ADR nicht mit seinem Entwurf, sondern mit einer Scheibe,
+in der Regel der ersten, die es baute;
+\adr{040} nahm er mit der letzten Scheibe der lokalen API an,
+weil Phase~6 keine seiner Anfragen baut und das ADR das festhält.
 Ein späteres ADR ändert ein früheres nur in einzelnen, benannten Punkten:
 \adr{038} und \adr{039} ändern so Entscheidungen von \adr{034}, \adr{035} und \adr{037},
-und jedes geänderte ADR vermerkt den Punkt in seinem Kopf.
+und jedes geänderte ADR vermerkt den Punkt in seinem Text.
 
 Die Prüfschleifen der Scheiben fanden Lücken in Entscheidungen, die schon angenommen waren.
 Die Prüfung der Scheibe, die den MCP-Server einführte, fand,
@@ -1414,7 +1421,9 @@ Ein Agent, der eine Lücke in einer angenommenen Entscheidung findet,
 Am Ende der Phase prüfte ein Agent das Buch nach \type{docs/agents/book-review.md}.
 Das Buch des Hubs prüfte ein anderer Agent im Repository stemma-hub, nach dessen eigener Anleitung
 und gegen die ADRs von Stemma an dem Commit, auf den der Hub seine Abhängigkeit gesetzt hat.
-Wie nach Phase~4 fand die Prüfung dieses Buches, dass die Lehre fehlte:
+Die Prüfung dieses Buches ergänzte selbst die Sicht der Kurse auf die Phase
+und zwei Zeilen der Tabelle der Algorithmen.
+Wie nach Phase~4 fand sie aber, dass ein Teil der Lehre fehlte:
 Übungen zur Phase,
 dieser Abschnitt und das Muster der Lehre für das gleitende Fenster in \in{Kapitel}[chap:phase6].
 Die Prüfschleife jeder Scheibe fragt, ob die Scheibe richtig ist,
