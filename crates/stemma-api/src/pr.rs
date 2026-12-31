@@ -10,8 +10,9 @@
 //! receipt of the hub; a pull request of this clone only keeps the local gate. Either way the
 //! worktree that has `main` checked out is brought to the new tip afterwards (STEMMA-261).
 //!
-//! `pr list` has its JSON object ([`Listed::json`]); the other commands have their result types,
-//! and their objects come with the slice that offers their tools (ADR-035, consequences).
+//! Every command has its JSON object: [`Listed::json`] for `pr list`, [`Stated::opened_json`]
+//! for `pr open`, [`PrActed::json`] for `pr close` and `pr approve`, and [`PrMerged::json`] for
+//! `pr merge` (ADR-035, consequences; STEMMA-483).
 
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
@@ -25,25 +26,27 @@ use stemma_core::pull::{NotCounted, PullRequest, PullState, Recount};
 use stemma_core::register::Mode;
 use stemma_core::remote::{RemoteAddress, RemoteName};
 use stemma_core::repository::{
-    Behind, Followed, GateMerge, PullError, RemoteMerge, RemoteMergeError, Repository, Revision,
-    Submission, WorktreeError,
+    Behind, Followed, GateMerge, Handled, PullError, RemoteMerge, RemoteMergeError, Repository,
+    Revision, Submission, WorktreeError,
 };
 use stemma_core::signature::SshKeygen;
 use stemma_core::{Actor, AllowAll};
 use stemma_remote::HttpTransport;
 
 use crate::cause::of_push;
-use crate::json::{quote, JSON_SCHEMA};
+use crate::json::{json_number, json_value, quote, JSON_SCHEMA};
 use crate::list::{bound, Bounded, Keep};
 use crate::network::{connect, fetch_error, hub_address, read_public_key, NetworkError};
-use crate::push::{busy, push_failure, warn_anchor};
+use crate::push::{anchor_json, busy, push_failure, warn_anchor};
 use crate::review::{
     as_signer, branch_name, commit_of, gate_error, gate_failure, pull_error, register_of,
     register_of_hub, signer_of, ReviewError,
 };
 use crate::statements::{
-    hashes_of_pull, named_remote, remote_of_pull, resolve_acted_on, send, short_name, Destination,
+    hashes_of_pull, named_remote, remote_of_pull, resolve_acted_on, send, short_name,
+    submission_json, Destination,
 };
+use crate::status::conflicts_json;
 use crate::{mask_controls, open, Cause, Error};
 
 /// What became of the statement for a hub that a command made, after its entry was written.
@@ -51,6 +54,8 @@ use crate::{mask_controls, open, Cause, Error};
 pub enum Delivery {
     /// `--offline` keeps the statement in the clone for now.
     Kept {
+        /// The remote that it goes to, if a single remote has the repository of the hub.
+        remote: Option<RemoteName>,
         /// The call that sends it later, such as `` `stemma pr submit 7` ``.
         later: String,
         /// Where it goes then: `` `NAME` `` for a remote, or the repository of the hub.
@@ -202,6 +207,7 @@ pub(crate) fn submit_after(
         );
         return (
             Delivery::Kept {
+                remote: destination.remote_name().cloned(),
                 later: later.to_owned(),
                 to,
             },
@@ -283,6 +289,89 @@ fn stated(entry: Entry, submitted: Option<(Delivery, Option<Error>)>) -> Stated 
         entry,
         delivery,
         failure,
+    }
+}
+
+impl Delivery {
+    /// The submission as a JSON object: `remote` (the remote, `null` if none was known), `sent`
+    /// (whether the hub answered a statement, or the submission finished; false for `--offline`
+    /// and for a submission that broke off before the first answer, such as a hub out of
+    /// reach), `complete` (whether the submission finished), and `statements`, the answers of
+    /// the hub as `pr submit --json` writes them.
+    #[must_use]
+    pub fn json(&self) -> String {
+        let (remote, sent, complete, statements) = match self {
+            Self::Kept { remote, .. } => (remote.as_ref(), false, false, String::new()),
+            Self::Sent {
+                remote,
+                submitted,
+                finished,
+            } => (
+                Some(remote),
+                *finished || !submitted.is_empty(),
+                *finished,
+                submitted
+                    .iter()
+                    .map(submission_json)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            Self::NotSent => (None, false, false, String::new()),
+        };
+        format!(
+            "{{\"remote\":{},\"sent\":{sent},\"complete\":{complete},\"statements\":[{statements}]}}",
+            json_value(remote)
+        )
+    }
+}
+
+impl Stated {
+    /// The fields of the entry and its submission, for the object of a command: `entry` (the
+    /// number of the entry), `statement` (the hash of the statement that it made, `null` for
+    /// none), and `submission` (`null` for a statement of this clone only, otherwise
+    /// [`Delivery::json`]).
+    pub(crate) fn fields(&self) -> String {
+        format!(
+            "\"entry\":{},\"statement\":{},\"submission\":{}",
+            self.entry.number(),
+            json_value(self.entry.statement().as_ref()),
+            self.delivery
+                .as_ref()
+                .map_or_else(|| "null".to_owned(), Delivery::json)
+        )
+    }
+
+    /// The result of `pr open` as one JSON object and a newline (ADR-018): `pull` (the number of
+    /// the new pull request, which is the number of its entry), `branch`, and the fields of
+    /// [`Stated`]: `entry`, `statement` (the hash of the opening, the `id` of `pr list`), and
+    /// `submission`. A submission that did not finish is part of the object; the command ends
+    /// with its failure after it.
+    #[must_use]
+    pub fn opened_json(&self, branch: &str) -> String {
+        format!(
+            "{{\"schema\":{JSON_SCHEMA},\"pull\":{},\"branch\":{},{}}}\n",
+            self.entry.number(),
+            quote(branch),
+            self.fields()
+        )
+    }
+}
+
+impl PrActed {
+    /// The result of `pr close` or `pr approve` as one JSON object and a newline (ADR-018):
+    /// `pull`, `id`, `branch`, and `head` of the pull request, as `pr list --json` names them,
+    /// and the fields of [`Stated`]: `entry`, `statement`, and `submission`.
+    #[must_use]
+    pub fn json(&self) -> String {
+        let pull = &self.pull;
+        format!(
+            "{{\"schema\":{JSON_SCHEMA},\"pull\":{},\"id\":{},\"branch\":{},\"head\":{},{}}}\n",
+            pull.number(),
+            quote(&pull.id().to_string()),
+            quote(pull.branch().as_str()),
+            quote(&pull.head().to_string()),
+            self.stated.fields()
+        )
     }
 }
 
@@ -546,6 +635,177 @@ pub struct PrMerged {
     /// disk, or it could not be looked for. Repeating `pr merge` does not help then; `switch
     /// main` in that worktree brings it along.
     pub failure: Option<Error>,
+}
+
+impl PrMerged {
+    /// The result of `pr merge` as one JSON object and a newline (ADR-018): `pull` (its number in
+    /// this clone), `entry` (the entry `pr-merge`), `commit` (the commit that `main` names now),
+    /// `tip` (the tip of `main` that it was merged onto), `repaired` (whether the call only
+    /// recorded a merge that `main` held already), `attempts`, `remote` (the remote of a pull
+    /// request of a hub, `null` for one of this clone), `record_entry` (the record entry of the
+    /// hub, `null` for a pull request of this clone and for a repair), `main_followed` (whether
+    /// the local `main` names `commit`), `anchor` (for a pull request of a hub the anchor that
+    /// followed the merge, `{"held", "error"}` as `push --json` writes it, `null` for a pull
+    /// request of this clone and for a repair), and `followed`: what became of the worktree that
+    /// has `main` checked out, an object with `state` (`no-worktree`, `up-to-date`, `done`,
+    /// `behind`, `unknown`, or `failed`; `done` also for a switch that is made and whose flush is
+    /// not known), `worktree` (its name, or `null`), `path` (its directory, where `op restore`
+    /// of `entry` runs, or `null`), `entry` (the entry of its switch, or `null`), `snapshot` (the
+    /// entry that saved its changes first, or `null`), `handled` (for `done`: `nothing`,
+    /// `carried`, or `discarded`, what became of the changes of its working-copy commit; `null`
+    /// for a switch whose flush is not known, and for every other state), `conflicts` (each path
+    /// that the carry left as an open conflict, with `path` and `sides` as `status --json` lists
+    /// it), and `reason` (why it stays behind, did not finish, or could not be looked for, or
+    /// `null`).
+    #[must_use]
+    pub fn json(&self) -> String {
+        let (commit, tip, repaired, attempts, remote, record_entry, main_followed, anchor) =
+            match &self.merge {
+                Merge::Local(merged) => (
+                    merged.commit,
+                    merged.tip,
+                    merged.repaired,
+                    merged.attempts,
+                    None,
+                    None,
+                    true,
+                    None,
+                ),
+                Merge::Hub { remote, merged } => (
+                    merged.commit,
+                    merged.tip,
+                    merged.repaired,
+                    merged.attempts,
+                    Some(remote),
+                    merged.receipt.as_ref().map(|receipt| receipt.number()),
+                    merged.main_followed,
+                    merged.anchor.as_ref(),
+                ),
+            };
+        format!(
+            "{{\"schema\":{JSON_SCHEMA},\"pull\":{},\"entry\":{},\"commit\":{},\"tip\":{},\
+             \"repaired\":{repaired},\"attempts\":{attempts},\"remote\":{},\"record_entry\":{},\
+             \"main_followed\":{main_followed},\"anchor\":{},\"followed\":{}}}\n",
+            self.number,
+            self.entry,
+            quote(&commit.to_string()),
+            quote(&tip.to_string()),
+            json_value(remote),
+            json_number(record_entry),
+            anchor_json(anchor),
+            followed_json(&self.followed)
+        )
+    }
+}
+
+/// What became of the worktree that has `main` checked out, as the field `followed` of
+/// [`PrMerged::json`]. A switch that is made and whose flush is not known counts as `done`, as
+/// the command says, since it is not to be repeated; the failure of [`PrMerged::failure`] says
+/// the rest.
+fn followed_json(followed: &Result<Followed, WorktreeError>) -> String {
+    let number = |entry: Option<&Entry>| entry.map(Entry::number);
+    let mut shown = Shown::default();
+    let state = match followed {
+        Ok(Followed::NoWorktree) => "no-worktree",
+        Ok(Followed::UpToDate { worktree }) => {
+            shown.worktree = Some(worktree);
+            "up-to-date"
+        }
+        Ok(Followed::Done {
+            worktree,
+            path,
+            entry,
+            snapshot,
+            handled,
+        }) => {
+            shown.worktree = Some(worktree);
+            shown.path = Some(path);
+            shown.entry = Some(entry.number());
+            shown.snapshot = number(snapshot.as_deref());
+            shown.handled = Some(handled);
+            "done"
+        }
+        Ok(Followed::Behind {
+            worktree,
+            path,
+            reason,
+        }) => {
+            shown.worktree = Some(worktree);
+            shown.path = Some(path);
+            shown.reason = Some(reason.to_string());
+            match reason {
+                Behind::Failed(error) => {
+                    shown.entry = number(error.entry());
+                    shown.snapshot = number(error.snapshot());
+                    if error.made() {
+                        "done"
+                    } else {
+                        "behind"
+                    }
+                }
+                _ => "behind",
+            }
+        }
+        Ok(Followed::Unknown { damaged }) => {
+            shown.reason = Some(format!(
+                "the state of these worktrees cannot be read: {}",
+                damaged.join(", ")
+            ));
+            "unknown"
+        }
+        Err(error) => {
+            shown.reason = Some(error.to_string());
+            "failed"
+        }
+    };
+    let (handled, conflicts) = match shown.handled {
+        None => ("null".to_owned(), conflicts_json(&[])),
+        Some(Handled::Nothing) => (quote("nothing"), conflicts_json(&[])),
+        Some(Handled::Discarded) => (quote("discarded"), conflicts_json(&[])),
+        Some(Handled::Carried { conflicts }) => (quote("carried"), conflicts_json(conflicts)),
+    };
+    format!(
+        "{{\"state\":\"{state}\",\"worktree\":{},\"path\":{},\"entry\":{},\"snapshot\":{},\
+         \"handled\":{handled},\"conflicts\":{conflicts},\"reason\":{}}}",
+        shown.worktree.map_or_else(|| "null".to_owned(), quote),
+        shown.path.map_or_else(
+            || "null".to_owned(),
+            |path| quote(&path.display().to_string())
+        ),
+        json_number(shown.entry),
+        json_number(shown.snapshot),
+        shown
+            .reason
+            .map_or_else(|| "null".to_owned(), |reason| quote(&reason))
+    )
+}
+
+/// The fields of [`followed_json`] that a state has; `None` where it has nothing to name.
+#[derive(Default)]
+struct Shown<'a> {
+    worktree: Option<&'a str>,
+    path: Option<&'a Path>,
+    entry: Option<u64>,
+    snapshot: Option<u64>,
+    handled: Option<&'a Handled>,
+    reason: Option<String>,
+}
+
+/// Whether the pull request `pull` lands on `main` of a hub: whether its opening names the
+/// repository of a hub. The MCP server passes its key to `pr merge` only then, as the command
+/// refuses `--key` for a pull request of this clone (ADR-035, decision 2).
+///
+/// # Errors
+///
+/// A repository that cannot be opened, and a pull request that is not found.
+pub fn lands_on_hub(
+    repository: &Path,
+    pull: &str,
+    remote: Option<&RemoteName>,
+) -> Result<bool, Error> {
+    let repository = open(repository)?;
+    let pull = resolve_acted_on(&repository, pull, remote)?;
+    Ok(pull.repository().is_some())
 }
 
 /// Merges a pull request through the gate, and then brings the worktree that has `main` checked

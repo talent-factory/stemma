@@ -5,27 +5,34 @@
 //! call whose arguments do not match its tool writes its entry with code 2 and no argument, and
 //! every other call writes its entry after the operation, before the answer.
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 use stemma_api::anchor::Anchor;
-use stemma_api::calls::{Arguments, Recorded};
+use stemma_api::calls::{act_arguments, Arguments, Failed, Recorded};
+use stemma_api::check::CheckRecordRequest;
 use stemma_api::commit::{self, CommitRequest};
+use stemma_api::error::LimitMet;
 use stemma_api::lease::{self, LeaseShowRequest};
 use stemma_api::list::{bound as bound_list, Bounded, Keep};
 use stemma_api::log::{self, Log, LogRequest};
+use stemma_api::network::FetchRequest;
 use stemma_api::op_log::{self, OpLog, OpLogRequest};
-use stemma_api::statements::{self, PrShowRequest, PrShown};
+use stemma_api::pr::{PrActRequest, PrMergeRequest, PrOpenRequest, Submitting};
+use stemma_api::push::{self, PushRequest};
+use stemma_api::statements::{self, PrShowRequest, PrShown, PrSubmitRequest};
 use stemma_api::status::{self, StatusRequest};
 use stemma_api::switch::{self as switching, MergeRequest, RebaseRequest, SwitchRequest};
 use stemma_api::track::{self, DiffRequest, TrackRequest};
 use stemma_api::verify::{self, VerifyRequest};
 use stemma_api::{branch, check, network, pr, tag, worktree, Answer, Error, TakenOver};
 use stemma_core::object::ObjectId;
+use stemma_core::oplog::CheckResult;
 use stemma_core::refs::BranchName;
 use stemma_core::remote::RemoteName;
 use stemma_core::repository::{
@@ -76,6 +83,55 @@ const NOT_OWNER_STEP: &str = "`not-owner`: stop and report to your human; never 
 const CHECKED_OUT_STEP: &str = "`checked-out`: another worktree has the branch checked out; \
      create a branch of your own with `branch_create` and switch to it, or report to your human.";
 
+/// `no-lease`, for `pr_open`.
+const STEP_NO_LEASE: &str = "`no-lease`: you hold no valid lease of the branch: report to your \
+     human, who takes the lease or opens the pull request; a branch of your own does not help, as \
+     it has no lease either.";
+/// `gate-conflict`, for `pr_merge`.
+const STEP_GATE_CONFLICT: &str = "`gate-conflict`: another change merged first, and the merge \
+     onto `main` is not clean: rebase your branch onto `main` and resolve the conflict; then, \
+     while you hold a valid lease (`lease_show`), close this pull request (`pr_close`) and open a \
+     new one for the new head (`pr_open`); without a lease, report to your human, as a closed \
+     pull request cannot be opened again.";
+/// `not-checked`, for `pr_merge`.
+const STEP_NOT_CHECKED: &str = "`not-checked`: another change merged first, and the checks no \
+     longer count for the new tip: ask an actor that is independent of the change, or your \
+     human, for the checks on it, and call `pr_merge` again once they are recorded; a check that \
+     you record yourself does not count at the levels 2 and 3.";
+/// `pull-moved`, for `pr_merge`.
+const STEP_PULL_MOVED: &str = "`pull-moved`: the branch moved after the opening: as for \
+     `gate-conflict`, close and open again while you hold a valid lease, and report otherwise.";
+/// `gate-contended`, for `pr_merge`.
+const STEP_GATE_CONTENDED: &str =
+    "`gate-contended`: too many changes merged at once: call `pr_merge` again later.";
+/// `stale` with `remote`, for `push`.
+const STEP_STALE_REMOTE: &str = "`stale` with `remote`: the hub has a newer state of the \
+     reference: call `fetch`, rebase onto the fetched branch, and push again.";
+/// `stale` with `remote`, for `pr_merge`, which fetches and tries again itself.
+const STEP_STALE_MERGE: &str = "`stale` with `remote`: `main` on the hub kept moving while the \
+     merge tried again: call `pr_merge` again later; do not push your branch, which would give \
+     the pull request a new head.";
+/// `lease-held` with `remote`, for `push`.
+const STEP_LEASE_HELD_REMOTE: &str = "`lease-held` with `remote`: another actor writes the \
+     branch on the hub: do not wait and do not take over; create a branch of your own from the \
+     tip and move your work there, or report to your human.";
+
+/// What the description of a tool that makes a statement says about a failure after its entry
+/// (ADR-035, decision 2; ADR-038, decision 8).
+const STATEMENT_STEPS: &str = "The statement is written into the clone, and counts there, \
+     before it is sent to the hub: after code 3, or code 6 with `retry_tool` in `limit`, do not \
+     call this tool again, which would make a second statement; call `pr_submit` for the pull \
+     request once the hub can be reached (after `retry_after`), which sends what the hub did not \
+     take.";
+
+/// [`STATEMENT_STEPS`] for `check_record`: a check belongs to no pull request, and only
+/// `pr_submit` of a pull request whose head is the commit sends it (ADR-038, decision 8).
+const CHECK_STEPS: &str = "The check is written into the clone, and counts there, before it \
+     is sent to the hub: after code 3, or code 6 with `retry_tool` in `limit`, do not call this \
+     tool again, which would make a second check; call `pr_submit` for a pull request whose \
+     head is this commit, if one exists, once the hub can be reached (after `retry_after`); only \
+     such a call sends the check.";
+
 /// A tool of the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -119,11 +175,27 @@ pub enum Tool {
     Merge,
     /// `rebase`: replays the commits of the current branch on a target.
     Rebase,
+    /// `pr_open`: opens a pull request.
+    PrOpen,
+    /// `pr_approve`: approves the head of a pull request.
+    PrApprove,
+    /// `pr_close`: ends a pull request without a merge.
+    PrClose,
+    /// `pr_merge`: merges a pull request through the gate.
+    PrMerge,
+    /// `pr_submit`: sends the statements of a pull request to its hub.
+    PrSubmit,
+    /// `check_record`: records the result of a check run.
+    CheckRecord,
+    /// `fetch`: brings the state of a hub.
+    Fetch,
+    /// `push`: moves references on a hub.
+    Push,
 }
 
 impl Tool {
     /// Every tool, in the order of the list: the groups of ADR-035, decision 3.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 28] = [
         Self::Log,
         Self::OpLog,
         Self::OpVerify,
@@ -144,6 +216,14 @@ impl Tool {
         Self::BranchCreate,
         Self::Merge,
         Self::Rebase,
+        Self::PrOpen,
+        Self::PrApprove,
+        Self::PrClose,
+        Self::PrMerge,
+        Self::PrSubmit,
+        Self::CheckRecord,
+        Self::Fetch,
+        Self::Push,
     ];
 
     /// The name of the tool: the command in snake case (ADR-035, decision 1).
@@ -170,6 +250,14 @@ impl Tool {
             Self::BranchCreate => "branch_create",
             Self::Merge => "merge",
             Self::Rebase => "rebase",
+            Self::PrOpen => "pr_open",
+            Self::PrApprove => "pr_approve",
+            Self::PrClose => "pr_close",
+            Self::PrMerge => "pr_merge",
+            Self::PrSubmit => "pr_submit",
+            Self::CheckRecord => "check_record",
+            Self::Fetch => "fetch",
+            Self::Push => "push",
         }
     }
 
@@ -196,6 +284,14 @@ impl Tool {
             Self::BranchCreate => branch::BranchRequest::OPERATION,
             Self::Merge => MergeRequest::OPERATION,
             Self::Rebase => RebaseRequest::OPERATION,
+            Self::PrOpen => PrOpenRequest::OPERATION,
+            Self::PrApprove => PrApproveCall::OPERATION,
+            Self::PrClose => PrCloseCall::OPERATION,
+            Self::PrMerge => PrMergeRequest::OPERATION,
+            Self::PrSubmit => PrSubmitRequest::OPERATION,
+            Self::CheckRecord => CheckRecordRequest::OPERATION,
+            Self::Fetch => FetchRequest::OPERATION,
+            Self::Push => PushRequest::OPERATION,
         }
     }
 
@@ -225,7 +321,15 @@ impl Tool {
             | Self::Switch
             | Self::BranchCreate
             | Self::Merge
-            | Self::Rebase => false,
+            | Self::Rebase
+            | Self::PrOpen
+            | Self::PrApprove
+            | Self::PrClose
+            | Self::PrMerge
+            | Self::PrSubmit
+            | Self::CheckRecord
+            | Self::Fetch
+            | Self::Push => false,
         }
     }
 
@@ -244,9 +348,44 @@ impl Tool {
         )
     }
 
-    /// `openWorldHint`: whether the tool may speak to a hub.
+    /// `openWorldHint`: whether the tool may speak to a hub (ADR-035, decision 3).
     fn open_world(self) -> bool {
-        matches!(self, Self::PrShow)
+        matches!(
+            self,
+            Self::PrShow
+                | Self::PrOpen
+                | Self::PrApprove
+                | Self::PrClose
+                | Self::PrMerge
+                | Self::PrSubmit
+                | Self::CheckRecord
+                | Self::Fetch
+                | Self::Push
+        )
+    }
+
+    /// Whether every call of the tool signs with the key of the server, so that a server started
+    /// without `--key` does not offer it: `push` (ADR-035, decision 2). `pr_merge` and `fetch`
+    /// use the key for a hub or a sign-in only, and stay offered.
+    #[must_use]
+    pub fn needs_key(self) -> bool {
+        matches!(self, Self::Push)
+    }
+
+    /// `destructiveHint` of a tool that is not read-only: `push` may move a branch on the hub to
+    /// a commit that does not descend from the old one, and `pr_close` ends a pull request for
+    /// good (ADR-035, decision 3). Every other tool removes nothing.
+    fn destructive(self) -> bool {
+        matches!(self, Self::Push | Self::PrClose)
+    }
+
+    /// Whether the tool makes a statement that goes to a hub after its entry, so that `pr_submit`
+    /// sends it when the hub did not take it (ADR-038, decision 8).
+    fn makes_statement(self) -> bool {
+        matches!(
+            self,
+            Self::PrOpen | Self::PrApprove | Self::PrClose | Self::CheckRecord
+        )
     }
 
     fn title(self) -> &'static str {
@@ -271,6 +410,14 @@ impl Tool {
             Self::BranchCreate => "Create a branch",
             Self::Merge => "Merge a branch",
             Self::Rebase => "Rebase",
+            Self::PrOpen => "Open a pull request",
+            Self::PrApprove => "Approve a pull request",
+            Self::PrClose => "Close a pull request",
+            Self::PrMerge => "Merge a pull request",
+            Self::PrSubmit => "Submit the statements of a pull request",
+            Self::CheckRecord => "Record a check result",
+            Self::Fetch => "Fetch from a remote",
+            Self::Push => "Push to a remote",
         }
     }
 
@@ -403,6 +550,53 @@ impl Tool {
                  `remote`, the hub of that remote is read as well, with the key of the server; \
                  nothing is written."
             }
+            Self::PrOpen => {
+                "Opens a pull request that would merge `branch` into `main`, as `stemma pr open \
+                 --json`, signed with the key of the server. Its tip at this moment is the head; \
+                 a later commit needs a new pull request. With `remote`, the opening is made for \
+                 the hub of that remote and sent to it at once."
+            }
+            Self::PrApprove => {
+                "Approves the head of the open pull request `pull`, as `stemma pr approve \
+                 --json`, signed with the key of the server. A pull request of a hub is approved \
+                 for that hub, and its statements are sent to it."
+            }
+            Self::PrClose => {
+                "Ends the open pull request `pull` without a merge, as `stemma pr close --json`, \
+                 signed with the key of the server. A closed pull request cannot be opened \
+                 again: the next one needs a new head. A pull request of a hub is closed there \
+                 as well."
+            }
+            Self::PrMerge => {
+                "Merges the open pull request `pull` into `main` through the merge gate, at the \
+                 strictest level 3 for a pull request of this clone, and brings the worktree \
+                 that has `main` checked out along, as `stemma pr merge --json`. A pull request \
+                 of a hub lands on `main` of that hub first, signed with the key of the server."
+            }
+            Self::PrSubmit => {
+                "Sends every statement of the pull request `pull` to its hub, as `stemma pr \
+                 submit --json`: the call after a tool that made a statement and could not send \
+                 it. It writes nothing into the clone; a hub that refuses a statement is a \
+                 failure, with its answer in `statements`."
+            }
+            Self::CheckRecord => {
+                "Records the result of a check run, `pass` or `fail`, for `commit`, as `stemma \
+                 check record --json`, signed with the key of the server. `base` is the tip of \
+                 `main` that the commit was merged onto for the run. A check that you record for \
+                 your own change does not count at the levels 2 and 3 of the gate."
+            }
+            Self::Fetch => {
+                "Brings the state of the hub of `remote`: moves its remote references \
+                 (`remotes/<remote>/...`) with one entry, as `stemma fetch --json`. No local \
+                 branch moves."
+            }
+            Self::Push => {
+                "Moves the `references` on the hub of `remote` to their values in this clone, as \
+                 `stemma push --json`, with a ref update signed with the key of the server. It \
+                 may move a branch on the hub to a commit that does not descend from the old \
+                 one. A reference is `heads/NAME`, `tags/NAME`, or a NAME that only a branch or \
+                 only a tag has."
+            }
         }
     }
 
@@ -413,6 +607,11 @@ impl Tool {
             "maximum": MAX_LIMIT,
             "default": DEFAULT_LIMIT,
             "description": "The number of items at most.",
+        });
+        let pull = json!({
+            "type": "string",
+            "description": "The number of the pull request in this clone, or a prefix of the hash \
+                            of its opening.",
         });
         let properties = match self {
             Self::Log => json!({
@@ -531,14 +730,81 @@ impl Tool {
                 },
             }),
             Self::PrShow => json!({
-                "pull": {
-                    "type": "string",
-                    "description": "The number of the pull request in this clone, or a prefix \
-                                    of the hash of its opening.",
-                },
+                "pull": pull.clone(),
                 "remote": {
                     "type": "string",
                     "description": "The remote whose hub is read as well.",
+                },
+            }),
+            Self::PrOpen => json!({
+                "branch": {
+                    "type": "string",
+                    "description": "The branch to merge; its tip at this moment is the head.",
+                },
+                "reviewers": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The reviewers, as actor lines of the register.",
+                },
+                "repairs": {
+                    "type": "string",
+                    "description": "A commit that the pull request repairs: a commit ID, a \
+                                    branch, a tag, or a remote reference.",
+                },
+                "remote": {
+                    "type": "string",
+                    "description": "The remote whose hub the pull request is opened for.",
+                },
+            }),
+            Self::PrApprove | Self::PrClose | Self::PrSubmit => json!({
+                "pull": pull.clone(),
+                "remote": {
+                    "type": "string",
+                    "description": "The remote of the hub, to pick among the remotes that have \
+                                    the repository that the opening names.",
+                },
+            }),
+            Self::PrMerge => json!({
+                "pull": pull.clone(),
+                "remote": {
+                    "type": "string",
+                    "description": "The remote whose hub a pull request of a hub lands on, to \
+                                    pick among the remotes that have its repository.",
+                },
+            }),
+            Self::CheckRecord => json!({
+                "commit": {
+                    "type": "string",
+                    "description": "The commit that was tested: a commit ID, a branch, a tag, or \
+                                    a remote reference.",
+                },
+                "result": {
+                    "type": "string",
+                    "enum": ["pass", "fail"],
+                    "description": "The result of the run.",
+                },
+                "base": {
+                    "type": "string",
+                    "description": "The tip of `main` that the commit was merged onto for the \
+                                    run; without it, the commit was tested as it is.",
+                },
+                "remote": {
+                    "type": "string",
+                    "description": "The remote whose hub the result is recorded for.",
+                },
+            }),
+            Self::Fetch => json!({
+                "remote": { "type": "string", "description": "The remote." },
+            }),
+            Self::Push => json!({
+                "remote": { "type": "string", "description": "The remote." },
+                "references": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 1,
+                    "description": "The references to push at their values in this clone: \
+                                    `heads/NAME`, `tags/NAME`, or a NAME that only a branch or \
+                                    only a tag has.",
                 },
             }),
         };
@@ -548,7 +814,13 @@ impl Tool {
             Self::Switch | Self::BranchCreate => &["name"],
             Self::Merge => &["branch"],
             Self::Rebase => &["target"],
-            Self::PrShow => &["pull"],
+            Self::PrShow | Self::PrApprove | Self::PrClose | Self::PrMerge | Self::PrSubmit => {
+                &["pull"]
+            }
+            Self::PrOpen => &["branch"],
+            Self::CheckRecord => &["commit", "result"],
+            Self::Fetch => &["remote"],
+            Self::Push => &["remote", "references"],
             Self::LeaseShow => &["branch"],
             Self::DiffCommits => &["commits"],
             _ => &[],
@@ -683,6 +955,60 @@ impl Tool {
                 "remote",
                 "statements",
             ]),
+            Self::PrOpen => object(&[
+                "schema",
+                "pull",
+                "branch",
+                "entry",
+                "statement",
+                "submission",
+            ]),
+            Self::PrApprove | Self::PrClose => object(&[
+                "schema",
+                "pull",
+                "id",
+                "branch",
+                "head",
+                "entry",
+                "statement",
+                "submission",
+            ]),
+            Self::PrMerge => object(&[
+                "schema",
+                "pull",
+                "entry",
+                "commit",
+                "tip",
+                "repaired",
+                "attempts",
+                "remote",
+                "record_entry",
+                "main_followed",
+                "anchor",
+                "followed",
+            ]),
+            Self::PrSubmit => object(&["schema", "pull", "id", "remote", "complete", "statements"]),
+            Self::CheckRecord => object(&[
+                "schema",
+                "commit",
+                "result",
+                "base",
+                "entry",
+                "statement",
+                "submission",
+            ]),
+            Self::Fetch => object(&["schema", "remote", "entry", "references"]),
+            Self::Push => object(&[
+                "schema",
+                "remote",
+                "pushed",
+                "record_entry",
+                "entry",
+                "commits",
+                "objects",
+                "references",
+                "anchor",
+            ]),
         }
     }
 
@@ -722,13 +1048,15 @@ impl Tool {
                             `sponsor`, or `hub`; `class` (`calls` or `writes`), `allowed`, and \
                             `window` in seconds name a limit of this server; `retry_after` is \
                             the wait in seconds before a call can pass, absent if a hub named \
-                            none.",
+                            none; `retry_tool`, after a 429 of a hub to a tool that wrote its \
+                            statement first, the tool to call instead of this one.",
             "properties": {
                 "scope": { "type": "string", "enum": ["actor", "sponsor", "hub"] },
                 "class": { "type": "string", "enum": ["calls", "writes"] },
                 "allowed": { "type": "integer", "minimum": 1 },
                 "window": { "type": "integer", "enum": [60, 3600] },
                 "retry_after": { "type": "integer", "minimum": 0 },
+                "retry_tool": { "type": "string", "enum": ["pr_submit"] },
             },
             "required": ["scope"],
         });
@@ -758,6 +1086,19 @@ impl Tool {
                 CHECKED_OUT_STEP,
             ],
             Self::BranchCreate => &[LOCKED_STEP, STALE_CREATE_STEP],
+            Self::PrOpen => &[LOCKED_STEP, STEP_NO_LEASE],
+            Self::PrMerge => &[
+                LOCKED_STEP,
+                STEP_GATE_CONFLICT,
+                STEP_NOT_CHECKED,
+                STEP_PULL_MOVED,
+                STEP_GATE_CONTENDED,
+                STEP_STALE_MERGE,
+            ],
+            Self::Push => &[LOCKED_STEP, STEP_STALE_REMOTE, STEP_LEASE_HELD_REMOTE],
+            Self::PrApprove | Self::PrClose | Self::PrSubmit | Self::CheckRecord | Self::Fetch => {
+                &[LOCKED_STEP]
+            }
             _ if self.read_only() => &[LOCKED_STEP, STALE_READ_STEP, NOT_OWNER_STEP],
             _ => &[LOCKED_STEP, STALE_STEP, NOT_OWNER_STEP],
         };
@@ -773,19 +1114,21 @@ impl Tool {
             "openWorldHint": self.open_world(),
         });
         if !self.read_only() {
-            // No tool of this list removes anything: every earlier state stays in the store and
-            // the operation log (ADR-035, decision 3).
-            annotations["destructiveHint"] = json!(false);
+            // Only `push` and `pr_close` take something back that cannot be had again; the local
+            // tools keep every earlier state in the store and the operation log (ADR-035,
+            // decision 3).
+            annotations["destructiveHint"] = json!(self.destructive());
         }
-        // Every tool can meet `locked` at the lock of the call log, and `CODES` names the step for
-        // code 6. A tool that takes a snapshot or moves a reference meets the other kinds of
-        // `cause_steps` as well, so its description names the step for each kind (ADR-039,
-        // decision 8).
-        let description = if self.read_only() {
-            format!("{} {CODES}", self.summary())
-        } else {
-            format!("{} {CODES} {}", self.summary(), self.cause_steps())
-        };
+        // A tool that writes can fail with a cause; its description names the steps.
+        let mut description = format!("{} {CODES}", self.summary());
+        if !self.read_only() {
+            description = format!("{description} {}", self.cause_steps());
+        }
+        if self == Self::CheckRecord {
+            description = format!("{description} {CHECK_STEPS}");
+        } else if self.makes_statement() {
+            description = format!("{description} {STATEMENT_STEPS}");
+        }
         json!({
             "name": self.name(),
             "title": self.title(),
@@ -954,6 +1297,87 @@ impl Tool {
                     remote,
                 })
             }
+            Self::PrOpen => Request::PrOpen(PrOpenRequest {
+                repository: server.repository.clone(),
+                actor: server.actor.clone(),
+                key: server.key.clone(),
+                branch: given.required_text("branch")?,
+                reviewers: given.texts("reviewers")?,
+                repairs: given.optional_revision("repairs")?,
+                submitting: given.submitting()?,
+            }),
+            Self::PrApprove => Request::PrApprove(PrApproveCall(given.act(server)?)),
+            Self::PrClose => Request::PrClose(PrCloseCall(given.act(server)?)),
+            Self::PrMerge => Request::PrMerge(KeyedCall::new(
+                PrMergeRequest {
+                    repository: server.repository.clone(),
+                    actor: server.actor.clone(),
+                    pull: given.required_text("pull")?,
+                    // The default level 3 holds for a pull request of a clone (decision 2).
+                    level: None,
+                    remote: given.remote()?,
+                    key: None,
+                },
+                server,
+            )),
+            Self::PrSubmit => Request::PrSubmit(PrSubmitRequest {
+                repository: server.repository.clone(),
+                actor: server.actor.clone(),
+                key: server.key.clone(),
+                pull: given.required_text("pull")?,
+                remote: given.remote()?,
+            }),
+            Self::CheckRecord => Request::CheckRecord(CheckRecordRequest {
+                repository: server.repository.clone(),
+                actor: server.actor.clone(),
+                key: server.key.clone(),
+                commit: given.revision("commit")?,
+                result: match given.required_text("result")?.as_str() {
+                    "pass" => CheckResult::Pass,
+                    "fail" => CheckResult::Fail,
+                    other => return Err(format!("`result` is `pass` or `fail`, not `{other}`")),
+                },
+                base: given.optional_revision("base")?,
+                submitting: given.submitting()?,
+            }),
+            Self::Fetch => Request::Fetch(KeyedCall::new(
+                FetchRequest {
+                    repository: server.repository.clone(),
+                    actor: server.actor.clone(),
+                    remote: given
+                        .remote()?
+                        .ok_or_else(|| "`remote` is required".to_owned())?,
+                    key: None,
+                },
+                server,
+            )),
+            Self::Push => {
+                let remote = given
+                    .remote()?
+                    .ok_or_else(|| "`remote` is required".to_owned())?;
+                if !given.0.contains_key("references") {
+                    return Err("`references` is required".to_owned());
+                }
+                let references = given.texts("references")?;
+                if references.is_empty() {
+                    return Err("`references` names at least one reference".to_owned());
+                }
+                // `push` is offered only by a server with a key (`Tool::needs_key`); a call that
+                // reaches this point without one is a fault of the program.
+                let key = server
+                    .key
+                    .clone()
+                    .ok_or_else(|| "the server was started without `--key`".to_owned())?;
+                Request::Push(PushRequest {
+                    repository: server.repository.clone(),
+                    actor: server.actor.clone(),
+                    key,
+                    remote,
+                    references,
+                    // `push --delete` is left out (ADR-035, decision 2).
+                    delete: Vec::new(),
+                })
+            }
         };
         given.finish()?;
         Ok(request)
@@ -1031,6 +1455,35 @@ impl Given {
             })
         };
         Ok([id(old)?, id(new)?])
+    }
+
+    /// `remote` as a remote name, or `None` without it.
+    fn remote(&mut self) -> Result<Option<RemoteName>, String> {
+        self.text("remote")?
+            .map(|name| {
+                RemoteName::try_new(&name)
+                    .map_err(|error| format!("`remote` is not a remote name: {error}"))
+            })
+            .transpose()
+    }
+
+    /// Where the statement of a tool goes: `remote`, and never `--offline` (ADR-035, decision 2).
+    fn submitting(&mut self) -> Result<Submitting, String> {
+        Ok(Submitting {
+            remote: self.remote()?,
+            offline: false,
+        })
+    }
+
+    /// The request of `pr_approve` and `pr_close`, with the key of the server.
+    fn act(&mut self, server: &Server) -> Result<PrActRequest, String> {
+        Ok(PrActRequest {
+            repository: server.repository.clone(),
+            actor: server.actor.clone(),
+            key: server.key.clone(),
+            pull: self.required_text("pull")?,
+            submitting: self.submitting()?,
+        })
     }
 
     fn required_text(&mut self, name: &str) -> Result<String, String> {
@@ -1427,6 +1880,151 @@ impl DiffWorkingCopyCall {
     }
 }
 
+/// `pr_approve` and `pr_close`: one request of the layer for two operations, which the call log
+/// names apart.
+macro_rules! act_call {
+    ($(#[$doc:meta])* $name:ident, $operation:literal) => {
+        $(#[$doc])*
+        #[derive(Debug)]
+        struct $name(PrActRequest);
+
+        impl Recorded for $name {
+            const OPERATION: &'static str = $operation;
+
+            fn arguments(&self, arguments: &mut Arguments) {
+                act_arguments(&self.0, arguments);
+            }
+        }
+    };
+}
+
+act_call!(
+    /// `pr_approve`: approves the head of a pull request.
+    PrApproveCall,
+    "pr-approve"
+);
+act_call!(
+    /// `pr_close`: ends a pull request without a merge.
+    PrCloseCall,
+    "pr-close"
+);
+
+/// A request of the layer that takes the key of the server only where the operation uses it.
+trait TakesKey: Recorded + Clone {
+    fn with_key(&self, key: Option<PathBuf>) -> Self;
+}
+
+impl TakesKey for PrMergeRequest {
+    fn with_key(&self, key: Option<PathBuf>) -> Self {
+        Self {
+            key,
+            ..self.clone()
+        }
+    }
+}
+
+impl TakesKey for FetchRequest {
+    fn with_key(&self, key: Option<PathBuf>) -> Self {
+        Self {
+            key,
+            ..self.clone()
+        }
+    }
+}
+
+/// A call of `pr_merge` or `fetch`, whose key goes along only where the operation uses it: for a
+/// pull request of a hub, and for a remote that asks for a sign-in. That takes a read of the
+/// repository, which runs with the operation, after the check of the call log and the limit,
+/// not while the arguments are parsed: a call that is refused reads nothing. The call log names
+/// the key only if the call passed it (ADR-037, decision 6).
+#[derive(Debug)]
+struct KeyedCall<R> {
+    /// The request, without a key.
+    request: R,
+    /// The key of the server.
+    key: Option<PathBuf>,
+    /// Whether the call passed the key to the operation.
+    passed: Cell<bool>,
+}
+
+impl<R: TakesKey> KeyedCall<R> {
+    fn new(request: R, server: &Server) -> Self {
+        Self {
+            request,
+            key: server.key.clone(),
+            passed: Cell::new(false),
+        }
+    }
+
+    /// The request with the key of the server if `uses` says that the operation uses it.
+    fn keyed(&self, uses: bool) -> R {
+        let key = self.key.clone().filter(|_| uses);
+        self.passed.set(key.is_some());
+        self.request.with_key(key)
+    }
+}
+
+impl<R: TakesKey> Recorded for KeyedCall<R> {
+    const OPERATION: &'static str = R::OPERATION;
+    const WRITES: bool = R::WRITES;
+
+    // The call log reads the arguments after the operation: they name the key as the operation
+    // got it, and the read changes nothing.
+    fn arguments(&self, arguments: &mut Arguments) {
+        let key = self.key.clone().filter(|_| self.passed.get());
+        self.request.with_key(key).arguments(arguments);
+    }
+}
+
+/// The failure of an operation whose result may stand although it failed after its entry: the
+/// statement is written and its submission did not finish, the worktree of `main` did not follow a
+/// merge, or a step after a fetch failed. The envelope then carries both, `result` and the failure
+/// with its code (ADR-035, decision 6), and the call log records the failure, also a 429 of a hub
+/// (ADR-038, decision 8), which it reads from the failure only.
+#[derive(Debug)]
+struct Partial<T> {
+    /// What the operation did, or `None` if it failed before it did anything.
+    done: Option<T>,
+    /// The failure that it ends with.
+    failure: Error,
+}
+
+impl<T> Failed for Partial<T> {
+    fn hub_limited(&self) -> bool {
+        self.failure.hub_limited()
+    }
+}
+
+/// The result of an operation whose success may carry a failure, split by `failure`, which gives
+/// that failure (and may take it out of the result).
+// The error is the one of the layer, which its own operations return unboxed as well.
+#[allow(clippy::result_large_err)]
+fn split<T>(
+    result: Result<T, Error>,
+    failure: impl FnOnce(&mut T) -> Option<Error>,
+) -> Result<T, Partial<T>> {
+    match result {
+        Ok(mut done) => match failure(&mut done) {
+            Some(failure) => Err(Partial {
+                done: Some(done),
+                failure,
+            }),
+            None => Ok(done),
+        },
+        Err(failure) => Err(Partial {
+            done: None,
+            failure,
+        }),
+    }
+}
+
+/// The code of an operation whose result may carry a failure.
+fn partial_code<T>(result: &Result<T, Partial<T>>) -> u8 {
+    result
+        .as_ref()
+        .map_or_else(|partial| partial.failure.code(), |_| 0)
+}
+
 /// A call whose arguments were parsed.
 enum Request {
     Log(LogCall),
@@ -1449,6 +2047,14 @@ enum Request {
     BranchCreate(branch::BranchRequest),
     Merge(MergeRequest),
     Rebase(RebaseRequest),
+    PrOpen(PrOpenRequest),
+    PrApprove(PrApproveCall),
+    PrClose(PrCloseCall),
+    PrMerge(KeyedCall<PrMergeRequest>),
+    PrSubmit(PrSubmitRequest),
+    CheckRecord(CheckRecordRequest),
+    Fetch(KeyedCall<FetchRequest>),
+    Push(PushRequest),
 }
 
 impl Request {
@@ -1656,9 +2262,104 @@ impl Request {
                     |shown, envelope| envelope.object(&shown.json()),
                 )
             }
+            Self::PrOpen(request) => answer(
+                writer.call(request, partial_code, |request| {
+                    split(pr::pr_open(request), |stated| stated.failure.take())
+                }),
+                partial_code,
+                |stated, envelope| envelope.object(&stated.opened_json(&request.branch)),
+            )
+            .retried(Tool::PrOpen),
+            Self::PrApprove(call) => acted(writer.call(call, partial_code, |call| {
+                split(pr::pr_approve(&call.0), |acted| acted.stated.failure.take())
+            }))
+            .retried(Tool::PrApprove),
+            Self::PrClose(call) => acted(writer.call(call, partial_code, |call| {
+                split(pr::pr_close(&call.0), |acted| acted.stated.failure.take())
+            }))
+            .retried(Tool::PrClose),
+            Self::PrMerge(call) => answer(
+                writer.call(call, partial_code, |call| {
+                    // `pr merge` refuses a key for a pull request of this clone, which the local
+                    // gate merges unsigned: the key goes with a pull request of a hub only. A
+                    // pull request that cannot be resolved here fails the call with its code,
+                    // before anything is written.
+                    let request = &call.request;
+                    let hub = pr::lands_on_hub(
+                        &request.repository,
+                        &request.pull,
+                        request.remote.as_ref(),
+                    )
+                    .map_err(|failure| Partial {
+                        done: None,
+                        failure,
+                    })?;
+                    split(pr::pr_merge(&call.keyed(hub)), |merged| {
+                        merged.failure.take()
+                    })
+                }),
+                partial_code,
+                |merged, envelope| envelope.object(&merged.json()),
+            ),
+            Self::PrSubmit(request) => answer(
+                writer.call(request, partial_code, |request| {
+                    split(statements::pr_submit(request), |submitted| {
+                        submitted.verdict().map(Error::from)
+                    })
+                }),
+                partial_code,
+                |submitted, envelope| envelope.object(&submitted.json()),
+            ),
+            Self::CheckRecord(request) => answer(
+                writer.call(request, partial_code, |request| {
+                    split(check::check_record(request), |recorded| {
+                        recorded.stated.failure.take()
+                    })
+                }),
+                partial_code,
+                |recorded, envelope| envelope.object(&recorded.json()),
+            )
+            .retried(Tool::CheckRecord),
+            Self::Fetch(call) => answer(
+                writer.call(call, partial_code, |call| {
+                    // The key signs in to a remote that asks for a sign-in only. If the remotes
+                    // cannot be read, which another damaged remote can cause, the key goes
+                    // along, so that the fetch reads the named remote itself and fails, if at
+                    // all, with the cause of that remote, not with a missing key.
+                    let remote = &call.request.remote;
+                    let sign_in =
+                        network::remote_list(&call.request.repository).map_or(true, |remotes| {
+                            remotes
+                                .iter()
+                                .any(|listed| &listed.name == remote && listed.config.sign_in)
+                        });
+                    split(network::fetch(&call.keyed(sign_in)), |fetched| {
+                        fetched.late.take().map(Error::from)
+                    })
+                }),
+                partial_code,
+                |fetched, envelope| envelope.object(&fetched.json()),
+            ),
+            Self::Push(request) => {
+                let code = |result: &Result<push::PushedTo, Error>| plain_code(result);
+                answer(
+                    writer.call(request, code, push::push),
+                    code,
+                    |pushed, envelope| envelope.object(&pushed.json()),
+                )
+            }
         };
-        envelope.value()
+        envelope.keyless(server).value()
     }
+}
+
+/// The envelope of `pr_approve` and `pr_close`.
+fn acted(
+    called: Result<stemma_api::calls::Called<pr::PrActed, Partial<pr::PrActed>>, Error>,
+) -> Envelope {
+    answer(called, partial_code, |acted, envelope| {
+        envelope.object(&acted.json());
+    })
 }
 
 /// The envelope of a list tool whose call went through the writer of the call log.
@@ -1683,25 +2384,41 @@ fn taken_over_code<T>(
     }
 }
 
-/// A failure that [`answer`] can name in the message.
-trait Failure {
+/// A failure that [`answer`] can name in the message, and what the operation did before it.
+trait Failure<T> {
     fn error(&self) -> &Error;
+
+    /// The result of an operation that failed after it did its work, which the envelope carries
+    /// as well.
+    fn done(&self) -> Option<&T> {
+        None
+    }
 }
 
-impl Failure for Error {
+impl<T> Failure<T> for Error {
     fn error(&self) -> &Error {
         self
     }
 }
 
-impl Failure for Box<TakenOver<Error>> {
+impl<T> Failure<T> for Box<TakenOver<Error>> {
     fn error(&self) -> &Error {
         &self.result
     }
 }
 
+impl<T> Failure<T> for Partial<T> {
+    fn error(&self) -> &Error {
+        &self.failure
+    }
+
+    fn done(&self) -> Option<&T> {
+        self.done.as_ref()
+    }
+}
+
 /// The envelope of a call that went through the writer of the call log.
-fn answer<T, E: Failure>(
+fn answer<T, E: Failure<T>>(
     called: Result<stemma_api::calls::Called<T, E>, Error>,
     code: impl FnOnce(&Result<T, E>) -> u8,
     success: impl FnOnce(&T, &mut Envelope),
@@ -1722,6 +2439,9 @@ fn answer<T, E: Failure>(
     match &called.result {
         Ok(result) => success(result, &mut envelope),
         Err(failure) => {
+            if let Some(done) = failure.done() {
+                success(done, &mut envelope);
+            }
             envelope.limit(failure.error());
             envelope.fail(failure.error());
         }
@@ -1747,6 +2467,11 @@ struct Envelope {
     cause: Option<Value>,
     /// The limit that the call met, with code 6 only (ADR-038, decision 7).
     limit: Option<Value>,
+    /// The code of the failure itself, which differs from `code` when the entry of the call
+    /// could not be written (code 3).
+    failed: Option<u8>,
+    /// Whether the failure was a 429 of a hub, also when `limit` is left out.
+    hub_limited: bool,
 }
 
 impl Envelope {
@@ -1758,6 +2483,8 @@ impl Envelope {
             truncated: None,
             cause: None,
             limit: None,
+            failed: None,
+            hub_limited: false,
         }
     }
 
@@ -1765,6 +2492,8 @@ impl Envelope {
     /// stands with code 6 only (ADR-038, decision 7): a call that changed something and whose
     /// entry failed is code 3, and its envelope carries no `limit`.
     fn limit(&mut self, error: &Error) {
+        self.failed = Some(error.code());
+        self.hub_limited = matches!(error.limit(), Some(LimitMet::Hub(_)));
         if self.code != 6 {
             return;
         }
@@ -1774,6 +2503,86 @@ impl Envelope {
                 Err(error) => self.unreadable(&error),
             }
         }
+    }
+
+    /// After a tool that wrote its statement and could not send it all: names `pr_submit` in
+    /// the message as the call to make instead of this one, as the message of the command names
+    /// `stemma pr submit`, and, after a 429 of a hub, in `limit` as `retry_tool` (ADR-038,
+    /// decision 8). Calling the same tool again would make a second statement. The decision
+    /// rests on the submission in the result, not on the code, which may be 3 when the entry of
+    /// the call could not be written; a submission that finished, whose statement the hub
+    /// refused, gets no such line, as sending it again does not help.
+    fn retry_with_submit(&mut self, tool: Tool) {
+        let Some(result) = &self.result else {
+            return;
+        };
+        if self.code == 0 || result["submission"]["complete"] != json!(false) {
+            return;
+        }
+        // The hash of the opening names the pull request in every clone, also where one fetch
+        // brought two of the same number: `id` of `pr_approve` and `pr_close`, `statement` of
+        // `pr_open`, whose statement is the opening.
+        let opening = result
+            .get("id")
+            .or_else(|| result.get("pull").and(result.get("statement")))
+            .and_then(Value::as_str);
+        let which = match opening {
+            Some(opening) => format!("with `pull` \"{opening}\""),
+            // A check belongs to no pull request: only `pr_submit` of a pull request whose head
+            // is this commit sends it.
+            None => "for a pull request whose head is this commit, if one exists; only such a \
+                     call sends the check,"
+                .to_owned(),
+        };
+        // The code of the failure itself decides, not that of the envelope, which is 3 also
+        // when the entry of the call could not be written. Code 3 is a hub out of reach; another
+        // code keeps the cause of the failure, such as a blocked key, which the message names.
+        // Without a remote, the statements could not be collected or no remote was found: the
+        // message names the cause.
+        let failed = self.failed.unwrap_or(self.code);
+        let mut when = if failed == 3 && result["submission"]["remote"].is_string() {
+            "once the hub can be reached"
+        } else {
+            "once the cause in this message is fixed"
+        };
+        if self.hub_limited {
+            when = "once the hub takes calls again";
+            if let Some(limit) = self.limit.as_mut() {
+                limit["retry_tool"] = json!("pr_submit");
+                when = "once `retry_after` has passed";
+            }
+        }
+        self.say(format!(
+            "the statement is written and counts in this clone: do not call `{}` again, which \
+             would make a second one; call the tool `pr_submit` {which} {when}",
+            tool.name()
+        ));
+    }
+
+    /// After a call that the operation refused for want of a key, on a server that has none:
+    /// the refusal names `--key KEY_FILE`, an option of the command line that a caller of the
+    /// tool cannot give, so the message names the start of the server as well. Every refusal of
+    /// the layer for a missing key, of a signature or of a sign-in, names the option in these
+    /// words; a failure for another reason gets no such line.
+    fn keyless(mut self, server: &Server) -> Self {
+        let asks_for_key = self
+            .messages
+            .iter()
+            .any(|line| line.contains("`--key KEY_FILE`"));
+        if self.code != 0 && server.key.is_none() && asks_for_key {
+            self.say(
+                "this server was started without `--key`: it can neither sign this call nor \
+                 sign in for it; a server started with `--key KEY_FILE` can, or the human runs \
+                 the command",
+            );
+        }
+        self
+    }
+
+    /// [`Envelope::retry_with_submit`] as a step of a chain.
+    fn retried(mut self, tool: Tool) -> Self {
+        self.retry_with_submit(tool);
+        self
     }
 
     /// A line of the message, as the command line writes it to its error stream.
@@ -1969,19 +2778,11 @@ mod tests {
     fn every_tool_is_counted_in_the_class_of_adr_038() {
         for tool in Tool::ALL {
             // `status` and `diff_working_copy` are reads of ADR-038, though they take a snapshot
-            // and so have no `readOnlyHint`; the writes to the working copy and the branches
-            // are the writes among the tools.
+            // and so have no `readOnlyHint`; every other tool without it is a write, `fetch`
+            // among them.
             assert_eq!(
                 is_write(tool.operation()),
-                matches!(
-                    tool,
-                    Tool::Track
-                        | Tool::Commit
-                        | Tool::Switch
-                        | Tool::BranchCreate
-                        | Tool::Merge
-                        | Tool::Rebase
-                ),
+                !tool.read_only() && !matches!(tool, Tool::Status | Tool::DiffWorkingCopy),
                 "{}",
                 tool.name()
             );

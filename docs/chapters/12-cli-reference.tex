@@ -4104,13 +4104,13 @@ Mit einem Remote erreichen die Erklärungen den Hub, und \type{pr show} liest si
 
 \starttyping
 stemma pr open [-C VERZEICHNIS] [--reviewer AKTEUR]... [--repairs COMMIT]
-        [--key SCHLÜSSELDATEI] [--remote NAME [--offline]] --actor AKTEUR BRANCH
+        [--key SCHLÜSSELDATEI] [--remote NAME [--offline]] [--json] --actor AKTEUR BRANCH
 stemma pr close [-C VERZEICHNIS] [--key SCHLÜSSELDATEI] [--remote NAME] [--offline]
-        --actor AKTEUR PULL
+        [--json] --actor AKTEUR PULL
 stemma pr approve [-C VERZEICHNIS] [--key SCHLÜSSELDATEI] [--remote NAME] [--offline]
-        --actor AKTEUR PULL
+        [--json] --actor AKTEUR PULL
 stemma pr merge [-C VERZEICHNIS] [--level STUFE] [--remote NAME]
-        [--key SCHLÜSSELDATEI] --actor AKTEUR PULL
+        [--key SCHLÜSSELDATEI] [--json] --actor AKTEUR PULL
 stemma pr list [-C VERZEICHNIS] [-n ANZAHL] [--json]
 stemma pr submit [-C VERZEICHNIS] [--remote NAME] [--key SCHLÜSSELDATEI] [--json]
         --actor AKTEUR PULL
@@ -4148,8 +4148,8 @@ Bei \type{submit} wählt sie das Remote ebenso, bei \type{show} liest der
 Befehl mit ihr die Erklärungen, die der Hub hält.
 \item {\bf \type{--offline}:} Die Erklärung entsteht für den Hub, geht aber jetzt nicht hinaus;
 \type{pr submit} übermittelt sie später. Bei \type{open} braucht die Option \type{--remote}.
-\item {\bf \type{--json}:} Gibt das Ergebnis von \type{submit} und \type{show} als ein
-JSON-Objekt aus (\adr{018}).
+\item {\bf \type{--json}:} Gibt das Ergebnis von \type{open}, \type{close}, \type{approve},
+\type{merge}, \type{submit} und \type{show} als ein JSON-Objekt aus (\adr{018}).
 \item {\bf \type{--reviewer} AKTEUR:} Ein Reviewer, als Akteurszeile; die Option darf mehrfach
 stehen. Ein Reviewer ist eine Identität des Registers und nicht der Eröffner.
 \item {\bf \type{--repairs} COMMIT:} Der Commit, den der Pull Request repariert: eine
@@ -4333,6 +4333,48 @@ mit \type{not-open} für einen beendeten Pull Request hält; dann ist \type{refu
 \type{id}, \type{branch}, \type{head}, \type{state}, \type{opener}, \type{repository},
 \type{remote} und \type{statements}, deren Einträge \type{hash}, \type{kind},
 \type{in_clone} und \type{held} haben.
+
+Das JSON-Objekt von \type{open} hat die Felder \type{schema}, \type{pull} (die Nummer des neuen
+Pull Requests), \type{branch}, \type{entry} (der Eintrag, dessen Nummer die Nummer des Pull
+Requests ist), \type{statement} (der Hash der Eröffnung, die \type{id} von \type{list}) und
+\type{submission}.
+Das von \type{close} und \type{approve} hat \type{schema}, \type{pull}, \type{id},
+\type{branch} und \type{head} wie \type{list}, dazu \type{entry}, \type{statement} (der Hash
+der Erklärung des Befehls) und \type{submission}.
+\type{submission} ist \type{null} für eine Erklärung nur dieses Klons, sonst ein Objekt mit
+\type{remote} (das Remote oder \type{null}), \type{sent} (ob der Hub eine Erklärung beantwortet
+hat oder die Übermittlung zu Ende kam; \type{false} mit \type{--offline} und für einen Hub,
+der nicht erreichbar war), \type{complete} (ob die Übermittlung zu Ende kam) und
+\type{statements}, den Antworten des Hubs wie bei \type{submit}.
+Scheitert die Übermittlung nach dem Eintrag, steht das Objekt auf der Standardausgabe,
+und der Befehl endet danach mit dem Exit-Code des Fehlschlags.
+Das JSON-Objekt von \type{merge} hat die Felder \type{schema}, \type{pull}, \type{entry}
+(der Eintrag \type{pr-merge}), \type{commit} (der Commit, den \type{main} jetzt nennt),
+\type{tip} (die Spitze, auf die gemerged wurde), \type{repaired} (ob der Aufruf nur einen Merge
+festhielt, den \type{main} schon hatte), \type{attempts}, \type{remote} (das Remote eines Pull
+Requests eines Hubs, sonst \type{null}), \type{record_entry} (der Eintrag der Aufzeichnung des
+Hubs oder \type{null}), \type{main_followed} (ob das lokale \type{main} auf \type{commit} steht),
+\type{anchor} (beim Pull Request eines Hubs der Anker danach, \type{held} und \type{error} wie bei
+\type{push --json}, sonst \type{null}) und \type{followed}, das Nachziehen des Worktrees,
+der \type{main} ausgecheckt hat:
+ein Objekt mit \type{state} (\type{no-worktree}, \type{up-to-date}, \type{done},
+\type{behind}, \type{unknown} oder \type{failed}), \type{worktree}, \type{path} (sein
+Verzeichnis, in dem \type{op restore} des Eintrags läuft), \type{entry} (der Eintrag
+seines Wechsels), \type{snapshot} (der Eintrag, der seine Änderungen vorher sicherte),
+\type{handled} (bei \type{done} \type{nothing}, \type{carried} oder \type{discarded}),
+\type{conflicts} (die Pfade, die das Mitnehmen als offenen Konflikt liess,
+mit \type{path} und \type{sides} wie bei \type{status --json})
+und \type{reason}, jeweils \type{null} oder leer, wo es nichts zu nennen gibt.
+Ein Wechsel, der gemacht ist, dessen Sicherung auf der Platte aber nicht feststeht,
+ist \type{done}: Er wird nicht wiederholt, und der Befehl endet mit Exit-Code 3.
+Sein \type{handled} ist dann \type{null}, weil nicht feststeht, was aus den Änderungen wurde.
+Ein Fehlschlag ohne Eintrag schreibt kein Objekt, mit \type{--json} aber die Zeile seiner
+\gl{cause}, wenn er eine hat.
+
+\starttyping
+$ stemma pr open feat --json --actor "human daniel"
+{"schema":1,"pull":8,"branch":"feat","entry":8,"statement":"b3:4ab8...","submission":null}
+\stoptyping
 
 Nach der Zeile von \type{merge} stehen die Zeilen des Nachziehens:
 
@@ -4532,6 +4574,7 @@ stemma pr approve 4ab85376 --offline --key ~/.ssh/anna --actor "human anna"
 stemma pr submit 4ab85376 --key ~/.ssh/anna --actor "human anna"
 stemma pr show 4ab85376 --remote origin --actor "human anna"
 stemma pr approve 91c2e0d4 --key ~/.ssh/anna --actor "human anna"
+stemma pr merge 8 --level 2 --json --actor "human daniel"
 \stoptyping
 
 Brachte ein Fetch zwei Pull Requests mit der Nummer 12, nennt man jeden mit seinem Präfix (die
@@ -4554,7 +4597,7 @@ denn es hängt vom Pull Request, seinen Autoren und der Stufe ab.
 
 \starttyping
 stemma check record [-C VERZEICHNIS] --result ERGEBNIS [--base COMMIT]
-        [--key SCHLÜSSELDATEI] [--remote NAME [--offline]] --actor AKTEUR COMMIT
+        [--key SCHLÜSSELDATEI] [--remote NAME [--offline]] [--json] --actor AKTEUR COMMIT
 stemma check list [-C VERZEICHNIS] [-n ANZAHL] [--json]
 \stoptyping
 
@@ -4586,6 +4629,9 @@ mit den Feldern \type{schema} (heute 1), \type{number} (der Eintrag), \type{time
 (Sekunden seit dem 1.1.1970), \type{result}, \type{commit}, \type{base} (\type{null} für
 einen Lauf auf dem Commit, wie er ist), \type{writer} (die Akteurszeile) und \type{stand_in}
 (\type{true} für einen Fehlschlag, der für eine unlesbare Erklärung steht).
+Bei \type{record} ein JSON-Objekt mit \type{schema}, \type{commit}, \type{result} und
+\type{base} wie bei \type{list}, dazu \type{entry}, \type{statement} und \type{submission}
+wie bei \type{pr open}.
 \stopitemize
 
 {\bf Verhalten.} \type{record} legt das Ergebnis als Erklärung unter \type{.stemma/statements/}
@@ -4617,6 +4663,7 @@ Wiederholung. \type{list} liest nur.
 stemma check record feat --base main --result pass --actor "human anna"
 stemma check record feat --result fail --key ~/.ssh/anna --actor "human anna"
 stemma check record feat --result pass --remote origin --actor "human anna"
+stemma check record feat --base main --result pass --json --actor "human anna"
 stemma check list
 stemma check list --json -n 5
 \stoptyping
@@ -6718,10 +6765,15 @@ Standard ist das aktuelle.
 \item {\bf \type{--actor} AKTEUR:} Der Akteur jedes Aufrufs, wie bei der Kommandozeile;
 ohne die Option gilt \type{STEMMA_ACTOR}. Ohne beides startet der Server nicht.
 \item {\bf \type{--key} SCHLÜSSELDATEI:} Der Schlüssel, der für jeden Aufruf signiert und sich
-bei einem Hub anmeldet, etwa für \type{pr_show} mit \type{remote}:
+bei einem Hub anmeldet, etwa für \type{pr_show} mit \type{remote}, \type{push}
+oder \type{pr_open}:
 der private Schlüssel, dessen öffentlicher in \type{SCHLÜSSELDATEI.pub} liegt,
 oder der öffentliche, wenn \type{ssh-agent} den privaten hält.
 Ein Werkzeug nimmt keinen Schlüssel.
+Ohne die Option fehlt \type{push}, das jeden Aufruf signiert;
+ein anderes Werkzeug, das dann signieren oder sich anmelden müsste,
+etwa \type{pr_merge} eines Hubs oder \type{fetch} bei einem Remote mit Anmeldung,
+scheitert, und die Meldung nennt den fehlenden Schlüssel des Servers.
 \item {\bf \type{--read-only}:} Bietet nur die Werkzeuge an, die nichts ändern
 (\type{readOnlyHint}); der Server startet dann auch ohne Schlüssel
 und auf der Arbeitskopie eines anderen Eigentümers.
@@ -6766,8 +6818,8 @@ eine Zeile, die kein JSON oder kein UTF-8 ist ($-32700$),
 eine Nachricht ohne die Form einer Anfrage ($-32600$),
 eine unbekannte Methode ($-32601$), eine Anfrage ohne diese Felder oder ein unbekanntes
 Werkzeug ($-32602$) und eine andere Version ($-32022$).
-Ein Werkzeug, das \type{--read-only} ausblendet, gilt als unbekannt;
-die Meldung nennt dann die Option.
+Ein Werkzeug, das \type{--read-only} oder ein fehlendes \type{--key} ausblendet,
+gilt als unbekannt; die Meldung nennt dann die Option.
 Eine Benachrichtigung bekommt keine Antwort.
 
 {\bf Werkzeuge.} Die Liste steht beim Start fest:
@@ -6804,6 +6856,18 @@ nimmt es immer mit, \type{--discard} und \type{--dry-run} gibt es als Werkzeug n
 \item \type{branch_create} mit \type{name} und \type{start}: wie \type{branch NAME --json}.
 \item \type{merge} mit \type{branch} und \type{message}: wie \type{merge --json}.
 \item \type{rebase} mit \type{target}: wie \type{rebase --json}.
+\item \type{pr_open} mit \type{branch} und wahlweise \type{reviewers} (eine Liste von
+Akteurszeilen), \type{repairs} und \type{remote}: wie \type{pr open --json}.
+\item \type{pr_approve} und \type{pr_close} mit \type{pull} und wahlweise \type{remote}:
+wie \type{pr approve --json} und \type{pr close --json}.
+\item \type{pr_merge} mit \type{pull} und wahlweise \type{remote}: wie \type{pr merge --json}
+auf der Stufe 3; den Schlüssel des Servers bekommt nur ein Pull Request eines Hubs.
+\item \type{pr_submit} mit \type{pull} und wahlweise \type{remote}: wie \type{pr submit --json}.
+\item \type{check_record} mit \type{commit}, \type{result} (\type{pass} oder \type{fail})
+und wahlweise \type{base} und \type{remote}: wie \type{check record --json}.
+\item \type{fetch} mit \type{remote}: wie \type{fetch --json}.
+\item \type{push} mit \type{remote} und \type{references} (mindestens eine Referenz):
+wie \type{push --json}.
 \stopitemize
 
 Kein Werkzeug nimmt \type{take_over}.
@@ -6815,11 +6879,22 @@ endet mit Code 3 ohne \type{result}; die Meldung nennt die Einträge, mit denen
 \type{track} und \type{merge} tragen in diesem Fall ihr Objekt in \type{result},
 wie ihre Befehle es vor dem Fehler schreiben.
 
+Die Werkzeuge der Pull Requests, der Prüfungen und des Austauschs tragen
+\type{openWorldHint}; \type{push} und \type{pr_close} zudem \type{destructiveHint}.
+Sie nehmen weder \type{--offline} noch \type{push --delete} noch \type{pr merge --level}.
+Scheitert ein Werkzeug nach seinem Eintrag, trägt der Umschlag das Objekt in \type{result}
+und den Fehlschlag mit seinem Code.
+Kam bei \type{pr_open}, \type{pr_approve}, \type{pr_close} oder \type{check_record}
+die Übermittlung nicht zu Ende (\type{complete} ist falsch),
+nennt die Meldung \type{pr_submit} als nächsten Aufruf statt desselben Werkzeugs,
+das eine zweite Erklärung machte.
+Das Token einer Anmeldung am Hub steht in keiner Antwort und keiner Meldung (\adr{036}).
+
 \type{limit} ist eine Zahl von 1 bis 500, Standard 50, und behält dieselben Einträge wie
 \type{--limit} des Befehls: bei \type{pr_list} und \type{check_list} die neuesten,
 bei den Listen nach Name die ersten.
-Mit \type{--read-only} fehlen \type{status}, \type{diff_working_copy} und die schreibenden
-Werkzeuge.
+Mit \type{--read-only} fehlen \type{status}, \type{diff_working_copy} und die Werkzeuge,
+die schreiben oder einen Hub ändern.
 
 {\bf Antwort.} Das Ergebnis eines Werkzeugs trägt den Umschlag in \type{structuredContent}
 und denselben Text als Inhalt:
@@ -6840,7 +6915,10 @@ für ein Limit des Servers \type{class} (\type{calls} oder \type{writes}),
 \type{allowed} und \type{window} in Sekunden,
 und \type{retry_after}, die Sekunden bis zu einem Aufruf, der durchgeht;
 nach einem Status 429 eines Hubs stehen nur \type{scope} und, wenn der Hub sie nennt,
-die Sekunden von \type{Retry-After}.
+die Sekunden von \type{Retry-After},
+bei \type{pr_open}, \type{pr_approve}, \type{pr_close} und \type{check_record}
+dazu \type{"retry_tool": "pr_submit"}: Ihr Eintrag und ihre Erklärung stehen schon,
+und die Meldung nennt \type{pr_submit} als nächsten Aufruf.
 \type{isError} ist wahr, wenn \type{code} nicht 0 ist.
 Argumente, die nicht zum Werkzeug passen, sind Code 2 mit einer Meldung.
 Jeder Aufruf eines bekannten Werkzeugs schreibt einen Eintrag ins Aufrufprotokoll,
@@ -6856,7 +6934,8 @@ ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag 
 Limite der Policy der Spitze von \type{main} (\in{Abschnitt}[sec:limit-per-actor]).
 Ohne Zeile \type{limit} gelten 120 Aufrufe je Minute und 2400 je Stunde,
 davon 30 und 300 Schreibvorgänge, je Akteur;
-\type{track}, \type{commit}, \type{switch}, \type{branch_create}, \type{merge} und \type{rebase}
+\type{track}, \type{commit}, \type{switch}, \type{branch_create}, \type{merge}, \type{rebase}
+und die Werkzeuge der Pull Requests, der Prüfungen und des Austauschs, auch \type{fetch},
 zählen als Schreiben, jedes andere Werkzeug als Lesen, auch \type{status}
 und \type{diff_working_copy}.
 Ein Aufruf über einem Limit läuft nicht, antwortet mit Code 6 und dem Feld \type{limit},

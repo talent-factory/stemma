@@ -31,6 +31,30 @@ const READS: [&str; 12] = [
     "diff_commits",
 ];
 
+/// The tools that take a snapshot or write to the working copy and the branches, in their order.
+const LOCAL: [&str; 8] = [
+    "status",
+    "diff_working_copy",
+    "track",
+    "commit",
+    "switch",
+    "branch_create",
+    "merge",
+    "rebase",
+];
+
+/// The tools of pull requests, checks, and the exchange with a hub, in their order.
+const HUB: [&str; 8] = [
+    "pr_open",
+    "pr_approve",
+    "pr_close",
+    "pr_merge",
+    "pr_submit",
+    "check_record",
+    "fetch",
+    "push",
+];
+
 /// A directory that is removed when the value is dropped.
 struct Scratch(PathBuf);
 
@@ -159,28 +183,60 @@ fn tool_names(answer: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A key of the server in `keys`, which no call uses: the repositories of these tests are
+/// open, so it is not checked against a register.
+fn open_key(keys: &Scratch) -> PathBuf {
+    let key = keys.path().join("agent.pub");
+    fs::write(
+        &key,
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEgHWll+choVbi4Hmd5cwMUyTcbn6vHN1GJQho7FMhXd\n",
+    )
+    .unwrap();
+    key
+}
+
 #[test]
 fn the_list_has_every_tool_and_the_read_only_mode_only_those_with_read_only_hint() {
     let dir = repository();
     let list = request(1, "tools/list", json!({}));
-    let all = answers(&serve(dir.path(), AGENT, &[], std::slice::from_ref(&list)));
+    let keys = Scratch::new();
+    let key = open_key(&keys);
+    let all = answers(&serve(
+        dir.path(),
+        AGENT,
+        &["--key", key.to_str().unwrap()],
+        std::slice::from_ref(&list),
+    ));
     assert_eq!(
         tool_names(&all[0]),
-        [
-            READS.as_slice(),
-            &[
-                "status",
-                "diff_working_copy",
-                "track",
-                "commit",
-                "switch",
-                "branch_create",
-                "merge",
-                "rebase",
-            ]
-        ]
-        .concat()
+        [READS.as_slice(), LOCAL.as_slice(), HUB.as_slice()].concat()
     );
+    // Without a key, `push`, which signs every call, is not offered, and a call of it is refused
+    // as an unknown tool whose message names the option.
+    let keyless = answers(&serve(
+        dir.path(),
+        AGENT,
+        &[],
+        &[
+            list.clone(),
+            call(
+                2,
+                "push",
+                json!({ "remote": "hub", "references": ["main"] }),
+            ),
+        ],
+    ));
+    let mut signing = HUB.to_vec();
+    signing.retain(|tool| *tool != "push");
+    assert_eq!(
+        tool_names(&keyless[0]),
+        [READS.as_slice(), LOCAL.as_slice(), signing.as_slice()].concat()
+    );
+    assert_eq!(keyless[1]["error"]["code"], json!(-32602));
+    assert!(keyless[1]["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("without `--key`"));
     let read_only = answers(&serve(dir.path(), AGENT, &["--read-only"], &[list]));
     assert_eq!(tool_names(&read_only[0]), READS);
     for tool in read_only[0]["result"]["tools"].as_array().unwrap() {
@@ -904,4 +960,79 @@ fn the_tools_name_the_field_limit_in_their_schema() {
             .unwrap()
             .contains("a limit is reached"));
     }
+}
+
+#[test]
+fn the_tools_of_a_hub_are_open_world_and_name_their_next_steps() {
+    let keys = Scratch::new();
+    let key = open_key(&keys);
+    let answers = answers(&serve(
+        repository().path(),
+        AGENT,
+        &["--key", key.to_str().unwrap()],
+        &[request(1, "tools/list", json!({}))],
+    ));
+    let tools = answers[0]["result"]["tools"].as_array().unwrap();
+    let tool = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool["name"] == json!(name))
+            .unwrap_or_else(|| panic!("no tool {name}"))
+    };
+    for name in HUB {
+        let annotations = &tool(name)["annotations"];
+        assert_eq!(annotations["readOnlyHint"], json!(false), "{name}");
+        assert_eq!(annotations["openWorldHint"], json!(true), "{name}");
+        // `push` and `pr_close` take something back that cannot be had again (ADR-035,
+        // decision 3).
+        assert_eq!(
+            annotations["destructiveHint"],
+            json!(name == "push" || name == "pr_close"),
+            "{name}"
+        );
+        // Neither `--offline`, `--level`, `--delete`, `--take-over`, nor a key is an argument
+        // (decision 2).
+        let properties = tool(name)["inputSchema"]["properties"].as_object().unwrap();
+        for left_out in ["offline", "level", "delete", "take_over", "key", "actor"] {
+            assert!(!properties.contains_key(left_out), "{name}: {left_out}");
+        }
+    }
+    for name in ["status", "commit"] {
+        assert_eq!(tool(name)["annotations"]["openWorldHint"], json!(false));
+        assert_eq!(tool(name)["annotations"]["destructiveHint"], json!(false));
+    }
+    let description = |name: &str| tool(name)["description"].as_str().unwrap().to_owned();
+    // The tools that make a statement name `pr_submit` for a failure after their entry
+    // (ADR-038, decision 8).
+    for name in ["pr_open", "pr_approve", "pr_close", "check_record"] {
+        assert!(description(name).contains("call `pr_submit`"), "{name}");
+    }
+    // A check belongs to no pull request: its description names the one whose head it is.
+    assert!(description("check_record").contains("whose head is this commit"));
+    assert!(!description("check_record").contains("for the pull request"));
+    // The next step for each kind of cause (ADR-039, decision 8).
+    assert!(description("pr_open").contains("`no-lease`"));
+    for kind in [
+        "`gate-conflict`",
+        "`not-checked`",
+        "`pull-moved`",
+        "`gate-contended`",
+        "`stale` with `remote`",
+    ] {
+        assert!(description("pr_merge").contains(kind), "{kind}");
+        assert!(
+            tool("pr_merge")["outputSchema"]["properties"]["cause"]["description"]
+                .as_str()
+                .unwrap()
+                .contains(kind),
+            "{kind}"
+        );
+    }
+    for kind in ["`stale` with `remote`", "`lease-held` with `remote`"] {
+        assert!(description("push").contains(kind), "{kind}");
+    }
+    assert!(tool("push")["inputSchema"]["required"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("references")));
 }

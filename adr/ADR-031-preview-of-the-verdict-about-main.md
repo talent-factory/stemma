@@ -107,5 +107,8 @@ the statements are unchanged after a preview whose merge stores new trees.
 
 - [ ] The request that asks a hub for a preview and the form of its answer on the wire (ADR-023).
       The core decides the answer; the request is decided with the slice that serves it.
+      ADR-040 (accepted on 2026-12-30) decides the request, `POST <repo>/api/preview`, whose
+      answer `merge` brings the objects of the merge tree; its wire form comes with the slice
+      that builds it.
 - [ ] Whether the preview should also say if the register and the policy of the merge tree can be
       used, which the gate checks on `M` (`unusable`). They lie in the tree, so it could.

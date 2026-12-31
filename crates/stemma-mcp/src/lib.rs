@@ -65,11 +65,13 @@ impl Server {
     }
 
     /// The tools that this process offers: all of them, or with `--read-only` those with
-    /// `readOnlyHint` (ADR-035, decision 9). The list is fixed for the life of the process.
+    /// `readOnlyHint` (ADR-035, decision 9); without `--key`, none that signs every call
+    /// ([`Tool::needs_key`]). The list is fixed for the life of the process.
     pub fn tools(&self) -> impl Iterator<Item = Tool> + '_ {
         Tool::ALL
             .into_iter()
             .filter(|tool| !self.read_only || tool.read_only())
+            .filter(|tool| self.key.is_some() || !tool.needs_key())
     }
 
     /// Answers one line of the input: the answer as one line of JSON, or `None` for a
@@ -172,8 +174,10 @@ impl Server {
             return Err((INVALID_PARAMS, "`tools/call` needs a `name`".to_owned()));
         };
         let Some(tool) = self.tools().find(|tool| tool.name() == name) else {
-            let hidden = Tool::ALL.iter().any(|tool| tool.name() == name);
-            let message = if hidden {
+            let hidden = Tool::ALL.iter().find(|tool| tool.name() == name);
+            let message = if hidden.is_some_and(|tool| !self.read_only || tool.read_only()) {
+                format!("the tool `{name}` is not offered by a server started without `--key`")
+            } else if hidden.is_some() {
                 format!("the tool `{name}` is not offered by a server started with `--read-only`")
             } else {
                 format!("the tool `{name}` is unknown")
@@ -247,8 +251,10 @@ const INSTRUCTIONS: &str = "Stemma version control, bound to one working copy an
      success, 1 failure, 2 invalid arguments, 3 made but not finished: read the message, 5 \
      damage: do not retry, 6 a lock is held or a limit is reached: retry later), `result` the \
      object of `--json`, `message` what the command line writes to its error stream, `limit`, \
-     with code 6 only, the limit that was reached and `retry_after` in seconds, and `cause`, on \
-     a failure that has one, its `kind` and the fields of that kind (`locked`, `stale`, or \
-     `not-owner` for the tools of this server), so that the cases of one code differ without \
-     reading the message; for a kind you do not know, act on `code`. Calls are limited per \
-     actor, as the policy of the repository sets it.";
+     with code 6 only, the limit that was reached, `retry_after` in seconds, and, after a 429 of \
+     a hub to a tool that wrote its statement first, `retry_tool`, the tool to call instead of \
+     the same one, and `cause`, on a failure that has one, its `kind` and the fields of that kind \
+     (the description of each tool that writes, and the description of `cause` in the output \
+     schema of every tool, name the kinds and the next step for each), so \
+     that the cases of one code differ without reading the message; for a kind you do not know, \
+     act on `code`. Calls are limited per actor, as the policy of the repository sets it.";

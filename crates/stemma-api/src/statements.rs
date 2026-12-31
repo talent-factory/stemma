@@ -658,8 +658,15 @@ impl PrSubmitted {
     /// a refusal of the hub of one of the statements ([`any_refused`]).
     #[must_use]
     pub fn into_failure(self) -> Option<NetworkError> {
-        if let Some(failure) = self.failure {
-            return Some(failure);
+        self.verdict()
+    }
+
+    /// The failure that [`PrSubmitted::into_failure`] gives, without taking the result apart, for
+    /// a caller that reports the answers with it (the MCP server, STEMMA-483).
+    #[must_use]
+    pub fn verdict(&self) -> Option<NetworkError> {
+        if let Some(failure) = &self.failure {
+            return Some(failure.clone());
         }
         any_refused(&self.submitted).then(|| {
             NetworkError::refused(format!("the hub of `{}` refused a statement", self.remote))
