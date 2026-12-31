@@ -17,6 +17,7 @@ use stemma_api::anchor::Anchor;
 use stemma_api::calls::{act_arguments, Arguments, Failed, Recorded};
 use stemma_api::check::CheckRecordRequest;
 use stemma_api::commit::{self, CommitRequest};
+use stemma_api::error::LimitMet;
 use stemma_api::lease::{self, LeaseShowRequest};
 use stemma_api::list::{bound as bound_list, Bounded, Keep};
 use stemma_api::log::{self, Log, LogRequest};
@@ -122,6 +123,14 @@ const STATEMENT_STEPS: &str = "The statement is written into the clone, and coun
      call this tool again, which would make a second statement; call `pr_submit` for the pull \
      request once the hub can be reached (after `retry_after`), which sends what the hub did not \
      take.";
+
+/// [`STATEMENT_STEPS`] for `check_record`: a check belongs to no pull request, and only
+/// `pr_submit` of a pull request whose head is the commit sends it (ADR-038, decision 8).
+const CHECK_STEPS: &str = "The check is written into the clone, and counts there, before it \
+     is sent to the hub: after code 3, or code 6 with `retry_tool` in `limit`, do not call this \
+     tool again, which would make a second check; call `pr_submit` for a pull request whose \
+     head is this commit, if one exists, once the hub can be reached (after `retry_after`); only \
+     such a call sends the check.";
 
 /// A tool of the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +362,14 @@ impl Tool {
                 | Self::Fetch
                 | Self::Push
         )
+    }
+
+    /// Whether every call of the tool signs with the key of the server, so that a server started
+    /// without `--key` does not offer it: `push` (ADR-035, decision 2). `pr_merge` and `fetch`
+    /// use the key for a hub or a sign-in only, and stay offered.
+    #[must_use]
+    pub fn needs_key(self) -> bool {
+        matches!(self, Self::Push)
     }
 
     /// `destructiveHint` of a tool that is not read-only: `push` may move a branch on the hub to
@@ -1107,7 +1124,9 @@ impl Tool {
         if !self.read_only() {
             description = format!("{description} {}", self.cause_steps());
         }
-        if self.makes_statement() {
+        if self == Self::CheckRecord {
+            description = format!("{description} {CHECK_STEPS}");
+        } else if self.makes_statement() {
             description = format!("{description} {STATEMENT_STEPS}");
         }
         json!({
@@ -1343,8 +1362,8 @@ impl Tool {
                 if references.is_empty() {
                     return Err("`references` names at least one reference".to_owned());
                 }
-                // A server that is not read-only has a key from its start; `push` is not
-                // offered otherwise.
+                // `push` is offered only by a server with a key (`Tool::needs_key`); a call that
+                // reaches this point without one is a fault of the program.
                 let key = server
                     .key
                     .clone()
@@ -1926,6 +1945,8 @@ struct KeyedCall<R> {
     key: Option<PathBuf>,
     /// Whether the call passed the key to the operation.
     passed: Cell<bool>,
+    /// Whether the operation would have used the key, and the server has none.
+    lacking: Cell<bool>,
 }
 
 impl<R: TakesKey> KeyedCall<R> {
@@ -1934,6 +1955,7 @@ impl<R: TakesKey> KeyedCall<R> {
             request,
             key: server.key.clone(),
             passed: Cell::new(false),
+            lacking: Cell::new(false),
         }
     }
 
@@ -1941,6 +1963,7 @@ impl<R: TakesKey> KeyedCall<R> {
     fn keyed(&self, uses: bool) -> R {
         let key = self.key.clone().filter(|_| uses);
         self.passed.set(key.is_some());
+        self.lacking.set(uses && self.key.is_none());
         self.request.with_key(key)
     }
 }
@@ -2260,21 +2283,26 @@ impl Request {
                 writer.call(call, partial_code, |call| {
                     // `pr merge` refuses a key for a pull request of this clone, which the local
                     // gate merges unsigned: the key goes with a pull request of a hub only. A
-                    // pull request that cannot be resolved fails in the operation, with its code.
+                    // pull request that cannot be resolved here fails the call with its code,
+                    // before anything is written.
                     let request = &call.request;
                     let hub = pr::lands_on_hub(
                         &request.repository,
                         &request.pull,
                         request.remote.as_ref(),
                     )
-                    .unwrap_or(false);
+                    .map_err(|failure| Partial {
+                        done: None,
+                        failure,
+                    })?;
                     split(pr::pr_merge(&call.keyed(hub)), |merged| {
                         merged.failure.take()
                     })
                 }),
                 partial_code,
                 |merged, envelope| envelope.object(&merged.json()),
-            ),
+            )
+            .keyless(&call.lacking),
             Self::PrSubmit(request) => answer(
                 writer.call(request, partial_code, |request| {
                     split(statements::pr_submit(request), |submitted| {
@@ -2313,7 +2341,8 @@ impl Request {
                 }),
                 partial_code,
                 |fetched, envelope| envelope.object(&fetched.json()),
-            ),
+            )
+            .keyless(&call.lacking),
             Self::Push(request) => {
                 let code = |result: &Result<push::PushedTo, Error>| plain_code(result);
                 answer(
@@ -2441,6 +2470,11 @@ struct Envelope {
     cause: Option<Value>,
     /// The limit that the call met, with code 6 only (ADR-038, decision 7).
     limit: Option<Value>,
+    /// The code of the failure itself, which differs from `code` when the entry of the call
+    /// could not be written (code 3).
+    failed: Option<u8>,
+    /// Whether the failure was a 429 of a hub, also when `limit` is left out.
+    hub_limited: bool,
 }
 
 impl Envelope {
@@ -2452,6 +2486,8 @@ impl Envelope {
             truncated: None,
             cause: None,
             limit: None,
+            failed: None,
+            hub_limited: false,
         }
     }
 
@@ -2459,6 +2495,8 @@ impl Envelope {
     /// stands with code 6 only (ADR-038, decision 7): a call that changed something and whose
     /// entry failed is code 3, and its envelope carries no `limit`.
     fn limit(&mut self, error: &Error) {
+        self.failed = Some(error.code());
+        self.hub_limited = matches!(error.limit(), Some(LimitMet::Hub(_)));
         if self.code != 6 {
             return;
         }
@@ -2499,17 +2537,20 @@ impl Envelope {
                      call sends the check,"
                 .to_owned(),
         };
-        // Code 3 is a hub out of reach; another code keeps the cause of the failure, such as a
-        // blocked key, which the message names.
+        // The code of the failure itself decides, not that of the envelope, which is 3 also
+        // when the entry of the call could not be written. Code 3 is a hub out of reach; another
+        // code keeps the cause of the failure, such as a blocked key, which the message names.
         // Without a remote, the statements could not be collected or no remote was found: the
         // message names the cause.
-        let mut when = if self.code == 3 && result["submission"]["remote"].is_string() {
+        let failed = self.failed.unwrap_or(self.code);
+        let mut when = if failed == 3 && result["submission"]["remote"].is_string() {
             "once the hub can be reached"
         } else {
             "once the cause in this message is fixed"
         };
-        if let Some(limit) = self.limit.as_mut() {
-            if limit["scope"] == json!("hub") {
+        if self.hub_limited {
+            when = "once the hub takes calls again";
+            if let Some(limit) = self.limit.as_mut() {
                 limit["retry_tool"] = json!("pr_submit");
                 when = "once `retry_after` has passed";
             }
@@ -2519,6 +2560,19 @@ impl Envelope {
              would make a second one; call the tool `pr_submit` {which} {when}",
             tool.name()
         ));
+    }
+
+    /// After a failed call that would have passed the key of the server, which has none: the
+    /// refusal of the operation names `--key KEY_FILE`, an option of the command line that a
+    /// caller of the tool cannot give, so the message names the start of the server instead.
+    fn keyless(mut self, lacking: &Cell<bool>) -> Self {
+        if self.code != 0 && lacking.get() {
+            self.say(
+                "this server was started without `--key`: it cannot sign this call; a server \
+                 started with `--key KEY_FILE` can, or the human runs the command",
+            );
+        }
+        self
     }
 
     /// [`Envelope::retry_with_submit`] as a step of a chain.

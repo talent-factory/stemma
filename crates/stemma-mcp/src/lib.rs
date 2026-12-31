@@ -65,11 +65,13 @@ impl Server {
     }
 
     /// The tools that this process offers: all of them, or with `--read-only` those with
-    /// `readOnlyHint` (ADR-035, decision 9). The list is fixed for the life of the process.
+    /// `readOnlyHint` (ADR-035, decision 9); without `--key`, none that signs every call
+    /// ([`Tool::needs_key`]). The list is fixed for the life of the process.
     pub fn tools(&self) -> impl Iterator<Item = Tool> + '_ {
         Tool::ALL
             .into_iter()
             .filter(|tool| !self.read_only || tool.read_only())
+            .filter(|tool| self.key.is_some() || !tool.needs_key())
     }
 
     /// Answers one line of the input: the answer as one line of JSON, or `None` for a
@@ -172,8 +174,10 @@ impl Server {
             return Err((INVALID_PARAMS, "`tools/call` needs a `name`".to_owned()));
         };
         let Some(tool) = self.tools().find(|tool| tool.name() == name) else {
-            let hidden = Tool::ALL.iter().any(|tool| tool.name() == name);
-            let message = if hidden {
+            let hidden = Tool::ALL.iter().find(|tool| tool.name() == name);
+            let message = if hidden.is_some_and(|tool| !self.read_only || tool.read_only()) {
+                format!("the tool `{name}` is not offered by a server started without `--key`")
+            } else if hidden.is_some() {
                 format!("the tool `{name}` is not offered by a server started with `--read-only`")
             } else {
                 format!("the tool `{name}` is unknown")

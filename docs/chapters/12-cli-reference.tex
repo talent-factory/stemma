@@ -4367,6 +4367,7 @@ mit \type{path} und \type{sides} wie bei \type{status --json})
 und \type{reason}, jeweils \type{null} oder leer, wo es nichts zu nennen gibt.
 Ein Wechsel, der gemacht ist, dessen Sicherung auf der Platte aber nicht feststeht,
 ist \type{done}: Er wird nicht wiederholt, und der Befehl endet mit Exit-Code 3.
+Sein \type{handled} ist dann \type{null}, weil nicht feststeht, was aus den Änderungen wurde.
 Ein Fehlschlag ohne Eintrag schreibt kein Objekt, mit \type{--json} aber die Zeile seiner
 \gl{cause}, wenn er eine hat.
 
@@ -6769,6 +6770,9 @@ oder \type{pr_open}:
 der private Schlüssel, dessen öffentlicher in \type{SCHLÜSSELDATEI.pub} liegt,
 oder der öffentliche, wenn \type{ssh-agent} den privaten hält.
 Ein Werkzeug nimmt keinen Schlüssel.
+Ohne die Option fehlt \type{push}, das jeden Aufruf signiert;
+ein \type{pr_merge} eines Hubs und ein \type{fetch} mit Anmeldung scheitern dann,
+und die Meldung nennt den fehlenden Schlüssel des Servers.
 \item {\bf \type{--read-only}:} Bietet nur die Werkzeuge an, die nichts ändern
 (\type{readOnlyHint}); der Server startet dann auch ohne Schlüssel
 und auf der Arbeitskopie eines anderen Eigentümers.
@@ -6813,8 +6817,8 @@ eine Zeile, die kein JSON oder kein UTF-8 ist ($-32700$),
 eine Nachricht ohne die Form einer Anfrage ($-32600$),
 eine unbekannte Methode ($-32601$), eine Anfrage ohne diese Felder oder ein unbekanntes
 Werkzeug ($-32602$) und eine andere Version ($-32022$).
-Ein Werkzeug, das \type{--read-only} ausblendet, gilt als unbekannt;
-die Meldung nennt dann die Option.
+Ein Werkzeug, das \type{--read-only} oder ein fehlendes \type{--key} ausblendet,
+gilt als unbekannt; die Meldung nennt dann die Option.
 Eine Benachrichtigung bekommt keine Antwort.
 
 {\bf Werkzeuge.} Die Liste steht beim Start fest:

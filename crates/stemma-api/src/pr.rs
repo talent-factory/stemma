@@ -652,9 +652,11 @@ impl PrMerged {
     /// not known), `worktree` (its name, or `null`), `path` (its directory, where `op restore`
     /// of `entry` runs, or `null`), `entry` (the entry of its switch, or `null`), `snapshot` (the
     /// entry that saved its changes first, or `null`), `handled` (for `done`: `nothing`,
-    /// `carried`, or `discarded`, what became of the changes of its working-copy commit;
-    /// otherwise `null`), `conflicts` (each path that the carry left as an open conflict, with
-    /// `path` and `sides` as `status --json` lists it), and `reason` (why it stays behind, did not finish, or could not be looked for, or `null`).
+    /// `carried`, or `discarded`, what became of the changes of its working-copy commit; `null`
+    /// for a switch whose flush is not known, and for every other state), `conflicts` (each path
+    /// that the carry left as an open conflict, with `path` and `sides` as `status --json` lists
+    /// it), and `reason` (why it stays behind, did not finish, or could not be looked for, or
+    /// `null`).
     #[must_use]
     pub fn json(&self) -> String {
         let (commit, tip, repaired, attempts, remote, record_entry, main_followed, anchor) =

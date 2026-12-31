@@ -340,6 +340,7 @@ und ein geschlossener Pull Request öffnet sich nicht wieder.
 
 Mit \type{--read-only} bietet der Server nur die Werkzeuge an, die nichts ändern;
 \type{status} und \type{diff_working_copy} fehlen dann, weil sie einen \gl{snapshot} nehmen.
+Ohne \type{--key} fehlt \type{push}, das jeden Aufruf signiert.
 Der MCP-Server ist eine eigene Crate mit eigenem Programm, \type{stemma-mcp},
 damit die Kommandozeile keine Abhängigkeit von MCP bekommt.
 Er spricht die Revision 2026-07-28 von MCP, die keine Sitzung und keinen Handschlag kennt:
