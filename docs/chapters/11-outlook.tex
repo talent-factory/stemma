@@ -87,7 +87,7 @@ Strengere \gl[policy-floor]{Mindeststufen} für Firmenkunden
 werden erst mit konkreten Kunden relevant;
 sie gehören zum getrennten Projekt stemma-hub.
 
-\section{Netzwerk und Agenten-Schnittstellen}
+\section{Netzwerk}
 
 Phase 5 hat das Übertragungsprotokoll, die \gl{sign-in}, die Durchsetzung auf dem Hub,
 die Anker und die \gl[namespace]{Namespaces} im Kern und in der Kommandozeile umgesetzt
@@ -102,11 +102,18 @@ der erste Push eines grossen \gl[history]{Verlaufs}, der länger dauert, als ein
 und die Weitergabe des Hubs an Dritte.
 Die vollständige Liste steht in \in{Abschnitt}[sec:phase5-open].
 Policies und Signaturen liegen nach \adr{003} im Repository, nicht auf dem Hub.
-Für die \gl[agent-interface]{Agenten-Schnittstellen} liegt ein Entwurf vor,
-der noch angenommen werden muss (\in{Kapitel}[chap:phase6]).
-Offen bleiben danach unter anderem eine eigene Leitung der API,
-die Berührung eines Hardware-Tokens, die gemessenen Zahlen des
-\gl[limit-per-actor]{Aufruflimits}, die Prüfung und Verankerung des Aufrufprotokolls
+
+\section{Agenten-Schnittstellen}
+
+Phase 6 hat die \gl[agent-interface]{Agenten-Schnittstellen} umgesetzt
+(\in{Kapitel}[chap:phase6]):
+die \gl{api-layer}, durch die jeder Befehl der Kommandozeile geht,
+den \gl{mcp-server} mit seinen \gl[tool]{Werkzeugen}, die Prüfung seines Schlüssels beim Start,
+das \gl{call-log}, das \gl[limit-per-actor]{Aufruflimit} und die \gl{cause}.
+Offen bleiben eine eigene Leitung der API für viele Aufrufe in der Sekunde,
+die Ankündigung der Berührung eines \gl[token-key]{Hardware-Schlüssels},
+die Zahlen des Aufruflimits, gemessen mit einer echten Sitzung eines Agenten,
+die Prüfung und Verankerung des Aufrufprotokolls
 und die Anfragen für Agenten ohne Klon, die erst ein Auslöser öffnet.
 Die vollständige Liste steht in \in{Abschnitt}[sec:phase6-open].
 

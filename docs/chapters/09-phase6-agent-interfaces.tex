@@ -20,29 +20,14 @@ mit \gl[actor]{Akteur}, Modell und Session (\adr{037}).
 \item Eine \gl{cause} für die Fehlschläge, die parallele Agenten einander bereiten (\adr{039}).
 \stopitemize
 
-Gebaut ist die API-Schicht für alle Befehle der Kommandozeile (\adr{034});
-ein JSON-Objekt haben in ihr die Befehle, die \type{--json} haben.
-Gebaut ist auch das Aufrufprotokoll mit seinem Schreiber, \type{stemma op calls}
-und dem Kürzen mit \type{stemma op prune-calls} (\adr{037}),
-und aus \adr{039} die Ursachenangabe in der Schicht, mit \type{--json} in der Kommandozeile
-und im Umschlag des Servers.
-Gebaut ist der MCP-Server \type{stemma-mcp} mit seinen Prüfungen beim Start,
-den Werkzeugen, die lesen, denen, die in die Arbeitskopie und die Branches schreiben,
-und den Werkzeugen der Pull Requests, der Prüfungen und des Austauschs mit einem Hub (\adr{035}),
-dazu aus \adr{036} der Beweis beim Start, dass der Server seinen Schlüssel hält,
-und das Aufruflimit, das er vor jeder Operation aus dem Aufrufprotokoll zählt (\adr{038}).
-Angenommen ist auch \adr{040};
-seine Anfragen für Agenten ohne Klon kommen erst mit ihren Auslösern.
-Jeder Abschnitt wächst mit dem Teil, der gebaut wird,
-und die Befehle kommen mit ihrer Umsetzung in \in{Anhang}[chap:cli].
-Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone} baut Phase 6 nicht
+Die Befehle der Phase stehen in \in{Anhang}[chap:cli].
+Phase 6 baut keine Anfragen des \gl[hub]{Hubs} für Agenten ohne \gl{clone};
+\adr{040} legt sie fest, und sie kommen erst mit ihren Auslösern
 (\in{Abschnitt}[sec:agents-without-clone]).
 
 \section[sec:api-layer]{Die API-Schicht und wo sie läuft}
 
 Die Entscheidung ist angenommen (\adr{034}).
-Gebaut ist die Schicht für alle Befehle der Kommandozeile
-und der Server, der sie anbietet, wie es der zweite Teil des Abschnitts beschreibt.
 Ein Agent soll dieselben Operationen haben wie ein Mensch an der Kommandozeile,
 mit denselben Prüfungen und denselben Ergebnissen.
 Gäbe es eine Funktion nur in der Kommandozeile oder nur in der API,
@@ -75,9 +60,8 @@ und gibt das Ergebnis zurück oder einen Fehlschlag mit seinem Exit-Code.
 als das JSON der Schicht.
 \stopitemize
 
-Ein Befehl ohne \type{--json}, etwa \type{switch}, \type{pr merge} oder \type{lease take},
-hat in der Schicht seine Anfrage und seinen Ergebnistyp, aber noch kein JSON-Objekt;
-das bekommt er mit dem Werkzeug, das ihn anbietet.
+Ein Befehl ohne \type{--json}, etwa \type{op restore}, \type{worktree add} oder \type{init},
+hat in der Schicht seine Anfrage und seinen Ergebnistyp, aber kein JSON-Objekt.
 
 Ein Ergebnis, das besteht, aber nicht dauerhaft oder nicht abgeschlossen ist,
 gibt die Schicht als Ergebnis zurück
@@ -104,9 +88,8 @@ auf die Standardfehlerausgabe, dorthin, wo die Kommandozeile ihre Meldungen schr
 
 Das JSON der API ist das JSON von \type{--json}, mit demselben Kodierer und demselben Feld
 \type{schema}.
-Ein Befehl, der noch kein \type{--json} hat, bekommt sein Objekt in dem Schritt,
-der ihn als Werkzeug anbietet, und die Kommandozeile die Option im selben Schritt.
-So wächst der Vertrag auf beiden Seiten zugleich,
+Jeder Befehl, den ein Werkzeug anbietet, hat \type{--json} mit demselben Objekt.
+So gilt der Vertrag auf beiden Seiten zugleich,
 und ein Aufrufer kann jede Antwort der API mit der Kommandozeile nachprüfen.
 
 Der Server läuft lokal neben einer Arbeitskopie, nicht auf dem Hub.
@@ -146,9 +129,6 @@ und bekommt dieselben Objekte und Exit-Codes.
 \section[sec:mcp-tools]{Die Werkzeuge des MCP-Servers}
 
 Die Entscheidung ist angenommen (\adr{035}).
-Gebaut sind der Server und alle fünf Gruppen der \in{Tabelle}[tab:first-tools]:
-die beiden Gruppen, die lesen, die Gruppe, die in die Arbeitskopie und die Branches schreibt,
-und die Gruppen \quotation{Pull Requests und Prüfungen} und \quotation{Austausch mit einem Hub}.
 Das Model Context Protocol (MCP) bietet einem Sprachmodell Werkzeuge an:
 Jedes hat einen Namen, ein Schema seiner Argumente und Hinweise,
 etwa ob es nur liest.
@@ -164,7 +144,7 @@ Ein Befehl, dessen Formen lesen und schreiben, wird zu mehreren Werkzeugen:
 \type{diff} zu \type{diff_working_copy} und \type{diff_commits}.
 So hat jedes Werkzeug einen Satz Hinweise, und ein Agent setzt eine Aufgabe
 aus Werkzeugen zusammen wie ein Mensch aus Befehlen.
-Jeder Schritt hat dann sein Ergebnis, seinen Exit-Code und seinen Eintrag
+Jeder Schritt hat dann sein Ergebnis, seinen Exit-Code und, wenn er schreibt, seinen Eintrag
 im \gl{operation-log}, und ein Fehlschlag mitten in der Aufgabe zeigt, welcher Schritt scheiterte.
 
 Ein Werkzeug nimmt weder einen Akteur noch ein Repository noch einen Schlüssel.
@@ -178,7 +158,7 @@ Einen Schlüssel auf einem Hardware-Token weist der Server ab:
 Er könnte die Berührung, die jede Signatur braucht, keinem Menschen ankündigen,
 und ein Werkzeug würde ohne erkennbaren Grund warten.
 
-Die erste Liste hat 28 Werkzeuge in fünf Gruppen
+Der Server bietet 28 Werkzeuge in fünf Gruppen an
 (\in{Tabelle}[tab:first-tools]).
 Was Menschen vorbehalten bleibt, bietet der Server nicht an:
 die Operationen, die der Kern einem Agenten ohnehin verweigert
@@ -259,19 +239,20 @@ nicht als Fehler des Protokolls, damit das Modell sie sieht und den Aufruf beric
 Der Server wiederholt keinen Aufruf von sich aus.
 Eine lange Liste ist begrenzt: Das Argument \type{limit} hat in einem Werkzeug
 den Vorgabewert 50 und höchstens 500, und \type{truncated} sagt, ob es mehr gibt.
-Es ist die Option \type{--limit} des Befehls, die in der Kommandozeile ohne Vorgabe alles zeigt,
-und beide behalten dieselben Einträge:
+Es ist die Option \type{--limit} des Befehls,
+die in der Kommandozeile ohne Vorgabe alles zeigt, bei \type{log} und \type{op log} 20 Einträge;
+beide behalten dieselben Einträge:
 \type{log} und \type{op_log} die neuesten, wie die Kommandozeile sie zuerst schreibt,
-die Listen nach Namen (\type{branch_list}, \type{tag_list}, \type{worktree_list},
-\type{remote_list}) die ersten nach Namen,
+die Listen nach Namen (\type{branch_list}, \type{tag_list}, \type{remote_list})
+die ersten nach Namen, \type{worktree_list} den Haupt-Worktree und danach die ersten nach Namen,
 \type{pr_list} und \type{check_list} die letzten in der Reihenfolge ihrer Einträge,
 damit ein neuer Pull Request nie wegfällt.
-Seiten mit einem Anfang nach dem letzten gezeigten Eintrag gibt es nicht;
-sie kämen, wenn ein Aufrufer mehr als 500 Einträge braucht.
+Seiten mit einem Anfang nach dem letzten gezeigten Eintrag gibt es nicht
+(\in{Abschnitt}[sec:phase6-open]).
 
 Die lesenden Werkzeuge nehmen die Argumente ihres Befehls.
 \type{lease_show} nimmt \type{branch}, \type{op_verify} wahlweise \type{anchor}
-und prüft nur lokal; die Form mit \type{--hub} kommt später.
+und prüft nur lokal; die Form mit \type{--hub} bietet der Server nicht an.
 \type{diff_commits} nimmt die beiden Kennungen als Liste \type{commits}
 und die Pfade als eigene Liste \type{paths},
 damit weder \type{--} noch die Vorsilbe \type{b3:} sie trennen muss.
@@ -300,7 +281,7 @@ das Objekt nennt die Commits, die Einträge des Operation Logs, mit denen
 \type{op restore} den Schritt zurücknimmt, und bei \type{switch}, ob die Änderungen
 mitgenommen wurden.
 \type{switch --discard} und \type{--take-over} fehlen,
-weil sie erweitern, was ein Aufruf darf, und \type{switch --dry-run} kommt später.
+weil sie erweitern, was ein Aufruf darf; \type{switch --dry-run} fehlt ebenfalls.
 Ein Konflikt nach \type{merge}, \type{rebase} oder \type{switch} ist kein Fehlschlag:
 Das Werkzeug endet mit Exit-Code 0, und das Ergebnis listet die Pfade im Konflikt
 mit der Zahl ihrer Seiten in denselben Feldern wie \type{status} (\adr{039}).
@@ -351,8 +332,8 @@ einen HTTP-Server braucht er nicht.
 
 Eine Umgebung startet ihn aus ihrer Konfiguration
 und braucht einen solchen Eintrag je Arbeitskopie und Akteur.
-Installiert wird er, solange die Crates nicht veröffentlicht sind,
-mit \type{cargo install --path crates/stemma-mcp}.
+Installiert wird er mit \type{cargo install --path crates/stemma-mcp},
+denn die Crates liegen nicht auf crates.io.
 Ein Eintrag in der üblichen Form der Umgebungen sieht so aus:
 
 \starttyping
@@ -390,7 +371,6 @@ es entscheiden der \gl{authorizer} und das Register.
 \section[sec:agent-auth]{Die Anmeldung eines Agenten}
 
 Dieser Abschnitt beschreibt \adr{036}.
-Gebaut ist die Prüfung beim Start, wie sie unten steht.
 Bei Diensten im Netz weist sich ein Agent oft mit einem Bearer-Token aus,
 das eine Stunde bis ein Jahr gilt, manchmal ohne Ablauf.
 Ein solches Token ist ein zweites Geheimnis, das man ausgeben, ablegen, ablaufen lassen
@@ -466,10 +446,6 @@ in den Händen der Umgebung eines Agenten.
 \section[sec:call-log]{Das Aufrufprotokoll}
 
 Die Entscheidung ist angenommen (\adr{037}).
-Gebaut sind das Log im Kern, sein Schreiber in der API-Schicht, \type{stemma op calls}
-und das Kürzen mit \type{stemma op prune-calls}.
-Gebaut sind auch der MCP-Server, der den Schreiber öffnet,
-und die Prüfung der Session bei seinem Start.
 Das Operation Log hält jede Zeigerbewegung fest, aber nichts, was nur gelesen wurde.
 Für einen Agenten ist gerade das Lesen die neue Information,
 etwa wenn er eine Datei liest, die er nicht lesen soll.
@@ -538,13 +514,14 @@ previous b3:7f0c…91aa
 process 9b2e41f07c5d4a8e3f61b0c2d7e9a154
 binding key SHA256:Xq3…0Ff
 operation commit
-argument branch main
 argument message -
 code 0
 duration-ms 42
 oplog 418-419
 \stoptyping
 
+Nach \type{binding} steht für einen Aufruf in einem verknüpften Worktree die Zeile
+\type{worktree} mit seinem Namen, wie das Operation Log ihn vermerkt.
 Nach \type{code} steht für einen Aufruf, der an ein Limit stiess, die Zeile \type{limited}:
 \type{limited actor writes 30 minute} für das Aufruflimit des Servers, das die Operation
 nicht laufen liess, und \type{limited hub} für einen Aufruf, den ein Hub mit 429 beantwortete
@@ -577,7 +554,8 @@ also jede mit \type{:} oder \type{/}.
 Die Session steht in jedem \gl{commit} des Agenten und kann öffentlich werden;
 ein Link auf das Protokoll einer Sitzung würde verraten, wo das ganze Gespräch liegt.
 Gelesen wird das Aufrufprotokoll mit \type{stemma op calls},
-gefiltert nach Session, Akteur oder Prozess (\in{Anhang}[chap:cli]).
+gefiltert nach Session, Akteur oder Prozess (\in{Anhang}[chap:cli]);
+er zeigt auch die Zeilen \type{worktree} und \type{limited}, wo ein Eintrag sie hat.
 Der Befehl prüft die ganze Kette und die Spitze, bevor er etwas zeigt:
 
 \starttyping
@@ -625,9 +603,8 @@ bis ein Mensch es kürzt oder repariert; die Kommandozeile arbeitet weiter.
 \section[sec:limit-per-actor]{Das Aufruflimit}
 
 Die Entscheidung ist angenommen (\adr{038}).
-Gebaut ist die Zählung im Schreiber des Aufrufprotokolls in \type{stemma-api},
-die Grenzen und Vorgaben im Kern (\type{limit.rs}) und das Feld \type{limit} im Umschlag
-des Servers.
+Der Schreiber des Aufrufprotokolls in \type{stemma-api} zählt,
+die Grenzen und Vorgaben stehen im Kern (\type{limit.rs}).
 Ein lokales Limit kann einen Agenten nicht aufhalten, der Schaden will:
 Er läuft als der Betriebssystembenutzer, erreicht die Kommandozeile
 und kann den Server im offenen Modus unter einem anderen Namen starten.
@@ -699,7 +676,7 @@ Die Zeile verlangt Version 3 des Formats der Policy.
 Weil die Policy auf Stufe 3 liegt, kann ein Agent sein eigenes Limit nicht anheben.
 
 Ein Aufruf über dem Limit läuft nicht und endet mit Exit-Code 6,
-der schon \quotation{später wiederholen} bedeutet.
+der \quotation{später wiederholen} bedeutet.
 Der Umschlag bekommt dafür ein Feld \type{limit}:
 
 \starttyping
@@ -728,7 +705,7 @@ Ein Status 503 mit \type{Retry-After} ist ein beschäftigter Hub, kein Limit,
 und behält Exit-Code 6 ohne das Feld.
 Haben \type{pr_open}, \type{pr_approve}, \type{pr_close} oder \type{check_record}
 ihren Eintrag und ihre Erklärung vor dem Senden schon geschrieben,
-nennt \type{retry_tool} das Werkzeug \type{pr_submit},
+nennt das Feld \type{retry_tool} in \type{limit} das Werkzeug \type{pr_submit},
 damit das Modell nicht einen zweiten Pull Request öffnet,
 und die Meldung nennt \type{pr_submit} wie die Meldung des Befehls \type{stemma pr submit}.
 
@@ -755,7 +732,7 @@ ein eigener Zähler neben dem Protokoll ist der Auslöser, falls sie zu hoch wer
 \section[sec:parallel-agents]{Parallele Agenten und ihre Konflikte}
 
 Die Entscheidung ist angenommen (\adr{039}).
-Gebaut ist die Ursachenangabe: Die API-Schicht bildet die Fehler des Kerns auf sie ab,
+Die API-Schicht bildet die Fehler des Kerns auf die Ursachenangabe ab,
 die Kommandozeile schreibt sie mit \type{--json},
 und der Umschlag des Servers trägt sie im Feld \type{cause}.
 Die Beschreibung von \type{cause} im \type{outputSchema} jedes Werkzeugs
@@ -770,7 +747,6 @@ bei \type{switch} auch \type{checked-out}, bei \type{branch_create} nur die erst
 die übrigen Werkzeuge der Pull Requests, der Prüfungen und \type{fetch} \type{locked}.
 Auf \type{locked} trifft jedes Werkzeug an der Sperre des Aufrufprotokolls;
 für Code 6 nennt jede Beschreibung den Schritt.
-Gebaut ist auch die Abweisung eines anderen Eigentümers der Arbeitskopie beim Start des Servers.
 Arbeiten mehrere Agenten zugleich, stossen sie aneinander:
 an der Sperre der Referenzen oder des Aufrufprotokolls,
 an einem \gl{pointer}, den ein anderer bewegt hat,
@@ -922,7 +898,7 @@ eine Antwort trägt nur eines der beiden Felder.
 \section[sec:agents-without-clone]{Agenten ohne Klon}
 
 Die Entscheidung ist angenommen (\adr{040});
-gebaut wird keine ihrer Anfragen, bevor ein Auslöser erreicht ist.
+keine ihrer Anfragen entsteht, bevor ein Auslöser erreicht ist.
 Phase 5 hat die Richtung für Agenten ohne Klon festgelegt (\adr{015}):
 Der Hub rechnet und liefert, der Akteur setzt den Commit zusammen und signiert,
 und der Hub erzeugt nie einen Commit.
@@ -967,6 +943,8 @@ Lesen und Vorschau schreiben nichts in die Aufzeichnung.
 \section[sec:phase6-open]{Offene Fragen}
 
 \startitemize
+\item Seiten, die nach dem letzten gezeigten Eintrag einer Liste beginnen,
+für einen Aufrufer, der mehr als 500 Einträge braucht.
 \item Ob die API eine eigene Leitung bekommt, etwa HTTP für viele Aufrufe in der Sekunde,
 und wie sich ein Aufrufer dort anmeldet.
 \item Wie ein Server die Berührung eines Hardware-Tokens ankündigt,

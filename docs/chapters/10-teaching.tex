@@ -23,6 +23,8 @@ und \type{previous} gegen den Fall ABA,
 die Faltung der \gl[statement]{Erklärungen} eines \gl{namespace},
 das Maximum über eine Liste von \gl[policy]{Policies}
 sowie \gl{challenge} und Antwort.
+Phase~6 zählt die Aufrufe eines Akteurs in gleitenden Fenstern über das \gl{call-log},
+eine Hash-Kette, die ein Mensch von vorne kürzen kann (\in{Kapitel}[chap:phase6]).
 Welche Algorithmen des Codes im Kursbuch stehen, zeigt \in{Tabelle}[tab:algorithms].
 
 Der Kurs AISE, AI Assisted Software Engineering, findet \gl[actor]{Akteure} mit \gl{sponsor}
@@ -80,6 +82,26 @@ oder ein gestohlener Schlüssel übernimmt es;
 die Lehrperson friert es als Owner des Namespace ein und hält damit jedes Schreiben an,
 ohne selbst eine Referenz bewegen zu können, die das \gl[actor-register]{Register} nicht deckt
 (\in{Abschnitt}[sec:namespaces]).
+
+Phase~6 gibt dem Agenten eine eigene Schnittstelle,
+und ihre Funktionen antworten auf die Probleme, die ein Sprachmodell als Aufrufer mitbringt.
+Ein Werkzeug für eine ganze Aufgabe würde verbergen, welcher Schritt scheiterte;
+der \gl{mcp-server} bietet deshalb ein \gl[tool]{Werkzeug} je Operation an,
+jedes mit seinem Exit-Code, ein schreibendes mit seinem Eintrag im Operation Log
+(\in{Abschnitt}[sec:mcp-tools]).
+Ein Modell, das eine Meldung falsch liest, wählt den falschen nächsten Schritt;
+die \gl{cause} nennt die Art eines Fehlschlags als Feld,
+und die Beschreibung des Werkzeugs nennt den Schritt dazu (\in{Abschnitt}[sec:parallel-agents]).
+Das Operation Log hält nur fest, was einen Zeiger bewegt;
+was ein Agent gelesen hat, steht im Aufrufprotokoll, mit Akteur, Modell und Session,
+aber ohne Pfade und Inhalte (\in{Abschnitt}[sec:call-log]).
+Ein Modell in einer Schleife füllt das Log und verursacht Kosten;
+das \gl{limit-per-actor} bremst es, hält aber keinen Agenten auf, der Schaden will
+(\in{Abschnitt}[sec:limit-per-actor]).
+Wer den öffentlichen Schlüssel eines Agenten aus dem Register abschreibt,
+startet im durchsetzenden Modus keinen schreibenden Server unter dessen Namen,
+weil der Server beim Start beweist, dass er den privaten Schlüssel hält
+(\in{Abschnitt}[sec:agent-auth]).
 
 Die Agentenfunktionen von Phase~2 beantworten je ein Problem der Arbeit mit Agenten.
 \type{diff --exit-code} gibt einem Skript die Antwort \quotation{gibt es Änderungen?}
@@ -504,6 +526,25 @@ eine Signatur je Befehl \stopxcell
 (\type{protocol/sign_in.rs}) \stopxcell
 \startxcell Nicht im Buch; Identifikation mit Challenge und Antwort, Menezes und andere
 \cite[menezes1996handbook], Kapitel 10 \stopxcell
+\stopxrow
+\startxrow
+\startxcell Aufruflimit als gleitendes Fenster: Ein Fenster von $w$ Sekunden zählt die Einträge
+des Aufrufprotokolls mit Zeit in $(\mathit{now}-w, \mathit{now}]$; bei $c \ge a$ Einträgen und
+dem Limit $a$ ist die Wartezeit $t + w - \mathit{now}$ für die Zeit $t$ des Eintrags an der Stelle
+$c - a + 1$ vom ältesten her; $O(l\,k \log k)$ für $l$ Limite und $k$ Einträge des längsten
+Fensters, kein Zähler neben dem Log \stopxcell
+\startxcell \type{exceeded} (\type{limit.rs}) \stopxcell
+\startxcell Nicht im Buch; gleitendes Fenster der Ratenbegrenzung; Auswahl des $j$-kleinsten
+Elements nach dem Sortieren (Abschnitt 2.5) \stopxcell
+\stopxrow
+\startxrow
+\startxcell Aufrufprotokoll als Hash-Kette, die von vorne gekürzt wird: Die Datei
+\type{calls-start} nennt Nummer und Hash des ersten behaltenen Eintrags und wird vor dem
+Entfernen geschrieben; ein Leser prüft den ersten Eintrag gegen sie statt gegen sein Glied,
+sodass ein Absturz zwischen beiden Schritten nur Einträge vor dem Start hinterlässt \stopxcell
+\startxcell \type{FsCallLog::prune} (\type{calls.rs}) \stopxcell
+\startxcell Nicht im Buch; Hash-Kette wie beim Operation Log
+\cite[haber1991timestamp] \cite[crosby2009tamper] \stopxcell
 \stopxrow
 \stopxtable
 \stopplacetable

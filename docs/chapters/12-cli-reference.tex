@@ -122,7 +122,7 @@ Hub nur mit \type{--remote}. \stopxcell
 \externalfigure[images/commands-hub.pdf][width=\textwidth]
 \stopplacefigure
 
-\section{Aufruf und gemeinsame Regeln}
+\section[sec:cli-common]{Aufruf und gemeinsame Regeln}
 
 \starttyping
 stemma <Befehl> [Argumente] [Optionen]
@@ -337,11 +337,13 @@ Ein Objekt vor einem Exit-Code ungleich 0 nennt, was gemacht wurde, nicht dass d
 gelang; es entscheidet der Exit-Code.
 Die Befehle \type{track}, \type{switch}, \type{rebase}, \type{merge},
 \type{diff}, \type{tag}, \type{branch} (die Liste und das Anlegen), \type{worktree list},
-\type{op verify}, \type{remote}, \type{clone}, \type{fetch}, \type{push}, \type{pr list},
-\type{pr submit}, \type{pr show}, \type{check list}, \type{lease show}, \type{op anchor},
-\type{activity}, \type{account} und \type{namespace} schreiben mit \type{--json} ebenfalls JSON;
-ihre Abschnitte nennen die Felder.
-Die übrigen Befehle haben keine JSON-Form; sie folgt mit den Schnittstellen der Phase 6.
+\type{op verify}, \type{op calls}, \type{remote}, \type{clone}, \type{fetch}, \type{push},
+\type{pr open}, \type{pr approve}, \type{pr close}, \type{pr merge}, \type{pr list},
+\type{pr submit}, \type{pr show}, \type{check record}, \type{check list}, \type{lease show},
+\type{op anchor}, \type{activity}, \type{account} und \type{namespace} schreiben mit
+\type{--json} ebenfalls JSON; ihre Abschnitte nennen die Felder.
+Die übrigen Befehle haben keine JSON-Form, etwa \type{init}, \type{register},
+\type{worktree add}, \type{op restore}, \type{op prune-calls} und \type{lease take}.
 
 {\bf Ursachenangabe.} Ein Befehl mit \type{--json}, der mit einem der Fehler von
 \in{Tabelle}[tab:cli-causes] endet, schreibt nach allen Zeilen, die er davor schrieb,
@@ -450,12 +452,16 @@ Elternteile des Working-Copy-Commits und \type{found} die Spitze des Branches.
 Beim Hub ist \type{expected} der alte Stand und \type{expected_entry} der Eintrag,
 die das eigene Ref-Update nannte, so wie es gesendet wurde;
 \type{entry} ist der letzte Eintrag der Aufzeichnung, den der Hub hat.
-Heute treffen \type{commit}, \type{status}, \type{tag}, \type{track}, \type{switch},
-\type{rebase} und \type{merge} mit \type{--json}
+Mit \type{--json} treffen \type{commit}, \type{status}, \type{diff} (mit seinem Snapshot),
+\type{tag}, \type{track}, \type{switch}, \type{rebase} und \type{merge}
 auf \type{locked}, \type{not-owner} und \type{stale}, \type{switch} auch auf \type{checked-out},
 das Anlegen mit \type{branch} auf \type{locked} und \type{stale},
 \type{fetch}, \type{push}, \type{remote} und \type{op anchor} auf \type{locked}
 und \type{push} auch auf \type{stale} und \type{lease-held} eines Hubs.
+\type{pr open} trifft auf \type{locked} und \type{no-lease},
+\type{pr merge} auf \type{locked}, \type{gate-conflict}, \type{not-checked},
+\type{pull-moved}, \type{gate-contended} und, mit \type{--remote}, \type{stale},
+\type{pr approve}, \type{pr close}, \type{pr submit} und \type{check record} auf \type{locked}.
 Ein Befehl und eine Form ohne \type{--json}, etwa \type{worktree add} oder \type{lease take},
 schreiben keine Ursachenangabe.
 
@@ -1183,6 +1189,9 @@ Scheitert die Bewegung des Zeigers,
 nachdem der Eintrag im Log steht, endet der Befehl mit Exit-Code 1 und hat nichts verfolgt,
 hinterlässt aber einen Eintrag für eine Zeigerbewegung, die nicht stattfand;
 \type{op log} markiert ihn mit \type{!}.
+Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6 und ein Schaden mit Exit-Code 5;
+mit \type{--json} nennt die \gl{cause} die Art
+(\in{Abschnitt}[sec:cli-common], {\bf Ursachenangabe}).
 Ein erneuter Aufruf ist nach einem Fehler und nach einem Absturz unbedenklich:
 Er nimmt auf, was noch fehlt. Nach einem Erfolg meldet er \type{No new files to track}
 und endet mit Exit-Code 0.
@@ -1563,7 +1572,11 @@ Ebenso endet er bei einem Working-Copy-Commit mit Änderungen und mehr als einem
 der Befehl die Änderungen mitnähme.
 Schlägt der Merge der Änderungen fehl, nennt die Meldung die Ursache; der Befehl hat dann nur
 Objekte geschrieben, und der Snapshot, falls er einen Eintrag schrieb, steht im Log.
-Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6 und ein Schaden mit Exit-Code 5.
+Mit Exit-Code 1 endet er auch, wenn ein anderer Worktree den Branch ausgecheckt hat
+oder die Arbeitskopie einem anderen Akteur gehört.
+Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6 und ein Schaden mit Exit-Code 5;
+mit \type{--json} nennt die \gl{cause} die Art
+(\in{Abschnitt}[sec:cli-common], {\bf Ursachenangabe}).
 
 Scheitert das Schreiben der Dateien oder die erste Zeigerbewegung, nachdem der Eintrag im Log
 steht, endet der Befehl mit Exit-Code 1 (bei einer gehaltenen Sperre mit 6).
@@ -1702,7 +1715,9 @@ durch einen Menschen.
 Diese Fälle brechen ab, bevor der Snapshot läuft, und ändern nichts.
 Das Ziel darf nicht die Change-ID des Working-Copy-Commits tragen; sonst entstünden zwei Commits
 derselben Änderung. Dieser Fall lässt den Snapshot zurück.
-Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6 und ein Schaden mit Exit-Code 5.
+Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6 und ein Schaden mit Exit-Code 5;
+mit \type{--json} nennt die \gl{cause} die Art
+(\in{Abschnitt}[sec:cli-common], {\bf Ursachenangabe}).
 
 Scheitert das Schreiben der Dateien oder die erste Zeigerbewegung, nachdem der Eintrag im Log
 steht, endet der Befehl mit Exit-Code 1 (bei einer gehaltenen Sperre mit 6).
@@ -1835,7 +1850,9 @@ Ebenso endet er, bevor der Snapshot läuft, wenn die Spitze eines der beiden Bra
 erreicht, die ein Purge auf dem Hub entfernte, dem dieser Klon noch nicht gefolgt ist (\adr{025}),
 ausser wenn der Branch den anderen schon hat;
 die Meldung nennt den Weg weiter, einen Purge des Klons durch einen Menschen.
-Eine gehaltene Sperre beendet ihn mit Exit-Code 6 und ein Schaden mit Exit-Code 5.
+Eine gehaltene Sperre beendet ihn mit Exit-Code 6 und ein Schaden mit Exit-Code 5;
+mit \type{--json} nennt die \gl{cause} die Art
+(\in{Abschnitt}[sec:cli-common], {\bf Ursachenangabe}).
 Ein Fehler nach dem Snapshot lässt dessen Eintrag zurück, und die Meldung nennt ihn.
 
 Scheitert das Schreiben der Dateien oder die erste Zeigerbewegung, nachdem der Eintrag im Log
@@ -2267,8 +2284,11 @@ wenn ein Pfad leer oder absolut ist oder einen Teil \type{..} behält (der Befeh
 ehe er etwas speichert), wenn ein Pfad auf keiner der beiden Seiten vorkommt
 (ein Tippfehler, aber auch eine Datei, die nicht verfolgt wird oder die \type{.stemmaignore}
 ausschliesst; ein Pfad ohne Unterschied darunter ist dagegen ein leerer Diff),
-wenn der Snapshot fehlschlägt, auch bei einem offenen Purge (Journal \type{purge-pending}),
+wenn der Snapshot fehlschlägt, auch bei einem offenen Purge (Journal \type{purge-pending})
+oder auf der Arbeitskopie eines anderen Akteurs,
 oder wenn eine Referenz nicht lesbar ist.
+Mit \type{--json} nennt die \gl{cause} die Art eines Fehlschlags des Snapshots
+(\in{Abschnitt}[sec:cli-common], {\bf Ursachenangabe}).
 Das gilt auch, wenn sich die Ausgabe nicht schreiben lässt oder wenn die Oberfläche
 von \type{--tui} ausfällt, etwa weil sich das Terminal nicht einrichten lässt.
 Ein Objekt, das der Vergleich braucht und das fehlt oder beschädigt ist, ist ein Schaden
@@ -2665,6 +2685,8 @@ Remote-Referenz nicht kennt), einem Branch, der sich zwischen dem Lesen und der 
 hat, einem Commit, der nicht im Objektspeicher liegt oder ein anderes Objekt ist, und bei einem
 Journal eines Purge. Hält ein anderer Befehl die Sperre, endet er mit Exit-Code 6.
 Beschädigte Referenzen enden mit Exit-Code 5.
+Beim Anlegen mit \type{--json} nennt die \gl{cause} die Art
+(\in{Abschnitt}[sec:cli-common], {\bf Ursachenangabe}).
 Alle diese Fälle schreiben keinen Eintrag, ausser einem Fehler des Dateisystems nach dem Eintrag:
 Dann steht im Log ein Eintrag für eine Änderung, die nicht oder
 nur zum Teil stattfand, \type{op log} markiert ihn mit \type{!}, und man liest die Branches mit
@@ -3323,7 +3345,7 @@ stemma op log -n 5 -C projekt
 stemma op log --json | head -1
 \stoptyping
 
-\section{op calls}
+\section[sec:cli-op-calls]{op calls}
 
 Zeigt das \gl{call-log} der Agenten-Schnittstelle (\adr{037}), die neuesten Einträge zuerst.
 Einen Eintrag schreibt nur der MCP-Server, für jeden Aufruf eines Werkzeugs
@@ -3476,6 +3498,9 @@ derselbe Befehl noch einmal schliesst das Kürzen ab.
 hat er nichts entfernt, ist es 1.
 5, wenn das Log beschädigt ist, wie bei \type{op calls};
 findet der Befehl den Schaden vor dem Start, entfernt er nichts.
+Findet er ihn beim Entfernen, steht der Start schon, und das Log beginnt beim neuen Eintrag;
+ein zweiter Aufruf repariert den Schaden nicht, das bleibt der Schritt von Hand
+(\in{Abschnitt}[sec:cli-op-calls]).
 6, wenn ein anderer Prozess die Sperre länger als eine Sekunde hält.
 
 {\bf Beispiele.}
@@ -6795,6 +6820,7 @@ und auf der Arbeitskopie eines anderen Eigentümers.
 \startitemize[n]
 \item Die Session eines Agenten enthält weder \type{:} noch \type{/};
 sonst könnte sie ein Link auf das Protokoll einer Sitzung sein (\adr{037}).
+\item Das Verzeichnis liegt in einem Repository, das sich öffnen lässt.
 \item Der Schlüssel liegt nicht auf einem Hardware-Token (\type{sk-ssh-ed25519}),
 in jedem Modus: Der Server könnte die Berührung niemandem ankündigen.
 \item In einem durchsetzenden Repository nennt der Akteur einen Eintrag des Registers
@@ -6815,7 +6841,8 @@ Die Bindung, die der Start gefunden hat, steht in jedem Eintrag des Aufrufprotok
 \type{key} mit dem Fingerabdruck des Schlüssels, \type{entry} für einen Server mit
 \type{--read-only} ohne Schlüssel in einem durchsetzenden Repository,
 \type{claim} im offenen Modus.
-Dazu zieht der Server eine Prozesskennung aus 128 Zufallsbits.
+Dazu zieht der Server eine Prozesskennung aus 128 Zufallsbits;
+gibt das Betriebssystem keine, startet er nicht.
 
 {\bf Nachrichten.} Der Server liest eine Nachricht von JSON-RPC 2.0 je Zeile
 und schreibt jede Antwort als eine Zeile; die Standardausgabe trägt nichts anderes.
@@ -6959,6 +6986,14 @@ und sein Eintrag trägt die Zeile \type{limited}:
 a1; retry in 12 s","limit":{"scope":"actor","class":"writes","allowed":30,"window":60,
 "retry_after":12}}
 \stoptyping
+
+{\bf Wiederholung.} Der Server hält zwischen zwei Anfragen keinen Zustand
+und wiederholt keinen Aufruf von sich aus.
+Ein neu gestarteter Server macht dort weiter, wo der vorige aufhörte,
+und zählt das Aufruflimit aus dem Aufrufprotokoll weiter.
+Ob sich ein Werkzeug wiederholen lässt, sagt der Abschnitt seines Befehls;
+kam bei \type{pr_open}, \type{pr_approve}, \type{pr_close} oder \type{check_record}
+die Übermittlung nicht zu Ende, folgt \type{pr_submit}, nicht dasselbe Werkzeug.
 
 {\bf Exit-Codes.} 0, wenn die Eingabe endet.
 1, wenn eine Prüfung beim Start scheitert oder der Akteur fehlt,
