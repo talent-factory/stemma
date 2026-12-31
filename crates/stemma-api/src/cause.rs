@@ -10,7 +10,8 @@
 //!
 //! - `locked` (code 6): `file`, the lock file of the references or of the call log
 //!   (`calls.lock`), or `null` for the writer of the operation log that lost every race for a
-//!   number; `retry`, whether waiting can release the lock (amended by STEMMA-492).
+//!   number; `retry`, whether stemma knows that waiting can release the lock (amended by
+//!   STEMMA-492).
 //! - `stale` (code 1): `refs`, one item per reference with `ref`, `expected`, and `found`; an item
 //!   of a hub also has `remote`, `expected_entry`, and `entry`.
 //! - `checked-out` (code 1): `branch`, `worktree`.
@@ -69,10 +70,12 @@ pub enum Cause {
         /// no unknown file: it is the writer of the operation log, which takes no lock file and
         /// lost every race for a number.
         file: Option<PathBuf>,
-        /// Whether waiting can release the lock: a running process holds it, or the writer of
-        /// the operation log lost a race. It is `false` for a lock that a command on another host
-        /// made, a lock file of another form, a lock whose guard could not be taken, and a lock
-        /// that this process holds already: a human removes the file, or the caller is wrong.
+        /// Whether stemma knows that waiting can release the lock: a running process holds it,
+        /// or the writer of the operation log lost a race. It is `false` for a lock that a
+        /// command on another host made, a lock file of another form, a lock whose guard could
+        /// not be taken, and a lock that this process holds already. For the first three stemma
+        /// cannot tell whether the holder still runs, so a human checks it and removes the file;
+        /// the last is a mistake of the caller.
         retry: bool,
     },
     /// A reference moved between the read and the swap, locally or on a hub.

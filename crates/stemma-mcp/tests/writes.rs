@@ -551,6 +551,10 @@ fn the_descriptions_name_the_steps_of_the_causes_of_each_tool() {
             .as_str()
             .unwrap();
         assert!(cause.contains("report to your human at once"), "{cause}");
+        assert!(
+            cause.contains("with `retry` true") && cause.contains("call again"),
+            "{cause}"
+        );
     }
     // A read names no write tool in the steps of its causes: a server with `--read-only`
     // offers none of them.

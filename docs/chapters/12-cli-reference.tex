@@ -389,7 +389,7 @@ Eine Art oder eines ihrer Felder umzubenennen oder zu entfernen hebt \type{schem
   \startxcell \type{file}, die Sperrdatei der Referenzen oder beim MCP-Server
     die des Aufrufprotokolls (\type{calls.lock}), wie die Meldung sie nennt;
     \type{null}, wenn der Schreiber des Operation Log jedes Rennen um eine Nummer verlor;
-    \type{retry}, ob Warten die Sperre freigeben kann \stopxcell
+    \type{retry}, ob Stemma weiss, dass Warten die Sperre freigibt \stopxcell
 \stopxrow
 \startxrow
   \startxcell \type{stale} \stopxcell \startxcell 1 \stopxcell
@@ -440,8 +440,10 @@ oder der Schreiber des Operation Log ein Rennen verlor: Ein späterer Aufruf kan
 Es ist falsch für eine Sperre, die ein Befehl auf einem anderen Rechner angelegt hat,
 für eine Sperrdatei anderer Form, etwa aus einem Absturz,
 für eine Sperre, deren Wächter der Befehl nicht nehmen konnte,
-und für eine Sperre, die derselbe Prozess schon hält:
-Warten gibt sie nicht frei, ein Mensch prüft und entfernt die Datei.
+und für eine Sperre, die derselbe Prozess schon hält.
+In den ersten drei Fällen weiss Stemma nicht, ob der Halter noch läuft:
+Ein Mensch prüft es, bevor er die Datei entfernt;
+der letzte Fall ist ein Fehler des Aufrufers.
 \type{expected} und \type{found} sind eine Commit-ID, für HEAD der Name des Branches,
 den es nennt, oder \type{null}, wenn es keinen Wert gibt.
 Bei einem \type{commit}, dessen Branch sich bewegt hat, ist \type{expected} die Liste der

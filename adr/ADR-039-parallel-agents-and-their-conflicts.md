@@ -30,9 +30,9 @@ case of this ADR, so `Locked` of the call log is a further source of `locked` in
 decision 3, with `file` naming `calls.lock`.
 Amended on 2026-12-31 with STEMMA-492, with the approval of the author, in one point that a
 review of STEMMA-490 found: `locked` was the same for a lock that a running call holds and for a
-lock that waiting never releases (one that a command on another host made, a lock file of
-another form, perhaps left from a crash, or a lock whose guard could not be taken), and the step
-of decision 8 told the agent to call again a few times in both. `locked` gets the field `retry`
+lock that stemma cannot tell waiting releases (one that a command on another host made, a lock
+file of another form, perhaps left from a crash, or a lock whose guard could not be taken), and
+the step of decision 8 told the agent to call again a few times in both. `locked` gets the field `retry`
 (decision 3), and the step tells the agent to report at once when it is false (decision 8). A
 new field comes without a new `schema`.
 
@@ -154,10 +154,13 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
    hub has, so that a caller sees which of the two differed. `holder` and `owner` are the actor in
    the form of ADR-002, as the operation log writes it; `identity` is the identity of the register
    that the hub names, as an object with its kind (human or agent) and its ID (ADR-025). `expires`
-   is in seconds since the Unix epoch. `retry` is whether waiting can release the lock: `true`
-   when a running process holds it (`LockHolder::Running`) and for the log writer, `false` for a
-   lock of another host, a lock file of another form, a lock whose guard could not be taken, and
-   a lock that the same process holds already. The list is part of the contract: a new kind is added without
+   is in seconds since the Unix epoch. `retry` is whether stemma knows that waiting can release
+   the lock: `true` when a running process holds it (`LockHolder::Running`) and for the log
+   writer, `false` for a lock of another host, a lock file of another form, a lock whose guard
+   could not be taken, and a lock that the same process holds already. For the first three
+   stemma cannot tell whether the holder still runs, so a human checks it before removing the
+   file; the last is a mistake of the caller.
+   The list is part of the contract: a new kind is added without
    raising `schema`, as a new field is (ADR-018), and a caller that meets a kind it does not know
    acts on the code. Renaming or removing a kind or one of its fields raises `schema`. The other
    failures have no cause and stay as they are.
