@@ -774,15 +774,13 @@ die das Ref-Update sandte, mit der Antwort des Hubs,
 sodass ein Fetch während des Pushs den erwarteten Stand nicht ändert.
 Die Felder jeder Art nennt \in{Anhang}[chap:cli].
 Bei \type{locked} sagt das Feld \type{retry}, ob Stemma weiss, dass Warten die Sperre freigibt.
-Es ist wahr, wenn ein laufender Prozess sie hält
+Es ist wahr, wenn ein laufender Prozess sie hält, auch ein anderer Aufruf desselben Prozesses,
 oder wenn der Schreiber des Operation Logs ein Rennen verloren hat.
 Es ist falsch für eine Sperre, die ein Befehl auf einem anderen Rechner angelegt hat,
-für eine Sperrdatei anderer Form, etwa aus einem Absturz,
-für eine Sperre, deren Wächter der Befehl nicht nehmen konnte,
-und für eine Sperre, die derselbe Prozess schon hält.
-In den ersten drei Fällen weiss Stemma nicht, ob der Halter noch läuft:
+für eine Sperrdatei anderer Form, etwa die leere, die ein Absturz hinterlässt,
+und für eine Sperre, deren Wächter der Befehl nicht nehmen konnte.
+Dann weiss Stemma nicht, ob der Halter noch läuft:
 Ein Mensch prüft es und entfernt die Datei erst dann.
-Der letzte Fall ist ein Fehler des Aufrufers.
 \in{Tabelle}[tab:causes] nennt die Arten und den Schritt,
 den die Beschreibung des Werkzeugs dem Agenten empfiehlt;
 die Empfehlungen sind keine Regeln des Kerns.

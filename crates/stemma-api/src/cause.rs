@@ -71,11 +71,11 @@ pub enum Cause {
         /// lost every race for a number.
         file: Option<PathBuf>,
         /// Whether stemma knows that waiting can release the lock: a running process holds it,
-        /// or the writer of the operation log lost a race. It is `false` for a lock that a
-        /// command on another host made, a lock file of another form, a lock whose guard could
-        /// not be taken, and a lock that this process holds already. For the first three stemma
-        /// cannot tell whether the holder still runs, so a human checks it and removes the file;
-        /// the last is a mistake of the caller.
+        /// also another call of this process, as the core keeps one list of the locks of the
+        /// whole process, or the writer of the operation log lost a race. It is `false` for a
+        /// lock that a command on another host made, a lock file of another form, and a lock
+        /// whose guard could not be taken: stemma cannot tell whether the holder still runs, so
+        /// a human checks it before removing the file.
         retry: bool,
     },
     /// A reference moved between the read and the swap, locally or on a hub.
@@ -350,7 +350,7 @@ pub(crate) fn of_ref(error: &RefError) -> Option<Cause> {
     match error {
         RefError::Locked { path, holder } => Some(Cause::Locked {
             file: Some(path.clone()),
-            retry: matches!(holder, LockHolder::Running { .. }),
+            retry: matches!(holder, LockHolder::Running { .. } | LockHolder::ThisProcess),
         }),
         RefError::Stale {
             name,
@@ -883,7 +883,7 @@ pub(crate) mod tests {
         assert_eq!(error.code(), 6);
         assert_eq!(
             line(&error).unwrap(),
-            "{\"schema\":1,\"cause\":{\"kind\":\"locked\",\"file\":\".stemma/refs.lock\",\"retry\":false}}\n"
+            "{\"schema\":1,\"cause\":{\"kind\":\"locked\",\"file\":\".stemma/refs.lock\",\"retry\":true}}\n"
         );
         let error = Error::Status(StatusError::Snapshot(SnapshotError::Update(
             UpdateError::Log(OpLogError::Contended { attempts: 5 }),
@@ -901,14 +901,14 @@ pub(crate) mod tests {
         );
     }
 
-    /// Only a lock that a running process holds is one that waiting can release; the cause says
-    /// so for the references and for the call log alike.
+    /// Only a lock that a running process holds, this one or another, is one that waiting can
+    /// release; the cause says so for the references and for the call log alike.
     #[test]
     fn only_a_running_holder_asks_for_a_retry() {
         let holders = [
             (LockHolder::Running { process: Some(42) }, true),
             (LockHolder::Running { process: None }, true),
-            (LockHolder::ThisProcess, false),
+            (LockHolder::ThisProcess, true),
             (
                 LockHolder::Elsewhere {
                     host: "other".to_owned(),

@@ -586,7 +586,7 @@ fn a_lock_that_a_running_process_holds_asks_for_a_retry() {
 #[test]
 fn a_held_lock_of_the_call_log_gives_the_cause_locked_with_its_file() {
     let dir = repository();
-    // Another process holds the lock of the call log, as two servers of parallel agents meet it.
+    // A command on another host made the lock of the call log, which waiting does not release.
     fs::write(
         dir.path().join(".stemma").join("calls.lock"),
         "stemma-lock 1\nhost other-host\npid 4711\ntoken 1-0-left\n",

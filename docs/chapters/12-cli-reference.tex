@@ -435,15 +435,14 @@ Eine Art oder eines ihrer Felder umzubenennen oder zu entfernen hebt \type{schem
 \stopxtable
 \stopplacetable
 
-\type{retry} ist wahr, wenn ein laufender Prozess die Sperre hält
-oder der Schreiber des Operation Log ein Rennen verlor: Ein späterer Aufruf kann gelingen.
+\type{retry} ist wahr, wenn ein laufender Prozess die Sperre hält, auch ein anderer Aufruf
+desselben Prozesses, oder wenn der Schreiber des Operation Log ein Rennen verlor:
+Ein späterer Aufruf kann gelingen.
 Es ist falsch für eine Sperre, die ein Befehl auf einem anderen Rechner angelegt hat,
-für eine Sperrdatei anderer Form, etwa aus einem Absturz,
-für eine Sperre, deren Wächter der Befehl nicht nehmen konnte,
-und für eine Sperre, die derselbe Prozess schon hält.
-In den ersten drei Fällen weiss Stemma nicht, ob der Halter noch läuft:
-Ein Mensch prüft es, bevor er die Datei entfernt;
-der letzte Fall ist ein Fehler des Aufrufers.
+für eine Sperrdatei anderer Form, etwa die leere, die ein Absturz hinterlässt,
+und für eine Sperre, deren Wächter der Befehl nicht nehmen konnte.
+Dann weiss Stemma nicht, ob der Halter noch läuft:
+Ein Mensch prüft es, bevor er die Datei entfernt.
 \type{expected} und \type{found} sind eine Commit-ID, für HEAD der Name des Branches,
 den es nennt, oder \type{null}, wenn es keinen Wert gibt.
 Bei einem \type{commit}, dessen Branch sich bewegt hat, ist \type{expected} die Liste der
@@ -6861,7 +6860,7 @@ Kann das Protokoll den Eintrag vor der Operation nicht nehmen, läuft sie nicht,
 und der Server antwortet mit dessen Fehlschlag, Code 5 bei Schaden,
 Code 6 mit der Ursachenangabe \type{locked} und der Datei \type{calls.lock},
 wenn ein anderer Prozess deren Sperre länger als eine Sekunde hält
-oder eine Sperre aus einem anderen Rechner oder einem Absturz dort liegt, sonst 1;
+oder eine Sperre eines anderen Rechners oder anderer Form dort liegt, sonst 1;
 \type{retry} unterscheidet die beiden Fälle wie bei den Referenzen;
 ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag des Protokolls
 (\in{Abschnitt}[sec:call-log]).

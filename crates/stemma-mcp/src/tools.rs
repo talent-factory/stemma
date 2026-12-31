@@ -57,9 +57,8 @@ const CODES: &str = "The answer is an envelope: `code` is the exit code of the c
 const LOCKED_STEP: &str = "`locked`: with `retry` true, another call holds the lock: call \
      again after a short wait, a few times; then report. With `retry` false, stemma cannot tell \
      that waiting releases it (a lock of another host, a lock file of another form, a guard that \
-     could not be taken, or a lock that this process holds already): report to your human at \
-     once, do not call again; the holder may still run, so the human checks it before removing \
-     the file.";
+     could not be taken): report to your human at once, do not call again; the holder may still \
+     run, so the human checks it before removing the file.";
 const STALE_STEP: &str = "`stale`: a reference moved between the read and the swap; for the \
      reference `working-copy`, another call saved the working copy first: call again; for a \
      branch, read it with `log`, and either rebase your work onto it with `rebase` or start a \
@@ -1935,7 +1934,7 @@ mod tests {
         let value = envelope.value();
         assert_eq!(
             value["cause"],
-            json!({ "kind": "locked", "file": ".stemma/refs.lock", "retry": false })
+            json!({ "kind": "locked", "file": ".stemma/refs.lock", "retry": true })
         );
         assert!(value.get("result").is_none(), "{value}");
         // The call changed something and its entry could not be written: the answer ends with

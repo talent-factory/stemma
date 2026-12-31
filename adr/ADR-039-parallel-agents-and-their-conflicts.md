@@ -155,11 +155,11 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
    the form of ADR-002, as the operation log writes it; `identity` is the identity of the register
    that the hub names, as an object with its kind (human or agent) and its ID (ADR-025). `expires`
    is in seconds since the Unix epoch. `retry` is whether stemma knows that waiting can release
-   the lock: `true` when a running process holds it (`LockHolder::Running`) and for the log
-   writer, `false` for a lock of another host, a lock file of another form, a lock whose guard
-   could not be taken, and a lock that the same process holds already. For the first three
-   stemma cannot tell whether the holder still runs, so a human checks it before removing the
-   file; the last is a mistake of the caller.
+   the lock: `true` when a running process holds it (`LockHolder::Running`), also another call
+   of the same process (`LockHolder::ThisProcess`), and for the log writer; `false` for a lock of
+   another host, a lock file of another form (such as the empty one that a crash leaves), and a
+   lock whose guard could not be taken. Then stemma cannot tell whether the holder still runs, so
+   a human checks it before removing the file.
    The list is part of the contract: a new kind is added without
    raising `schema`, as a new field is (ADR-018), and a caller that meets a kind it does not know
    acts on the code. Renaming or removing a kind or one of its fields raises `schema`. The other
@@ -223,8 +223,8 @@ copy, and the lock does not stop a snapshot of one actor from saving the changes
 | An agent opens a pull request for a branch whose lease it does not hold | Lease (ADR-004), `pr open` | Code 1 with `no-lease` |
 | An agent writes a branch whose lease another actor holds, once writes take the lease | Lease (ADR-004, rule 1, not yet built) | Code 1 with `lease-held` |
 | Two calls at the same moment | Lock of the references (ADR-008) | Code 6 with `locked` and `retry` true |
-| A lock that a command on another host made, or that a crash left | Lock of the references or of the call log (ADR-008) | Code 6 with `locked` and `retry` false |
-| Two servers write the call log at the same moment | Lock of the call log (ADR-037) | Code 6 with `locked` after one second; code 3 without a cause for a change whose entry fails after the operation |
+| A lock that a command on another host made, or a lock file of another form, such as the empty one that a crash leaves | Lock of the references or of the call log (ADR-008) | Code 6 with `locked` and `retry` false |
+| Two servers write the call log at the same moment | Lock of the call log (ADR-037) | Code 6 with `locked` and `retry` true after one second; code 3 without a cause for a change whose entry fails after the operation |
 | Another change merged first | Merge gate (ADR-019) | A merge that lands, or code 1 with `gate-conflict` or `not-checked` |
 | Many changes merge at once | Merge gate (ADR-019, ADR-025) | Code 6 with `gate-contended` |
 | Another actor pushed first | Ref update on the hub (ADR-025) | Code 1 with `stale` and `remote` |
