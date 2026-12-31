@@ -10,7 +10,7 @@
 //!
 //! - `locked` (code 6): `file`, the lock file of the references or of the call log
 //!   (`calls.lock`), or `null` for the writer of the operation log that lost every race for a
-//!   number.
+//!   number; `retry`, whether waiting can release the lock (amended by STEMMA-492).
 //! - `stale` (code 1): `refs`, one item per reference with `ref`, `expected`, and `found`; an item
 //!   of a hub also has `remote`, `expected_entry`, and `entry`.
 //! - `checked-out` (code 1): `branch`, `worktree`.
@@ -42,7 +42,7 @@ use stemma_core::policy::RiskLevel;
 use stemma_core::protocol::record::{Move, StaleReference};
 use stemma_core::protocol::refusal::{RefusalReason, Refused};
 use stemma_core::protocol::{ErrorMessage, RecordHash};
-use stemma_core::refs::{BranchName, Head, RefError};
+use stemma_core::refs::{BranchName, Head, LockHolder, RefError};
 use stemma_core::register::{Identity, IdentityKind};
 use stemma_core::remote::RemoteName;
 use stemma_core::repository::{
@@ -69,6 +69,11 @@ pub enum Cause {
         /// no unknown file: it is the writer of the operation log, which takes no lock file and
         /// lost every race for a number.
         file: Option<PathBuf>,
+        /// Whether waiting can release the lock: a running process holds it, or the writer of
+        /// the operation log lost a race. It is `false` for a lock that a command on another host
+        /// made, a lock file of another form, a lock whose guard could not be taken, and a lock
+        /// that this process holds already: a human removes the file, or the caller is wrong.
+        retry: bool,
     },
     /// A reference moved between the read and the swap, locally or on a hub.
     Stale {
@@ -271,8 +276,8 @@ impl Cause {
     #[must_use]
     pub fn json(&self) -> String {
         let fields = match self {
-            Self::Locked { file } => format!(
-                "\"file\":{}",
+            Self::Locked { file, retry } => format!(
+                "\"file\":{},\"retry\":{retry}",
                 file.as_ref()
                     .map_or_else(|| "null".to_owned(), |path| quote(&path.to_string_lossy()))
             ),
@@ -340,8 +345,9 @@ impl Cause {
 #[must_use]
 pub(crate) fn of_ref(error: &RefError) -> Option<Cause> {
     match error {
-        RefError::Locked { path, .. } => Some(Cause::Locked {
+        RefError::Locked { path, holder } => Some(Cause::Locked {
             file: Some(path.clone()),
+            retry: matches!(holder, LockHolder::Running { .. }),
         }),
         RefError::Stale {
             name,
@@ -384,7 +390,10 @@ pub(crate) fn of_ref(error: &RefError) -> Option<Cause> {
 #[must_use]
 pub(crate) fn of_log(error: &OpLogError) -> Option<Cause> {
     match error {
-        OpLogError::Contended { .. } => Some(Cause::Locked { file: None }),
+        OpLogError::Contended { .. } => Some(Cause::Locked {
+            file: None,
+            retry: true,
+        }),
         _ => None,
     }
 }
@@ -823,7 +832,6 @@ pub(crate) mod tests {
     use stemma_core::change::ChangeId;
     use stemma_core::object::{Commit, Tree};
     use stemma_core::protocol::refusal::{RefusedReference, RefusedReferences};
-    use stemma_core::refs::LockHolder;
     use stemma_core::repository::{InitOptions, Repository, Retry, TakeOverAdvice};
     use stemma_core::AllowAll;
 
@@ -872,7 +880,7 @@ pub(crate) mod tests {
         assert_eq!(error.code(), 6);
         assert_eq!(
             line(&error).unwrap(),
-            "{\"schema\":1,\"cause\":{\"kind\":\"locked\",\"file\":\".stemma/refs.lock\"}}\n"
+            "{\"schema\":1,\"cause\":{\"kind\":\"locked\",\"file\":\".stemma/refs.lock\",\"retry\":false}}\n"
         );
         let error = Error::Status(StatusError::Snapshot(SnapshotError::Update(
             UpdateError::Log(OpLogError::Contended { attempts: 5 }),
@@ -880,7 +888,7 @@ pub(crate) mod tests {
         assert_eq!(error.code(), 6);
         assert_eq!(
             error.failure_cause().unwrap().json(),
-            "{\"kind\":\"locked\",\"file\":null}"
+            "{\"kind\":\"locked\",\"file\":null,\"retry\":true}"
         );
         assert_eq!(
             Error::Tag(UpdateError::Refs(locked()))
@@ -888,6 +896,50 @@ pub(crate) mod tests {
                 .map(|c| c.kind()),
             Some("locked")
         );
+    }
+
+    /// Only a lock that a running process holds is one that waiting can release; the cause says
+    /// so for the references and for the call log alike.
+    #[test]
+    fn only_a_running_holder_asks_for_a_retry() {
+        let holders = [
+            (LockHolder::Running { process: Some(42) }, true),
+            (LockHolder::Running { process: None }, true),
+            (LockHolder::ThisProcess, false),
+            (
+                LockHolder::Elsewhere {
+                    host: "other".to_owned(),
+                    process: 42,
+                },
+                false,
+            ),
+            (LockHolder::Unknown, false),
+            (
+                LockHolder::Unverified {
+                    reason: "no locks of files".to_owned(),
+                },
+                false,
+            ),
+        ];
+        for (holder, retry) in holders {
+            let held = |file: &str| RefError::Locked {
+                path: PathBuf::from(file),
+                holder: holder.clone(),
+            };
+            let refs = Error::Tag(UpdateError::Refs(held(".stemma/refs.lock")));
+            let calls = Error::CallLog(CallLogError::Locked(Box::new(held(".stemma/calls.lock"))));
+            for (error, file) in [(refs, ".stemma/refs.lock"), (calls, ".stemma/calls.lock")] {
+                assert_eq!(error.code(), 6, "{error}");
+                assert_eq!(
+                    error.failure_cause(),
+                    Some(Cause::Locked {
+                        file: Some(PathBuf::from(file)),
+                        retry,
+                    }),
+                    "{holder:?}"
+                );
+            }
+        }
     }
 
     /// Every wrapper of an operation leads to the lock behind it, so that no arm is lost when a
@@ -958,7 +1010,7 @@ pub(crate) mod tests {
             assert_eq!(error.code(), 6, "{error}");
             assert_eq!(
                 line(&error).unwrap(),
-                "{\"schema\":1,\"cause\":{\"kind\":\"locked\",\"file\":\".stemma/calls.lock\"}}\n",
+                "{\"schema\":1,\"cause\":{\"kind\":\"locked\",\"file\":\".stemma/calls.lock\",\"retry\":true}}\n",
                 "{error}"
             );
         }

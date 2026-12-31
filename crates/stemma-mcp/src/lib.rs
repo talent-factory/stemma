@@ -245,7 +245,8 @@ fn server_info() -> Value {
 const INSTRUCTIONS: &str = "Stemma version control, bound to one working copy and one actor. \
      Every tool answers with an envelope: `code` is the exit code of the command line (0 \
      success, 1 failure, 2 invalid arguments, 3 made but not finished: read the message, 5 \
-     damage: do not retry, 6 a lock is held or a limit is reached: retry later), `result` the \
+     damage: do not retry, 6 a lock is held or a limit is reached: retry later, but report at \
+     once on `locked` with `retry` false), `result` the \
      object of `--json`, `message` what the command line writes to its error stream, `limit`, \
      with code 6 only, the limit that was reached and `retry_after` in seconds, and `cause`, on \
      a failure that has one, its `kind` and the fields of that kind (`locked`, `stale`, or \

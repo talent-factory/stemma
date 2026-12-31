@@ -538,6 +538,20 @@ fn the_descriptions_name_the_steps_of_the_causes_of_each_tool() {
     let branch_create = description("branch_create");
     assert!(branch_create.contains("`locked`") && branch_create.contains("`stale`"));
     assert!(!branch_create.contains("`not-owner`"), "{branch_create}");
+    // Every tool meets `locked` at the lock of the call log, so every description and every
+    // description of `cause` tells a lock that waiting releases from one that it does not.
+    for definition in answers[0]["result"]["tools"].as_array().unwrap() {
+        let text = definition["description"].as_str().unwrap();
+        assert!(
+            text.contains("`retry` false"),
+            "{}: {text}",
+            definition["name"]
+        );
+        let cause = definition["outputSchema"]["properties"]["cause"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(cause.contains("report to your human at once"), "{cause}");
+    }
     // A read names no write tool in the steps of its causes: a server with `--read-only`
     // offers none of them.
     for definition in answers[0]["result"]["tools"].as_array().unwrap() {

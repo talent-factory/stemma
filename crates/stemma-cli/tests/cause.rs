@@ -54,7 +54,7 @@ fn a_held_lock_writes_the_cause_locked_with_json_and_nothing_without() {
         assert!(
             json.stdout
                 .starts_with(r#"{"schema":1,"cause":{"kind":"locked","file":""#)
-                && json.stdout.ends_with("refs.lock\"}}\n")
+                && json.stdout.ends_with("refs.lock\",\"retry\":false}}\n")
                 && json.stdout.lines().count() == 1,
             "{command:?}: {}",
             json.stdout

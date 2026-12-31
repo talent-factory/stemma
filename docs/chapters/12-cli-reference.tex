@@ -355,7 +355,7 @@ Ein Befehl, der mit Exit-Code 3 oder 5 endet, schreibt keine Ursachenangabe,
 auch wenn eine Sperre oder ein bewegter Zeiger dahinter steht: Dann entscheidet der Exit-Code.
 
 \starttyping
-{"schema":1,"cause":{"kind":"locked","file":"./.stemma/refs.lock"}}
+{"schema":1,"cause":{"kind":"locked","file":"./.stemma/refs.lock","retry":true}}
 \stoptyping
 
 {\bf Änderung für Skripte.} Bis Version 0.5 schrieb ein Befehl mit \type{--json} bei einem Fehler
@@ -388,8 +388,8 @@ Eine Art oder eines ihrer Felder umzubenennen oder zu entfernen hebt \type{schem
   \startxcell \type{locked} \stopxcell \startxcell 6 \stopxcell
   \startxcell \type{file}, die Sperrdatei der Referenzen oder beim MCP-Server
     die des Aufrufprotokolls (\type{calls.lock}), wie die Meldung sie nennt;
-    \type{null}, wenn der Schreiber des Operation Log jedes Rennen um eine Nummer verlor
-    \stopxcell
+    \type{null}, wenn der Schreiber des Operation Log jedes Rennen um eine Nummer verlor;
+    \type{retry}, ob Warten die Sperre freigeben kann \stopxcell
 \stopxrow
 \startxrow
   \startxcell \type{stale} \stopxcell \startxcell 1 \stopxcell
@@ -435,6 +435,13 @@ Eine Art oder eines ihrer Felder umzubenennen oder zu entfernen hebt \type{schem
 \stopxtable
 \stopplacetable
 
+\type{retry} ist wahr, wenn ein laufender Prozess die Sperre hält
+oder der Schreiber des Operation Log ein Rennen verlor: Ein späterer Aufruf kann gelingen.
+Es ist falsch für eine Sperre, die ein Befehl auf einem anderen Rechner angelegt hat,
+für eine Sperrdatei anderer Form, etwa aus einem Absturz,
+für eine Sperre, deren Wächter der Befehl nicht nehmen konnte,
+und für eine Sperre, die derselbe Prozess schon hält:
+Warten gibt sie nicht frei, ein Mensch prüft und entfernt die Datei.
 \type{expected} und \type{found} sind eine Commit-ID, für HEAD der Name des Branches,
 den es nennt, oder \type{null}, wenn es keinen Wert gibt.
 Bei einem \type{commit}, dessen Branch sich bewegt hat, ist \type{expected} die Liste der
@@ -536,6 +543,8 @@ Er hinterlässt höchstens die Spuren von Code 1, und ein späterer Aufruf kann 
 Ein Skript wartet und versucht es einige Male.
 Eine Sperre eines anderen Rechners oder in einer älteren Form übernimmt kein Befehl;
 sie bleibt, und die Meldung nennt die Datei, die eine Person entfernt.
+Mit \type{--json} sagt das Feld \type{retry} der Ursachenangabe \type{locked},
+welcher der beiden Fälle vorliegt.
 \item {\bf 130, 143, 129:} Der Befehl wurde unterbrochen: mit Ctrl-C (130),
 mit \type{SIGTERM} (143) oder mit \type{SIGHUP} (129).
 Die Codes 143 und 129 gibt es nur unter Unix;
@@ -1305,7 +1314,8 @@ b3:9c1d2e...; committing would leave out what the branch has; the working copy w
 first as entry 12
 \stoptyping
 
-Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6 und lässt sich wiederholen;
+Eine gehaltene Sperre beendet den Befehl mit Exit-Code 6 und lässt sich wiederholen,
+solange ein laufender Prozess sie hält;
 ein Schaden am Log, an den Referenzen oder an einem Objekt beendet ihn mit Exit-Code 5.
 Mit \type{--json} schreibt der Befehl bei einer Sperre die Ursachenangabe \type{locked},
 bei einem Branch, der nicht beim Elternteil steht, \type{stale},
@@ -6848,7 +6858,9 @@ auch einer mit Code 2.
 Kann das Protokoll den Eintrag vor der Operation nicht nehmen, läuft sie nicht,
 und der Server antwortet mit dessen Fehlschlag, Code 5 bei Schaden,
 Code 6 mit der Ursachenangabe \type{locked} und der Datei \type{calls.lock},
-wenn ein anderer Prozess deren Sperre länger als eine Sekunde hält, sonst 1;
+wenn ein anderer Prozess deren Sperre länger als eine Sekunde hält
+oder eine Sperre aus einem anderen Rechner oder einem Absturz dort liegt, sonst 1;
+\type{retry} unterscheidet die beiden Fälle wie bei den Referenzen;
 ein Aufruf mit Code 2 behält seinen Code, und die Meldung nennt den Fehlschlag des Protokolls
 (\in{Abschnitt}[sec:call-log]).
 
@@ -6896,5 +6908,5 @@ Der Umschlag eines \type{status}, während ein anderer Prozess die Sperre der Re
 
 \starttyping
 {"schema":1,"code":6,"message":"stemma: could not record the snapshot: ...",
- "cause":{"kind":"locked","file":"./.stemma/refs.lock"}}
+ "cause":{"kind":"locked","file":"./.stemma/refs.lock","retry":true}}
 \stoptyping

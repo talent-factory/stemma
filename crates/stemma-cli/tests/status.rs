@@ -448,7 +448,7 @@ fn a_held_lock_is_code_6_and_writes_only_the_cause_with_json() {
         result
             .stdout
             .starts_with(r#"{"schema":1,"cause":{"kind":"locked","file":""#)
-            && result.stdout.ends_with("refs.lock\"}}\n")
+            && result.stdout.ends_with("refs.lock\",\"retry\":false}}\n")
             && result.stdout.lines().count() == 1,
         "{}",
         result.stdout

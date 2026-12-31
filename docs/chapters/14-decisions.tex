@@ -544,7 +544,10 @@ in einem Entwurf auf den neusten Stand.
   Das ADR ergänzt \goto{ADR-018}[adr:018], \goto{ADR-034}[adr:034]
   und \goto{ADR-035}[adr:035].
   Nachträglich ergänzt: Auch eine gehaltene Sperre des Aufrufprotokolls
-  nach \goto{ADR-037}[adr:037] ist \type{locked}.}
+  nach \goto{ADR-037}[adr:037] ist \type{locked}.
+  Ebenso nachträglich: \type{locked} trägt das Feld \type{retry},
+  das sagt, ob Warten die Sperre freigeben kann;
+  ist es falsch, meldet der Agent sofort, statt erneut aufzurufen.}
 
 \decision[number=040, file=ADR-040-agents-without-a-clone.md,
   title={Agenten ohne Klon},

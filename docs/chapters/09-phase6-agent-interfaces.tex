@@ -773,6 +773,13 @@ beim veralteten Ref-Update eines Hubs reicht ihr der Kern die Bewegungen,
 die das Ref-Update sandte, mit der Antwort des Hubs,
 sodass ein Fetch während des Pushs den erwarteten Stand nicht ändert.
 Die Felder jeder Art nennt \in{Anhang}[chap:cli].
+Bei \type{locked} sagt das Feld \type{retry}, ob Warten die Sperre freigeben kann.
+Es ist wahr, wenn ein laufender Prozess sie hält
+oder wenn der Schreiber des Operation Logs ein Rennen verloren hat.
+Es ist falsch für eine Sperre, die ein Befehl auf einem anderen Rechner angelegt hat,
+für eine Sperrdatei anderer Form, etwa aus einem Absturz,
+und für eine Sperre, deren Wächter der Befehl nicht nehmen konnte:
+Diese Sperren gibt kein Warten frei, ein Mensch entfernt die Datei.
 \in{Tabelle}[tab:causes] nennt die Arten und den Schritt,
 den die Beschreibung des Werkzeugs dem Agenten empfiehlt;
 die Empfehlungen sind keine Regeln des Kerns.
@@ -797,8 +804,10 @@ die Empfehlungen sind keine Regeln des Kerns.
 \stopxtablenext
 \startxrow
   \startxcell \type{locked} \stopxcell \startxcell 6 \stopxcell
-  \startxcell Ein anderer Aufruf hält eine Sperre. \stopxcell
-  \startxcell Nach kurzer Pause einige Male erneut aufrufen, dann melden. \stopxcell
+  \startxcell Ein anderer Aufruf hält eine Sperre,
+    oder eine Sperre bleibt liegen. \stopxcell
+  \startxcell Mit \type{retry} wahr nach kurzer Pause einige Male erneut aufrufen,
+    dann melden; mit \type{retry} falsch sofort melden. \stopxcell
 \stopxrow
 \startxrow
   \startxcell \type{stale} \stopxcell \startxcell 1 \stopxcell

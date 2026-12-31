@@ -511,6 +511,8 @@ fn a_failure_with_a_cause_carries_it_in_the_envelope_as_the_line_of_the_command_
             .as_str()
             .unwrap()
             .ends_with("refs.lock"));
+        // A command on another host made the lock, which waiting does not release.
+        assert_eq!(envelope["cause"]["retry"], json!(false), "{envelope}");
         // The cause stands next to `result`, never in it: a failure has no result.
         assert!(envelope.get("result").is_none(), "{envelope}");
         assert!(envelope["message"]
@@ -544,6 +546,8 @@ fn a_held_lock_of_the_call_log_gives_the_cause_locked_with_its_file() {
             .ends_with("calls.lock"),
         "{envelope}"
     );
+    // The lock names another host: waiting does not release it, so the agent reports at once.
+    assert_eq!(envelope["cause"]["retry"], json!(false), "{envelope}");
     assert!(envelope.get("result").is_none(), "{envelope}");
     assert!(
         envelope["message"]
