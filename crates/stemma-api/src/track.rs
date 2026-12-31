@@ -116,6 +116,42 @@ fn below_the_root(error: TrackError, subdirectory: &str) -> Error {
     }
 }
 
+/// [`track`] with `paths` relative to the root of the repository, wherever below the root
+/// `repository` is, as for [`diff_from_root`]: the tool `track` takes the paths as the answers
+/// of the other tools name them (ADR-035).
+///
+/// # Errors
+///
+/// As for [`track`]; a refused spelling is [`Error::Track`], as at the root.
+pub fn track_from_root(request: &TrackRequest) -> Answer<Tracking> {
+    let paths: Vec<String> = request
+        .paths
+        .iter()
+        .map(|path| normalize_path_in("", path))
+        .collect();
+    let Discovered { repository, .. } = discover(&request.repository).map_err(TakenOver::before)?;
+    let repository = taking_over(repository, request.take_over);
+    TakenOver::of(&repository, |repository| {
+        repository
+            .track(&paths, &request.actor, &AllowAll)
+            .map_err(Error::Track)
+    })
+}
+
+/// What `track` did as one JSON object and a newline (`schema`, ADR-018): `added`, the files
+/// that are tracked now and were not before, in the order of their paths, relative to the root.
+/// A file that was tracked already is not in it, so the list may be empty. The object is the same
+/// when the files are tracked but could not be flushed (code 3).
+#[must_use]
+pub fn tracked_json(added: &[String]) -> String {
+    let added = added
+        .iter()
+        .map(|path| quote(path))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{{\"schema\":{JSON_SCHEMA},\"added\":[{added}]}}\n")
+}
+
 /// The changes between the two sides, limited to the paths. The core saves the tracked files
 /// first when a side is the working copy ([`Diff::saved_entry`]).
 ///

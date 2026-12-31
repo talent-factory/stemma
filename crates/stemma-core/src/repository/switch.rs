@@ -21,7 +21,7 @@ use std::fmt;
 use std::io;
 
 use super::checkout::{CheckoutError, CheckoutPlan};
-use super::conflicted;
+use super::conflicted::{self, ConflictedFile};
 use super::revision::{NameError, Revision, RevisionError};
 use super::rewrite::{Carried, RewriteError};
 use super::snapshot::{read_any_commit, SnapshotError};
@@ -72,9 +72,9 @@ pub enum Handled {
     Nothing,
     /// The changes were carried to the target.
     Carried {
-        /// The paths that are an open conflict in the new working-copy commit, sorted. Empty if
-        /// the carry was clean.
-        conflicts: Vec<String>,
+        /// The paths that are an open conflict in the new working-copy commit, sorted, with the
+        /// number of their sides. Empty if the carry was clean.
+        conflicts: Vec<ConflictedFile>,
     },
     /// The changes were left behind (`--discard`); the log keeps the commit that holds
     /// them.
@@ -169,6 +169,10 @@ pub enum Switched {
         working_copy: CommitId,
         /// What became of the changes of the old working-copy commit.
         handled: Handled,
+        /// The paths that are an open conflict in the new working-copy commit, sorted, with the
+        /// number of their sides: those of the carried changes, or, without them, those that
+        /// the commit at the target records itself.
+        conflicts: Vec<ConflictedFile>,
     },
 }
 
@@ -374,6 +378,7 @@ impl Repository {
             commit: resolved.tip,
             working_copy: next.id,
             handled: handled.clone(),
+            conflicts: next.conflicts.clone(),
         };
         match logged {
             Err(error) => Err(wrap(SwitchError::Refs(error), snapshot_late.take())),
@@ -1686,7 +1691,7 @@ mod tests {
         assert_eq!(
             handled,
             Handled::Carried {
-                conflicts: vec!["a.txt".to_owned()]
+                conflicts: vec![ConflictedFile::new("a.txt", 2)]
             }
         );
         let after = working_copy(&repository);
@@ -1766,7 +1771,7 @@ mod tests {
         assert_eq!(
             plan.handled(),
             &Handled::Carried {
-                conflicts: vec!["a.txt".to_owned()]
+                conflicts: vec![ConflictedFile::new("a.txt", 2)]
             }
         );
         assert_eq!(plan.head(), &Head::Branch(name("feature")));

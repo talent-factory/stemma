@@ -30,6 +30,12 @@ STEMMA-137 completes the group "Reads without a snapshot" with `op_verify` (loca
 `check_list`, and `diff_commits`. Their commands get `--json` where they lacked it (`branch` for
 its list, `worktree list`, `lease show`, `pr list`, `check list`, `op verify` without `--hub`,
 and `diff` in both forms) and `--limit` for every list, with the order of decision 8.
+STEMMA-482 adds the groups "Reads with a snapshot" (`diff_working_copy`) and "Writes to the
+working copy and the branches" (`track`, `switch`, `branch_create`, `merge`, `rebase`). Their
+commands get `--json` (`track`, `switch` without `--dry-run`, `branch NAME`, `merge`,
+`rebase`); a conflict after `switch`, `merge`, or `rebase` is code 0 with the paths and their
+sides as `status --json` lists them (ADR-039, decision 7). The paths of `track` and
+`diff_working_copy` are relative to the root, as for `diff_commits`.
 
 ## Context
 

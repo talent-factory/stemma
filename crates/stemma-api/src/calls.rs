@@ -455,7 +455,12 @@ pub(crate) fn now() -> i64 {
 
 /// The classes of the arguments of the requests of the layer (ADR-037, decision 6).
 mod classes {
+    use stemma_core::repository::{Changes, Revision, SwitchTarget};
+
+    use std::path::Path;
+
     use super::{Arguments, Recorded};
+    use crate::branch::BranchRequest;
     use crate::commit::CommitRequest;
     use crate::lease::LeaseShowRequest;
     use crate::log::LogRequest;
@@ -465,7 +470,127 @@ mod classes {
     use crate::push::PushRequest;
     use crate::statements::{PrShowRequest, PrSubmitRequest};
     use crate::status::StatusRequest;
+    use crate::switch::{MergeRequest, RebaseRequest, SwitchRequest};
+    use crate::track::{self, TrackRequest};
     use crate::verify::VerifyRequest;
+
+    /// A revision as given: a name of a branch, a tag, or a remote reference is recordable; the
+    /// ID of a commit is recordable when the store of `repository` holds it as a commit, as for
+    /// `diff_commits`, and withheld otherwise, so that the ID of a blob or a tree given by
+    /// mistake is not kept (ADR-037, decision 6).
+    fn revision(arguments: &mut Arguments, repository: &Path, name: &str, revision: &Revision) {
+        match revision {
+            Revision::Commit(id) if track::holds_commits(repository, &[*id]) => {
+                arguments.value(name, revision);
+            }
+            Revision::Commit(_) => arguments.withheld(name),
+            Revision::Name(_) | Revision::Branch(_) | Revision::Tag(_) | Revision::Remote(_) => {
+                arguments.value(name, revision);
+            }
+        }
+    }
+
+    // The local writes of ADR-035, decision 3: every change that they make has its entry in the
+    // operation log, so none changes anything without one (`WRITES` is false); ADR-038 counts
+    // them as writes all the same (`is_write`).
+    impl Recorded for TrackRequest {
+        const OPERATION: &'static str = "track";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                paths,
+                take_over,
+            } = self;
+            arguments.withheld_list("paths", paths);
+            arguments.flag("take-over", *take_over);
+        }
+    }
+
+    impl Recorded for SwitchRequest {
+        const OPERATION: &'static str = "switch";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository,
+                actor: _,
+                target,
+                changes,
+                take_over,
+            } = self;
+            match target {
+                SwitchTarget::Existing(name) => arguments.value("name", name),
+                SwitchTarget::Create { name, start } => {
+                    arguments.value("name", name);
+                    arguments.flag("create", true);
+                    if let Some(start) = start {
+                        revision(arguments, repository, "start", start);
+                    }
+                }
+                SwitchTarget::Detach(target) => {
+                    revision(arguments, repository, "name", target);
+                    arguments.flag("detach", true);
+                }
+            }
+            arguments.flag("discard", matches!(changes, Changes::Discard));
+            arguments.flag("take-over", *take_over);
+        }
+    }
+
+    impl Recorded for BranchRequest {
+        const OPERATION: &'static str = "branch-create";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository,
+                actor: _,
+                name,
+                start,
+            } = self;
+            arguments.value("name", name);
+            if let Some(start) = start {
+                revision(arguments, repository, "start", start);
+            }
+        }
+    }
+
+    impl Recorded for MergeRequest {
+        const OPERATION: &'static str = "merge";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository: _,
+                actor: _,
+                branch,
+                message,
+                take_over,
+            } = self;
+            arguments.value("branch", branch);
+            arguments.withheld_if_given("message", message.as_ref());
+            arguments.flag("take-over", *take_over);
+        }
+    }
+
+    impl Recorded for RebaseRequest {
+        const OPERATION: &'static str = "rebase";
+        const WRITES: bool = false;
+
+        fn arguments(&self, arguments: &mut Arguments) {
+            let Self {
+                repository,
+                actor: _,
+                target,
+                take_over,
+            } = self;
+            revision(arguments, repository, "target", target);
+            arguments.flag("take-over", *take_over);
+        }
+    }
 
     impl Recorded for CommitRequest {
         const OPERATION: &'static str = "commit";
@@ -1080,6 +1205,85 @@ mod tests {
             branch: "main".to_owned(),
         };
         assert_eq!(listed(&lease), vec![value("branch", "main")]);
+
+        // The local writes of STEMMA-482: names are recorded, paths and messages are withheld,
+        // and so is a commit ID that the store does not hold as a commit.
+        use stemma_core::refs::BranchName;
+        use stemma_core::repository::{Changes, Revision, SwitchTarget};
+        let branch = |text: &str| BranchName::try_new(text).unwrap();
+        let revision = |text: &str| text.parse::<Revision>().unwrap();
+        let id = format!("b3:{}", "ab".repeat(32));
+        let track = crate::track::TrackRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            paths: vec![SECRET.to_owned()],
+            take_over: false,
+        };
+        assert_eq!(listed(&track), vec![withheld("paths")]);
+        let switch = |target, changes| crate::switch::SwitchRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            target,
+            changes,
+            take_over: true,
+        };
+        assert_eq!(
+            listed(&switch(
+                SwitchTarget::Create {
+                    name: branch("fix"),
+                    start: Some(revision(&id)),
+                },
+                Changes::Carry,
+            )),
+            vec![
+                value("create", "true"),
+                value("name", "fix"),
+                withheld("start"),
+                value("take-over", "true"),
+            ]
+        );
+        assert_eq!(
+            listed(&switch(
+                SwitchTarget::Detach(revision("tags/v1")),
+                Changes::Discard
+            )),
+            vec![
+                value("detach", "true"),
+                value("discard", "true"),
+                value("name", "tags/v1"),
+                value("take-over", "true"),
+            ]
+        );
+        let created = crate::branch::BranchRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            name: branch("side"),
+            start: Some(revision("main")),
+        };
+        assert_eq!(
+            listed(&created),
+            vec![value("name", "side"), value("start", "main")]
+        );
+        let merge = crate::switch::MergeRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            branch: branch("feature"),
+            message: Some(SECRET.to_owned()),
+            take_over: false,
+        };
+        assert_eq!(
+            listed(&merge),
+            vec![value("branch", "feature"), withheld("message")]
+        );
+        let rebase = |target: &str| crate::switch::RebaseRequest {
+            repository: dir.clone(),
+            actor: agent(),
+            target: revision(target),
+            take_over: false,
+        };
+        assert_eq!(listed(&rebase("main")), vec![value("target", "main")]);
+        assert_eq!(listed(&rebase(&id)), vec![withheld("target")]);
+
         // Text that names no branch is withheld, although the call fails anyway.
         let lease = crate::lease::LeaseShowRequest {
             repository: dir,
@@ -1310,6 +1514,42 @@ mod tests {
         let (limits, warning) = writer.limits();
         assert_eq!(limits, Limits::default());
         assert!(warning.is_some_and(|warning| warning.contains("the defaults hold")));
+    }
+
+    #[test]
+    fn a_commit_id_given_as_a_revision_is_recorded_when_the_store_holds_it_as_a_commit() {
+        use stemma_core::repository::{Revision, SwitchTarget};
+        let dir = repository();
+        let committed = Repository::open(&dir.0)
+            .unwrap()
+            .commit("plan", &agent(), &AllowAll)
+            .unwrap();
+        let commit = committed.commit.to_string();
+        let recorded = |target: &str| {
+            let request = crate::switch::RebaseRequest {
+                repository: dir.0.clone(),
+                actor: agent(),
+                target: target.parse::<Revision>().unwrap(),
+                take_over: false,
+            };
+            arguments_of(&request).unwrap()[0]
+                .recorded()
+                .map(str::to_owned)
+        };
+        assert_eq!(recorded(&commit), Some(commit.clone()));
+        // An ID that the store does not hold as a commit is withheld.
+        assert_eq!(recorded(&format!("b3:{}", "ab".repeat(32))), None);
+        // The same rule holds for the start of a new branch and the target of a detach.
+        let switch = crate::switch::SwitchRequest {
+            repository: dir.0.clone(),
+            actor: agent(),
+            target: SwitchTarget::Detach(commit.parse().unwrap()),
+            changes: stemma_core::repository::Changes::Carry,
+            take_over: false,
+        };
+        let arguments = arguments_of(&switch).unwrap();
+        let name = arguments.iter().find(|a| a.name() == "name").unwrap();
+        assert_eq!(name.recorded(), Some(commit.as_str()));
     }
 
     #[test]

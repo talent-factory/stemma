@@ -29,7 +29,7 @@ use std::fmt;
 use std::io;
 
 use super::checkout::CheckoutError;
-use super::conflicted;
+use super::conflicted::{self, ConflictedFile};
 use super::snapshot::{read_any_commit, SnapshotError};
 use super::{now, Repository, UpdateError, WriteLock};
 use crate::change::{ChangeId, GenerateError};
@@ -64,10 +64,10 @@ pub enum Rewritten {
         previous: CommitId,
         /// The new working-copy commit, a child of the new base.
         working_copy: CommitId,
-        /// The paths that are an open conflict in the new working-copy commit, sorted. Empty if
-        /// the carry was clean, and for an empty working-copy commit unless the new base records
-        /// a conflict itself.
-        conflicts: Vec<String>,
+        /// The paths that are an open conflict in the new working-copy commit, sorted, with the
+        /// number of their sides. Empty if the carry was clean, and for an empty working-copy
+        /// commit unless the new base records a conflict itself.
+        conflicts: Vec<ConflictedFile>,
     },
 }
 
@@ -77,7 +77,7 @@ pub(super) struct Carried {
     /// The tree that the directory is to hold: the tree of the commit, or, for a conflict, the
     /// tree with the text of the conflicts in place of the conflicted files.
     pub(super) display: TreeId,
-    pub(super) conflicts: Vec<String>,
+    pub(super) conflicts: Vec<ConflictedFile>,
 }
 
 impl Repository {
@@ -426,7 +426,7 @@ impl Repository {
         Ok(Carried {
             id,
             display: view.tree,
-            conflicts: view.files().into_iter().map(|file| file.path).collect(),
+            conflicts: view.files(),
         })
     }
 
@@ -915,7 +915,7 @@ mod tests {
                 snapshot.map(|entry| *entry),
                 *entry,
                 working_copy,
-                conflicts,
+                conflicts.into_iter().map(|file| file.path).collect(),
             ),
             other => panic!("expected a rewrite, got {other:?}"),
         }
@@ -1031,7 +1031,11 @@ mod tests {
         // `later` follows `feature`, so it keeps the side of the conflict that `feature` is.
         let carried = repository.carry(&conflicted, later, &actor()).unwrap();
 
-        assert_eq!(carried.conflicts, ["a.txt"], "the conflict is carried");
+        assert_eq!(
+            carried.conflicts,
+            [ConflictedFile::new("a.txt", 2)],
+            "the conflict is carried"
+        );
         let commit = read_any_commit(repository.objects(), carried.id).unwrap();
         assert!(commit.is_conflicted());
         assert_eq!(commit.parents(), [later]);

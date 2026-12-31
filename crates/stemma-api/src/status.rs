@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use stemma_core::repository::Status;
+use stemma_core::repository::{ConflictedFile, Status};
 use stemma_core::{Actor, AllowAll};
 
 use crate::json::{quote, JSON_SCHEMA};
@@ -78,8 +78,24 @@ pub fn json(status: &Status) -> String {
         })
         .collect::<Vec<_>>()
         .join(",");
-    let conflicts = status
-        .conflicts
+    let conflicts = conflicts_json(&status.conflicts);
+    let clean = status.conflicts.is_empty()
+        && status.changes.is_empty()
+        && status.untracked.is_empty()
+        && status.leftovers.is_empty();
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"clean\":{clean},\"conflicts\":{conflicts},\
+         \"changes\":[{changes}],\"untracked\":[{}],\"leftovers\":[{}]}}\n",
+        paths(&status.untracked),
+        paths(&status.leftovers)
+    )
+}
+
+/// The paths in conflict as the JSON list of `status`, which `switch`, `rebase`, and `merge` write
+/// as well (ADR-039, decision 7): one object with `path` and `sides` for each, in their order.
+#[must_use]
+pub fn conflicts_json(conflicts: &[ConflictedFile]) -> String {
+    let items = conflicts
         .iter()
         .map(|conflict| {
             format!(
@@ -90,14 +106,5 @@ pub fn json(status: &Status) -> String {
         })
         .collect::<Vec<_>>()
         .join(",");
-    let clean = status.conflicts.is_empty()
-        && status.changes.is_empty()
-        && status.untracked.is_empty()
-        && status.leftovers.is_empty();
-    format!(
-        "{{\"schema\":{JSON_SCHEMA},\"clean\":{clean},\"conflicts\":[{conflicts}],\
-         \"changes\":[{changes}],\"untracked\":[{}],\"leftovers\":[{}]}}\n",
-        paths(&status.untracked),
-        paths(&status.leftovers)
-    )
+    format!("[{items}]")
 }

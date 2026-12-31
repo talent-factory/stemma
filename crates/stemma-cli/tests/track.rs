@@ -366,10 +366,16 @@ fn a_name_with_a_newline_is_refused_and_named_escaped() {
 }
 
 #[test]
-fn there_is_no_json_form() {
+fn json_writes_the_added_files_and_a_failure_writes_no_object() {
     let dir = repository();
+    // Nothing is at `a.txt`: a failure without a cause writes nothing on the output.
     let result = track(dir.path(), &["--json", "a.txt"]);
-    assert_eq!(result.code, 2, "{}", result.stderr);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert_eq!(result.stdout, "");
+    write(dir.path(), "a.txt", "a\n");
+    let result = track(dir.path(), &["--json", "a.txt"]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(result.stdout, "{\"schema\":1,\"added\":[\"a.txt\"]}\n");
 }
 
 #[test]

@@ -105,7 +105,8 @@ fn the_lists_write_one_object_per_item_and_a_limit_keeps_the_items_of_its_order(
 fn json_and_limit_belong_to_the_list_of_branch_and_tag() {
     let dir = repository();
     for args in [
-        &["branch", "x", "--json"][..],
+        &["branch", "-d", "x", "--json"][..],
+        &["branch", "x", "--limit", "1"],
         &["branch", "-d", "x", "--limit", "1"],
         &["tag", "v1", "--limit", "1"],
         &["op", "verify", "--json", "--hub", "origin"],

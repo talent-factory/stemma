@@ -4,12 +4,16 @@
 
 use std::path::PathBuf;
 
-use stemma_core::refs::BranchName;
+use stemma_core::oplog::Entry;
+use stemma_core::refs::{BranchName, Head};
 use stemma_core::repository::{
-    Changes, Merged, Planned, Rebased, RestorePlan, Restored, Revision, SwitchTarget, Switched,
+    Changes, Handled, MergeBranchError, MergeKind, Merged, Planned, Rebased, RestorePlan, Restored,
+    Revision, SwitchTarget, Switched,
 };
 use stemma_core::{Actor, AllowAll};
 
+use crate::json::{json_number, json_value, quote, JSON_SCHEMA};
+use crate::status::conflicts_json;
 use crate::{open, taking_over, Answer, Error, TakenOver};
 
 /// The arguments of `switch`.
@@ -172,4 +176,203 @@ pub fn plan_restore(request: &RestoreRequest) -> Answer<Option<RestorePlan>> {
             .plan_restore(request.number, request.force, &request.actor, &AllowAll)
             .map_err(Error::Restore)
     })
+}
+
+/// The number of an entry for JSON, or `null` without one.
+fn entry_number(entry: Option<&Entry>) -> String {
+    json_number(entry.map(Entry::number))
+}
+
+/// The switch as one JSON object and a newline (`schema`, ADR-018):
+///
+/// - `already_on`: true if HEAD named the branch already and the working-copy commit stood on
+///   its tip, so that nothing was written; every other field but `branch` is then `null`,
+///   `changes` is `none`, and `conflicts` is empty.
+/// - `branch`: the branch that HEAD names afterwards, or `null` for a detached HEAD.
+/// - `commit`: the commit at the target, the parent of the new working-copy commit.
+/// - `working_copy`: the new working-copy commit.
+/// - `snapshot`: the number of the entry of the snapshot that came first, or `null` if the
+///   directory held no unsaved change; `entry`: the number of the entry of the switch, which
+///   `op restore` takes to undo it.
+/// - `changes`: what became of the changes of the working copy, `none`, `carried`, or
+///   `discarded`.
+/// - `conflicts`: the paths in conflict in the new working-copy commit, with the number of their
+///   sides, as `status` lists them (ADR-039, decision 7): those of the carried changes, or,
+///   without them, those that the commit at the target records itself.
+#[must_use]
+pub fn switched_json(switched: &Switched) -> String {
+    let (already_on, branch, commit, working_copy, snapshot, entry, changes, conflicts) =
+        match switched {
+            Switched::AlreadyOn(name) => {
+                (true, Some(name), None, None, None, None, "none", &[][..])
+            }
+            Switched::Done {
+                snapshot,
+                entry,
+                head,
+                commit,
+                working_copy,
+                handled,
+                conflicts,
+            } => (
+                false,
+                match head {
+                    Head::Branch(name) => Some(name),
+                    Head::Detached(_) => None,
+                },
+                Some(commit),
+                Some(working_copy),
+                snapshot.as_deref(),
+                Some(&**entry),
+                match handled {
+                    Handled::Nothing => "none",
+                    Handled::Carried { .. } => "carried",
+                    Handled::Discarded => "discarded",
+                },
+                conflicts.as_slice(),
+            ),
+        };
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"already_on\":{already_on},\"branch\":{},\"commit\":{},\
+         \"working_copy\":{},\"snapshot\":{},\"entry\":{},\"changes\":\"{changes}\",\
+         \"conflicts\":{}}}\n",
+        json_value(branch),
+        json_value(commit),
+        json_value(working_copy),
+        entry_number(snapshot),
+        entry_number(entry),
+        conflicts_json(conflicts),
+    )
+}
+
+/// The rebase as one JSON object and a newline (`schema`, ADR-018):
+///
+/// - `up_to_date`: true if the branch had the target already, so that nothing was written;
+///   every other field is then `null`, or empty for a list.
+/// - `branch`: the branch that moved; `old_tip` and `new_tip`: its tip before and after.
+/// - `working_copy`: the new working-copy commit, a child of `new_tip`.
+/// - `snapshot` and `entry`: the numbers of the entries, as for `switch`.
+/// - `replayed`: the commits of the new branch above the target, oldest first, each with
+///   `commit` and its `conflicts`.
+/// - `conflicts`: the paths in conflict in the new working-copy commit, with the number of their
+///   sides, as `status` lists them (ADR-039, decision 7).
+#[must_use]
+pub fn rebased_json(rebased: &Rebased) -> String {
+    let Rebased::Done {
+        snapshot,
+        entry,
+        branch,
+        old_tip,
+        new_tip,
+        replayed,
+        working_copy,
+        conflicts,
+    } = rebased
+    else {
+        return format!(
+            "{{\"schema\":{JSON_SCHEMA},\"up_to_date\":true,\"branch\":null,\"old_tip\":null,\
+             \"new_tip\":null,\"working_copy\":null,\"snapshot\":null,\"entry\":null,\
+             \"replayed\":[],\"conflicts\":[]}}\n"
+        );
+    };
+    let replayed = replayed
+        .iter()
+        .map(|commit| {
+            format!(
+                "{{\"commit\":{},\"conflicts\":{}}}",
+                quote(&commit.commit.to_string()),
+                conflicts_json(&commit.conflicts)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"schema\":{JSON_SCHEMA},\"up_to_date\":false,\"branch\":{},\"old_tip\":{},\
+         \"new_tip\":{},\"working_copy\":{},\"snapshot\":{},\"entry\":{},\
+         \"replayed\":[{replayed}],\"conflicts\":{}}}\n",
+        quote(branch.as_str()),
+        quote(&old_tip.to_string()),
+        quote(&new_tip.to_string()),
+        quote(&working_copy.to_string()),
+        entry_number(snapshot.as_deref()),
+        entry.number(),
+        conflicts_json(conflicts),
+    )
+}
+
+/// The merge as one JSON object and a newline (`schema`, ADR-018):
+///
+/// - `up_to_date`: true if the other branch is an ancestor of the current one, so that nothing
+///   but a snapshot was written; every other field but `snapshot` is then `null`, or empty for
+///   `conflicts`.
+/// - `branch`: the branch that moved, the one that HEAD names.
+/// - `kind`: `fast-forward`, or `merge-commit` for a merge commit with two parents.
+/// - `commit`: the commit that the branch names now; `working_copy`: the new working-copy
+///   commit, a child of `commit`.
+/// - `snapshot` and `entry`: the numbers of the entries, as for `switch`.
+/// - `conflicts`: the paths in conflict in the new working-copy commit, with the number of their
+///   sides, as `status` lists them (ADR-039, decision 7).
+///
+/// A merge that was made and whose flush failed has the same object ([`merge_failure_json`]).
+#[must_use]
+pub fn merged_json(merged: &Merged) -> String {
+    match merged {
+        Merged::UpToDate { snapshot } => format!(
+            "{{\"schema\":{JSON_SCHEMA},\"up_to_date\":true,\"branch\":null,\"kind\":null,\
+             \"commit\":null,\"working_copy\":null,\"snapshot\":{},\"entry\":null,\
+             \"conflicts\":[]}}\n",
+            entry_number(snapshot.as_deref())
+        ),
+        Merged::Done {
+            snapshot,
+            entry,
+            branch,
+            kind,
+            commit,
+            working_copy,
+            conflicts,
+            ..
+        } => format!(
+            "{{\"schema\":{JSON_SCHEMA},\"up_to_date\":false,\"branch\":{},\"kind\":\"{}\",\
+             \"commit\":{},\"working_copy\":{},\"snapshot\":{},\"entry\":{},\
+             \"conflicts\":{}}}\n",
+            quote(branch.as_str()),
+            kind_name(*kind),
+            quote(&commit.to_string()),
+            quote(&working_copy.to_string()),
+            entry_number(snapshot.as_deref()),
+            entry.number(),
+            conflicts_json(conflicts),
+        ),
+    }
+}
+
+/// The merge of a failure that made it (code 3: the merge took effect and only the flush failed)
+/// as the object of [`merged_json`], so that a caller that must not repeat the merge still learns
+/// how the branch moved and which paths are in conflict. The failure does not know the new
+/// working-copy commit, so `working_copy` is `null`. `None` for a failure that made nothing.
+#[must_use]
+pub fn merge_failure_json(error: &MergeBranchError) -> Option<String> {
+    let (true, Some(entry), Some(result)) = (error.made(), error.entry(), error.result()) else {
+        return None;
+    };
+    Some(format!(
+        "{{\"schema\":{JSON_SCHEMA},\"up_to_date\":false,\"branch\":{},\"kind\":\"{}\",\
+         \"commit\":{},\"working_copy\":null,\"snapshot\":{},\"entry\":{},\
+         \"conflicts\":{}}}\n",
+        quote(result.branch.as_str()),
+        kind_name(result.kind),
+        quote(&result.commit.to_string()),
+        entry_number(error.snapshot()),
+        entry.number(),
+        conflicts_json(&result.conflicts),
+    ))
+}
+
+/// The name of a kind of merge in JSON.
+fn kind_name(kind: MergeKind) -> &'static str {
+    match kind {
+        MergeKind::FastForward => "fast-forward",
+        MergeKind::MergeCommit => "merge-commit",
+    }
 }
