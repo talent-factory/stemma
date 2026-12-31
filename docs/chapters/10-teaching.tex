@@ -534,8 +534,9 @@ dem Limit $a$ ist die Wartezeit $t + w - \mathit{now}$ für die Zeit $t$ des Ein
 $c - a + 1$ vom ältesten her; $O(l\,k \log k)$ für $l$ Limite und $k$ Einträge des längsten
 Fensters, kein Zähler neben dem Log \stopxcell
 \startxcell \type{exceeded} (\type{limit.rs}) \stopxcell
-\startxcell Nicht im Buch; gleitendes Fenster der Ratenbegrenzung; Auswahl des $j$-kleinsten
-Elements nach dem Sortieren (Abschnitt 2.5) \stopxcell
+\startxcell Nicht im Buch; gleitendes Fenster der Ratenbegrenzung, Datar und andere
+\cite[datar2002sliding]; Auswahl des $j$-kleinsten Elements nach dem Sortieren
+(Abschnitt 2.5) \stopxcell
 \stopxrow
 \startxrow
 \startxcell Aufrufprotokoll als Hash-Kette, die von vorne gekürzt wird: Die Datei
@@ -972,6 +973,73 @@ Welche Schritte verlangen ein Repository, das nicht eingefroren ist, und warum?
 Warum kann die Lehrperson als Owner des Namespace die Referenzen nicht selbst zurücksetzen?
 \stopitemize
 
+\subsection{Phase 6}
+
+Die Übungen der Phase 6 stützen sich auf \in{Kapitel}[chap:phase6].
+Die Übungen der DUA brauchen nur das Aufrufprotokoll und die Funktionen des Kerns,
+die es lesen, kürzen und zählen.
+Die Übungen der AISE verbinden einen Agenten über den MCP-Server \type{stemma-mcp}
+mit einer Arbeitskopie und lesen danach das Protokoll mit \type{op calls}.
+
+\startitemize[n]
+\item (DUA) Ein Limit $a$ gilt in einem Fenster von $w$ Sekunden
+(\in{Abschnitt}[sec:limit-per-actor]).
+Beweisen Sie, dass \type{retry_after} die kürzeste ganze Wartezeit ist,
+nach der ein Aufruf durchgeht, wenn kein neuer Eintrag dazukommt.
+Konstruieren Sie eine Folge gleichzeitiger Aufrufe, nach der die Wartezeit aus dem ältesten
+Eintrag zu kurz wäre.
+Ein festes Fenster setzt einen Zähler zu jeder vollen Minute zurück.
+Zeigen Sie, dass es in $w$ Sekunden bis zu $2a$ Aufrufe zulässt, das gleitende Fenster nicht.
+Was würde sich ändern, wenn das Fenster auch links geschlossen wäre?
+\item (DUA) Die Zählung sortiert die Zeiten jedes Limits und kostet $O(l\,k \log k)$.
+Senken Sie die Kosten auf $O(l\,k)$ mit der Auswahl aus Abschnitt 2.5 von Sedgewick und Wayne
+\cite[sedgewick2011algorithms], und beschreiben Sie einen Zähler mit einer Warteschlange je
+Limit, der jeden Aufruf in amortisiert konstanter Zeit beantwortet.
+Datar und andere zeigen, dass eine genaue Zählung Speicher proportional zur Zahl der Einträge
+im Fenster braucht \cite[datar2002sliding].
+Begründen Sie, warum der Server diesen Speicher trotzdem nicht im Prozess hält:
+Was geschähe bei einem Neustart und bei zwei Servern desselben Akteurs in zwei Worktrees?
+\item (DUA) Das Kürzen des Aufrufprotokolls schreibt zuerst \type{calls-start}
+und entfernt danach die älteren Einträge (\in{Abschnitt}[sec:call-log]).
+Formulieren Sie die Invariante, die ein Leser nach jedem Schritt vorfindet,
+und zeigen Sie, dass ein Absturz an jeder Stelle ein Log hinterlässt, das der Leser annimmt
+und das derselbe Befehl zu Ende kürzt.
+Vertauschen Sie die beiden Schritte und geben Sie den Absturz an, nach dem der Leser einen
+Schaden meldet; welche Folge hat das für den MCP-Server?
+Warum liest ein Leser ohne Sperre das Log ein zweites Mal, bevor er einen Schaden meldet,
+und warum bleibt der letzte Eintrag immer?
+\item (AISE) Lassen Sie einen Agenten über den MCP-Server eine Änderung committen und pushen,
+während ein zweiter Prozess den Branch auf dem Hub bewegt (\in{Abschnitt}[sec:mcp-tools]).
+Entwerfen Sie dazu ein grobes Werkzeug \type{commit_and_push} mit demselben Ziel.
+Vergleichen Sie für beide Fassungen, was der Agent über den gescheiterten Schritt erfährt,
+welche Einträge im Operation Log und im Aufrufprotokoll stehen
+und welcher nächste Schritt richtig ist.
+Welche Aufgabe würden Sie trotzdem als ein Werkzeug anbieten, und warum?
+\item (AISE) Führen Sie zwei Agenten in zwei Worktrees gegeneinander,
+bis sie auf \type{locked}, \type{stale} und \type{checked-out} stossen
+(\in{Abschnitt}[sec:parallel-agents]).
+Halten Sie fest, wie der Agent auf die Ursachenangabe reagiert,
+und wiederholen Sie den Versuch mit einem Agenten, der nur die Meldung sieht.
+Wann folgt er dem Schritt aus der Beschreibung des Werkzeugs nicht?
+Warum entscheidet die Schicht nicht selbst, einen Aufruf zu wiederholen,
+und warum soll ein Agent bei \type{locked} mit \type{retry} falsch sofort einen Menschen fragen?
+\item (AISE) Lesen Sie nach einer Sitzung das Aufrufprotokoll mit \type{op calls}
+(\in{Abschnitt}[sec:call-log]).
+Welche Fragen über die Arbeit des Agenten beantwortet es, und welche nicht,
+etwa ob er eine bestimmte Datei gelesen hat?
+Begründen Sie für Pfade, Nachrichten und Session, warum das Protokoll ihren Wert zurückhält oder
+nur in einer bestimmten Form annimmt, und nennen Sie, wer den Wert sonst zu sehen bekäme.
+Schlagen Sie vor, ein Argument von der zweiten Klasse in die erste zu heben,
+und wägen Sie ab, was ein Mensch dadurch gewinnt und was ein öffentlicher Verlauf verrät.
+\item (AISE) Ein Agent ruft in einer Schleife immer wieder \type{status} und \type{commit} auf
+und stösst an das \gl{limit-per-actor} (\in{Abschnitt}[sec:limit-per-actor]).
+Beschreiben Sie, was der Agent im Feld \type{limit} liest und was er tun sollte.
+Welche Zeile der Policy würden Sie für einen Kurs mit zwanzig Agenten unter einem Sponsor setzen,
+und wer muss sie signieren?
+Zeigen Sie dann, wie ein Agent mit einer Shell das Limit umgeht,
+und begründen Sie, warum es trotzdem eine nützliche Bremse ist.
+\stopitemize
+
 \section[sec:agents]{Wie Stemma mit Agenten entsteht}
 
 Stemma wird von einem Menschen und mehreren Agenten gemeinsam entwickelt.
@@ -1300,6 +1368,62 @@ und ein Lauf über das Programm \type{stemma} bleiben offen.
 damit kein Leser den Typ des Schlüssels für eine erprobte Eigenschaft hält.
 Wie in Phase~4 gibt der Agent das Urteil über das, was er nicht prüfen konnte, an den Menschen
 zurück.
+
+\subsection{Phase 6: Entscheidungen vor dem Code, Prüfungen danach}
+
+Phase~6 begann mit einer Recherche, bevor ein ADR entstand.
+Die Notiz \type{docs/research/agent-interfaces.md} hält fest, was die MCP-Server
+und Schnittstellen von GitHub, GitLab, Git und Jujutsu anbieten, und entscheidet nichts.
+Sie nennt auch die Schwäche ihres Weges:
+Die Seiten las ein Werkzeug, das eine Zusammenfassung eines Modells zurückgab,
+ein Zitat ist deshalb nicht Zeichen für Zeichen geprüft,
+und eine Aussage ohne Primärquelle ist als ungeprüft markiert.
+Ein Agent, der eine Entscheidung auf diese Notiz stützt, weiss so,
+welche Zahl er an der Quelle nachprüfen muss.
+
+Danach liefen sieben Entwurfsaufgaben in einer Welle nebeneinander,
+je eine für ein ADR von \adr{034} bis \adr{040}:
+die Schicht der API, die Werkzeuge, die Anmeldung, das Aufrufprotokoll, das Aufruflimit,
+die parallelen Agenten und die Agenten ohne Klon.
+Jeder Entwurf baute auf den früheren und auf der Notiz auf und nannte,
+welche Frage er einem anderen überliess.
+Eine Aufgabe danach trug die Entwürfe in \in{Kapitel}[chap:phase6] und legte die Scheiben an.
+Angenommen hat der Mensch jedes ADR erst mit der Scheibe, die es baute;
+der Kopf des ADR nennt das Datum, die Scheibe und das, was sie gebaut hat.
+Ein späteres ADR ändert ein früheres nur in einzelnen, benannten Punkten:
+\adr{038} und \adr{039} ändern so Entscheidungen von \adr{034}, \adr{035} und \adr{037},
+und jedes geänderte ADR vermerkt den Punkt in seinem Kopf.
+
+Die Prüfschleifen der Scheiben fanden Lücken in Entscheidungen, die schon angenommen waren.
+Die Prüfung der Scheibe, die den MCP-Server einführte, fand,
+dass die Prüfung beim Start nur den öffentlichen Schlüssel las,
+den das \gl[actor-register]{Register} für alle bereithält;
+eine abgeschriebene Zeile des Registers startete also einen Server unter fremdem Namen.
+Eine eigene Scheibe änderte \adr{036} in diesem Punkt:
+Der Server beweist beim Start, dass er den privaten Schlüssel hält
+(\in{Abschnitt}[sec:agent-auth]).
+Bei \adr{039} folgten drei Scheiben aufeinander.
+Die Prüfung der Ursachenangabe fand, dass die gehaltene Sperre des Aufrufprotokolls keine
+Ursache trug, und die Prüfung dieser Korrektur fand, dass \type{locked} nicht unterschied,
+ob Warten die Sperre freigibt; daraus entstand das Feld \type{retry}
+(\in{Abschnitt}[sec:parallel-agents]).
+Jede Änderung steht mit Datum, Anlass und der Zustimmung des Menschen im ADR.
+Ein Agent, der eine Lücke in einer angenommenen Entscheidung findet,
+ändert sie also nicht still im Code, sondern legt sie dem Menschen als Änderung des ADR vor.
+
+Am Ende der Phase prüfte ein Agent das Buch nach \type{docs/agents/book-review.md}.
+Das Buch des Hubs prüfte ein anderer Agent im Repository stemma-hub, nach dessen eigener Anleitung
+und gegen die ADRs von Stemma an dem Commit, auf den der Hub seine Abhängigkeit gesetzt hat.
+Wie nach Phase~4 fand die Prüfung dieses Buches, dass die Lehre fehlte:
+Übungen zur Phase,
+dieser Abschnitt und das Muster der Lehre für das gleitende Fenster in \in{Kapitel}[chap:phase6].
+Die Prüfschleife jeder Scheibe fragt, ob die Scheibe richtig ist,
+nicht, ob das Buch als Ganzes lehrt;
+diese Frage stellt erst die Prüfung nach der Phase.
+Die Lücken gingen als eigenes Issue an einen Agenten,
+der neben einem zweiten arbeitete, der die Abbildungen von \in{Kapitel}[chap:phase6] zeichnete.
+Beide berührten denselben Abschnitt;
+die Planung legte fest, welcher Pull Request zuerst gemergt wird.
 
 \subsection{Das Buch neben dem Code}
 
