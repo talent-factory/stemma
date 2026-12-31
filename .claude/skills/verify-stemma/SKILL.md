@@ -29,10 +29,12 @@ binary from there. Do not reuse a scratch of another run, and never drive the hu
   per line, revision 2026-07-28 with `_meta` on every request and no `initialize`. Each tool
   answer carries an envelope `{"schema":1,"code":<exit code>,"result"|"message",...}` in
   `structuredContent`, the same JSON as text in `content[0].text`, and `isError` equal to
-  `code != 0`. Every call writes an entry that `stemma op calls` lists.
+  `code != 0`. Every tool call that runs writes an entry that `stemma op calls` lists; a request
+  refused as a JSON-RPC error writes none.
 - Others, not covered here: the TUI (crate `stemma-tui`) and the hub (a separate, private
-  service). Commands that need a hub (`clone`, `fetch`, `push`, `remote`, `account`,
-  `namespace`, `activity`, `op anchor`) are out of reach without one; report them as unverified.
+  service). Commands that need a hub (`clone`, `fetch`, `push`, `remote add`, `remote pin`,
+  `remote verify`, `remote visibility`, `account`, `namespace`, `activity`, `op anchor`) are out
+  of reach without one; report them as unverified. `remote list` and `remote remove` are local.
 
 ## Launch
 
@@ -45,9 +47,12 @@ Run it from the checkout you want to verify. It builds both binaries with
 `cargo build -p stemma-cli -p stemma-mcp` (debug, about three minutes cold, seconds warm), makes
 `$TMPDIR/stemma-verify.XXXXXX/wc` as the working copy, makes the evidence directory
 `~/.cache/stemma-verify/<run-id>/` (override with `STEMMA_VERIFY_EVIDENCE_ROOT`), and prints the
-path of `<evidence>/run.env`. Ready means that it printed that path and exited 0. The env file
+path of `<evidence>/run.env`. Ready means that it printed that path and exited 0; on a failure
+it prints no path, removes the scratch it made, and exits 1. With `--seed` the seed steps are the
+evidence steps 01 to 04. The env file
 holds `RUN_ID`, `REPO`, `STEMMA_BIN`, `STEMMA_MCP_BIN`, `SCRATCH`, `WC`, `EVIDENCE`,
-`STEMMA_ACTOR`, and `REVISION`; `. "$ENV"` loads them into a shell. Shell state does not survive
+`STEMMA_ACTOR`, and `REVISION` (the short commit, with `-dirty` if the working tree had
+changes, which the build included); `. "$ENV"` loads them into a shell. Shell state does not survive
 between tool calls, so keep the path of `$ENV` and pass it to every helper.
 
 The actor is `agent verify-<run-id> model=<STEMMA_VERIFY_MODEL or unknown>
@@ -61,8 +66,9 @@ alive: every CLI step and every MCP session is its own process. Teardown is `cle
 ```
 
 Read-only. It checks that both binaries exist, that `--version` of both matches
-`[workspace.package]` of `Cargo.toml`, that no `.rs` under `crates/` is newer than the binary
-(else run `launch.sh` again), that the scratch lies outside the checkout, outside every Git work
+`[workspace.package]` of `Cargo.toml`, that no source listed in cargo's dep-info file of a binary
+(`target/debug/stemma.d`, `stemma-mcp.d`) changed after that binary was built (else run
+`launch.sh` again), that the scratch lies outside the checkout, outside every Git work
 tree and below no `.stemma`, that the run's actor owns the working copy once it is initialized,
 and that the evidence directory is writable. It ends with `doctor: run <id> is worth driving`
 and exit 0, or lists the `FAIL` lines and exits 1. Run it first, and again whenever a step
@@ -85,7 +91,9 @@ The first argument after the env file is a label for the evidence; the rest are 
 `stemma`, or `--sh '<command>'` for a change to the files that a user makes with an editor (it
 runs in `$WC` and sees `$STEMMA_BIN`, `$WC`, `$SCRATCH`, and `$EVIDENCE`). Each step prints
 stdout, stderr, and `evidence=<evidence>/NN-<label>.* exit=<n>`, and exits with `<n>`, so check
-the exit code before the output (chapter 12: "es entscheidet der Exit-Code"). Read `--json`
+the exit code before the output (chapter 12: "es entscheidet der Exit-Code"). Exit 125 is a
+failure of the helper itself (a label outside `[A-Za-z0-9._-]`, evidence not writable): nothing
+ran, and it says nothing about `stemma`. Read `--json`
 output with `jq` from the recorded file, for example `jq -r .commit "$EVIDENCE/04-commit.out"`.
 
 MCP steps go through `mcp.sh`, which starts `stemma-mcp -C $WC`, writes the requests, closes
@@ -99,10 +107,13 @@ $S/mcp.sh "$ENV" mcp-commit -- 'commit={"message":"via mcp"}' 'status={}'
 Options before `--` go to the server (`--read-only`, `--key <file>`); each request after it is
 `tools/list` or `<tool>=<JSON arguments>`. It prints one line per answer, such as
 `id 2 commit code=0 isError=false` or `id 1 push jsonrpc-error=-32602 ...`, then the evidence
-files and `exit=<n>` of the server. A server that ends at its start (wrong actor, foreign owner)
-exits 1 with the reason on stderr and no answers. Without `--key` the server offers every tool
-except `push`; in an open repository no tool needs the key. The tool names and their input
-schemas come from `tools/list`; the code is in `crates/stemma-mcp/src/tools.rs`.
+files and `exit=<n>`. The exit code is that of the server, 124 if the server exited 0 but a
+request got no answer (`NO ANSWER`), an answer matched no request (`UNMATCHED`), or the output
+was not JSON lines, and 125 for a failure of the helper. A server that ends at its start (wrong
+actor, foreign owner) exits 1 with the reason on stderr and no answers. Without `--key` the
+server offers every tool except `push`; in an open repository no tool needs the key. The tool
+names and their input schemas come from `tools/list`; the code is in
+`crates/stemma-mcp/src/tools.rs`.
 
 The recipes per feature are in [features/README.md](features/README.md). Pick the feature that
 the change touches and drive every entry point it lists.
@@ -164,4 +175,6 @@ All in `.claude/skills/verify-stemma/scripts/`, executable, Bash with `jq`:
 | `cleanup.sh` | `cleanup.sh "$ENV"` | remove the scratch, keep the evidence |
 
 Several runs can go side by side: each has its own scratch, run id, actor, and evidence
-directory. They share the binaries in `target/`, so do not rebuild while another run drives.
+directory. Within one run, call the helpers one after the other, never in parallel: the step
+number comes from the evidence already written, so two parallel steps would share it. Runs
+share the binaries in `target/`, so do not rebuild while another run drives.

@@ -31,7 +31,7 @@ Preconditions:
   `Initialized empty Stemma repository in .../wc/.stemma`.
 - **Untracked file.** Write a file. Run `$S/run.sh "$ENV" write-a --sh 'printf "hello\n" > a.txt'`
   and `$S/run.sh "$ENV" status-untracked status --json`. Exit 0, `"untracked":["a.txt"]`,
-  `"clean":true` (an untracked file is no change).
+  `"changes":[]`, `"clean":false` (`clean` is true only when all four lists are empty).
 - **Track.** Run `$S/run.sh "$ENV" track track a.txt --json`. Exit 0,
   `{"schema":1,"added":["a.txt"]}`.
 - **Commit.** Run `$S/run.sh "$ENV" commit commit -m first --json`. Exit 0, an object with
@@ -54,8 +54,8 @@ Preconditions:
 
 ## Gotchas
 
-- A new file is not saved until it is tracked; `status` lists it as `untracked`, and `clean`
-  stays `true`.
+- A new file is not saved until it is tracked; `status` lists it as `untracked`, not under
+  `changes`, and it makes `clean` false.
 - `log` starts with the working-copy commit, which has an empty message; the named commit is the
   second line.
 - `init` has no `--json`; `init --json` ends with exit 2 (wrong arguments).

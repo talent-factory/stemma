@@ -24,9 +24,19 @@ for bin in "$STEMMA_BIN" "$STEMMA_MCP_BIN"; do
     else bad "$(basename "$bin") --version is '$got', Cargo.toml says $want"; fi
 done
 
-newer=$(find "$REPO/crates" -name '*.rs' -newer "$STEMMA_BIN" -print -quit 2>/dev/null)
-if [ -z "$newer" ]; then ok "binaries are newer than every source under crates/"
-else bad "source $newer is newer than the binary; run launch.sh again"; fi
+# Freshness: cargo's dep-info file `<binary>.d` lists every source the binary was built from.
+for bin in "$STEMMA_BIN" "$STEMMA_MCP_BIN"; do
+    name=$(basename "$bin")
+    if [ ! -s "$bin.d" ]; then bad "no dep-info $bin.d; run launch.sh again"; continue; fi
+    stale=""
+    while IFS= read -r source; do
+        [ -n "$source" ] || continue
+        if [ ! -e "$source" ] || [ "$source" -nt "$bin" ]; then stale=$source; break; fi
+    done < <(sed -e 's/^[^:]*: //' -e 's/\\ /@SPACE@/g' "$bin.d" | tr ' ' '\n' \
+        | sed 's/@SPACE@/ /g')
+    if [ -z "$stale" ]; then ok "$name is newer than every source it was built from"
+    else bad "$stale changed after $name was built; run launch.sh again"; fi
+done
 
 case "$SCRATCH/" in "$REPO"/*) bad "scratch $SCRATCH lies inside the checkout" ;;
     *) ok "scratch $SCRATCH lies outside the checkout" ;; esac

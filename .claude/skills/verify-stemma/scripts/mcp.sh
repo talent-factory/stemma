@@ -4,28 +4,35 @@
 #
 # Usage: mcp.sh <env-file> <label> [server options] -- <request>...
 #   server options  passed to stemma-mcp, e.g. --read-only or --key <file>
-#   request         `tools/list`, or `<tool>=<JSON arguments>`, e.g. 'log={"limit":1}'
+#   request         `tools/list`, or `<tool>=<JSON arguments>`, e.g. 'log={"limit":1}';
+#                   at least one
 #
 # Each request gets the id of its position (1, 2, ...) and the `_meta` of revision 2026-07-28.
 # Writes <evidence>/NN-<label>.{cmd,requests.jsonl,out,err,code}; prints one summary line per
-# answer (`id <n> <tool> code=<envelope code> isError=<bool>` or the JSON-RPC error), then
-# `evidence=<files> exit=<n>` with the exit code of the server, and exits with it.
+# request (`id <n> <tool> code=<envelope code> isError=<bool>`, the JSON-RPC error, or
+# `NO ANSWER`), one line per answer that matches no request, then `evidence=<files> exit=<n>`.
+# Exit code: that of the server, or 124 if it exited 0 but a request got no answer, an answer
+# matched no request, or the answers were not JSON lines; 125 for a failure of the helper
+# itself (bad arguments, evidence not writable), which starts no server.
 set -uo pipefail
 
-[ $# -ge 4 ] || { echo "usage: mcp.sh <env-file> <label> [server options] -- <request>..." >&2
-    exit 2; }
+helper_fail() { echo "mcp: $1" >&2; exit 125; }
+[ $# -ge 4 ] || helper_fail "usage: mcp.sh <env-file> <label> [server options] -- <request>..."
 # shellcheck disable=SC1090
-. "$1" || { echo "mcp: cannot read $1" >&2; exit 2; }
+. "$1" || helper_fail "cannot read $1"
 label=$2
 shift 2
+case "$label" in *[!A-Za-z0-9._-]*|"") helper_fail "label '$label' is not [A-Za-z0-9._-]+" ;; esac
 
 server_args=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do server_args+=("$1"); shift; done
-[ "${1:-}" = "--" ] || { echo "mcp: missing -- before the requests" >&2; exit 2; }
+[ "${1:-}" = "--" ] || helper_fail "missing -- before the requests"
 shift
+[ $# -ge 1 ] || helper_fail "no request after --"
 
 step=$(printf '%02d' $(( $(find "$EVIDENCE" -name '*.cmd' | wc -l) + 1 )))
 base="$EVIDENCE/$step-$label"
+: >"$base.cmd" 2>/dev/null || helper_fail "cannot write evidence $base.cmd"
 meta='{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
   "io.modelcontextprotocol/clientInfo":{"name":"verify-stemma","version":"1"},
   "io.modelcontextprotocol/clientCapabilities":{}}'
@@ -44,8 +51,9 @@ for request in "$@"; do
         jq -cn --argjson id "$id" --argjson meta "$meta" --arg tool "$tool" \
             --argjson arguments "$arguments" \
             '{jsonrpc:"2.0",id:$id,method:"tools/call",
-              params:{name:$tool,arguments:$arguments,_meta:$meta}}' \
-            || { echo "mcp: arguments of $tool are not JSON: $arguments" >&2; exit 2; }
+              params:{name:$tool,arguments:$arguments,_meta:$meta}}' 2>/dev/null \
+            || { rm -f "$base.cmd" "$base.requests.jsonl"
+                 helper_fail "arguments of $tool are not JSON: $arguments"; }
     fi >>"$base.requests.jsonl"
 done
 
@@ -57,15 +65,36 @@ done
 STEMMA_ACTOR="$STEMMA_ACTOR" "$STEMMA_MCP_BIN" -C "$WC" ${server_args[@]+"${server_args[@]}"} \
     <"$base.requests.jsonl" >"$base.out" 2>"$base.err"
 code=$?
-echo "$code" >"$base.code"
+echo "$code" >"$base.code" || helper_fail "cannot write evidence $base.code"
 
-summary=$(jq -r --slurpfile requests "$base.requests.jsonl" '
-    . as $a
-    | ($requests[] | select(.id == $a.id) | .params.name // .method) as $tool
-    | if .error then "id \(.id) \($tool) jsonrpc-error=\(.error.code) \(.error.message)"
-      elif .result.tools then "id \(.id) \($tool) tools=\(.result.tools | length)"
-      else "id \(.id) \($tool) code=\(.result.structuredContent.code) isError=\(.result.isError)"
-      end' "$base.out" 2>&1)
+# One line per request, in request order, then the answers that match no request.
+summary=$(jq -rn --slurpfile requests "$base.requests.jsonl" --slurpfile answers "$base.out" '
+    ($requests | map({key: (.id | tostring), value: (.params.name // .method)}) | from_entries)
+      as $tools
+    | ($requests[] | .id as $id
+        | ([$answers[] | select(.id == $id)]) as $mine
+        | if ($mine | length) == 0 then "id \($id) \($tools[$id | tostring]) NO ANSWER"
+          elif ($mine | length) > 1 then "id \($id) \($tools[$id | tostring]) SEVERAL ANSWERS"
+          else $mine[0]
+            | if .error then
+                "id \($id) \($tools[$id | tostring]) jsonrpc-error=\(.error.code) \(.error.message)"
+              elif .result.tools then "id \($id) tools/list tools=\(.result.tools | length)"
+              else "id \($id) \($tools[$id | tostring]) code=\(.result.structuredContent.code)"
+                + " isError=\(.result.isError)"
+              end
+          end),
+      ($answers[] | select((.id | tostring) as $i | $tools | has($i) | not)
+        | "UNMATCHED answer id=\(.id) \(.error.message // "")")' 2>&1)
+summary_status=$?
+
+# A server that ended at its start writes no answers; its own exit code already says so.
+if [ $summary_status -ne 0 ]; then
+    summary="SUMMARY FAILED (answers are not JSON lines): $summary"
+    [ "$code" -ne 0 ] || code=124
+elif [ "$code" -eq 0 ] && printf '%s\n' "$summary" | grep -qE 'NO ANSWER|SEVERAL|UNMATCHED'; then
+    code=124
+fi
+
 {
     echo "## $step $label"
     cat "$base.cmd"
@@ -75,7 +104,7 @@ summary=$(jq -r --slurpfile requests "$base.requests.jsonl" '
     echo "--- summary"; echo "$summary"
     echo "--- exit=$code"
     echo
-} >>"$EVIDENCE/transcript.log"
+} >>"$EVIDENCE/transcript.log" || helper_fail "cannot append to $EVIDENCE/transcript.log"
 
 echo "$summary"
 cat "$base.err" >&2

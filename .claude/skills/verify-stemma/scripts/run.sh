@@ -5,34 +5,37 @@
 #        run.sh <env-file> <label> --sh '<shell command>'  runs a shell command, e.g. a file edit;
 #          it sees STEMMA_ACTOR, STEMMA_BIN, STEMMA_MCP_BIN, WC, SCRATCH, and EVIDENCE
 #
+# <label> is made of letters, digits, `.`, `_`, and `-`.
 # Writes <evidence>/NN-<label>.{cmd,out,err,code} and appends to <evidence>/transcript.log.
 # Prints stdout and stderr of the step, then `evidence=<files> exit=<n>` on stderr, and exits
-# with <n>.
+# with <n>. A failure of the helper itself (bad arguments, evidence not writable) exits 125,
+# which no `stemma` command uses, and runs nothing.
 set -uo pipefail
 
-[ $# -ge 3 ] || { echo "usage: run.sh <env-file> <label> (--sh '<cmd>' | <stemma args>...)" >&2
-    exit 2; }
+helper_fail() { echo "run: $1" >&2; exit 125; }
+[ $# -ge 3 ] || helper_fail "usage: run.sh <env-file> <label> (--sh '<cmd>' | <stemma args>...)"
 # shellcheck disable=SC1090
-. "$1" || { echo "run: cannot read $1" >&2; exit 2; }
+. "$1" || helper_fail "cannot read $1"
 label=$2
 shift 2
+case "$label" in *[!A-Za-z0-9._-]*|"") helper_fail "label '$label' is not [A-Za-z0-9._-]+" ;; esac
+[ "$1" != "--sh" ] || [ $# -eq 2 ] || helper_fail "--sh takes exactly one command string"
 
 step=$(printf '%02d' $(( $(find "$EVIDENCE" -name '*.cmd' | wc -l) + 1 )))
 base="$EVIDENCE/$step-$label"
+: >"$base.cmd" 2>/dev/null || helper_fail "cannot write evidence $base.cmd"
 
-cd "$WC" || { echo "run: working copy $WC is missing" >&2; exit 2; }
+cd "$WC" || helper_fail "working copy $WC is missing"
 export STEMMA_ACTOR STEMMA_BIN STEMMA_MCP_BIN WC SCRATCH EVIDENCE
 if [ "$1" = "--sh" ]; then
     printf '$ %s\n' "$2" >"$base.cmd"
     bash -c "$2" >"$base.out" 2>"$base.err"
 else
-    printf '$ stemma' >"$base.cmd"
-    printf ' %q' "$@" >>"$base.cmd"
-    printf '\n' >>"$base.cmd"
+    { printf '$ stemma'; printf ' %q' "$@"; printf '\n'; } >"$base.cmd"
     "$STEMMA_BIN" "$@" >"$base.out" 2>"$base.err"
 fi
 code=$?
-echo "$code" >"$base.code"
+echo "$code" >"$base.code" || helper_fail "cannot write evidence $base.code"
 
 {
     echo "## $step $label"
@@ -41,7 +44,7 @@ echo "$code" >"$base.code"
     echo "--- stderr"; cat "$base.err"
     echo "--- exit=$code"
     echo
-} >>"$EVIDENCE/transcript.log"
+} >>"$EVIDENCE/transcript.log" || helper_fail "cannot append to $EVIDENCE/transcript.log"
 
 cat "$base.out"
 cat "$base.err" >&2

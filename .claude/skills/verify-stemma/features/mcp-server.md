@@ -29,6 +29,8 @@ lands in the call log.
 Preconditions:
 
 - Seeded: `launch.sh --seed`.
+- No merge with a conflict in this run: after one, the server does not start (see the Gotchas of
+  [Branches and merge](./branches-merge.md)).
 
 - **List.** Run `$S/mcp.sh "$ENV" list -- tools/list`. Exit 0, `id 1 tools/list tools=27`
   (all tools but `push`, which needs `--key`). The names are in `.out`:

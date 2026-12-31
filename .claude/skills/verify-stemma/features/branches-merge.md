@@ -60,5 +60,7 @@ Preconditions:
 - `switch` carries uncommitted changes to the target; use `--discard` only on purpose.
 - `branch -d` deletes a branch whether merged or not; `op restore` brings it back.
 - After a merge with a conflict, `op verify` currently ends with exit 5 ("object ... is a
-  commit2, not a commit"); see [Operation log](./operation-log.md). Run `op verify` journeys in a
+  commit2, not a commit"), and `stemma-mcp` no longer starts in that working copy (exit 1, "the
+  actor register cannot be read: ... is a commit2, not a commit"), with or without
+  `--read-only`; see [Operation log](./operation-log.md). Run `op verify` and MCP journeys in a
   run without such a merge until that is fixed.
