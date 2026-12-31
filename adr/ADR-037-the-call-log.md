@@ -40,6 +40,9 @@ already); an entry gains the line `limited` after `code` (decisions 7 and 8 ther
 entry with `limited actor` or `limited sponsor` names an operation that did not run, so the call
 log never names an operation as run that did not run (decision 5 here), where `limited hub`
 marks a call that ran.
+The review of the book after phase 6 (STEMMA-71) corrected the example entry of decision 8:
+it showed a line `argument branch main`, but the tool `commit` has no argument `branch`, so the
+entry the writer records has only the line `argument message -`.
 
 ## Context
 

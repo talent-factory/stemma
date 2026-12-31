@@ -87,7 +87,8 @@ Phase~6 gibt dem Agenten eine eigene Schnittstelle,
 und ihre Funktionen antworten auf die Probleme, die ein Sprachmodell als Aufrufer mitbringt.
 Ein Werkzeug für eine ganze Aufgabe würde verbergen, welcher Schritt scheiterte;
 der \gl{mcp-server} bietet deshalb ein \gl[tool]{Werkzeug} je Operation an,
-jedes mit seinem Exit-Code und seinem Eintrag im Operation Log (\in{Abschnitt}[sec:mcp-tools]).
+jedes mit seinem Exit-Code, ein schreibendes mit seinem Eintrag im Operation Log
+(\in{Abschnitt}[sec:mcp-tools]).
 Ein Modell, das eine Meldung falsch liest, wählt den falschen nächsten Schritt;
 die \gl{cause} nennt die Art eines Fehlschlags als Feld,
 und die Beschreibung des Werkzeugs nennt den Schritt dazu (\in{Abschnitt}[sec:parallel-agents]).
@@ -98,7 +99,7 @@ Ein Modell in einer Schleife füllt das Log und verursacht Kosten;
 das \gl{limit-per-actor} bremst es, hält aber keinen Agenten auf, der Schaden will
 (\in{Abschnitt}[sec:limit-per-actor]).
 Wer den öffentlichen Schlüssel eines Agenten aus dem Register abschreibt,
-startet keinen Server unter dessen Namen,
+startet im durchsetzenden Modus keinen schreibenden Server unter dessen Namen,
 weil der Server beim Start beweist, dass er den privaten Schlüssel hält
 (\in{Abschnitt}[sec:agent-auth]).
 
@@ -530,7 +531,7 @@ eine Signatur je Befehl \stopxcell
 \startxcell Aufruflimit als gleitendes Fenster: Ein Fenster von $w$ Sekunden zählt die Einträge
 des Aufrufprotokolls mit Zeit in $(\mathit{now}-w, \mathit{now}]$; bei $c \ge a$ Einträgen und
 dem Limit $a$ ist die Wartezeit $t + w - \mathit{now}$ für die Zeit $t$ des Eintrags an der Stelle
-$c - a + 1$ vom ältesten her; $O(l\,k + k \log k)$ für $l$ Limite und $k$ Einträge des längsten
+$c - a + 1$ vom ältesten her; $O(l\,k \log k)$ für $l$ Limite und $k$ Einträge des längsten
 Fensters, kein Zähler neben dem Log \stopxcell
 \startxcell \type{exceeded} (\type{limit.rs}) \stopxcell
 \startxcell Nicht im Buch; gleitendes Fenster der Ratenbegrenzung; Auswahl des $j$-kleinsten
