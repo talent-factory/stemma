@@ -23,6 +23,18 @@ pub struct Bounded<T> {
     pub truncated: bool,
 }
 
+impl<T> Bounded<T> {
+    /// The bound with `f` applied to each kept item, in their order, and `truncated` as it
+    /// was.
+    #[must_use]
+    pub fn map<U>(self, f: impl FnMut(T) -> U) -> Bounded<U> {
+        Bounded {
+            items: self.items.into_iter().map(f).collect(),
+            truncated: self.truncated,
+        }
+    }
+}
+
 /// At most `limit` items of `items` from the end that `keep` names; all of them without a
 /// limit.
 #[must_use]
@@ -78,6 +90,23 @@ mod tests {
             Bounded {
                 items: vec![1, 2, 3],
                 truncated: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_map_runs_only_on_the_kept_items() {
+        let mut calls = 0;
+        let mapped = bound(vec![1, 2, 3, 4, 5], NonZeroUsize::new(2), Keep::Last).map(|item| {
+            calls += 1;
+            item * 10
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(
+            mapped,
+            Bounded {
+                items: vec![40, 50],
+                truncated: true
             }
         );
     }

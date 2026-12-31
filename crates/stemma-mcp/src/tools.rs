@@ -811,9 +811,11 @@ impl OpLogCall {
     }
 }
 
-/// The call of a list tool whose layer returns the whole list: the adapter bounds it at the end
-/// that the option `--limit` of its command keeps (ADR-035, decision 8), with the default bound
-/// of the tool, and the call log records the `limit` of the call.
+/// The call of a list tool, bounded at the end that the option `--limit` of its command keeps
+/// (ADR-035, decision 8), with the default bound of the tool; the call log records the `limit`
+/// of the call. The adapter bounds the whole list of the layer with [`lines`], except for
+/// `pr_list`, whose layer takes the bound so that it recounts the approvals of the kept pull
+/// requests only.
 macro_rules! list_call {
     ($(#[$doc:meta])* $name:ident, $operation:literal) => {
         $(#[$doc])*
@@ -928,9 +930,11 @@ impl RemoteListCall {
 #[allow(clippy::result_large_err)]
 impl PrListCall {
     fn run(&self, repository: &Path) -> Result<Bounded<String>, Error> {
-        lines(pr::pr_list(repository)?, self.limit, Keep::Last, |listed| {
-            Ok(listed.json())
-        })
+        // The bound goes into the layer, so that only the kept pull requests are recounted.
+        Ok(
+            pr::pr_list(repository, NonZeroUsize::new(bound(self.limit)))?
+                .map(|listed| listed.json()),
+        )
     }
 }
 

@@ -244,8 +244,9 @@ fn expected(fixture: &Fixture) -> Expected {
         .iter()
         .map(network::ListedRemote::json)
         .collect();
-    let pull_lines: Vec<String> = pr::pr_list(path)
+    let pull_lines: Vec<String> = pr::pr_list(path, None)
         .unwrap()
+        .items
         .iter()
         .map(pr::Listed::json)
         .collect();
@@ -411,13 +412,19 @@ fn a_bound_keeps_the_first_items_by_name_and_the_newest_entries() {
     let tags = envelope(&answers[2]);
     assert_eq!(tags["result"], json!(expected.tags));
     assert_eq!(tags["truncated"], json!(false));
-    assert_eq!(envelope(&answers[3])["truncated"], json!(false));
+    let all_pulls = envelope(&answers[3]);
+    assert_eq!(all_pulls["truncated"], json!(false));
     assert_eq!(envelope(&answers[4])["code"], json!(2));
     // The newest pull request, not the first.
     let pulls = envelope(&answers[5]);
     assert_eq!(pulls["result"].as_array().unwrap().len(), 1, "{pulls}");
     assert_eq!(pulls["result"][0]["branch"], json!("gamma"));
     assert_eq!(pulls["truncated"], json!(true));
+    // The kept pull request, approvals included, is the newest of the full list: the bound
+    // inside the layer does not change what the tool answers.
+    let newest = all_pulls["result"].as_array().unwrap().last().unwrap();
+    assert_eq!(&pulls["result"][0], newest);
+    assert!(newest["approvals"].is_object(), "{newest}");
     let diff = envelope(&answers[6]);
     assert_eq!(diff["result"]["files"][0]["path"], json!("a.txt"), "{diff}");
     assert_eq!(diff["result"]["differs"], json!(true));

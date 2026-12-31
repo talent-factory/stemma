@@ -209,12 +209,14 @@ What the sources and the repository say:
    and a maximum of 500, where the CLI shows all items, or 20 entries for `op log`, and has no
    maximum. The adapter takes that many items, from the iterator of the layer for `log` and
    `op log` (ADR-034, decision 2) and from the list of the layer for the others, and sets
-   `truncated` to true if one more exists. A bound keeps the newest items: `log` writes each
-   commit before its parents and `op log` the newest entry first, as the CLI does; `pr_list`
-   and `check_list` keep the order of the openings and of the records but take the last items,
-   so that a new pull request is never cut off; the lists by name (`branch_list`, `tag_list`,
-   `worktree_list`, `remote_list`) take the first items by name. Paging, that is a start after the last item shown, needs an option of the CLI as
-   well (ADR-034, decision 2), and comes when a caller needs more than the maximum.
+   `truncated` to true if one more exists. `pr_list` passes the bound into the layer, which recounts
+   the approvals of the kept pull requests only. A bound keeps the newest items: `log` writes each
+   commit before its parents and `op log` the newest entry first, as the CLI does; `pr_list` and
+   `check_list` keep the order of the openings and of the records but take the last items, so that a
+   new pull request is never cut off; the lists by name (`branch_list`, `tag_list`, `worktree_list`,
+   `remote_list`) take the first items by name. Paging, that is a start after the last item shown,
+   needs an option of the CLI as well (ADR-034, decision 2), and comes when a caller needs more than
+   the maximum.
 9. **A read-only mode.** The option `--read-only` of the server lists only the tools whose
    `readOnlyHint` is true. It offers neither `status` nor `diff_working_copy`, which take a
    snapshot, but offers `diff_commits`. The list is fixed at the start of the process and the

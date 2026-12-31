@@ -156,7 +156,7 @@ pub use merge_branch::{MergeBranchError, MergeKind, MergeResult, Merged};
 // The namespace policy (ADR-027, STEMMA-311).
 pub use namespace::{KeepNamespaceError, KeptNamespaceReadError, NamespaceError};
 pub use pin::PinError;
-pub use pull::PullError;
+pub use pull::{ListedPulls, PullError};
 pub use purge::{
     Aborted, ApplyPurgeError, FollowPurgeCheck, FollowPurgeError, FollowPurgePlan, FollowedPurge,
     HubBranch, JournalError, LeftOut, MovedAway, PurgeError, PurgeFailure, PurgePlan, PurgeStep,
