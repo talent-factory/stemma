@@ -218,7 +218,6 @@ coding agent puts a link to the session logs into every commit message. MCP of t
    process 9b2e41f07c5d4a8e3f61b0c2d7e9a154
    binding key SHA256:Xq3…0Ff
    operation commit
-   argument branch main
    argument message -
    code 0
    duration-ms 42
