@@ -1945,8 +1945,6 @@ struct KeyedCall<R> {
     key: Option<PathBuf>,
     /// Whether the call passed the key to the operation.
     passed: Cell<bool>,
-    /// Whether the operation would have used the key, and the server has none.
-    lacking: Cell<bool>,
 }
 
 impl<R: TakesKey> KeyedCall<R> {
@@ -1955,7 +1953,6 @@ impl<R: TakesKey> KeyedCall<R> {
             request,
             key: server.key.clone(),
             passed: Cell::new(false),
-            lacking: Cell::new(false),
         }
     }
 
@@ -1963,7 +1960,6 @@ impl<R: TakesKey> KeyedCall<R> {
     fn keyed(&self, uses: bool) -> R {
         let key = self.key.clone().filter(|_| uses);
         self.passed.set(key.is_some());
-        self.lacking.set(uses && self.key.is_none());
         self.request.with_key(key)
     }
 }
@@ -1972,8 +1968,11 @@ impl<R: TakesKey> Recorded for KeyedCall<R> {
     const OPERATION: &'static str = R::OPERATION;
     const WRITES: bool = R::WRITES;
 
+    // The call log reads the arguments after the operation: they name the key as the operation
+    // got it, and the read changes nothing.
     fn arguments(&self, arguments: &mut Arguments) {
-        self.keyed(self.passed.get()).arguments(arguments);
+        let key = self.key.clone().filter(|_| self.passed.get());
+        self.request.with_key(key).arguments(arguments);
     }
 }
 
@@ -2301,8 +2300,7 @@ impl Request {
                 }),
                 partial_code,
                 |merged, envelope| envelope.object(&merged.json()),
-            )
-            .keyless(&call.lacking),
+            ),
             Self::PrSubmit(request) => answer(
                 writer.call(request, partial_code, |request| {
                     split(statements::pr_submit(request), |submitted| {
@@ -2341,8 +2339,7 @@ impl Request {
                 }),
                 partial_code,
                 |fetched, envelope| envelope.object(&fetched.json()),
-            )
-            .keyless(&call.lacking),
+            ),
             Self::Push(request) => {
                 let code = |result: &Result<push::PushedTo, Error>| plain_code(result);
                 answer(
@@ -2352,7 +2349,7 @@ impl Request {
                 )
             }
         };
-        envelope.value()
+        envelope.keyless(server).value()
     }
 }
 
@@ -2562,14 +2559,21 @@ impl Envelope {
         ));
     }
 
-    /// After a failed call that would have passed the key of the server, which has none: the
-    /// refusal of the operation names `--key KEY_FILE`, an option of the command line that a
-    /// caller of the tool cannot give, so the message names the start of the server instead.
-    fn keyless(mut self, lacking: &Cell<bool>) -> Self {
-        if self.code != 0 && lacking.get() {
+    /// After a call that the operation refused for want of a key, on a server that has none:
+    /// the refusal names `--key KEY_FILE`, an option of the command line that a caller of the
+    /// tool cannot give, so the message names the start of the server as well. Every refusal of
+    /// the layer for a missing key, of a signature or of a sign-in, names the option in these
+    /// words; a failure for another reason gets no such line.
+    fn keyless(mut self, server: &Server) -> Self {
+        let asks_for_key = self
+            .messages
+            .iter()
+            .any(|line| line.contains("`--key KEY_FILE`"));
+        if self.code != 0 && server.key.is_none() && asks_for_key {
             self.say(
-                "this server was started without `--key`: it cannot sign this call; a server \
-                 started with `--key KEY_FILE` can, or the human runs the command",
+                "this server was started without `--key`: it can neither sign this call nor \
+                 sign in for it; a server started with `--key KEY_FILE` can, or the human runs \
+                 the command",
             );
         }
         self

@@ -33,8 +33,8 @@ use stemma_core::protocol::{ErrorMessage, FetchRequest, FormerKeys, RepositoryId
 use stemma_core::refs::BranchName;
 use stemma_core::remote::{RemoteAddress, RemoteName};
 use stemma_core::repository::{
-    held_in, record_in, AcceptContext, AnchorDestination, Changes, ReadAccess, RecordDestination,
-    RemoteSetup, Repository, StatementDestination, SwitchTarget,
+    held_in, record_in, AcceptContext, AnchorDestination, Changes, InitOptions, ReadAccess,
+    RecordDestination, RemoteSetup, Repository, StatementDestination, SwitchTarget,
 };
 use stemma_core::serve::ListFacts;
 use stemma_core::signature::{PublicKey, SshKeygen};
@@ -469,6 +469,36 @@ fn origin() -> RemoteName {
     RemoteName::try_new("origin").unwrap()
 }
 
+/// Runs the server in `dir` as `human daniel`, with `key` if there is one, writes `messages` to
+/// its input, and returns its output once it has ended at the end of the input.
+fn serve_in(dir: &Path, key: Option<&str>, messages: &[Value]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"));
+    if let Some(key) = key {
+        command.args(["--key", key]);
+    }
+    let mut child = command
+        .current_dir(dir)
+        .env("STEMMA_ACTOR", ACTOR)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for message in messages {
+            writeln!(stdin, "{message}").unwrap();
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
 /// The world of a test: the hub, and a clone in the enforcing mode whose owner `human daniel`
 /// signs with the key `daniel`, with the remote `origin` and `main` pushed to the hub.
 struct World {
@@ -570,28 +600,7 @@ impl World {
     /// Runs the server in the clone with the key of daniel, writes `messages` to its input, and
     /// returns its output once it has ended at the end of the input.
     fn serve(&self, messages: &[Value]) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_stemma-mcp"))
-            .current_dir(&self.copy)
-            .env("STEMMA_ACTOR", ACTOR)
-            .args(["--key", &self.key])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        {
-            let mut stdin = child.stdin.take().unwrap();
-            for message in messages {
-                writeln!(stdin, "{message}").unwrap();
-            }
-        }
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output
+        serve_in(&self.copy, Some(&self.key), messages)
     }
 
     /// The commit of the branch `name` in the clone.
@@ -939,4 +948,42 @@ fn the_token_of_a_sign_in_appears_in_no_answer_and_no_file() {
             path.display()
         );
     }
+}
+
+#[test]
+fn a_refusal_for_a_missing_key_names_the_start_of_the_server() {
+    let Some(world) = World::new() else { return };
+    // An open clone, whose server starts without a key, with a remote that asks for a sign-in.
+    let place = Scratch::new();
+    let open = place.path().to_owned();
+    let _repository =
+        Repository::init(&open, &InitOptions::default(), &actor(), &AllowAll).unwrap();
+    remote_add(&RemoteAddRequest {
+        repository: open.clone(),
+        actor: actor(),
+        name: origin(),
+        setup: RemoteSetup::new(RemoteAddress::try_new(&world.hub.address).unwrap()),
+        key: None,
+    })
+    .unwrap();
+    let config = open.join(".stemma/remotes/origin");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(&config, text.replace("sign-in no\n", "sign-in yes\n")).unwrap();
+    let answered = answers(&serve_in(
+        &open,
+        None,
+        &[
+            call(1, "fetch", json!({ "remote": "origin" })),
+            // A remote that does not exist fails for another reason, which no key mends.
+            call(2, "fetch", json!({ "remote": "nowhere" })),
+        ],
+    ));
+    let message = |answer: &Value| envelope(answer)["message"].as_str().unwrap().to_owned();
+    let refused = message(&answered[0]);
+    assert_eq!(envelope(&answered[0])["code"], json!(1), "{refused}");
+    assert!(refused.contains("`--key KEY_FILE`"), "{refused}");
+    assert!(refused.contains("started without `--key`"), "{refused}");
+    let other = message(&answered[1]);
+    assert_ne!(envelope(&answered[1])["code"], json!(0), "{other}");
+    assert!(!other.contains("started without `--key`"), "{other}");
 }
