@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 546" font-family="Helvetica, Arial, sans-serif">
+<title>Start von stemma-mcp mit den Prüfungen und den Wegen zu Exit-Code 1</title>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker>
+</defs>
+<rect x="0" y="0" width="640" height="546" fill="#FFFFFF"/>
+
+<!-- collector of the failures -->
+<rect x="480" y="20" width="140" height="440" rx="4" stroke="#64748B" stroke-width="1" stroke-dasharray="5 4" fill="#FFFFFF"/>
+<text x="550" y="208" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#0F172A">Exit-Code 1</text>
+<text x="550" y="228" font-size="11" text-anchor="middle" fill="#0F172A">Meldung auf der</text>
+<text x="550" y="243" font-size="11" text-anchor="middle" fill="#0F172A">Standardfehler-</text>
+<text x="550" y="258" font-size="11" text-anchor="middle" fill="#0F172A">ausgabe, die den</text>
+<text x="550" y="273" font-size="11" text-anchor="middle" fill="#0F172A">Fall nennt</text>
+<text x="550" y="296" font-size="11" text-anchor="middle" fill="#64748B">Das Modell sieht</text>
+<text x="550" y="311" font-size="11" text-anchor="middle" fill="#64748B">keine Werkzeuge.</text>
+
+<!-- 0: options -->
+<rect x="20" y="20" width="400" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="20" width="8" height="40" fill="#64748B"/>
+<text x="40" y="36" font-size="12.5" font-weight="bold" fill="#0F172A">Optionen lesen</text>
+<text x="56" y="52" font-size="11" fill="#64748B">Akteur aus <tspan font-family="Courier, monospace">--actor</tspan> oder <tspan font-family="Courier, monospace">STEMMA_ACTOR</tspan>, ohne Vorgabe</text>
+<line x1="420" y1="40" x2="478" y2="40" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="170" y1="60" x2="170" y2="70" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 1: session -->
+<rect x="20" y="72" width="400" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="72" width="8" height="40" fill="#64748B"/>
+<text x="40" y="88" font-size="12.5" font-weight="bold" fill="#0F172A">1  Session prüfen</text>
+<text x="56" y="104" font-size="11" fill="#64748B">weder <tspan font-family="Courier, monospace">:</tspan> noch <tspan font-family="Courier, monospace">/</tspan>, also kein Link auf ein Protokoll</text>
+<line x1="420" y1="92" x2="478" y2="92" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="170" y1="112" x2="170" y2="122" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 2: repository -->
+<rect x="20" y="124" width="400" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="124" width="8" height="40" fill="#64748B"/>
+<text x="40" y="140" font-size="12.5" font-weight="bold" fill="#0F172A">2  Repository öffnen</text>
+<text x="56" y="156" font-size="11" fill="#64748B">aus <tspan font-family="Courier, monospace">-C</tspan> oder dem Arbeitsverzeichnis</text>
+<line x1="420" y1="144" x2="478" y2="144" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="170" y1="164" x2="170" y2="174" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 3: key -->
+<rect x="20" y="176" width="400" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="176" width="8" height="40" fill="#64748B"/>
+<text x="40" y="192" font-size="12.5" font-weight="bold" fill="#0F172A">3  Schlüssel prüfen</text>
+<text x="56" y="208" font-size="11" fill="#64748B">lesbar, nicht auf einem Hardware-Token</text>
+<line x1="420" y1="196" x2="478" y2="196" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="170" y1="216" x2="170" y2="226" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 4: register -->
+<rect x="20" y="228" width="400" height="56" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="228" width="8" height="56" fill="#64748B"/>
+<text x="40" y="244" font-size="12.5" font-weight="bold" fill="#0F172A">4  Register prüfen <tspan font-weight="normal" font-size="11" fill="#64748B">(nur durchsetzend)</tspan></text>
+<text x="56" y="260" font-size="11" fill="#64748B">Eintrag mit aktivem Schlüssel, Sponsor des Eintrags;</text>
+<text x="56" y="275" font-size="11" fill="#64748B">ohne <tspan font-family="Courier, monospace">--read-only</tspan> ein aktiver Schlüssel des Eintrags</text>
+<line x1="420" y1="256" x2="478" y2="256" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="170" y1="284" x2="170" y2="294" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 5: owner -->
+<rect x="20" y="296" width="400" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="296" width="8" height="40" fill="#64748B"/>
+<text x="40" y="312" font-size="12.5" font-weight="bold" fill="#0F172A">5  Eigentümer prüfen <tspan font-weight="normal" font-size="11" fill="#64748B">(ohne <tspan font-family="Courier, monospace">--read-only</tspan>)</tspan></text>
+<text x="56" y="328" font-size="11" fill="#64748B">die Arbeitskopie gehört keinem anderen Akteur</text>
+<line x1="420" y1="316" x2="478" y2="316" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="170" y1="336" x2="170" y2="346" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 6: proof of possession -->
+<rect x="20" y="348" width="400" height="56" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="348" width="8" height="56" fill="#64748B"/>
+<text x="40" y="364" font-size="12.5" font-weight="bold" fill="#0F172A">6  Besitz beweisen <tspan font-weight="normal" font-size="11" fill="#64748B">(durchsetzend, mit Schlüssel)</tspan></text>
+<text x="56" y="380" font-size="11" fill="#64748B">Zufallszahl als <tspan font-family="Courier, monospace">server-start</tspan> signieren,</text>
+<text x="56" y="395" font-size="11" fill="#64748B">Signatur gegen das Register prüfen, nicht ablegen</text>
+<line x1="420" y1="376" x2="478" y2="376" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="170" y1="404" x2="170" y2="414" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- 7: process identifier -->
+<rect x="20" y="416" width="400" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="416" width="8" height="40" fill="#64748B"/>
+<text x="40" y="432" font-size="12.5" font-weight="bold" fill="#0F172A">7  Prozesskennung ziehen</text>
+<text x="56" y="448" font-size="11" fill="#64748B">128 Zufallsbits des Betriebssystems</text>
+<line x1="420" y1="436" x2="478" y2="436" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<line x1="170" y1="456" x2="170" y2="466" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- serving -->
+<rect x="20" y="468" width="400" height="40" rx="4" stroke="#64748B" stroke-width="1" fill="#FFFFFF"/>
+<rect x="20" y="468" width="8" height="40" fill="#64748B"/>
+<text x="40" y="484" font-size="12.5" font-weight="bold" fill="#0F172A">Nachrichten lesen</text>
+<text x="56" y="500" font-size="11" fill="#64748B">Bindung <tspan font-family="Courier, monospace">key</tspan>, <tspan font-family="Courier, monospace">entry</tspan> oder <tspan font-family="Courier, monospace">claim</tspan> in jedem Eintrag</text>
+
+<text x="20" y="534" font-size="11" fill="#64748B">Gestrichelt grau: eine Prüfung, die scheitert; der Server startet nicht.</text>
+</svg>
