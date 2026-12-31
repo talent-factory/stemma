@@ -59,6 +59,12 @@ const STALE_STEP: &str = "`stale`: a reference moved between the read and the sw
      branch, read it with `log`, and either rebase your work onto it with `rebase` or start a \
      branch of your own with `branch_create` and `switch`; report to your human if no tool of \
      yours can.";
+/// `stale` for a read: the same step without the names of the write tools, which a server with
+/// `--read-only` does not offer.
+const STALE_READ_STEP: &str = "`stale`: a reference moved between the read and the swap; for \
+     the reference `working-copy`, another call saved the working copy first: call again; for a \
+     branch, read it with `log` and rebase your work onto it or start a branch of your own, and \
+     report to your human if no tool of yours can.";
 /// `stale` for `branch_create`: the branch was created by another call between the read and
 /// the swap, so the name is taken.
 const STALE_CREATE_STEP: &str = "`stale`: another call created a branch of this name first; \
@@ -741,7 +747,7 @@ impl Tool {
 
     /// The next step for each kind of cause that the tool can return (ADR-039, decision 8). A
     /// read without a snapshot names the steps of the tools that take one, as the reads of the
-    /// list did before.
+    /// list did before, but no write tool by name: a server with `--read-only` offers none.
     fn cause_steps(self) -> String {
         let steps: &[&str] = match self {
             Self::Switch => &[
@@ -752,6 +758,7 @@ impl Tool {
                 CHECKED_OUT_STEP,
             ],
             Self::BranchCreate => &[LOCKED_STEP, STALE_CREATE_STEP],
+            _ if self.read_only() => &[LOCKED_STEP, STALE_READ_STEP, NOT_OWNER_STEP],
             _ => &[LOCKED_STEP, STALE_STEP, NOT_OWNER_STEP],
         };
         steps.join(" ")

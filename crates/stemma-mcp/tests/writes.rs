@@ -538,6 +538,20 @@ fn the_descriptions_name_the_steps_of_the_causes_of_each_tool() {
     let branch_create = description("branch_create");
     assert!(branch_create.contains("`locked`") && branch_create.contains("`stale`"));
     assert!(!branch_create.contains("`not-owner`"), "{branch_create}");
+    // A read names no write tool in the steps of its causes: a server with `--read-only`
+    // offers none of them.
+    for definition in answers[0]["result"]["tools"].as_array().unwrap() {
+        if definition["annotations"]["readOnlyHint"] != json!(true) {
+            continue;
+        }
+        let cause = definition["outputSchema"]["properties"]["cause"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(cause.contains("`stale`"), "{cause}");
+        for write in ["`rebase`", "`branch_create`", "`switch`"] {
+            assert!(!cause.contains(write), "{}: {cause}", definition["name"]);
+        }
+    }
 }
 
 #[test]

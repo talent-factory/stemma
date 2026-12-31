@@ -457,6 +457,8 @@ pub(crate) fn now() -> i64 {
 mod classes {
     use stemma_core::repository::{Changes, Revision, SwitchTarget};
 
+    use std::path::Path;
+
     use super::{Arguments, Recorded};
     use crate::branch::BranchRequest;
     use crate::commit::CommitRequest;
@@ -469,14 +471,18 @@ mod classes {
     use crate::statements::{PrShowRequest, PrSubmitRequest};
     use crate::status::StatusRequest;
     use crate::switch::{MergeRequest, RebaseRequest, SwitchRequest};
-    use crate::track::TrackRequest;
+    use crate::track::{self, TrackRequest};
     use crate::verify::VerifyRequest;
 
     /// A revision as given: a name of a branch, a tag, or a remote reference is recordable; the
-    /// ID of a commit is withheld, as the request cannot tell whether it names a commit or a blob
-    /// or a tree given by mistake (ADR-037, decision 6).
-    fn revision(arguments: &mut Arguments, name: &str, revision: &Revision) {
+    /// ID of a commit is recordable when the store of `repository` holds it as a commit, as for
+    /// `diff_commits`, and withheld otherwise, so that the ID of a blob or a tree given by
+    /// mistake is not kept (ADR-037, decision 6).
+    fn revision(arguments: &mut Arguments, repository: &Path, name: &str, revision: &Revision) {
         match revision {
+            Revision::Commit(id) if track::holds_commits(repository, &[*id]) => {
+                arguments.value(name, revision);
+            }
             Revision::Commit(_) => arguments.withheld(name),
             Revision::Name(_) | Revision::Branch(_) | Revision::Tag(_) | Revision::Remote(_) => {
                 arguments.value(name, revision);
@@ -509,7 +515,7 @@ mod classes {
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
-                repository: _,
+                repository,
                 actor: _,
                 target,
                 changes,
@@ -521,11 +527,11 @@ mod classes {
                     arguments.value("name", name);
                     arguments.flag("create", true);
                     if let Some(start) = start {
-                        revision(arguments, "start", start);
+                        revision(arguments, repository, "start", start);
                     }
                 }
                 SwitchTarget::Detach(target) => {
-                    revision(arguments, "name", target);
+                    revision(arguments, repository, "name", target);
                     arguments.flag("detach", true);
                 }
             }
@@ -540,14 +546,14 @@ mod classes {
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
-                repository: _,
+                repository,
                 actor: _,
                 name,
                 start,
             } = self;
             arguments.value("name", name);
             if let Some(start) = start {
-                revision(arguments, "start", start);
+                revision(arguments, repository, "start", start);
             }
         }
     }
@@ -576,12 +582,12 @@ mod classes {
 
         fn arguments(&self, arguments: &mut Arguments) {
             let Self {
-                repository: _,
+                repository,
                 actor: _,
                 target,
                 take_over,
             } = self;
-            revision(arguments, "target", target);
+            revision(arguments, repository, "target", target);
             arguments.flag("take-over", *take_over);
         }
     }
@@ -1200,8 +1206,8 @@ mod tests {
         };
         assert_eq!(listed(&lease), vec![value("branch", "main")]);
 
-        // The local writes of STEMMA-482: names are recorded, paths, messages, and commit IDs
-        // given as revisions are withheld.
+        // The local writes of STEMMA-482: names are recorded, paths and messages are withheld,
+        // and so is a commit ID that the store does not hold as a commit.
         use stemma_core::refs::BranchName;
         use stemma_core::repository::{Changes, Revision, SwitchTarget};
         let branch = |text: &str| BranchName::try_new(text).unwrap();
@@ -1508,6 +1514,42 @@ mod tests {
         let (limits, warning) = writer.limits();
         assert_eq!(limits, Limits::default());
         assert!(warning.is_some_and(|warning| warning.contains("the defaults hold")));
+    }
+
+    #[test]
+    fn a_commit_id_given_as_a_revision_is_recorded_when_the_store_holds_it_as_a_commit() {
+        use stemma_core::repository::{Revision, SwitchTarget};
+        let dir = repository();
+        let committed = Repository::open(&dir.0)
+            .unwrap()
+            .commit("plan", &agent(), &AllowAll)
+            .unwrap();
+        let commit = committed.commit.to_string();
+        let recorded = |target: &str| {
+            let request = crate::switch::RebaseRequest {
+                repository: dir.0.clone(),
+                actor: agent(),
+                target: target.parse::<Revision>().unwrap(),
+                take_over: false,
+            };
+            arguments_of(&request).unwrap()[0]
+                .recorded()
+                .map(str::to_owned)
+        };
+        assert_eq!(recorded(&commit), Some(commit.clone()));
+        // An ID that the store does not hold as a commit is withheld.
+        assert_eq!(recorded(&format!("b3:{}", "ab".repeat(32))), None);
+        // The same rule holds for the start of a new branch and the target of a detach.
+        let switch = crate::switch::SwitchRequest {
+            repository: dir.0.clone(),
+            actor: agent(),
+            target: SwitchTarget::Detach(commit.parse().unwrap()),
+            changes: stemma_core::repository::Changes::Carry,
+            take_over: false,
+        };
+        let arguments = arguments_of(&switch).unwrap();
+        let name = arguments.iter().find(|a| a.name() == "name").unwrap();
+        assert_eq!(name.recorded(), Some(commit.as_str()));
     }
 
     #[test]
