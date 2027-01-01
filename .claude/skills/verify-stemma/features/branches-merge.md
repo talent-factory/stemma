@@ -50,6 +50,9 @@ Preconditions:
   `$S/run.sh "$ENV" show-seed --sh 'cat seed.txt'`. `"clean":false` with the same
   `conflicts`; the file holds the markers `<<<<<<< conflict`, `+++++++ side 1`,
   `------- base 1`, `+++++++ side 2`, `>>>>>>>`.
+- **Still verifiable.** Run `$S/run.sh "$ENV" verify-conflict op verify` and
+  `$S/mcp.sh "$ENV" mcp-conflict --read-only -- 'op_verify={}' 'log={"limit":1}'`. Exit 0 each,
+  `code=0` for both requests: HEAD names the merge commit with the conflict.
 - **Proof.** `log --json -n 3` shows the merge commit with two `parents`; `transcript.log` holds
   every step.
 
@@ -59,8 +62,7 @@ Preconditions:
   Check `conflicts`, not the exit code.
 - `switch` carries uncommitted changes to the target; use `--discard` only on purpose.
 - `branch -d` deletes a branch whether merged or not; `op restore` brings it back.
-- After a merge with a conflict, `op verify` currently ends with exit 5 ("object ... is a
-  commit2, not a commit"), and `stemma-mcp` no longer starts in that working copy (exit 1, "the
-  actor register cannot be read: ... is a commit2, not a commit"), with or without
-  `--read-only`; see [Operation log](./operation-log.md). Run `op verify` and MCP journeys in a
-  run without such a merge until that is fixed.
+- A merge commit with a conflict is a `commit2`. The register and the policy of such a commit
+  are those of the sum of its trees (STEMMA-499: before, `op verify` ended with exit 5 and
+  `stemma-mcp` did not start, "is a commit2, not a commit"). A register or policy file that is
+  itself in conflict is refused, never one of its sides.

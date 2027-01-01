@@ -53,11 +53,10 @@ Preconditions:
 
 ## Gotchas
 
-- Known failure (found by the first run of this skill, 2026-12-31): after a `merge` whose merge
-  commit records a conflict, `op verify` ends with exit 5 and
-  `object b3:... is a commit2, not a commit`, although nothing was damaged; a clean merge
-  verifies. `stemma-mcp` fails to start in that working copy for the same reason. Do not drop
-  the journey; report it as failed with the evidence until it is fixed.
+- After a `merge` whose merge commit records a conflict, `op verify` ends with exit 0 (found by
+  the first run of this skill and fixed in STEMMA-499; it ended with exit 5 and
+  `object b3:... is a commit2, not a commit`). Drive it as in
+  [Branches and merge](./branches-merge.md), "Still verifiable".
 - `op restore` has no `--json`; `op restore <N> --json` ends with exit 2.
 - `op restore N` puts back the state *before* entry N, not after it. The `commit` of `more`
   first saved the edit as its own snapshot entry (N-1), so after restoring N the file still holds
