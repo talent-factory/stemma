@@ -1133,6 +1133,13 @@ Nur ein Pfad, den noch keine Zeile nennt und der kein Pfad der Policy oder des R
 kann durch eine neue Zeile sinken, von 2 auf 0 oder 1.
 Der Kern liest die Policy in der Fassung des Basis-Commits;
 eine Änderung kann sich also nicht nach einer Policy bewerten lassen, die sie selbst mitbringt.
+Ist der Basis-Commit ein \type{commit2}, ein Merge mit offenem Konflikt, gilt die Datei der
+Summe seiner Bäume.
+Liegt der Konflikt in anderen Dateien, löst sich die Summe am Pfad der Policy auf, und die Datei
+gilt.
+Steht die Policy-Datei selbst im Konflikt, wählt der Kern keine Seite: Das Lesen schlägt fehl,
+bis ein Mensch den Konflikt auflöst.
+Für das Register gilt dasselbe.
 Die Kosten sind $O(p\,l)$ Mustervergleiche für $p$ berührte Pfade und $l$ Zeilen;
 $l$ ist begrenzt, ebenso die Tiefe eines Pfades; $p$ wächst mit der Änderung.
 Das Verfahren steht nicht im Kursbuch; es ist ein Maximum über eine Folge mit dem Mustervergleich

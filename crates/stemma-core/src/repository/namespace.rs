@@ -308,11 +308,17 @@ impl NamespaceError {
             Self::Refs(_) => true,
             Self::Policy(error) => !matches!(
                 error,
-                PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)
+                PolicyError::Missing
+                    | PolicyError::NotAFile
+                    | PolicyError::Conflicted
+                    | PolicyError::Invalid(_)
             ),
             Self::Register(error) => !matches!(
                 error,
-                ModeError::Parse(_) | ModeError::NotRegisterFile | ModeError::RegisterMissing
+                ModeError::Parse(_)
+                    | ModeError::NotRegisterFile
+                    | ModeError::Conflicted
+                    | ModeError::RegisterMissing
             ),
             Self::NoMain | Self::NoPolicy | Self::NoRegister | Self::NoOwner => false,
         }

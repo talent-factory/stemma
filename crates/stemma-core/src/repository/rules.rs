@@ -22,7 +22,8 @@ use std::fmt;
 
 use super::difference::{self, DiffError};
 use super::{Claimed, LeaseError, Repository};
-use crate::object::{CommitId, EntryMode, Kind, ObjectId, TreeId};
+use crate::conflict::Merge;
+use crate::object::{CommitId, EntryMode, Kind, TreeId};
 use crate::policy::{self, PathChange, PathError, Policy, PolicyParseError, RiskLevel};
 use crate::pull::TARGET;
 use crate::refs::{BranchName, RefError};
@@ -44,6 +45,9 @@ pub enum PolicyError {
     /// The file is not a valid policy: a problem of its form, or a version that this reader does
     /// not know.
     Invalid(PolicyParseError),
+    /// The base commit is a `commit2` whose policy file is itself in an open conflict: which
+    /// side holds is for a human to resolve, not for the reader to pick.
+    Conflicted,
     /// The commit, the tree, or the file could not be read.
     Unreadable(String),
     /// The reference of `main` could not be read.
@@ -65,6 +69,11 @@ impl fmt::Display for PolicyError {
                  to read"
             ),
             Self::NotAFile => write!(f, "{} in the base commit is not a file", policy::FILE_NAME),
+            Self::Conflicted => write!(
+                f,
+                "{} has an open conflict in the base commit; resolve it and commit",
+                policy::FILE_NAME
+            ),
             Self::Invalid(error) => {
                 write!(
                     f,
@@ -141,23 +150,40 @@ impl Repository {
         name: &str,
     ) -> Result<Option<Policy>, PolicyError> {
         let store = self.objects();
+        // A `commit2` (a merge with an open conflict) has the policy file of the sum of its
+        // trees: the file if the sum resolves at its path, and no side if the file is in conflict.
         let commit = store
-            .get_commit(base)
+            .get_any_commit(base)
             .map_err(unreadable)?
             .ok_or_else(|| not_in_store("the base commit", base))?;
-        let tree = store
-            .get_tree(&commit.tree())
-            .map_err(unreadable)?
-            .ok_or_else(|| not_in_store("the tree of the base commit", commit.tree()))?;
-        let Some(entry) = tree.entries().iter().find(|entry| entry.name() == name) else {
+        let entries = commit
+            .tree_sum()
+            .terms()
+            .iter()
+            .map(|tree| {
+                let tree = store
+                    .get_tree(tree)
+                    .map_err(unreadable)?
+                    .ok_or_else(|| not_in_store("the tree of the base commit", tree))?;
+                Ok(tree
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.name() == name)
+                    .map(|entry| (entry.id(), entry.mode())))
+            })
+            .collect::<Result<Vec<_>, PolicyError>>()?;
+        let entry = Merge::try_from_terms(entries)
+            .expect("the trees of a commit are a sum")
+            .resolution()
+            .ok_or(PolicyError::Conflicted)?;
+        let Some((id, mode)) = entry else {
             return Ok(None);
         };
-        let id: ObjectId = entry.id();
         let raw = store
             .get(&id)
             .map_err(|error| unreadable(ReadError::Store(Box::new(error))))?
             .ok_or_else(|| not_in_store("the policy file", id))?;
-        if raw.kind() != Kind::Blob || entry.mode() == EntryMode::Symlink {
+        if raw.kind() != Kind::Blob || mode == EntryMode::Symlink {
             return Err(PolicyError::NotAFile);
         }
         Policy::parse(raw.body())
@@ -426,6 +452,58 @@ mod tests {
         // A file on `main` that does not parse is an error, which the caller decides about.
         land(&repository, &[(".stemma-policy", "stemma-policy 9\n")]);
         assert!(matches!(repository.limits(), Err(PolicyError::Invalid(_))));
+    }
+
+    #[test]
+    fn the_policy_of_a_commit2_is_that_of_the_sum_of_its_trees() {
+        let dir = TempDir::new();
+        let repository = repository(&dir);
+        let store = repository.objects();
+        let tree = |files: &[(&str, &str)]| {
+            let mut index = Index::new();
+            for (path, text) in files {
+                let blob = store.put_blob(&Blob::new(*text)).unwrap();
+                index.insert(*path, FileMode::File, blob).unwrap();
+            }
+            index.write_tree(store).unwrap()
+        };
+        let conflict = |trees: Vec<TreeId>| {
+            let commit = crate::object::Commit2::try_new(
+                trees,
+                vec![],
+                ChangeId::generate().unwrap(),
+                human("daniel"),
+                1,
+                "merge",
+            )
+            .unwrap();
+            CommitId::new(store.put_raw(Kind::Commit2, &commit.encode()).unwrap())
+        };
+        let (old, new) = (
+            "stemma-policy 3\nlimit actor calls 5 minute\n",
+            "stemma-policy 3\nlimit actor calls 7 minute\n",
+        );
+        // The conflict lies in `a.txt`, and one side changed the policy: the change holds.
+        let merged = conflict(vec![
+            tree(&[("a.txt", "one\n"), (".stemma-policy", new)]),
+            tree(&[("a.txt", "base\n"), (".stemma-policy", old)]),
+            tree(&[("a.txt", "two\n"), (".stemma-policy", old)]),
+        ]);
+        let policy = repository
+            .policy_file_at(&merged, policy::FILE_NAME)
+            .unwrap()
+            .unwrap();
+        assert_eq!(policy, Policy::parse(new.as_bytes()).unwrap());
+        // Both sides changed the policy: no side is picked.
+        let clash = conflict(vec![
+            tree(&[(".stemma-policy", new)]),
+            tree(&[(".stemma-policy", old)]),
+            tree(&[(".stemma-policy", "stemma-policy 3\n")]),
+        ]);
+        assert!(matches!(
+            repository.policy_file_at(&clash, policy::FILE_NAME),
+            Err(PolicyError::Conflicted)
+        ));
     }
 
     #[test]

@@ -278,6 +278,19 @@ pub fn pointer_moved(error: &CommitError) -> bool {
 }
 
 impl Error {
+    /// The error of a mode that cannot be read ([`Mode::of`](stemma_core::register::Mode::of)):
+    /// damage (code 5), except a register file in an open conflict, which a human resolves
+    /// (code 1).
+    #[must_use]
+    pub fn unreadable_mode(error: &stemma_core::register::ModeError) -> Self {
+        match error {
+            stemma_core::register::ModeError::Conflicted => {
+                Self::Register(format!("the actor register cannot be read: {error}"))
+            }
+            _ => Self::RegisterDamaged(error.to_string()),
+        }
+    }
+
     /// The snapshot error that the error of an operation carries, if it carries one.
     #[must_use]
     pub fn snapshot(&self) -> Option<&SnapshotError> {

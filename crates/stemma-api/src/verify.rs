@@ -111,7 +111,7 @@ pub fn verify(request: &VerifyRequest) -> Result<Verified, Error> {
                 .map_err(|error| Error::RegisterDamaged(error.to_string()))?;
             (Some(register), Some(proofs))
         }
-        Err(error) => return Err(Error::RegisterDamaged(error.to_string())),
+        Err(error) => return Err(Error::unreadable_mode(&error)),
     };
     let statements = repository
         .verify_statements(&entries, register.as_ref())

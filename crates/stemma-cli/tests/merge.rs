@@ -139,6 +139,23 @@ fn a_conflict_is_no_failure_and_its_paths_are_listed() {
 }
 
 #[test]
+fn a_merge_commit_with_a_conflict_keeps_the_repository_verifiable() {
+    let dir = history();
+    ok(dir.path(), &["switch", "feature", "--actor", ACTOR]);
+    ok(dir.path(), &["merge", "clash", "--actor", ACTOR]);
+
+    // HEAD names the merge commit, a commit2; its register is read through the sum of its trees
+    // (STEMMA-499: `op verify` ended with code 5, "is a commit2, not a commit").
+    let verified = run(dir.path(), &["op", "verify"]);
+    assert_eq!(verified.code, 0, "{}", verified.stderr);
+    assert!(
+        verified.stdout.contains("the hash chain holds"),
+        "{}",
+        verified.stdout
+    );
+}
+
+#[test]
 fn a_branch_that_is_behind_is_up_to_date_without_an_entry() {
     let dir = history();
     ok(dir.path(), &["merge", "feature", "--actor", ACTOR]);

@@ -425,7 +425,7 @@ impl Classify for crate::receive::ConnectivityError {
 }
 
 /// A register that does not parse, is missing, or is not a file is damage; a storage that fails
-/// while it is read is not, and a later call can succeed.
+/// while it is read is not, and a later call can succeed, and neither is a register in conflict.
 impl Classify for crate::register::ModeError {
     fn kind(&self) -> FailureKind {
         match self {
@@ -436,7 +436,8 @@ impl Classify for crate::register::ModeError {
             Self::Store(error) => error
                 .store_error()
                 .map_or(FailureKind::Damaged, Classify::kind),
-            Self::Head(_) | Self::Io(_) => FailureKind::Other,
+            // A conflict in the register is a state that a human resolves, not damage.
+            Self::Conflicted | Self::Head(_) | Self::Io(_) => FailureKind::Other,
         }
     }
 }
@@ -954,6 +955,7 @@ fn fetched_register_kind(error: &crate::register::ModeError) -> FailureKind {
         ModeError::RegisterMissing
         | ModeError::Parse(_)
         | ModeError::NotRegisterFile
+        | ModeError::Conflicted
         | ModeError::Head(_) => FailureKind::Other,
     }
 }

@@ -197,14 +197,17 @@ fn pull_error_without_cause(error: PullError) -> ReviewError {
 ///
 /// # Errors
 ///
-/// A register that cannot be read is damage (code 5).
+/// A register that cannot be read is damage (code 5), except one in an open conflict (code 1).
 pub fn register_of(repository: &Repository) -> Result<Option<Register>, ReviewError> {
     match Mode::of(repository) {
         Ok(Mode::Open) => Ok(None),
         Ok(Mode::Enforcing(register)) => Ok(Some(register)),
         Err(error) => Err(ReviewError::of_kind(
             format!("the actor register cannot be read: {error}"),
-            FailureKind::Damaged,
+            match error {
+                stemma_core::register::ModeError::Conflicted => FailureKind::Other,
+                _ => FailureKind::Damaged,
+            },
         )),
     }
 }

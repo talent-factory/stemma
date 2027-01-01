@@ -617,6 +617,34 @@ fn a_switch_without_changes_reports_the_conflicts_that_its_target_records() {
 }
 
 #[test]
+fn the_server_starts_on_a_merge_commit_that_records_a_conflict() {
+    // HEAD names the merge commit, a commit2; the server reads the mode of the repository from
+    // it at its start (STEMMA-499: it ended with "is a commit2, not a commit").
+    let dir = twin();
+    let path = dir.path();
+    switch::switch(&switch_request(path, SwitchTarget::Existing(name("main")))).unwrap();
+    switch::merge(&MergeRequest {
+        repository: path.to_owned(),
+        actor: agent(),
+        branch: name("feature"),
+        message: None,
+        take_over: false,
+    })
+    .unwrap();
+    let answers = serve(
+        path,
+        &[
+            call(1, "status", json!({})),
+            call(2, "op_verify", json!({})),
+        ],
+    );
+    let status = succeeded(&answers[0]);
+    let conflicts = json!([{ "path": "a.txt", "sides": 2 }]);
+    assert_eq!(status["result"]["conflicts"], conflicts, "{status}");
+    succeeded(&answers[1]);
+}
+
+#[test]
 fn a_new_branch_with_a_reserved_prefix_is_refused_as_by_the_command_line() {
     let dir = twin();
     let answers = serve(

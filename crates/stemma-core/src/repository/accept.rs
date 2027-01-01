@@ -1274,7 +1274,9 @@ impl Repository {
             Ok(Some(register)) => register,
             Ok(None) => return Err(one_refused(&main, RefusalReason::NoRegister)),
             Err(error @ ModeError::Missing) => return Err(incomplete(&error)),
-            Err(error @ (ModeError::Parse(_) | ModeError::NotRegisterFile)) => {
+            Err(
+                error @ (ModeError::Parse(_) | ModeError::NotRegisterFile | ModeError::Conflicted),
+            ) => {
                 let reason = RefusalReason::BadRegister(Reason::from_message(&error));
                 return Err(one_refused(&main, reason));
             }
@@ -1373,7 +1375,10 @@ impl Repository {
         let policy = match self.policy_at(&sender.register, true) {
             Ok(policy) => policy,
             Err(
-                error @ (PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)),
+                error @ (PolicyError::Missing
+                | PolicyError::NotAFile
+                | PolicyError::Conflicted
+                | PolicyError::Invalid(_)),
             ) => return Ok(Err(RefusalReason::Policy(Reason::from_message(&error)))),
             Err(error) => {
                 return Err(AcceptError::Policy {
