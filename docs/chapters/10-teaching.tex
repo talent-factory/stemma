@@ -985,15 +985,19 @@ mit einer Arbeitskopie und lesen danach das Protokoll mit \type{op calls}.
 \startitemize[n]
 \item (DUA) Ein Limit $a$ gilt in einem Fenster von $w$ Sekunden
 (\in{Abschnitt}[sec:limit-per-actor]).
-Beweisen Sie, dass \type{retry_after} die kürzeste ganze Wartezeit ist,
-nach der ein Aufruf durchgeht, wenn kein neuer Eintrag dazukommt.
+Der Abschnitt beweist, dass \type{retry_after} die kürzeste ganze Wartezeit ist,
+sofern kein Eintrag dazukommt, keiner in der Zukunft liegt und die Uhr nur vorwärts läuft.
+Geben Sie für jede der drei Annahmen einen Verlauf an, in dem ein Aufruf nach
+\type{retry_after} noch abgewiesen wird, und begründen Sie,
+warum die Wartezeit dann eine untere Schranke bleibt.
 Konstruieren Sie eine Folge gleichzeitiger Aufrufe, nach der die Wartezeit aus dem ältesten
 Eintrag zu kurz wäre.
 Ein festes Fenster setzt einen Zähler zu Beginn jedes Abschnitts von $w$ Sekunden zurück.
-Zeigen Sie, dass es in $w$ Sekunden bis zu $2a$ Aufrufe zulässt,
+Zeigen Sie, dass es in einem halboffenen Intervall $(x, x+w]$ bis zu $2a$ Aufrufe zulässt,
 das gleitende Fenster nicht, solange die Aufrufe nacheinander kommen.
 Was würde sich ändern, wenn das Fenster auch links geschlossen wäre?
-\item (DUA) Die Zählung sortiert die Zeiten jedes Limits und kostet $O(l\,k \log k)$.
+\item (DUA) Die Zählung sortiert die Zeiten jedes erreichten Limits
+und kostet $O(l\,k \log k)$.
 Senken Sie die Kosten im Mittel auf $O(l\,k)$ mit der Auswahl aus Abschnitt 2.5 von Sedgewick
 und Wayne \cite[sedgewick2011algorithms];
 welches Verfahren der Auswahl hält die Schranke auch im schlimmsten Fall?
@@ -1008,8 +1012,10 @@ und entfernt danach die älteren Einträge (\in{Abschnitt}[sec:call-log]).
 Formulieren Sie die Invariante, die ein Leser nach jedem Schritt vorfindet,
 und zeigen Sie, dass ein Absturz an jeder Stelle ein Log hinterlässt, das der Leser annimmt
 und das derselbe Befehl zu Ende kürzt.
-Vertauschen Sie die beiden Schritte und geben Sie den Absturz an, nach dem der Leser einen
-Schaden meldet; welche Folge hat das für den MCP-Server?
+Vertauschen Sie das Schreiben von \type{calls-start} und das Entfernen
+und geben Sie den Absturz an, nach dem der Leser einen Schaden meldet;
+welche Folge hat das für den MCP-Server?
+Warum schreibt der Befehl die Spitze vor dem Start?
 Warum liest ein Leser ohne Sperre das Log ein zweites Mal, bevor er einen Schaden meldet,
 und warum bleibt der letzte Eintrag immer?
 \item (AISE) Lassen Sie einen Agenten über den MCP-Server eine Änderung committen und pushen,
@@ -1401,15 +1407,16 @@ Ein späteres ADR ändert ein früheres nur in einzelnen, benannten Punkten:
 \adr{038} und \adr{039} ändern so Entscheidungen von \adr{034}, \adr{035} und \adr{037},
 und jedes geänderte ADR vermerkt den Punkt in seinem Text.
 
-Die Prüfschleifen der Scheiben fanden Lücken in Entscheidungen, die schon angenommen waren.
+Die Prüfschleifen der Scheiben fanden Lücken in den Entscheidungen, vor und nach ihrer Annahme.
 Die Prüfung der Scheibe, die den MCP-Server einführte, fand,
 dass die Prüfung beim Start nur den öffentlichen Schlüssel las,
 den das \gl[actor-register]{Register} für alle bereithält;
 eine abgeschriebene Zeile des Registers startete also einen Server unter fremdem Namen.
-Eine eigene Scheibe änderte \adr{036} in diesem Punkt:
+Eine eigene Scheibe änderte die Entscheidung 8 von \adr{036} in diesem Punkt,
+und erst mit ihr nahm der Mensch das ADR an:
 Der Server beweist beim Start, dass er den privaten Schlüssel hält
 (\in{Abschnitt}[sec:agent-auth]).
-Bei \adr{039} folgten drei Scheiben aufeinander.
+Bei \adr{039}, das schon angenommen war, folgten drei Scheiben aufeinander.
 Die Prüfung der Ursachenangabe fand, dass die gehaltene Sperre des Aufrufprotokolls keine
 Ursache trug, und die Prüfung dieser Korrektur fand, dass \type{locked} nicht unterschied,
 ob Warten die Sperre freigibt; daraus entstand das Feld \type{retry}

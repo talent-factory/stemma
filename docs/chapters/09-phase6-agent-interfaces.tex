@@ -570,7 +570,8 @@ Von selbst entfernt Stemma keinen Eintrag.
 Kürzen darf das Log nur ein Mensch, von vorne, mit \type{stemma op prune-calls};
 einen Agenten weist der Kern ab wie beim \type{purge},
 denn das Protokoll ist die Spur seiner eigenen Aufrufe.
-Unter der Sperre des Protokolls schreibt der Befehl zuerst die Datei \type{calls-start}
+Unter der Sperre des Protokolls schreibt der Befehl zuerst die Spitze für den letzten Eintrag,
+damit sie nie vor dem Start liegt, dann die Datei \type{calls-start}
 mit Nummer und Hash des ersten behaltenen Eintrags, dem Akteur und der Zeit,
 und entfernt erst danach die älteren Einträge.
 Jeder Leser beginnt beim Start und prüft den Hash des ersten Eintrags gegen ihn,
@@ -723,11 +724,11 @@ und zählt, wird aber nicht gegen das Limit geprüft, denn er führt keine Opera
 \stopinfobox
 
 {\bf Invariante.}
-Das Urteil ist eine Funktion des Aufrufprotokolls, der Limite der Policy, der Klasse des Aufrufs
-und der Zeit $\mathit{now}$.
+Das Urteil ist eine Funktion des Aufrufprotokolls, der Limite der Policy,
+des Akteurs und der Klasse des Aufrufs und der Zeit $\mathit{now}$.
 Ein Eintrag zählt in einem Fenster genau dann, wenn seine Zeit in $(\mathit{now}-w,
 \mathit{now}]$ liegt, er zum Akteur oder Sponsor und zur Klasse des Limits passt
-und nicht das Limit selbst ihn abgewiesen hat.
+und kein Limit des Servers ihn abgewiesen hat.
 Zwei Prozesse, die dasselbe Protokoll mit derselben Policy zur selben Zeit lesen,
 urteilen deshalb gleich, und ein Neustart ändert nichts.
 Brechen würde die Invariante ein Zähler neben dem Protokoll, der nach einem Absturz von ihm
@@ -761,7 +762,8 @@ sofern kein neuer Eintrag dazukommt, keiner eine Zeit nach $\mathit{now}$ trägt
 und die Uhr nicht zurückgestellt wird;
 sonst ist sie eine untere Schranke.
 Sie ist mindestens eine Sekunde, weil $t > \mathit{now} - w$ und die Zeiten ganze Sekunden sind.
-Nach einer Überschreitung durch gleichzeitige Aufrufe ist $c > a$,
+Nach einer Überschreitung durch gleichzeitige Aufrufe
+oder nach einer Senkung des Limits in der Policy ist $c > a$,
 und der älteste Eintrag zu verlassen genügte nicht.
 Unter derselben Annahme kann eine Zählung mit der Zeit nur fallen;
 also liegt jedes Limit nach seiner Wartezeit unter seiner Grenze und bleibt dort;
