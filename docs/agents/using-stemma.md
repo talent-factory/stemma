@@ -13,13 +13,14 @@ a second working copy per actor with `stemma worktree add`) and the commands of 
 - **In this repository**, Git stays the single source of truth: commits, branches and pull
   requests run through Git (see `CLAUDE.md`). Stemma runs next to it as the example of the book,
   so the history is double on purpose. Call `stemma` here only when the human asks for it,
-  except for the check of the coordinator below.
+  except for the check of the coordinator below and the skill `verify-stemma` (see "No `stemma`
+  in a Git worktree").
   The working copy of the root belongs to the human, who keeps it in line with Git by the
   procedure of `stemma-alongside-git.md` (`stemma init` once, then `just stemma-sync` after
   every `git pull` or merge on `main`). The coordinator only reminds the human of the sync and
   checks it with `stemma op log` and `stemma op verify`, which only read and need no request
   of the human; it calls no command that takes a snapshot or writes. An agent in a Git worktree
-  calls no `stemma` at all.
+  calls no `stemma` in the worktree, the root, or any directory of the repository.
 - **In any other repository** that uses Stemma, the rules below apply as written. An agent gets
   its own working copy there with `stemma worktree add <path> -b <branch>` (run by the human or
   by the agent, as the authorizer allows); it works on its own branch and the human merges it.
@@ -248,6 +249,12 @@ worktrees. For those, the rule stays:
 - Never call `stemma` with `-C` pointing at the root from a worktree.
 - Commands for examples of the book (`docs/agents/book-review.md`) run in the checkout of the
   root or in a scratch repository, not in the worktree of the review.
+- The project skill `verify-stemma` is the exception that needs no request of the human. From a
+  worktree it builds `stemma` and `stemma-mcp` of that checkout and drives them only through its
+  helpers, in a fresh scratch directory `stemma-verify.*` outside the repository, which is in no
+  Git work tree and below no `.stemma`, with an actor of its own. Its evidence stays outside the
+  scratch, and its cleanup removes the scratch. It never runs a binary in the root or in a
+  worktree, and never with `-C` pointing at either.
 - `.worktrees/` and `.claude/` are in `.stemmaignore` of this repository, so that `track .` in
   the root does not sweep up the files of the worktrees (Claude Code creates its worktrees under
   `.claude/worktrees/`).

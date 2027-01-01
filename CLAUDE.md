@@ -73,12 +73,18 @@ Source files under `docs/` (ConTeXt chapters, Markdown) are read by humans and c
 ## Stemma in this repository
 
 Git stays the single source of truth; `stemma` runs next to it as the example of the book. Call
-`stemma` only when the human asks for it; the one exception is the check of the coordinator
-below. The commands to call at the start, in between, and at
+`stemma` only when the human asks for it; the exceptions are the check of the coordinator below
+and the skill `verify-stemma`. The commands to call at the start, in between, and at
 the end of a task, the exit codes, and the rule for Git worktrees are in
 `docs/agents/using-stemma.md`. Do not call `stemma` in a Git worktree (`stemma worktree add` is
 the Stemma way to a second working copy): it would open the `.stemma` of the root, or, with a
 `stemma init` of its own, lose its history when the worktree is removed.
+
+The project skill `verify-stemma` (`.claude/skills/verify-stemma/`) may run without a request of
+the human, also from a Git worktree: it builds `stemma` and `stemma-mcp` from the checkout and
+drives them only through its helpers, in a fresh scratch directory `stemma-verify.*` outside the
+repository, with an actor of its own, and keeps the evidence outside the scratch. It never runs a
+binary in the root or in a worktree, and never with `-C` pointing at either.
 
 The working copy of the root belongs to the human (ADR-010). The human runs Stemma there by the
 procedure of `docs/agents/stemma-alongside-git.md`: `stemma init` once, then `just stemma-sync`

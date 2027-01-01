@@ -17,9 +17,9 @@ use the helpers, which run in the scratch working copy; never `cd` into the chec
 binary from there. Do not reuse a scratch of another run, and never drive the human's
 `.stemma`.
 
-CLAUDE.md lets an agent call `stemma` only when the human asks for it. Use this skill when the
-human asked for a verification or for this skill, and only through its helpers in a scratch it
-made; otherwise propose the run and wait.
+This skill is the one way an agent may run `stemma` without a request of the human (CLAUDE.md
+and `docs/agents/using-stemma.md`, "No `stemma` in a Git worktree"), and only through its helpers
+in a scratch that `launch.sh` made. Every other call of `stemma` still needs that request.
 
 ## Surface
 
@@ -114,8 +114,10 @@ Options before `--` go to the server (`--read-only`, `--key <file>`); each reque
 `id 2 commit code=0 isError=false` or `id 1 push jsonrpc-error=-32602 ...`, then the evidence
 files and `exit=<n>`. The exit code is that of the server, 124 if the server exited 0 but a
 request got no answer (`NO ANSWER`), an answer matched no request (`UNMATCHED`), or the output
-was not JSON lines, and 125 for a failure of the helper. A server that ends at its start (wrong
-actor, foreign owner) exits 1 with the reason on stderr and no answers. Without `--key` the
+was not JSON lines, also 124 with a `TIMEOUT` line if the server ran longer than
+`STEMMA_VERIFY_MCP_TIMEOUT` seconds (default 60; the helper then ends it by its PID), and 125
+for a failure of the helper. A server that ends at its start (wrong actor, foreign owner) exits
+1 with the reason on stderr and no answers. Without `--key` the
 server offers every tool except `push`; in an open repository no tool needs the key. The tool
 names and their input schemas come from `tools/list`; the code is in
 `crates/stemma-mcp/src/tools.rs`.
@@ -162,10 +164,11 @@ Proof standards:
 
 It removes `$SCRATCH` (only a directory named `stemma-verify.*` outside the checkout), never the
 evidence, and exits 1 if the scratch is still there or the evidence holds nothing but `run.env`.
-It kills no process: `run.sh` and `mcp.sh` wait for what they start. If you started a server
-yourself in the background, end it by the PID you kept, never by name (`pkill stemma` would hit
-the human's sessions). Run cleanup after every run, the failed ones too, and then report the
-evidence path. Old evidence stays until someone removes `~/.cache/stemma-verify/<run-id>`.
+It kills no process: `run.sh` and `mcp.sh` wait for what they start (`mcp.sh` ends only its own
+server, after the timeout). If you started a server yourself in the background, end it by the
+PID you kept, never by name (`pkill stemma` would hit the human's sessions). Run cleanup after
+every run, the failed ones too, and then report the evidence path. Old evidence stays until
+someone removes `~/.cache/stemma-verify/<run-id>`.
 
 ## Helpers
 
