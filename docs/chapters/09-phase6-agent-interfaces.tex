@@ -1025,7 +1025,7 @@ und die Zeile \type{binding} des Aufrufprotokolls heisst \type{claim}.
 Für die Aufzeichnung startete die Umgebung den Server für jeden Block von Aufrufen neu,
 weil der Agent dazwischen Dateien schreibt;
 da ein Prozess zwischen zwei Anfragen keinen Zustand hält, ändert das an den Antworten nichts,
-nur nennt das Aufrufprotokoll vier \gl[process-identifier]{Prozesskennungen}.
+nur nennt das Aufrufprotokoll vier Prozesskennungen.
 Die Blöcke zeigen jede Anfrage mit \type{>} als Werkzeug und Argumente
 und jede Antwort mit \type{<} als \type{structuredContent},
 also als den Umschlag, den auch \type{content} als Text trägt.
@@ -1057,7 +1057,7 @@ und legt einen leeren Working-Copy-Commit darauf (Eintrag 9);
 einen zweiten Snapshot braucht er nicht, denn seit \type{track} hat sich keine Datei geändert.
 Das Arbeitsverzeichnis bleibt, wie der Agent es geschrieben hat,
 und \type{main} und das Verzeichnis der Wurzel bleiben unberührt.
-Jeder Eintrag im Operation Log trägt die Zeile \type{worktree notizen-agent}
+Die Einträge 7 bis 9 tragen die Zeile \type{worktree notizen-agent}
 und die Akteurszeile des Agenten.
 Das Aufrufprotokoll erhält je Aufruf einen Eintrag, 1 bis 3,
 mit den Nummern 7, 8 und 9 der Einträge, die der Aufruf im Operation Log schrieb.
@@ -1073,7 +1073,8 @@ $ stemma commit -m "Ausrufezeichen"
 Committed b3:0d68…371f on main
 \stoptyping
 
-Das sind die Einträge 10 (\type{snapshot}) und 11 (\type{commit}); sie bewegen nur \type{main}.
+Das sind die Einträge 10 (\type{snapshot}) und 11 (\type{commit});
+sie bewegen \type{main} und den Working-Copy-Commit der Wurzel, nicht die Zeiger des Agenten.
 Der Agent führt \type{main} in seinen Branch ein und fragt danach nach dem Stand:
 
 \starttyping
@@ -1093,8 +1094,10 @@ und nennt den Pfad mit der Zahl seiner Seiten (\adr{039}).
 Der \gl{merge-commit} \type{b3:9dfc…22d6} hat die Eltern
 \type{b3:d5da…aba0} (\type{agent-arbeit}) und \type{b3:0d68…371f} (\type{main})
 und trägt den Konflikt als Daten (\adr{005}).
-Der Working-Copy-Commit war leer, darum gibt es keinen Snapshot (\type{"snapshot": null});
-er wird durch einen leeren Commit \type{b3:bda3…46e1} auf dem Merge-Commit ersetzt
+Seit dem Commit hat sich keine Datei geändert,
+darum schreibt der Snapshot keinen Eintrag (\type{"snapshot": null}).
+Der leere Working-Copy-Commit wird durch einen leeren Commit \type{b3:bda3…46e1}
+auf dem Merge-Commit ersetzt
 und erbt dessen Konflikt.
 Bewegt haben sich \type{agent-arbeit} und der Working-Copy-Commit des Worktrees,
 beide im einen Eintrag 12 (\type{merge}); \type{main} bleibt, wo Daniel es hinterliess.
@@ -1221,18 +1224,22 @@ $ stemma op calls
 \stoptyping
 
 Das Protokoll zeigt, was das Operation Log nicht zeigt:
-die beiden \type{status}, das gescheiterte \type{switch} und den abgewiesenen
-\type{branch_create}, die Einträge 5, 7 und 8 ohne Zeile \type{oplog}.
+das zweite \type{status}, das gescheiterte \type{switch} und den abgewiesenen
+\type{branch_create}, die Einträge 5, 7 und 8 ohne Zeile \type{oplog};
+vom ersten \type{status} zeigt das Operation Log nur den Snapshot.
 Nachricht und Pfade stehen nur als \type{-}, die Namen der Branches mit ihrem Wert.
-Über die Zeilen \type{oplog} findet Daniel die Schreibvorgänge im Operation Log wieder,
-die Einträge 7 bis 9 und 12 bis 14, jeder mit der Zeile \type{worktree notizen-agent}.
+Über die Zeilen \type{oplog} findet Daniel die Einträge im Operation Log wieder,
+die die Aufrufe schrieben,
+7 bis 9 und 12 bis 14, jeder mit der Zeile \type{worktree notizen-agent}.
 \type{op log} in der Wurzel nennt beim Eintrag 14
 \type{? it is not known whether the move took effect},
 weil es die Zeiger eines anderen Worktrees nicht liest (\in{Anhang}[chap:cli]);
 im Worktree des Agenten fehlt die Zeile.
 
 Kürzen darf das Protokoll nur ein Mensch.
-Der Agent, der mit einer Shell die Kommandozeile in seinem Worktree erreicht, wird abgewiesen;
+Der Agent, der mit einer Shell die Kommandozeile in seinem Worktree erreicht, wird abgewiesen,
+sofern er sich als Agent nennt; im offenen Modus ist das eine Angabe
+(\in{Abschnitt}[sec:agent-auth]).
 Daniel kürzt in der Wurzel die Einträge des ersten Blocks:
 
 \starttyping
@@ -1369,8 +1376,9 @@ braucht der Server \type{--key}, und die Zeile \type{binding} nennt den Schlüss
 (\in{Abschnitt}[sec:agent-auth]).
 Sie zeigt keinen Hub, also weder \type{push} noch die Werkzeuge der Pull Requests,
 und keinen zweiten Agenten, der an der Sperre der Referenzen wartet;
-die Abläufe mit Hub und Pull Request stehen in \in{Kapitel}[chap:phase5]
-und \in{Kapitel}[chap:phase4] für die Kommandozeile, deren Objekte die Werkzeuge zurückgeben.
+die Abläufe mit Hub und Pull Request stehen für die Kommandozeile
+in \in{Kapitel}[chap:phase5] und \in{Kapitel}[chap:phase4];
+die Werkzeuge geben dieselben Objekte zurück wie deren \type{--json}.
 \stopinfobox
 
 \section[sec:agents-without-clone]{Agenten ohne Klon}
@@ -1406,7 +1414,7 @@ Zurücksetzen nennt, damit ein Agent viele Dateien eines Commits lesen kann,
 während \type{main} sich bewegt.
 \item Die Vorschau wird eine Anfrage, deren Antwort die Objekte des Merge-Trees
 mitbringt, die der Hub dafür berechnet.
-Der Agent baut daraus den \gl{merge-commit} mit dem einzigen Elternteil \type{T},
+Der Agent baut daraus den Merge-Commit mit dem einzigen Elternteil \type{T},
 lädt beides hoch und signiert die Bewegung von \type{main}.
 \item Das Gate auf dem Hub prüft den Merge erneut;
 eine falsche oder veraltete Vorschau kostet eine Abweisung, nie ein falsches \type{main}.
