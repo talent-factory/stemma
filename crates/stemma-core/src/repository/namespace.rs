@@ -272,6 +272,10 @@ impl fmt::Display for NamespaceError {
                     "cannot read {file} of the namespace repository: {reason}"
                 )
             }
+            Self::Policy(PolicyError::Conflicted) => write!(
+                f,
+                "{file} of the namespace repository has an open conflict; resolve it and commit"
+            ),
             Self::Policy(error) => error.fmt(f),
             Self::NoRegister => write!(
                 f,

@@ -3568,6 +3568,8 @@ Eine Grenze, die das Register für das Log eines anderen Klons nennt, zählt dab
 Eintrag dieses Logs vor ihr (\adr{026}).
 Ein Register, das sich nicht lesen lässt, ein durchsetzendes Repository ohne Register in
 seiner Basis und ein Beweis, den das Register nicht annimmt, enden mit Exit-Code 5.
+Ist die Basis ein Merge mit offenem Konflikt in der Datei des Registers, endet der Befehl mit
+Exit-Code 1: Der Konflikt ist kein Schaden, ein Mensch löst ihn auf und committet.
 Ebenso eine Datei \type{.stemma/log-id}, die nicht in kanonischer Form ist oder ab Version~19
 fehlt; lässt sich eine Datei nicht lesen, folgt der Exit-Code der Ursache.
 
@@ -4092,6 +4094,8 @@ diesem Agenten, dieser Rolle und diesem Sponsor.
 \type{cosign} endet mit Exit-Code 1, wenn der Akteur ein Agent ist oder \type{ssh-keygen}
 nicht signiert.
 Ein Register, das sich nicht lesen lässt, endet mit Exit-Code 5.
+Steht die Datei des Registers im Basis-Commit in einem offenen Konflikt, endet der Befehl mit
+Exit-Code 1.
 Bei \type{retire} und \type{revoke} gilt das auch für eine Datei \type{.stemma/log-id}, die
 nicht in kanonischer Form ist oder ab Version~19 des Repositorys fehlt;
 hält ein anderer Befehl die Sperre der Referenzen, während ein älteres Repository seine ID

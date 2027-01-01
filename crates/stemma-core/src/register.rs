@@ -1375,30 +1375,50 @@ impl Register {
             .iter()
             .map(|tree| register_file_in(store, tree))
             .collect::<Result<Vec<_>, _>>()?;
-        let file = Merge::try_from_terms(files)
+        let id = match Merge::try_from_terms(files)
             .expect("the trees of a commit are a sum")
             .resolution()
-            .ok_or(ModeError::Conflicted)?;
-        let Some(id) = file else {
-            return Ok(None);
+            .ok_or(ModeError::Conflicted)?
+        {
+            FileAt::Absent => return Ok(None),
+            FileAt::Blocked(_) => return Err(ModeError::NotRegisterFile),
+            FileAt::File(id) => id,
         };
         let raw = store
             .get(&id)
             .map_err(|e| ModeError::Store(ReadError::Store(Box::new(e))))?
             .ok_or(ModeError::Missing)?;
+        if raw.kind() != Kind::Blob {
+            return Err(ModeError::NotRegisterFile);
+        }
         Self::parse(raw.body()).map(Some).map_err(ModeError::Parse)
     }
 }
 
-/// The ID of the register file in `tree`, or `None` if the tree has none.
+/// Where the path of the register file ends in one tree of a commit.
+///
+/// Each tree of a sum is walked on its own and judged only after the sum is resolved, so a
+/// tree whose entry cancels out (a base and a side that agree) never fails the read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FileAt {
+    /// No entry at the path.
+    Absent,
+    /// The entry at the path of the register file, of any kind.
+    File(ObjectId),
+    /// An object that is not a directory where a directory of the path belongs.
+    Blocked(ObjectId),
+}
+
+/// The entry of the register file in `tree`.
 ///
 /// # Errors
 ///
-/// As [`Register::at_commit`], except [`ModeError::Conflicted`] and [`ModeError::Parse`].
+/// [`ModeError::Missing`] if `tree` or a tree on the path is not in the store, and
+/// [`ModeError::Store`] if an object cannot be read.
 fn register_file_in(
     store: &dyn ObjectStore,
     tree: &crate::object::TreeId,
-) -> Result<Option<ObjectId>, ModeError> {
+) -> Result<FileAt, ModeError> {
     let mut tree = store
         .get_tree(tree)
         .map_err(ModeError::Store)?
@@ -1406,31 +1426,27 @@ fn register_file_in(
     let mut parts = FILE.split('/').peekable();
     while let Some(part) = parts.next() {
         let Some(found) = tree.entries().iter().find(|entry| entry.name() == part) else {
-            return Ok(None);
+            return Ok(FileAt::Absent);
         };
         let id: ObjectId = found.id();
+        if parts.peek().is_none() {
+            return Ok(FileAt::File(id));
+        }
         let Some(raw) = store
             .get(&id)
             .map_err(|e| ModeError::Store(ReadError::Store(Box::new(e))))?
         else {
             return Err(ModeError::Missing);
         };
-        if parts.peek().is_none() {
-            return if raw.kind() == Kind::Blob {
-                Ok(Some(id))
-            } else {
-                Err(ModeError::NotRegisterFile)
-            };
-        }
         if raw.kind() != Kind::Tree {
-            return Err(ModeError::NotRegisterFile);
+            return Ok(FileAt::Blocked(id));
         }
         tree = store
             .get_tree(&crate::object::TreeId::new(id))
             .map_err(ModeError::Store)?
             .ok_or(ModeError::Missing)?;
     }
-    Ok(None)
+    Ok(FileAt::Absent)
 }
 
 const PEM_BEGIN: &str = "-----BEGIN SSH SIGNATURE-----";
@@ -4045,5 +4061,31 @@ mod tests {
             crate::failure::Classify::kind(&error),
             crate::failure::FailureKind::Other
         );
+        // A file `.stemma-actors` in the base and one side cancels out: only the sum is judged.
+        let blocked = |a: &str| {
+            use crate::object::{Blob, FileMode, Tree, TreeEntry};
+            let file = |name: &str, text: &str| {
+                let blob = store.put_blob(&Blob::new(text)).unwrap();
+                TreeEntry::file(name, FileMode::File, blob).unwrap()
+            };
+            let tree = Tree::try_new(vec![file(".stemma-actors", "x"), file("a.txt", a)]);
+            store.put_tree(&tree.unwrap()).unwrap()
+        };
+        let cancelled = conflict_of(
+            &store,
+            [
+                tree_of(&store, "one", Some(&new)),
+                blocked("base"),
+                blocked("two"),
+            ],
+        );
+        assert_eq!(
+            Register::at_commit(&store, &cancelled).unwrap(),
+            Some(register())
+        );
+        // A sum that resolves to the file `.stemma-actors` has no register file.
+        let kept = conflict_of(&store, [blocked("one"), blocked("base"), blocked("two")]);
+        let error = Register::at_commit(&store, &kept).unwrap_err();
+        assert!(matches!(error, ModeError::NotRegisterFile), "{error}");
     }
 }
