@@ -5777,6 +5777,10 @@ Eintrag. Einen lokalen Branch bringt \type{rebase remotes/REMOTE/heads/main} nac
 Befehl dorthin, während er arbeitet: vor der ersten Anfrage \type{Fetching from ADRESSE ...},
 während er den Strom der Objekte liest, eine Zeile \type{Receiving objects: N MiB}, die er an
 Ort und Stelle erneuert, und an dessen Ende \type{Received N MiB in S s.}
+Bricht der Empfang vor dem Ende des Stroms ab, steht dort \type{Stopped after N MiB in S s.},
+und der Fehler folgt auf einer eigenen Zeile.
+Bringt der Hub nichts Neues, fragt der Befehl keine Objekte an, und es bleibt bei der ersten
+Zeile.
 Die Bytes sind die des Stroms nach dem Entpacken der Kodierung. Der Kern liest den Strom so
 schnell, wie er die Objekte dauerhaft schreibt; die Zahl folgt also dem Schreiben.
 Eine Gesamtgrösse nennt das Protokoll nicht im Voraus, darum zeigt die Zeile keinen Anteil.

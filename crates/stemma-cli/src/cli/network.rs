@@ -572,13 +572,22 @@ impl<W: Write> Progress for Meter<W> {
         let _ = self.out.flush();
     }
 
-    fn received(&mut self, bytes: u64) {
+    fn received(&mut self, bytes: u64, whole: bool) {
         let seconds = self.started.elapsed().as_secs_f64();
-        let _ = writeln!(
-            self.out,
-            "\r\x1b[KReceived {} in {seconds:.1} s.",
-            mebibytes(bytes)
-        );
+        let _ = if whole {
+            writeln!(
+                self.out,
+                "\r\x1b[KReceived {} in {seconds:.1} s.",
+                mebibytes(bytes)
+            )
+        } else {
+            // The error follows on its own line and says what happened.
+            writeln!(
+                self.out,
+                "\r\x1b[KStopped after {} in {seconds:.1} s.",
+                mebibytes(bytes)
+            )
+        };
     }
 
     fn checking_out(&mut self, branch: &str) {
@@ -888,7 +897,7 @@ mod tests {
         meter.fetching(&parse_address("https://hub.example/ns/repo").unwrap());
         meter.receiving(512 * 1024);
         meter.receiving(3 * 1024 * 1024);
-        meter.received(3 * 1024 * 1024);
+        meter.received(3 * 1024 * 1024, true);
         meter.checking_out("main");
         let text = String::from_utf8(meter.out).unwrap();
         let expected = "Fetching from https://hub.example/ns/repo ...\n\
@@ -897,6 +906,17 @@ mod tests {
                         \r\x1b[KReceived 3.0 MiB in ";
         assert!(text.starts_with(expected), "{text:?}");
         assert!(text.ends_with(" s.\nChecking out `main` ...\n"), "{text:?}");
+    }
+
+    #[test]
+    fn the_meter_says_stopped_for_a_stream_left_before_its_end() {
+        let mut meter = Meter::new(Vec::new(), Duration::ZERO);
+        meter.received(1024 * 1024, false);
+        let text = String::from_utf8(meter.out).unwrap();
+        assert!(
+            text.starts_with("\r\x1b[KStopped after 1.0 MiB in ") && text.ends_with(" s.\n"),
+            "{text:?}"
+        );
     }
 
     #[test]

@@ -25,9 +25,10 @@ pub trait Progress {
     /// implementation that writes decides itself how often it does.
     fn receiving(&mut self, _bytes: u64) {}
 
-    /// The object stream is read to its end, or left early after a failure, with `bytes` bytes
-    /// in all.
-    fn received(&mut self, _bytes: u64) {}
+    /// The reading of the object stream is over, with `bytes` bytes in all: `whole` if the
+    /// stream was read to its end, and not if it was left before, after a failure of the
+    /// carrier, of the stream, or of the store; the error follows.
+    fn received(&mut self, _bytes: u64, _whole: bool) {}
 
     /// The clone checks out the branch `branch`.
     fn checking_out(&mut self, _branch: &str) {}
@@ -72,6 +73,7 @@ impl Transport for Observed<'_, '_> {
             Answer::Message(body) => Answer::Message(Box::new(Counted {
                 inner: body,
                 bytes: 0,
+                ended: false,
                 progress: &mut *self.progress,
             })),
             error @ Answer::Error(_) => error,
@@ -108,10 +110,12 @@ impl Transport for Observed<'_, '_> {
 }
 
 /// The body of the answer to a fetch, which counts what the core reads of it and reports the
-/// total when it is dropped.
+/// total when it is dropped, with whether the core met its end. The core reads the end of the
+/// stream before it takes the stream as complete, so a body dropped before is one left early.
 struct Counted<'b, 'p> {
     inner: Body<'b>,
     bytes: u64,
+    ended: bool,
     progress: &'p mut dyn Progress,
 }
 
@@ -127,6 +131,7 @@ impl Counted<'_, '_> {
 impl Read for Counted<'_, '_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let read = self.inner.read(buf)?;
+        self.ended |= read == 0 && !buf.is_empty();
         self.count(read);
         Ok(read)
     }
@@ -134,7 +139,9 @@ impl Read for Counted<'_, '_> {
 
 impl BufRead for Counted<'_, '_> {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        self.inner.fill_buf()
+        let buffered = self.inner.fill_buf()?;
+        self.ended |= buffered.is_empty();
+        Ok(buffered)
     }
 
     fn consume(&mut self, amount: usize) {
@@ -145,7 +152,7 @@ impl BufRead for Counted<'_, '_> {
 
 impl Drop for Counted<'_, '_> {
     fn drop(&mut self) {
-        self.progress.received(self.bytes);
+        self.progress.received(self.bytes, self.ended);
     }
 }
 
@@ -162,8 +169,8 @@ mod tests {
             self.0.push(format!("receiving {bytes}"));
         }
 
-        fn received(&mut self, bytes: u64) {
-            self.0.push(format!("received {bytes}"));
+        fn received(&mut self, bytes: u64, whole: bool) {
+            self.0.push(format!("received {bytes} whole={whole}"));
         }
     }
 
@@ -174,6 +181,7 @@ mod tests {
             let mut body = Counted {
                 inner: Box::new(&b"abcdefgh"[..]),
                 bytes: 0,
+                ended: false,
                 progress: &mut heard,
             };
             let mut first = [0; 3];
@@ -186,23 +194,45 @@ mod tests {
         }
         assert_eq!(
             heard.0,
-            ["receiving 3", "receiving 5", "receiving 8", "received 8"]
+            [
+                "receiving 3",
+                "receiving 5",
+                "receiving 8",
+                "received 8 whole=true"
+            ]
         );
     }
 
     #[test]
-    fn a_body_dropped_before_its_end_reports_what_was_read() {
+    fn a_body_dropped_before_its_end_reports_what_was_read_and_no_whole_stream() {
         let mut heard = Heard::default();
         {
             let mut body = Counted {
                 inner: Box::new(&b"abcdefgh"[..]),
                 bytes: 0,
+                ended: false,
                 progress: &mut heard,
             };
             body.consume(0);
             let mut two = [0; 2];
             body.read_exact(&mut two).unwrap();
         }
-        assert_eq!(heard.0, ["receiving 2", "received 2"]);
+        assert_eq!(heard.0, ["receiving 2", "received 2 whole=false"]);
+    }
+
+    #[test]
+    fn a_body_whose_end_is_met_by_fill_buf_is_whole() {
+        let mut heard = Heard::default();
+        {
+            let mut body = Counted {
+                inner: Box::new(&b"ab"[..]),
+                bytes: 0,
+                ended: false,
+                progress: &mut heard,
+            };
+            body.consume(2);
+            assert!(body.fill_buf().unwrap().is_empty());
+        }
+        assert_eq!(heard.0, ["receiving 2", "received 2 whole=true"]);
     }
 }
