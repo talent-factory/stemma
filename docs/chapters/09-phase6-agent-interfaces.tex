@@ -389,7 +389,8 @@ Eine Signatur je Aufruf könnte jeder Prozess des Benutzers machen und prüft da
 und eine signierte Session würde die beschreibenden Felder Modell und Session
 bewiesen aussehen lassen.
 
-Beim Start prüft der Server seine Bindung strenger als die Kommandozeile.
+Beim Start prüft der Server seine Bindung strenger als die Kommandozeile
+(\in{Abbildung}[fig:mcp-start]).
 
 \startitemize[n]
 \item In einem durchsetzenden Repository liest er das Register des Basis-Commits
@@ -413,6 +414,11 @@ Die Signatur der Probe legt der Server nirgends ab.
 Sie ist kein \gl{proof} über ein Repository und keine signierte Session:
 Sie sagt nichts über Modell und Session, und ihre eigene Art verhindert,
 dass sie als ein anderer Beweis gilt.
+
+\startplacefigure[title={Der Start von \type{stemma-mcp} mit seinen Prüfungen},
+    reference=fig:mcp-start,location=here]
+\externalfigure[images/mcp-start.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 Die Kommandozeile fragt nur bei den Befehlen, die signieren, nach einem Schlüssel.
 Der Server fragt beim Start, weil ein Modell einen fehlenden Schlüssel mitten in der Sitzung
@@ -451,6 +457,7 @@ Für einen Agenten ist gerade das Lesen die neue Information,
 etwa wenn er eine Datei liest, die er nicht lesen soll.
 Das Aufrufprotokoll hält deshalb jeden Aufruf eines Werkzeugs über den MCP-Server fest,
 lesend oder schreibend, auch einen, der scheitert oder den der Autorisierer abweist.
+\in{Abbildung}[fig:call-flow] zeigt den Weg eines Aufrufs mit seinen Absturzpunkten.
 
 Das Aufrufprotokoll ist ein eigenes Log neben dem Operation Log,
 das Verzeichnis \type{.stemma/calls/}, eines für alle \gl[worktree]{Worktrees} eines Repositorys.
@@ -484,6 +491,11 @@ Als Änderung gilt ein Aufruf, der Einträge ins Operation Log schrieb,
 oder ein gelungener Aufruf einer Operation, die auch ohne solchen Eintrag ändert,
 etwa eine Erklärung an einen Hub sendet.
 \stopitemize
+
+\startplacefigure[title={Ein Werkzeugaufruf und sein Eintrag im Aufrufprotokoll},
+    reference=fig:call-flow,location=here]
+\externalfigure[images/call-flow.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 Das Protokoll nennt also nie eine Operation als gelaufen, die nicht lief
 (ein Eintrag mit \type{limited actor} oder \type{limited sponsor} sagt, dass sie nicht lief),
@@ -572,7 +584,7 @@ einen Agenten weist der Kern ab wie beim \type{purge},
 denn das Protokoll ist die Spur seiner eigenen Aufrufe.
 Unter der Sperre des Protokolls schreibt der Befehl zuerst die Datei \type{calls-start}
 mit Nummer und Hash des ersten behaltenen Eintrags, dem Akteur und der Zeit,
-und entfernt erst danach die älteren Einträge.
+und entfernt erst danach die älteren Einträge (\in{Abbildung}[fig:prune-calls]).
 Jeder Leser beginnt beim Start und prüft den Hash des ersten Eintrags gegen ihn,
 denn dessen Glied nennt einen Eintrag, den es nicht mehr gibt.
 Ein Absturz zwischen beiden Schritten lässt Einträge liegen, die der Start schon ausschliesst;
@@ -586,6 +598,11 @@ Der letzte Eintrag bleibt immer, damit die Kette eine Spitze hat:
 $ stemma op prune-calls --before 17 --actor "human mia"
 Pruned the call log: removed 16 entries; it starts at entry 17
 \stoptyping
+
+\startplacefigure[title={Das Kürzen des Aufrufprotokolls mit \type{--before 17}},
+    reference=fig:prune-calls,location=here]
+\externalfigure[images/prune-calls.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 Ein \type{purge} lässt das Aufrufprotokoll unberührt:
 Es nennt keine ID eines Blobs oder Trees, und seine Commit-IDs halten nichts am Leben.
@@ -692,7 +709,7 @@ Sekunden.
 bis die Zählung des Fensters wieder unter dem Limit liegt:
 Zählt das Fenster $c$ Einträge bei einem Limit $a$, muss der Eintrag an der Stelle
 $c - a + 1$ vom ältesten her das Fenster verlassen; liegt er bei $t$,
-ist die Wartezeit $t + w - \mathit{now}$.
+ist die Wartezeit $t + w - \mathit{now}$ (\in{Abbildung}[fig:limit-window]).
 Nach einer Überschreitung durch gleichzeitige Aufrufe
 ist das ein späterer Eintrag als der älteste.
 Sind mehrere Limite erreicht, nennt das Feld jenes mit der längsten Wartezeit,
@@ -708,6 +725,11 @@ ihren Eintrag und ihre Erklärung vor dem Senden schon geschrieben,
 nennt das Feld \type{retry_tool} in \type{limit} das Werkzeug \type{pr_submit},
 damit das Modell nicht einen zweiten Pull Request öffnet,
 und die Meldung nennt \type{pr_submit} wie die Meldung des Befehls \type{stemma pr submit}.
+
+\startplacefigure[title={Das gleitende Fenster des Aufruflimits und \type{retry_after}},
+    reference=fig:limit-window,location=here]
+\externalfigure[images/limit-window.pdf][width=0.9\textwidth]
+\stopplacefigure
 
 \startinfobox
 {\bf Wie weit das Limit trägt.}
@@ -875,7 +897,7 @@ die Empfehlungen sind keine Regeln des Kerns.
 \stopplacetable
 
 Ein Server startet nicht, wenn die Arbeitskopie einem anderen Akteur gehört,
-ausser mit \type{--read-only}.
+ausser mit \type{--read-only} (\in{Abbildung}[fig:mcp-start]).
 Seine Meldung nennt den \gl{owner-of-the-working-copy} und sagt,
 dass ein Agent in einer eigenen Arbeitskopie arbeitet.
 Ein zweiter Prozess desselben Akteurs auf derselben Arbeitskopie wird nicht abgewiesen
