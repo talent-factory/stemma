@@ -54,7 +54,8 @@ Run it from the checkout you want to verify. It builds both binaries with
 path of `<evidence>/run.env`. Ready means that it printed that path and exited 0; on a failure
 it prints no path, removes the scratch it made, and exits 1 (a failed seed step prints its stderr
 and keeps its evidence). With `--seed` the seed steps are the evidence steps 01 to 04.
-`STEMMA_VERIFY_MODEL` must be one word. The env file holds `RUN_ID`, `REPO`, `STEMMA_BIN`,
+`STEMMA_VERIFY_MODEL` must be one word of visible ASCII. The env file holds `RUN_ID`, `REPO`,
+`ROOT` (the root of the repository, which holds every Git worktree), `STEMMA_BIN`,
 `STEMMA_MCP_BIN`, `SCRATCH`, `WC`, `EVIDENCE`, `STEMMA_ACTOR`, and `REVISION` (the short commit,
 with `-dirty` if the working tree had changes, which the build included); `. "$ENV"` loads them
 into a shell. Shell state does not survive between tool calls, so keep the path of `$ENV` and
@@ -71,13 +72,13 @@ alive: every CLI step and every MCP session is its own process. Teardown is `cle
 ```
 
 Read-only. It checks that both binaries exist, that `--version` of both matches
-`[workspace.package]` of `Cargo.toml`, that no source listed in cargo's dep-info file of a binary
-(`target/debug/stemma.d`, `stemma-mcp.d`) changed after that binary was built (else run
-`launch.sh` again), that the scratch lies outside the checkout, outside every Git work
-tree and below no `.stemma`, that the run's actor owns the working copy once it is initialized,
-and that the evidence directory is writable. It ends with `doctor: run <id> is worth driving`
-and exit 0, or lists the `FAIL` lines and exits 1. Run it first, and again whenever a step
-surprises you.
+`[workspace.package]` of `Cargo.toml`, that cargo's dep-info file of a binary
+(`target/debug/stemma.d`, `stemma-mcp.d`) lists the crates of this checkout and no source that
+changed after that binary was built (else run `launch.sh` again), that the scratch lies outside
+the checkout, outside every Git work tree and below no `.stemma`, that the run's actor owns the
+working copy once it is initialized, and that the evidence directory is writable. It ends with
+`doctor: run <id> is worth driving` and exit 0, or lists the `FAIL` lines and exits 1. Run it
+first, and again whenever a step surprises you.
 
 ## Drive
 
@@ -97,8 +98,10 @@ The first argument after the env file is a label for the evidence; the rest are 
 runs in `$WC` and sees `$STEMMA_BIN`, `$WC`, `$SCRATCH`, and `$EVIDENCE`). Each step prints
 stdout, stderr, and `evidence=<evidence>/NN-<label>.* exit=<n>`, and exits with `<n>`, so check
 the exit code before the output (chapter 12: "es entscheidet der Exit-Code"). Exit 125 is a
-failure of the helper itself (a label outside `[A-Za-z0-9._-]`, evidence not writable): nothing
-ran, and it says nothing about `stemma`. Read `--json`
+failure of the helper itself (a label outside `[A-Za-z0-9._-]`, evidence not writable, or an
+argument that the isolation rule refuses: `-C`, `--repository`, or one that names `$ROOT`):
+nothing ran, and it says nothing about `stemma`. The check reads the text of the arguments; a
+`--sh` command that reaches the repository another way is still forbidden. Read `--json`
 output with `jq` from the recorded file, for example `jq -r .commit "$EVIDENCE/04-commit.out"`.
 
 MCP steps go through `mcp.sh`, which starts `stemma-mcp -C $WC`, writes the requests, closes

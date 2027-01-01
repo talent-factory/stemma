@@ -46,7 +46,10 @@ mcp_bin="$target/debug/stemma-mcp"
     || fail "no binaries at $target/debug (is a build target set in the cargo config?)"
 
 model=${STEMMA_VERIFY_MODEL:-unknown}
-case "$model" in *[[:space:]]*|"") fail "STEMMA_VERIFY_MODEL '$model' must be one word" ;; esac
+# An actor field is visible ASCII (Actor::invalid_field): check it here, not at the first step.
+if [ -z "$model" ] || printf '%s' "$model" | LC_ALL=C grep -q '[^!-~]'; then
+    fail "STEMMA_VERIFY_MODEL '$model' must be one word of visible ASCII"
+fi
 
 run_id="$(date +%Y%m%dT%H%M%S)-$$"
 made=$(mktemp -d "${TMPDIR:-/tmp}/stemma-verify.XXXXXX") || fail "mktemp failed"
@@ -78,12 +81,17 @@ actor="agent verify-$run_id model=$model session=$run_id sponsor=verify"
 
 # The revision that was built; `-dirty` when the working tree had changes, which cargo built too.
 revision=$(git -C "$repo" rev-parse --short HEAD)
+# The root of the repository, which holds every Git worktree: run.sh and mcp.sh refuse it.
+common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir) \
+    || fail "cannot find the Git directory of $repo"
+root=$(cd "$common/.." && pwd -P) || fail "cannot resolve the root of $repo"
 [ -z "$(git -C "$repo" status --porcelain)" ] || revision="$revision-dirty"
 
 env_file="$evidence/run.env"
 {
     printf 'RUN_ID=%q\n' "$run_id"
     printf 'REPO=%q\n' "$repo"
+    printf 'ROOT=%q\n' "$root"
     printf 'STEMMA_BIN=%q\n' "$stemma_bin"
     printf 'STEMMA_MCP_BIN=%q\n' "$mcp_bin"
     printf 'SCRATCH=%q\n' "$scratch"

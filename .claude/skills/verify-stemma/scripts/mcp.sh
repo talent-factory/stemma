@@ -14,8 +14,8 @@
 # Exit code: that of the server, or 124 if it exited 0 but a request got no answer, an answer
 # matched no request, or the answers were not JSON lines, or if the server ran longer than
 # STEMMA_VERIFY_MCP_TIMEOUT seconds (default 60) and was ended (`TIMEOUT` line); 125 for a
-# failure of the helper itself (bad arguments, evidence not writable), which says nothing
-# about the server.
+# failure of the helper itself (bad arguments, `-C` or an argument that names the repository,
+# evidence not writable), which says nothing about the server.
 set -uo pipefail
 
 helper_fail() { echo "mcp: $1" >&2; exit 125; }
@@ -31,6 +31,24 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do server_args+=("$1"); shift; done
 [ "${1:-}" = "--" ] || helper_fail "missing -- before the requests"
 shift
 [ $# -ge 1 ] || helper_fail "no request after --"
+
+# The isolation rule (SKILL.md): a step never points at the repository. It runs in $WC, so `-C`
+# and `--repository` are refused, and so is every argument that names the root of the
+# repository, which holds every Git worktree.
+root=${ROOT:-$REPO}
+names_root() { case "$1" in *"$root"|*"$root"[!A-Za-z0-9._-]*) return 0 ;; esac; return 1; }
+refuse_directory() {
+    case "$1" in -C|-C?*|--repository|--repository=*)
+        helper_fail "'$1' is not allowed: the step runs in the working copy $WC" ;;
+    esac
+}
+for arg in ${server_args[@]+"${server_args[@]}"}; do
+    refuse_directory "$arg"
+    names_root "$arg" && helper_fail "'$arg' names the repository $root"
+done
+for request in "$@"; do
+    names_root "$request" && helper_fail "'$request' names the repository $root"
+done
 limit=${STEMMA_VERIFY_MCP_TIMEOUT:-60}
 case "$limit" in
     ''|*[!0-9]*|0) helper_fail "STEMMA_VERIFY_MCP_TIMEOUT '$limit' is not a number > 0" ;;

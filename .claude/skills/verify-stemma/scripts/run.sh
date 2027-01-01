@@ -8,8 +8,8 @@
 # <label> is made of letters, digits, `.`, `_`, and `-`.
 # Writes <evidence>/NN-<label>.{cmd,out,err,code} and appends to <evidence>/transcript.log.
 # Prints stdout and stderr of the step, then `evidence=<files> exit=<n>` on stderr, and exits
-# with <n>. A failure of the helper itself (bad arguments, evidence not writable) exits 125,
-# which no `stemma` command uses, and runs nothing.
+# with <n>. A failure of the helper itself (bad arguments, an argument that names the repository
+# or is `-C`, evidence not writable) exits 125, which no `stemma` command uses, and runs nothing.
 set -uo pipefail
 
 helper_fail() { echo "run: $1" >&2; exit 125; }
@@ -20,6 +20,21 @@ label=$2
 shift 2
 case "$label" in *[!A-Za-z0-9._-]*|"") helper_fail "label '$label' is not [A-Za-z0-9._-]+" ;; esac
 [ "$1" != "--sh" ] || [ $# -eq 2 ] || helper_fail "--sh takes exactly one command string"
+
+# The isolation rule (SKILL.md): a step never points at the repository. It runs in $WC, so `-C`
+# and `--repository` are refused, and so is every argument that names the root of the
+# repository, which holds every Git worktree.
+root=${ROOT:-$REPO}
+names_root() { case "$1" in *"$root"|*"$root"[!A-Za-z0-9._-]*) return 0 ;; esac; return 1; }
+refuse_directory() {
+    case "$1" in -C|-C?*|--repository|--repository=*)
+        helper_fail "'$1' is not allowed: the step runs in the working copy $WC" ;;
+    esac
+}
+for arg in "$@"; do
+    names_root "$arg" && helper_fail "'$arg' names the repository $root"
+    [ "$1" = "--sh" ] || refuse_directory "$arg"
+done
 
 cd "$WC" 2>/dev/null || helper_fail "working copy $WC is missing"
 step=$(printf '%02d' $(( $(find "$EVIDENCE" -name '*.cmd' | wc -l) + 1 )))

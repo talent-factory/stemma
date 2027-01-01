@@ -29,12 +29,17 @@ for bin in "$STEMMA_BIN" "$STEMMA_MCP_BIN"; do
     name=$(basename "$bin")
     if [ ! -s "$bin.d" ]; then bad "no dep-info $bin.d; run launch.sh again"; continue; fi
     stale=""
+    mine=false
     while IFS= read -r source; do
         [ -n "$source" ] || continue
+        case "$source" in "$REPO"/crates/*) mine=true ;; esac
         if [ ! -e "$source" ] || [ "$source" -nt "$bin" ]; then stale=$source; break; fi
     done < <(sed -e 's/^[^:]*: //' -e 's/\\ /@SPACE@/g' "$bin.d" | tr ' ' '\n' \
         | sed 's/@SPACE@/ /g')
-    if [ -z "$stale" ]; then ok "$name is newer than every source it was built from"
+    # A shared target directory can hold a binary of another checkout: its sources are elsewhere.
+    if [ -z "$stale" ] && ! $mine; then
+        bad "$name was not built from the crates of $REPO; run launch.sh again"
+    elif [ -z "$stale" ]; then ok "$name is newer than every source it was built from"
     else bad "$stale changed after $name was built; run launch.sh again"; fi
 done
 
