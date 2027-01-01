@@ -12,8 +12,10 @@
 # request (`id <n> <tool> code=<envelope code> isError=<bool>`, the JSON-RPC error, or
 # `NO ANSWER`), one line per answer that matches no request, then `evidence=<files> exit=<n>`.
 # Exit code: that of the server, or 124 if it exited 0 but a request got no answer, an answer
-# matched no request, or the answers were not JSON lines; 125 for a failure of the helper
-# itself (bad arguments, evidence not writable), which says nothing about the server.
+# matched no request, or the answers were not JSON lines, or if the server ran longer than
+# STEMMA_VERIFY_MCP_TIMEOUT seconds (default 60) and was ended (`TIMEOUT` line); 125 for a
+# failure of the helper itself (bad arguments, evidence not writable), which says nothing
+# about the server.
 set -uo pipefail
 
 helper_fail() { echo "mcp: $1" >&2; exit 125; }
@@ -29,6 +31,10 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do server_args+=("$1"); shift; done
 [ "${1:-}" = "--" ] || helper_fail "missing -- before the requests"
 shift
 [ $# -ge 1 ] || helper_fail "no request after --"
+limit=${STEMMA_VERIFY_MCP_TIMEOUT:-60}
+case "$limit" in
+    ''|*[!0-9]*|0) helper_fail "STEMMA_VERIFY_MCP_TIMEOUT '$limit' is not a number > 0" ;;
+esac
 
 step=$(printf '%02d' $(( $(find "$EVIDENCE" -name '*.cmd' | wc -l) + 1 )))
 base="$EVIDENCE/$step-$label"
@@ -63,8 +69,27 @@ done
     printf ' < %s\n' "$(basename "$base.requests.jsonl")"
 } >"$base.cmd"
 STEMMA_ACTOR="$STEMMA_ACTOR" "$STEMMA_MCP_BIN" -C "$WC" ${server_args[@]+"${server_args[@]}"} \
-    <"$base.requests.jsonl" >"$base.out" 2>"$base.err"
+    <"$base.requests.jsonl" >"$base.out" 2>"$base.err" &
+server=$!
+# The watchdog ends only the server it was given, by PID: TERM, then KILL after two seconds.
+# Its own output goes to /dev/null, so that a caller reading ours does not wait for its sleep.
+timeout_mark="$base.timeout"
+(
+    trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+    sleep "$limit" & nap=$!; wait "$nap"
+    kill -0 "$server" 2>/dev/null || exit 0
+    : >"$timeout_mark"
+    kill -TERM "$server" 2>/dev/null
+    sleep 2 & nap=$!; wait "$nap"
+    kill -KILL "$server" 2>/dev/null
+) </dev/null >/dev/null 2>&1 &
+watchdog=$!
+wait "$server" 2>/dev/null   # no job message of bash when the watchdog killed it
 code=$?
+kill -TERM "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+timed_out=false
+if [ -e "$timeout_mark" ]; then timed_out=true; rm -f "$timeout_mark"; fi
 echo "$code" >"$base.code" || helper_fail "cannot write evidence $base.code"
 
 # One line per request, in request order, then the answers that match no request.
@@ -88,7 +113,10 @@ summary=$(jq -rn --slurpfile requests "$base.requests.jsonl" --slurpfile answers
 summary_status=$?
 
 # A server that ended at its start writes no answers; its own exit code already says so.
-if [ $summary_status -ne 0 ]; then
+if $timed_out; then
+    summary="TIMEOUT: the server ran longer than ${limit}s and was ended"$'\n'"$summary"
+    code=124
+elif [ $summary_status -ne 0 ]; then
     summary="SUMMARY FAILED (answers are not JSON lines): $summary"
     [ "$code" -ne 0 ] || code=124
 elif [ "$code" -eq 0 ] && printf '%s\n' "$summary" \
