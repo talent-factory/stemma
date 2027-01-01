@@ -1577,7 +1577,10 @@ impl Repository {
         let policy = match self.policy_at(&state.tip, true) {
             Ok(policy) => policy,
             Err(
-                error @ (PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)),
+                error @ (PolicyError::Missing
+                | PolicyError::NotAFile
+                | PolicyError::Conflicted
+                | PolicyError::Invalid(_)),
             ) => return Err(StatementRefusal::Policy(Reason::from_message(&error)).into()),
             Err(error) => {
                 return Err(AcceptError::Policy {

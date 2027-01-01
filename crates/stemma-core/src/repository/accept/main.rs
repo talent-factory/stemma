@@ -318,7 +318,10 @@ impl Repository {
             Refusal::BranchMoved { head } => GateRefusal::BranchMoved { head },
             Refusal::Conflict => GateRefusal::Conflict,
             Refusal::Policy(
-                error @ (PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)),
+                error @ (PolicyError::Missing
+                | PolicyError::NotAFile
+                | PolicyError::Conflicted
+                | PolicyError::Invalid(_)),
             ) => GateRefusal::Policy(Reason::from_message(&error)),
             Refusal::Policy(error) => {
                 return Err(AcceptError::Policy {
@@ -377,7 +380,9 @@ impl Repository {
         let register = match Register::at_commit(self.objects(), tip) {
             Ok(Some(register)) => register,
             Ok(None) => return refuse(&format!("{what} holds no register")),
-            Err(error @ (ModeError::Parse(_) | ModeError::NotRegisterFile)) => {
+            Err(
+                error @ (ModeError::Parse(_) | ModeError::NotRegisterFile | ModeError::Conflicted),
+            ) => {
                 return refuse(&error);
             }
             Err(error) => return Err(AcceptError::Register(Box::new(error))),
@@ -399,7 +404,10 @@ impl Repository {
         match self.policy_at(tip, true) {
             Ok(_) => Ok(Ok(())),
             Err(
-                error @ (PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)),
+                error @ (PolicyError::Missing
+                | PolicyError::NotAFile
+                | PolicyError::Conflicted
+                | PolicyError::Invalid(_)),
             ) => Ok(Err(Reason::from_message(&error))),
             Err(error) => Err(AcceptError::Policy {
                 damaged: self.policy_is_damaged(tip),

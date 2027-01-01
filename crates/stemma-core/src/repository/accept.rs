@@ -1274,7 +1274,9 @@ impl Repository {
             Ok(Some(register)) => register,
             Ok(None) => return Err(one_refused(&main, RefusalReason::NoRegister)),
             Err(error @ ModeError::Missing) => return Err(incomplete(&error)),
-            Err(error @ (ModeError::Parse(_) | ModeError::NotRegisterFile)) => {
+            Err(
+                error @ (ModeError::Parse(_) | ModeError::NotRegisterFile | ModeError::Conflicted),
+            ) => {
                 let reason = RefusalReason::BadRegister(Reason::from_message(&error));
                 return Err(one_refused(&main, reason));
             }
@@ -1373,7 +1375,10 @@ impl Repository {
         let policy = match self.policy_at(&sender.register, true) {
             Ok(policy) => policy,
             Err(
-                error @ (PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)),
+                error @ (PolicyError::Missing
+                | PolicyError::NotAFile
+                | PolicyError::Conflicted
+                | PolicyError::Invalid(_)),
             ) => return Ok(Err(RefusalReason::Policy(Reason::from_message(&error)))),
             Err(error) => {
                 return Err(AcceptError::Policy {
@@ -1559,24 +1564,27 @@ impl Repository {
         let store = self.objects();
         let damage =
             |error: &ReadError| !matches!(error.store_error(), Some(StoreError::Io { .. }));
-        let commit = match store.get_commit(tip) {
+        // A `commit2` is read as the policy is: every tree of its sum is on the way.
+        let commit = match store.get_any_commit(tip) {
             Ok(Some(commit)) => commit,
             Ok(None) => return true,
             Err(error) => return damage(&error),
         };
-        let tree = match store.get_tree(&commit.tree()) {
-            Ok(Some(tree)) => tree,
-            Ok(None) => return true,
-            Err(error) => return damage(&error),
-        };
-        let Some(entry) = tree.entries().iter().find(|entry| entry.name() == name) else {
-            // The first read found a file of the policy here.
-            return false;
-        };
-        match store.get(&entry.id()) {
-            Ok(Some(_)) | Err(StoreError::Io { .. }) => false,
-            Ok(None) | Err(_) => true,
-        }
+        commit.tree_sum().terms().iter().any(|tree| {
+            let tree = match store.get_tree(tree) {
+                Ok(Some(tree)) => tree,
+                Ok(None) => return true,
+                Err(error) => return damage(&error),
+            };
+            let Some(entry) = tree.entries().iter().find(|entry| entry.name() == name) else {
+                // The first read found a file of the policy here, or none in this tree.
+                return false;
+            };
+            match store.get(&entry.id()) {
+                Ok(Some(_)) | Err(StoreError::Io { .. }) => false,
+                Ok(None) | Err(_) => true,
+            }
+        })
     }
 
     /// Makes the references agree with an update whose entry is in the record: the moves of an

@@ -212,7 +212,7 @@ pub fn enforce(request: &EnforceRequest) -> Result<(), Error> {
                     .to_owned(),
             ))
         }
-        Err(error) => return Err(Error::RegisterDamaged(error.to_string())),
+        Err(error) => return Err(Error::unreadable_mode(&error)),
     }
     let path = repository.path().join(register::FILE);
     // The directory of the register must not be a link: the write would reach a file outside the
@@ -450,7 +450,7 @@ fn load_register(repository: &Repository) -> Result<(PathBuf, Register), Error> 
     let path = repository.path().join(register::FILE);
     // The same rule as `op verify`: the marker or a register in the base commit makes the
     // repository enforcing.
-    let mode = Mode::of(repository).map_err(|error| Error::RegisterDamaged(error.to_string()))?;
+    let mode = Mode::of(repository).map_err(|error| Error::unreadable_mode(&error))?;
     if mode == Mode::Open {
         return Err(Error::Register(
             "the repository is open and has no actor register; `init --owner-key` starts an \

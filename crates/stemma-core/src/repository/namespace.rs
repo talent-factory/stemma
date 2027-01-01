@@ -272,6 +272,10 @@ impl fmt::Display for NamespaceError {
                     "cannot read {file} of the namespace repository: {reason}"
                 )
             }
+            Self::Policy(PolicyError::Conflicted) => write!(
+                f,
+                "{file} of the namespace repository has an open conflict; resolve it and commit"
+            ),
             Self::Policy(error) => error.fmt(f),
             Self::NoRegister => write!(
                 f,
@@ -308,11 +312,17 @@ impl NamespaceError {
             Self::Refs(_) => true,
             Self::Policy(error) => !matches!(
                 error,
-                PolicyError::Missing | PolicyError::NotAFile | PolicyError::Invalid(_)
+                PolicyError::Missing
+                    | PolicyError::NotAFile
+                    | PolicyError::Conflicted
+                    | PolicyError::Invalid(_)
             ),
             Self::Register(error) => !matches!(
                 error,
-                ModeError::Parse(_) | ModeError::NotRegisterFile | ModeError::RegisterMissing
+                ModeError::Parse(_)
+                    | ModeError::NotRegisterFile
+                    | ModeError::Conflicted
+                    | ModeError::RegisterMissing
             ),
             Self::NoMain | Self::NoPolicy | Self::NoRegister | Self::NoOwner => false,
         }

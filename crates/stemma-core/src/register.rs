@@ -101,6 +101,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::actor::{Actor, ActorRef};
+use crate::conflict::Merge;
 use crate::object::{Kind, ObjectId};
 use crate::oplog::{Entry, PullKind, Record, StubKind};
 use crate::protocol::anchor::{Anchor, LogId};
@@ -1347,60 +1348,105 @@ impl Register {
     /// Reads the register of a commit, the base commit of a check. `None` if the commit has no
     /// register file.
     ///
+    /// The commit may be a `commit2`, the state of a merge with an open conflict. Its register
+    /// is the register file of the sum of its trees: it is read if the sum resolves at the path
+    /// of the register, which it does when the conflict lies in other files. A register file
+    /// that is itself in conflict is [`ModeError::Conflicted`], never one of its sides.
+    ///
     /// # Errors
     ///
     /// [`ModeError::Missing`] if the commit, its tree, a tree on the path of the register, or the
     /// register file is not in the store, [`ModeError::Store`] if an object cannot be read,
     /// [`ModeError::NotRegisterFile`] if a directory stands where the register file belongs or a
-    /// file where its directory belongs (the kind of the object decides, not the mode), and
+    /// file where its directory belongs (the kind of the object decides, not the mode),
+    /// [`ModeError::Conflicted`] for a register file in an open conflict, and
     /// [`ModeError::Parse`] for a register that is not valid.
     pub fn at_commit(
         store: &dyn ObjectStore,
         commit: &crate::object::CommitId,
     ) -> Result<Option<Self>, ModeError> {
         let commit = store
-            .get_commit(commit)
+            .get_any_commit(commit)
             .map_err(ModeError::Store)?
             .ok_or(ModeError::Missing)?;
-        let mut tree = store
-            .get_tree(&commit.tree())
-            .map_err(ModeError::Store)?
+        let files = commit
+            .tree_sum()
+            .terms()
+            .iter()
+            .map(|tree| register_file_in(store, tree))
+            .collect::<Result<Vec<_>, _>>()?;
+        let id = match Merge::try_from_terms(files)
+            .expect("the trees of a commit are a sum")
+            .resolution()
+            .ok_or(ModeError::Conflicted)?
+        {
+            FileAt::Absent => return Ok(None),
+            FileAt::Blocked(_) => return Err(ModeError::NotRegisterFile),
+            FileAt::File(id) => id,
+        };
+        let raw = store
+            .get(&id)
+            .map_err(|e| ModeError::Store(ReadError::Store(Box::new(e))))?
             .ok_or(ModeError::Missing)?;
-        let mut parts = FILE.split('/').peekable();
-        while let Some(part) = parts.next() {
-            let Some(found) = tree.entries().iter().find(|entry| entry.name() == part) else {
-                return Ok(None);
-            };
-            let id: ObjectId = found.id();
-            if parts.peek().is_some() {
-                let Some(raw) = store
-                    .get(&id)
-                    .map_err(|e| ModeError::Store(ReadError::Store(Box::new(e))))?
-                else {
-                    return Err(ModeError::Missing);
-                };
-                if raw.kind() != Kind::Tree {
-                    return Err(ModeError::NotRegisterFile);
-                }
-                tree = store
-                    .get_tree(&crate::object::TreeId::new(id))
-                    .map_err(ModeError::Store)?
-                    .ok_or(ModeError::Missing)?;
-            } else {
-                let Some(raw) = store
-                    .get(&id)
-                    .map_err(|e| ModeError::Store(ReadError::Store(Box::new(e))))?
-                else {
-                    return Err(ModeError::Missing);
-                };
-                if raw.kind() != Kind::Blob {
-                    return Err(ModeError::NotRegisterFile);
-                }
-                return Self::parse(raw.body()).map(Some).map_err(ModeError::Parse);
-            }
+        if raw.kind() != Kind::Blob {
+            return Err(ModeError::NotRegisterFile);
         }
-        Ok(None)
+        Self::parse(raw.body()).map(Some).map_err(ModeError::Parse)
     }
+}
+
+/// Where the path of the register file ends in one tree of a commit.
+///
+/// Each tree of a sum is walked on its own and judged only after the sum is resolved, so a
+/// tree whose entry cancels out (a base and a side that agree) never fails the read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FileAt {
+    /// No entry at the path.
+    Absent,
+    /// The entry at the path of the register file, of any kind.
+    File(ObjectId),
+    /// An object that is not a directory where a directory of the path belongs.
+    Blocked(ObjectId),
+}
+
+/// The entry of the register file in `tree`.
+///
+/// # Errors
+///
+/// [`ModeError::Missing`] if `tree` or a tree on the path is not in the store, and
+/// [`ModeError::Store`] if an object cannot be read.
+fn register_file_in(
+    store: &dyn ObjectStore,
+    tree: &crate::object::TreeId,
+) -> Result<FileAt, ModeError> {
+    let mut tree = store
+        .get_tree(tree)
+        .map_err(ModeError::Store)?
+        .ok_or(ModeError::Missing)?;
+    let mut parts = FILE.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let Some(found) = tree.entries().iter().find(|entry| entry.name() == part) else {
+            return Ok(FileAt::Absent);
+        };
+        let id: ObjectId = found.id();
+        if parts.peek().is_none() {
+            return Ok(FileAt::File(id));
+        }
+        let Some(raw) = store
+            .get(&id)
+            .map_err(|e| ModeError::Store(ReadError::Store(Box::new(e))))?
+        else {
+            return Err(ModeError::Missing);
+        };
+        if raw.kind() != Kind::Tree {
+            return Ok(FileAt::Blocked(id));
+        }
+        tree = store
+            .get_tree(&crate::object::TreeId::new(id))
+            .map_err(ModeError::Store)?
+            .ok_or(ModeError::Missing)?;
+    }
+    Ok(FileAt::Absent)
 }
 
 const PEM_BEGIN: &str = "-----BEGIN SSH SIGNATURE-----";
@@ -1813,6 +1859,9 @@ pub enum ModeError {
     /// The path of the register is taken by something that is not a register file, such as a
     /// directory or a link. It is no register, and no reason to fall back to the open mode.
     NotRegisterFile,
+    /// The register file is in an open conflict in the commit (a `commit2`): which side holds
+    /// is for a human to resolve, not for the reader to pick.
+    Conflicted,
     /// HEAD cannot be resolved.
     Head(String),
     /// The file system fails.
@@ -1831,6 +1880,10 @@ impl fmt::Display for ModeError {
             Self::Store(error) => error.fmt(f),
             Self::Missing => f.write_str("an object of the history is missing"),
             Self::NotRegisterFile => write!(f, "{FILE} in the base commit is not a regular file"),
+            Self::Conflicted => write!(
+                f,
+                "{FILE} has an open conflict in the base commit; resolve it and commit"
+            ),
             Self::Head(reason) => write!(f, "cannot resolve HEAD: {reason}"),
             Self::Io(error) => write!(f, "cannot read the mode: {error}"),
         }
@@ -3913,5 +3966,126 @@ mod tests {
         );
         let agent = register.entry(&bot()).unwrap().keys()[0].state;
         assert_eq!(agent, KeyState::Revoked { from: 10 });
+    }
+
+    /// A tree with `a.txt` and, if `register` is given, the register file with that text.
+    fn tree_of(store: &dyn ObjectStore, a: &str, register: Option<&str>) -> crate::object::TreeId {
+        use crate::object::{Blob, FileMode, Tree, TreeEntry};
+        let file = |name: &str, text: &str| {
+            let blob = store.put_blob(&Blob::new(text)).unwrap();
+            TreeEntry::file(name, FileMode::File, blob).unwrap()
+        };
+        let mut entries = vec![file("a.txt", a)];
+        if let Some(text) = register {
+            let actors = Tree::try_new(vec![file("register", text)]).unwrap();
+            let actors = store.put_tree(&actors).unwrap();
+            entries.insert(0, TreeEntry::directory(".stemma-actors", actors).unwrap());
+        }
+        store.put_tree(&Tree::try_new(entries).unwrap()).unwrap()
+    }
+
+    /// A `commit2` of the trees `side + (side2 - base)`, stored.
+    fn conflict_of(
+        store: &crate::store::FsObjectStore,
+        trees: [crate::object::TreeId; 3],
+    ) -> crate::object::CommitId {
+        let commit = crate::object::Commit2::try_new(
+            trees.to_vec(),
+            vec![],
+            crate::change::sample_change(),
+            daniel(),
+            1_700_000_000,
+            "",
+        )
+        .unwrap();
+        let id = store.put_raw(Kind::Commit2, &commit.encode()).unwrap();
+        crate::object::CommitId::new(id)
+    }
+
+    #[test]
+    fn a_conflict_in_another_file_leaves_the_register_of_a_commit2_readable() {
+        let dir = crate::testutil::TempDir::new();
+        let store = dir.store();
+        let text = register().encode();
+        let [one, base, two] = [("one", &text), ("base", &text), ("two", &text)]
+            .map(|(a, register)| tree_of(&store, a, Some(register)));
+        let conflict = conflict_of(&store, [one, base, two]);
+        assert_eq!(
+            Register::at_commit(&store, &conflict).unwrap(),
+            Some(register())
+        );
+        // Without a register file in any tree, the commit2 has none: the repository is open.
+        let [one, base, two] = ["one", "base", "two"].map(|a| tree_of(&store, a, None));
+        let open = conflict_of(&store, [one, base, two]);
+        assert_eq!(Register::at_commit(&store, &open).unwrap(), None);
+    }
+
+    #[test]
+    fn the_register_of_a_commit2_is_that_of_the_sum_of_its_trees() {
+        let dir = crate::testutil::TempDir::new();
+        let store = dir.store();
+        let old = format!(
+            "{HEADER}\nentry human daniel owner\nkey {} active\n",
+            Seeded::new(1).public()
+        );
+        let new = register().encode();
+        // One side changed the register and the other did not: the sum resolves to the change.
+        let conflict = conflict_of(
+            &store,
+            [
+                tree_of(&store, "one", Some(&new)),
+                tree_of(&store, "base", Some(&old)),
+                tree_of(&store, "two", Some(&old)),
+            ],
+        );
+        assert_eq!(
+            Register::at_commit(&store, &conflict).unwrap(),
+            Some(register())
+        );
+        // Both sides changed it in different ways: no side is picked.
+        let third = format!(
+            "{HEADER}\nentry human daniel owner\nkey {} active\n",
+            Seeded::new(3).public()
+        );
+        let clash = conflict_of(
+            &store,
+            [
+                tree_of(&store, "one", Some(&new)),
+                tree_of(&store, "base", Some(&old)),
+                tree_of(&store, "two", Some(&third)),
+            ],
+        );
+        let error = Register::at_commit(&store, &clash).unwrap_err();
+        assert!(matches!(error, ModeError::Conflicted), "{error}");
+        assert_eq!(
+            crate::failure::Classify::kind(&error),
+            crate::failure::FailureKind::Other
+        );
+        // A file `.stemma-actors` in the base and one side cancels out: only the sum is judged.
+        let blocked = |a: &str| {
+            use crate::object::{Blob, FileMode, Tree, TreeEntry};
+            let file = |name: &str, text: &str| {
+                let blob = store.put_blob(&Blob::new(text)).unwrap();
+                TreeEntry::file(name, FileMode::File, blob).unwrap()
+            };
+            let tree = Tree::try_new(vec![file(".stemma-actors", "x"), file("a.txt", a)]);
+            store.put_tree(&tree.unwrap()).unwrap()
+        };
+        let cancelled = conflict_of(
+            &store,
+            [
+                tree_of(&store, "one", Some(&new)),
+                blocked("base"),
+                blocked("two"),
+            ],
+        );
+        assert_eq!(
+            Register::at_commit(&store, &cancelled).unwrap(),
+            Some(register())
+        );
+        // A sum that resolves to the file `.stemma-actors` has no register file.
+        let kept = conflict_of(&store, [blocked("one"), blocked("base"), blocked("two")]);
+        let error = Register::at_commit(&store, &kept).unwrap_err();
+        assert!(matches!(error, ModeError::NotRegisterFile), "{error}");
     }
 }
