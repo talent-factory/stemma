@@ -969,6 +969,410 @@ Exit-Code 6 mit \type{locked} oder \type{gate-contended} eine Sperre oder ein ve
 eine Antwort trägt nur eines der beiden Felder.
 \stopinfobox
 
+\section[sec:phase6-workflows]{Die Abläufe der Phase im Zusammenhang}
+
+Die Abschnitte dieses Kapitels beschreiben die Werkzeuge und Mechanismen je für sich.
+Dieser Abschnitt setzt sie zu einer Sitzung eines Agenten über den MCP-Server zusammen:
+Der Agent liest den Stand, hält seine Arbeit fest, führt \type{main} ein und löst den Konflikt,
+ein Aufruf scheitert mit einer Ursachenangabe, ein anderer am Aufruflimit,
+und zuletzt liest Daniel das Aufrufprotokoll und kürzt es.
+Die Sitzung beginnt in einem frischen Repository \type{notizen} im offenen Modus,
+nach dem Muster des laufenden Beispiels.
+Die Ausgaben stammen aus einem echten Lauf in einem frischen Verzeichnis.
+Die IDs sind gekürzt, lange Zeilen umbrochen, und die Pfade stehen als \type{/home/daniel/...};
+ein neuer Lauf erzeugt andere Hashes und Prozesskennungen.
+Zu jedem Schritt steht, was er im Arbeitsverzeichnis, im Working-Copy-Commit, in den Zeigern,
+im Operation Log und im Aufrufprotokoll ändert;
+\in{Tabelle}[tab:phase6-workflow-effects] fasst es am Ende zusammen.
+
+\subsection[sec:workflow-agent-setup]{Die Einrichtung}
+
+Daniel legt das Repository an und hält eine erste Fassung fest.
+Damit die kurze Sitzung das Aufruflimit erreicht, senkt er es in der Policy
+auf fünf Schreibvorgänge je Minute; die Vorgabe ist 30 (\in{Tabelle}[tab:limit-defaults]).
+Dann gibt er dem Agenten einen eigenen Worktree, dessen Eigentümer der Agent ist:
+
+\starttyping
+$ stemma init
+Initialized empty Stemma repository in /home/daniel/notizen/.stemma
+$ echo "Hallo Welt" > README.md
+$ stemma track README.md
+tracked README.md
+$ stemma commit -m "Erste Fassung"
+Committed b3:8942…9329 on main
+$ printf 'stemma-policy 3\nlimit actor writes 5 minute\n' > .stemma-policy
+$ stemma track .stemma-policy
+tracked .stemma-policy
+$ stemma commit -m "Aufruflimit für Agenten"
+Committed b3:3ee6…c807 on main
+$ stemma worktree add -b agent-arbeit ../notizen-agent \
+>     --owner "agent claude model=opus-5-5 session=s1 sponsor=daniel"
+Added the worktree notizen-agent in /home/daniel/notizen-agent
+  on the new branch agent-arbeit as entry 6
+Owner: agent claude model=opus-5-5 session=s1 sponsor=daniel
+\stoptyping
+
+Die Einrichtung schreibt die Einträge 1 bis 6, alle von \type{human daniel}.
+Der Branch \type{agent-arbeit} steht danach auf \type{b3:3ee6…c807}, der Spitze von \type{main},
+und der Worktree hat einen leeren Working-Copy-Commit auf dieser Spitze.
+Das Aufrufprotokoll ist leer, denn die Kommandozeile schreibt keine Einträge.
+
+Die Umgebung des Agenten startet \type{stemma-mcp} mit \type{-C /home/daniel/notizen-agent}
+und der Akteurszeile des Eigentümers in \type{STEMMA_ACTOR}, wie der Eintrag
+in \in{Abschnitt}[sec:mcp-tools], aber ohne \type{--key}:
+Im offenen Modus startet der Server mit einer Angabe,
+und die Zeile \type{binding} des Aufrufprotokolls heisst \type{claim}.
+Für die Aufzeichnung startete die Umgebung den Server für jeden Block von Aufrufen neu,
+weil der Agent dazwischen Dateien schreibt;
+da ein Prozess zwischen zwei Anfragen keinen Zustand hält, ändert das an den Antworten nichts,
+nur nennt das Aufrufprotokoll vier \gl[process-identifier]{Prozesskennungen}.
+Die Blöcke zeigen jede Anfrage mit \type{>} als Werkzeug und Argumente
+und jede Antwort mit \type{<} als \type{structuredContent},
+also als den Umschlag, den auch \type{content} als Text trägt.
+
+\subsection[sec:workflow-agent-record]{Den Stand lesen und die Arbeit festhalten}
+
+Der Agent ändert die Zeile in \type{README.md} und legt die Datei \type{ideen.txt} an,
+beides mit den Dateiwerkzeugen seiner Umgebung, nicht über Stemma.
+Dann fragt er nach dem Stand, verfolgt die neue Datei und hält beides fest:
+
+\starttyping
+> status {}
+< {"code": 0, "result": {"changes": [{"kind": "M", "path": "README.md"}],
+   "clean": false, "conflicts": [], "leftovers": [], "schema": 1,
+   "untracked": ["ideen.txt"]}, "schema": 1}
+> track {"paths": ["ideen.txt"]}
+< {"code": 0, "result": {"added": ["ideen.txt"], "schema": 1}, "schema": 1}
+> commit {"message": "Agent: Gruss und Ideen"}
+< {"code": 0, "result": {"branch": "agent-arbeit", "commit": "b3:d5da…aba0",
+   "resumed": false, "schema": 1}, "schema": 1}
+\stoptyping
+
+\type{status} nimmt einen Snapshot:
+Der Working-Copy-Commit des Worktrees hält danach die geänderte \type{README.md} (Eintrag 7,
+\type{snapshot}); \type{ideen.txt} ist noch nicht verfolgt und fehlt darin.
+\type{track} nimmt die Datei in den Working-Copy-Commit auf (Eintrag 8).
+\type{commit} setzt \type{agent-arbeit} auf den neuen Commit \type{b3:d5da…aba0}
+und legt einen leeren Working-Copy-Commit darauf (Eintrag 9);
+einen zweiten Snapshot braucht er nicht, denn seit \type{track} hat sich keine Datei geändert.
+Das Arbeitsverzeichnis bleibt, wie der Agent es geschrieben hat,
+und \type{main} und das Verzeichnis der Wurzel bleiben unberührt.
+Jeder Eintrag im Operation Log trägt die Zeile \type{worktree notizen-agent}
+und die Akteurszeile des Agenten.
+Das Aufrufprotokoll erhält je Aufruf einen Eintrag, 1 bis 3,
+mit den Nummern 7, 8 und 9 der Einträge, die der Aufruf im Operation Log schrieb.
+Auch \type{status} hat einen, obwohl es für das Aufruflimit als Lesen zählt.
+
+\subsection[sec:workflow-agent-conflict]{Ein Konflikt nach merge und seine Lösung}
+
+Daniel ändert unterdessen in der Wurzel dieselbe Zeile:
+
+\starttyping
+$ echo "Hallo Welt!" > README.md
+$ stemma commit -m "Ausrufezeichen"
+Committed b3:0d68…371f on main
+\stoptyping
+
+Das sind die Einträge 10 (\type{snapshot}) und 11 (\type{commit}); sie bewegen nur \type{main}.
+Der Agent führt \type{main} in seinen Branch ein und fragt danach nach dem Stand:
+
+\starttyping
+> merge {"branch": "main"}
+< {"code": 0, "result": {"branch": "agent-arbeit", "commit": "b3:9dfc…22d6",
+   "conflicts": [{"path": "README.md", "sides": 2}], "entry": 12,
+   "kind": "merge-commit", "schema": 1, "snapshot": null,
+   "up_to_date": false, "working_copy": "b3:bda3…46e1"}, "schema": 1}
+> status {}
+< {"code": 0, "result": {"changes": [], "clean": false,
+   "conflicts": [{"path": "README.md", "sides": 2}], "leftovers": [],
+   "schema": 1, "untracked": []}, "schema": 1}
+\stoptyping
+
+Der Konflikt ist kein Fehlschlag: \type{merge} endet mit Code 0
+und nennt den Pfad mit der Zahl seiner Seiten (\adr{039}).
+Der \gl{merge-commit} \type{b3:9dfc…22d6} hat die Eltern
+\type{b3:d5da…aba0} (\type{agent-arbeit}) und \type{b3:0d68…371f} (\type{main})
+und trägt den Konflikt als Daten (\adr{005}).
+Der Working-Copy-Commit war leer, darum gibt es keinen Snapshot (\type{"snapshot": null});
+er wird durch einen leeren Commit \type{b3:bda3…46e1} auf dem Merge-Commit ersetzt
+und erbt dessen Konflikt.
+Bewegt haben sich \type{agent-arbeit} und der Working-Copy-Commit des Worktrees,
+beide im einen Eintrag 12 (\type{merge}); \type{main} bleibt, wo Daniel es hinterliess.
+Im Arbeitsverzeichnis steht \type{README.md} jetzt mit Markierungen:
+
+\starttyping
+<<<<<<< conflict
++++++++ side 1
+Hallo Welt, hier spricht der Agent
+------- base 1
+Hallo Welt
++++++++ side 2
+Hallo Welt!
+>>>>>>>
+\stoptyping
+
+Das zweite \type{status} findet keine Änderung und schreibt keinen Eintrag ins Operation Log;
+sein Eintrag 5 im Aufrufprotokoll hat deshalb keine Zeile \type{oplog}.
+Der Agent löst den Konflikt, indem er die Datei schreibt und festhält:
+
+\starttyping
+> commit {"message": "Konflikt in README gelöst"}
+< {"code": 0, "result": {"branch": "agent-arbeit", "commit": "b3:fc0a…2468",
+   "resumed": false, "schema": 1}, "schema": 1}
+\stoptyping
+
+In der Datei steht nun \type{Hallo Welt! Hier spricht der Agent.}
+Der Snapshot des Commits sieht, dass der Text nicht mehr der Text mit Markierungen ist,
+und löst den Pfad mit diesem Inhalt auf (Eintrag 13, \type{snapshot}).
+Der Commit setzt \type{agent-arbeit} auf \type{b3:fc0a…2468}
+und legt einen leeren Working-Copy-Commit darauf (Eintrag 14).
+Der Eintrag 6 im Aufrufprotokoll nennt beide: \type{oplog 13-14}.
+
+\subsection[sec:workflow-agent-refused]{Ein abgewiesener Aufruf mit Ursache}
+
+Der Agent will seine Arbeit selbst nach \type{main} bringen und wechselt dorthin:
+
+\starttyping
+> switch {"name": "main"}
+< {"cause": {"branch": "main", "kind": "checked-out", "worktree": "main"},
+   "code": 1, "message": "stemma: could not switch, nothing of it was written:
+   the branch `main` is checked out in the worktree `main`; switch that worktree
+   to another branch first, or, if its directory is gone, remove its state
+   directory `.stemma/worktrees/main`", "schema": 1}
+\stoptyping
+
+Den Branch \type{main} hat der Worktree der Wurzel ausgecheckt, der \type{main} heisst.
+Der Aufruf schreibt nichts:
+Das Arbeitsverzeichnis, der Working-Copy-Commit und alle Zeiger bleiben,
+und das Operation Log erhält keinen Eintrag.
+Nur das Aufrufprotokoll hält den Aufruf fest, als Eintrag 7 mit \type{code 1}.
+Der Agent liest den Fall aus \type{cause.kind}, nicht aus der Meldung;
+\in{Tabelle}[tab:causes] empfiehlt für \type{checked-out},
+einen eigenen Branch anzulegen oder zu melden.
+
+\subsection[sec:workflow-agent-limited]{Das Aufruflimit ist erreicht}
+
+Der Agent folgt der Empfehlung und legt einen Branch an:
+
+\starttyping
+> branch_create {"name": "agent-main", "start": "main"}
+< {"code": 6, "limit": {"allowed": 5, "class": "writes", "retry_after": 58,
+   "scope": "actor", "window": 60}, "message": "stemma: limit reached:
+   5 writes per minute for agent claude; retry in 58 s", "schema": 1}
+\stoptyping
+
+In der letzten Minute hat der Agent fünf Schreibvorgänge gemacht:
+\type{track}, zwei \type{commit}, \type{merge} und das gescheiterte \type{switch},
+denn auch ein gescheiterter Aufruf zählt.
+Die beiden \type{status} zählen als Lesen.
+Der sechste Schreibvorgang läuft deshalb nicht.
+Der Server schreibt den Eintrag 8 mit Code 6 und der Zeile \type{limited}
+und antwortet mit dem Feld \type{limit} statt einer Ursachenangabe.
+Der Branch \type{agent-main} entsteht nicht,
+und weder ein Zeiger noch das Operation Log ändert sich.
+Der abgewiesene Aufruf zählt selbst nicht;
+nach \type{retry_after} Sekunden lässt das Limit denselben Aufruf durch,
+sofern bis dahin kein weiterer Schreibvorgang dazukommt
+(\in{Abschnitt}[sec:limit-per-actor]).
+Der Agent wartet so lange oder meldet sich bei Daniel.
+
+\subsection[sec:workflow-agent-review]{Daniel liest das Aufrufprotokoll und kürzt es}
+
+Daniel sieht nach, was der Agent über den Server getan hat:
+
+\starttyping
+$ stemma op calls
+8  2027-01-01T18:37:07Z  agent claude model=opus-5-5 session=s1 sponsor=daniel
+     branch-create  code 6  9 ms
+    process 80c2aaa30821aaeeedbece200a1f8d09  binding claim  worktree notizen-agent
+      limited actor writes 5 minute
+    arguments name agent-main, start main
+7  2027-01-01T18:37:07Z  agent claude model=opus-5-5 session=s1 sponsor=daniel
+     switch  code 1  14 ms
+    process 80c2aaa30821aaeeedbece200a1f8d09  binding claim  worktree notizen-agent
+    arguments name main
+6  2027-01-01T18:37:07Z  agent claude model=opus-5-5 session=s1 sponsor=daniel
+     commit  code 0  359 ms
+    process f113ed7ef89ac37eed2c3f9f2f624ed5  binding claim  worktree notizen-agent
+    arguments message -
+    oplog 13-14
+5  2027-01-01T18:37:06Z  agent claude model=opus-5-5 session=s1 sponsor=daniel
+     status  code 0  105 ms
+    process c922f4abb3c1ccdb2983c493c37009ce  binding claim  worktree notizen-agent
+4  2027-01-01T18:37:06Z  agent claude model=opus-5-5 session=s1 sponsor=daniel
+     merge  code 0  372 ms
+    process c922f4abb3c1ccdb2983c493c37009ce  binding claim  worktree notizen-agent
+    arguments branch main
+    oplog 12
+3  2027-01-01T18:37:05Z  agent claude model=opus-5-5 session=s1 sponsor=daniel
+     commit  code 0  198 ms
+    process 6ce4afc1adf5a6d5b3c8d049297edd47  binding claim  worktree notizen-agent
+    arguments message -
+    oplog 9
+2  2027-01-01T18:37:05Z  agent claude model=opus-5-5 session=s1 sponsor=daniel
+     track  code 0  276 ms
+    process 6ce4afc1adf5a6d5b3c8d049297edd47  binding claim  worktree notizen-agent
+    arguments paths -
+    oplog 8
+1  2027-01-01T18:37:04Z  agent claude model=opus-5-5 session=s1 sponsor=daniel
+     status  code 0  212 ms
+    process 6ce4afc1adf5a6d5b3c8d049297edd47  binding claim  worktree notizen-agent
+    oplog 7
+\stoptyping
+
+Das Protokoll zeigt, was das Operation Log nicht zeigt:
+die beiden \type{status}, das gescheiterte \type{switch} und den abgewiesenen
+\type{branch_create}, die Einträge 5, 7 und 8 ohne Zeile \type{oplog}.
+Nachricht und Pfade stehen nur als \type{-}, die Namen der Branches mit ihrem Wert.
+Über die Zeilen \type{oplog} findet Daniel die Schreibvorgänge im Operation Log wieder,
+die Einträge 7 bis 9 und 12 bis 14, jeder mit der Zeile \type{worktree notizen-agent}.
+\type{op log} in der Wurzel nennt beim Eintrag 14
+\type{? it is not known whether the move took effect},
+weil es die Zeiger eines anderen Worktrees nicht liest (\in{Anhang}[chap:cli]);
+im Worktree des Agenten fehlt die Zeile.
+
+Kürzen darf das Protokoll nur ein Mensch.
+Der Agent, der mit einer Shell die Kommandozeile in seinem Worktree erreicht, wird abgewiesen;
+Daniel kürzt in der Wurzel die Einträge des ersten Blocks:
+
+\starttyping
+$ cd ../notizen-agent
+$ STEMMA_ACTOR="agent claude model=opus-5-5 session=s1 sponsor=daniel" \
+>     stemma op prune-calls --before 4
+stemma: an agent may not prune the call log, as it is the trace of the calls
+  of agents; a human has to prune it, for example the sponsor of the agent
+$ cd ../notizen
+$ stemma op prune-calls --before 4
+Pruned the call log: removed 3 entries; it starts at entry 4
+\stoptyping
+
+Der Versuch des Agenten endet mit Exit-Code 1 und ändert nichts.
+Das Kürzen von Daniel setzt den Start auf den Eintrag 4 und entfernt die Einträge 1 bis 3;
+\type{op calls} zeigt danach fünf Einträge, von 8 bis 4.
+Arbeitsverzeichnis, Working-Copy-Commit und Zeiger bleiben, und das Operation Log
+erhält keinen Eintrag; es endet weiter beim Eintrag 14.
+Die Schreibvorgänge des ersten Blocks stehen also weiter im Operation Log,
+nur die Spur der Aufrufe, die zu ihnen führten, ist fort.
+
+\startplacetable[title={Was jeder Schritt der Sitzung der Phase 6 ändert},
+  reference=tab:phase6-workflow-effects,location=split]
+\start\switchtobodyfont[small]
+\startxtable[frame=off,split=yes,option=stretch]
+\startxtablehead
+\startxrow[topframe=on,bottomframe=on]
+\startxcell {\bf Schritt} \stopxcell
+\startxcell {\bf Arbeits\-verzeichnis} \stopxcell
+\startxcell {\bf Working-Copy-Commit} \stopxcell
+\startxcell {\bf Zeiger} \stopxcell
+\startxcell {\bf Operation Log} \stopxcell
+\startxcell {\bf Aufruf\-protokoll} \stopxcell
+\stopxrow
+\stopxtablehead
+\startxtablenext
+\startxrow[topframe=on,bottomframe=on]
+\startxcell {\bf Schritt} \stopxcell
+\startxcell {\bf Arbeits\-verzeichnis} \stopxcell
+\startxcell {\bf Working-Copy-Commit} \stopxcell
+\startxcell {\bf Zeiger} \stopxcell
+\startxcell {\bf Operation Log} \stopxcell
+\startxcell {\bf Aufruf\-protokoll} \stopxcell
+\stopxrow
+\stopxtablenext
+\startxrow
+\startxcell \type{status} \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell Snapshot mit \type{README.md} \stopxcell
+\startxcell Working-Copy-Commit \stopxcell
+\startxcell 7 \type{snapshot} \stopxcell
+\startxcell 1, \type{oplog 7} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{track} \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell nimmt \type{ideen.txt} auf \stopxcell
+\startxcell Working-Copy-Commit \stopxcell
+\startxcell 8 \type{track} \stopxcell
+\startxcell 2, \type{oplog 8} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{commit} \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell neuer, leerer Commit \stopxcell
+\startxcell \type{agent-arbeit}, Working-Copy-Commit \stopxcell
+\startxcell 9 \type{commit} \stopxcell
+\startxcell 3, \type{oplog 9} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{merge} mit Konflikt \stopxcell
+\startxcell \type{README.md} mit Markierungen \stopxcell
+\startxcell leerer Commit auf dem Merge-Commit, mit Konflikt \stopxcell
+\startxcell \type{agent-arbeit}, Working-Copy-Commit \stopxcell
+\startxcell 12 \type{merge} \stopxcell
+\startxcell 4, \type{oplog 12} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{status} \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell keine \stopxcell
+\startxcell keiner \stopxcell
+\startxcell 5 \stopxcell
+\stopxrow
+\startxrow
+\startxcell Konflikt lösen und \type{commit} \stopxcell
+\startxcell vom Agenten bearbeitet \stopxcell
+\startxcell Snapshot ohne Konflikt, dann neuer leerer Commit \stopxcell
+\startxcell \type{agent-arbeit}, Working-Copy-Commit \stopxcell
+\startxcell 13 \type{snapshot}, 14 \type{commit} \stopxcell
+\startxcell 6, \type{oplog 13-14} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{switch}, abgewiesen \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell keine \stopxcell
+\startxcell keiner \stopxcell
+\startxcell 7, \type{code 1} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{branch_create}, am Limit \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell keine \stopxcell
+\startxcell keiner \stopxcell
+\startxcell 8, \type{code 6}, \type{limited} \stopxcell
+\stopxrow
+\startxrow
+\startxcell \type{op calls} \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell keine \stopxcell
+\startxcell keiner \stopxcell
+\startxcell liest nur \stopxcell
+\stopxrow
+\startxrow[bottomframe=on]
+\startxcell \type{op prune-calls --before 4} \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell bleibt \stopxcell
+\startxcell keine \stopxcell
+\startxcell keiner \stopxcell
+\startxcell entfernt 1 bis 3, Start bei 4 \stopxcell
+\stopxrow
+\stopxtable
+\stop
+\stopplacetable
+
+\startinfobox
+{\bf Was die Sitzung nicht zeigt.}
+Die Sitzung läuft im offenen Modus; in einem durchsetzenden Repository
+braucht der Server \type{--key}, und die Zeile \type{binding} nennt den Schlüssel
+(\in{Abschnitt}[sec:agent-auth]).
+Sie zeigt keinen Hub, also weder \type{push} noch die Werkzeuge der Pull Requests,
+und keinen zweiten Agenten, der an der Sperre der Referenzen wartet;
+die Abläufe mit Hub und Pull Request stehen in \in{Kapitel}[chap:phase5]
+und \in{Kapitel}[chap:phase4] für die Kommandozeile, deren Objekte die Werkzeuge zurückgeben.
+\stopinfobox
+
 \section[sec:agents-without-clone]{Agenten ohne Klon}
 
 Die Entscheidung ist angenommen (\adr{040});
