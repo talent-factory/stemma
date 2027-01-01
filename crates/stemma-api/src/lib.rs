@@ -50,6 +50,7 @@ pub mod network;
 pub mod op_calls;
 pub mod op_log;
 pub mod pr;
+pub mod progress;
 pub mod purge;
 pub mod purge_remote;
 pub mod push;

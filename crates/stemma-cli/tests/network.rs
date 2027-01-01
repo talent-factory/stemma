@@ -340,6 +340,8 @@ fn a_clone_pins_the_key_fetches_and_makes_main_at_the_remote_reference() {
         &["clone", "--actor", ACTOR, &hub.address, "copy"],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
+    // The progress shows on a terminal alone (STEMMA-502): a pipe sees none.
+    assert_eq!(result.stderr, "");
     assert!(
         result.stdout.contains(&fingerprint(KEY)),
         "{}",
@@ -457,6 +459,8 @@ fn remote_add_fetch_and_remove_write_their_entries_and_move_no_local_branch() {
     assert!(again.stderr.contains("exists already"), "{}", again.stderr);
 
     let fetched = ok(local.path(), &["fetch", "--actor", ACTOR]);
+    // The progress shows on a terminal alone (STEMMA-502): a pipe sees none.
+    assert_eq!(fetched.stderr, "");
     assert!(
         fetched.stdout.contains("remotes/origin/heads/main  new at"),
         "{}",

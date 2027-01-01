@@ -17,15 +17,17 @@
 //! local branch; `merge` or `rebase` with the remote reference brings a branch along.
 
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
 
 use stemma_api as api;
 use stemma_api::list::{bound, Keep};
 pub(super) use stemma_api::network::{count, hub_of, moved_refs, NetworkError};
+use stemma_api::progress::{Progress, Silent};
 use stemma_core::oplog::Entry;
 use stemma_core::refs::RefKind;
 use stemma_core::remote::{CaFile, RemoteAddress, RemoteName, RemoteRef};
@@ -507,14 +509,92 @@ fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> 
     write_out(out, &text, number)
 }
 
+/// How often the meter redraws the bytes received.
+const METER_EVERY: Duration = Duration::from_millis(100);
+
+/// The progress of `clone` and `fetch` (STEMMA-502): on the standard error of a terminal and
+/// without `--json` a [`Meter`], else nothing, so that a script or an agent sees the output that
+/// it saw before.
+fn progress(json: bool) -> Box<dyn Progress> {
+    if !json && io::stderr().is_terminal() {
+        Box::new(Meter::new(io::stderr(), METER_EVERY))
+    } else {
+        Box::new(Silent)
+    }
+}
+
+/// Shows what a fetch or a clone does for a person who waits: the address before anything is
+/// sent, the bytes received in one line that is redrawn at most every `every`, their total, and
+/// the checkout of a clone. A line that cannot be written is dropped: the result does not depend
+/// on it.
+struct Meter<W: Write> {
+    out: W,
+    every: Duration,
+    started: Instant,
+    drawn: Option<Instant>,
+}
+
+impl<W: Write> Meter<W> {
+    fn new(out: W, every: Duration) -> Self {
+        Self {
+            out,
+            every,
+            started: Instant::now(),
+            drawn: None,
+        }
+    }
+}
+
+/// `bytes` in mebibytes with one decimal.
+fn mebibytes(bytes: u64) -> String {
+    // The precision lost above 2^53 bytes does not show in one decimal.
+    let mebibytes = bytes as f64 / (1024.0 * 1024.0);
+    format!("{mebibytes:.1} MiB")
+}
+
+impl<W: Write> Progress for Meter<W> {
+    fn fetching(&mut self, address: &RemoteAddress) {
+        self.started = Instant::now();
+        let _ = writeln!(self.out, "Fetching from {address} ...");
+    }
+
+    fn receiving(&mut self, bytes: u64) {
+        let now = Instant::now();
+        if self
+            .drawn
+            .is_some_and(|drawn| now.duration_since(drawn) < self.every)
+        {
+            return;
+        }
+        self.drawn = Some(now);
+        // `\r` and "erase to the end of the line" redraw the line in place.
+        let _ = write!(self.out, "\r\x1b[KReceiving objects: {}", mebibytes(bytes));
+        let _ = self.out.flush();
+    }
+
+    fn received(&mut self, bytes: u64) {
+        let seconds = self.started.elapsed().as_secs_f64();
+        let _ = writeln!(
+            self.out,
+            "\r\x1b[KReceived {} in {seconds:.1} s.",
+            mebibytes(bytes)
+        );
+    }
+
+    fn checking_out(&mut self, branch: &str) {
+        let _ = writeln!(self.out, "Checking out `{branch}` ...");
+    }
+}
+
 /// `fetch`: the operation is [`api::network::fetch`].
 pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let fetched = api::network::fetch(&api::network::FetchRequest {
+    let request = api::network::FetchRequest {
         actor: actor(args.common.actor)?,
         repository: args.common.repository,
         remote: args.remote,
         key: args.key.key,
-    })?;
+    };
+    let fetched = api::network::fetch_reporting(&request, &mut *progress(args.json))?;
     let text = if args.json {
         fetched.json()
     } else {
@@ -535,13 +615,14 @@ fn hub_has_main(fetched: &Fetched) -> bool {
 
 /// `clone`: the operation is [`api::network::clone`].
 pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let cloned = api::network::clone(&api::network::CloneRequest {
+    let request = api::network::CloneRequest {
         actor: actor(args.actor)?,
         setup: args.contact.setup(args.address),
         key: args.key.key,
         remote: args.remote,
         directory: args.directory,
-    })?;
+    };
+    let cloned = api::network::clone_reporting(&request, &mut *progress(args.json))?;
     let text = if args.json {
         cloned.json()
     } else {
@@ -799,6 +880,32 @@ mod tests {
         let error = write_then_late(&mut closed, "result\n", Some(7), late()).unwrap_err();
         assert_eq!(error.to_string(), "the journal stayed");
         assert!(write_then_late(&mut closed, "result\n", Some(7), None).is_ok());
+    }
+
+    #[test]
+    fn the_meter_names_the_address_redraws_the_bytes_and_ends_the_line() {
+        let mut meter = Meter::new(Vec::new(), Duration::ZERO);
+        meter.fetching(&parse_address("https://hub.example/ns/repo").unwrap());
+        meter.receiving(512 * 1024);
+        meter.receiving(3 * 1024 * 1024);
+        meter.received(3 * 1024 * 1024);
+        meter.checking_out("main");
+        let text = String::from_utf8(meter.out).unwrap();
+        let expected = "Fetching from https://hub.example/ns/repo ...\n\
+                        \r\x1b[KReceiving objects: 0.5 MiB\
+                        \r\x1b[KReceiving objects: 3.0 MiB\
+                        \r\x1b[KReceived 3.0 MiB in ";
+        assert!(text.starts_with(expected), "{text:?}");
+        assert!(text.ends_with(" s.\nChecking out `main` ...\n"), "{text:?}");
+    }
+
+    #[test]
+    fn the_meter_redraws_no_more_often_than_it_is_told() {
+        let mut meter = Meter::new(Vec::new(), Duration::from_secs(3600));
+        meter.receiving(1024 * 1024);
+        meter.receiving(2 * 1024 * 1024);
+        let text = String::from_utf8(meter.out).unwrap();
+        assert_eq!(text, "\r\x1b[KReceiving objects: 1.0 MiB");
     }
 
     #[test]
