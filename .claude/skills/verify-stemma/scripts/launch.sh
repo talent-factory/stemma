@@ -10,7 +10,7 @@
 # Environment (optional):
 #   STEMMA_VERIFY_EVIDENCE_ROOT  where the evidence of runs is kept
 #                                (default: $HOME/.cache/stemma-verify)
-#   STEMMA_VERIFY_MODEL          the model of the actor (default: unknown)
+#   STEMMA_VERIFY_MODEL          the model of the actor, one word (default: unknown)
 set -euo pipefail
 
 seed=false
@@ -45,6 +45,9 @@ mcp_bin="$target/debug/stemma-mcp"
 [ -x "$stemma_bin" ] && [ -x "$mcp_bin" ] \
     || fail "no binaries at $target/debug (is a build target set in the cargo config?)"
 
+model=${STEMMA_VERIFY_MODEL:-unknown}
+case "$model" in *[[:space:]]*|"") fail "STEMMA_VERIFY_MODEL '$model' must be one word" ;; esac
+
 run_id="$(date +%Y%m%dT%H%M%S)-$$"
 made=$(mktemp -d "${TMPDIR:-/tmp}/stemma-verify.XXXXXX") || fail "mktemp failed"
 [ -n "$made" ] && [ -d "$made" ] || fail "mktemp made no directory"
@@ -70,7 +73,8 @@ mkdir "$wc"
 evidence_root="${STEMMA_VERIFY_EVIDENCE_ROOT:-$HOME/.cache/stemma-verify}"
 evidence="$evidence_root/$run_id"
 mkdir -p "$evidence"
-actor="agent verify-$run_id model=${STEMMA_VERIFY_MODEL:-unknown} session=$run_id sponsor=verify"
+evidence=$(cd "$evidence" && pwd -P)   # run.sh changes into the working copy: keep it absolute
+actor="agent verify-$run_id model=$model session=$run_id sponsor=verify"
 
 # The revision that was built; `-dirty` when the working tree had changes, which cargo built too.
 revision=$(git -C "$repo" rev-parse --short HEAD)
@@ -91,11 +95,18 @@ env_file="$evidence/run.env"
 
 if $seed; then
     run="$(dirname "$0")/run.sh"
-    "$run" "$env_file" seed-init init >/dev/null 2>&1 || fail "seeding: init failed"
-    "$run" "$env_file" seed-write --sh 'echo seed > seed.txt' >/dev/null 2>&1 \
-        || fail "seeding: writing seed.txt failed"
-    "$run" "$env_file" seed-track track seed.txt >/dev/null 2>&1 || fail "seeding: track failed"
-    "$run" "$env_file" seed-commit commit -m seed >/dev/null 2>&1 || fail "seeding: commit failed"
+    # A failed step prints its stderr; its evidence stays in $evidence for the report.
+    seed_step() {
+        "$run" "$env_file" "$@" >/dev/null 2>"$evidence/seed.log" || {
+            cat "$evidence/seed.log" >&2
+            fail "seeding: step $1 failed; evidence kept in $evidence"
+        }
+    }
+    seed_step seed-init init
+    seed_step seed-write --sh 'echo seed > seed.txt'
+    seed_step seed-track track seed.txt
+    seed_step seed-commit commit -m seed
+    rm -f "$evidence/seed.log"
     echo "launch: seeded $wc with one commit (steps 01 to 04 of the evidence)" >&2
 fi
 

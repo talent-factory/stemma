@@ -17,6 +17,10 @@ use the helpers, which run in the scratch working copy; never `cd` into the chec
 binary from there. Do not reuse a scratch of another run, and never drive the human's
 `.stemma`.
 
+CLAUDE.md lets an agent call `stemma` only when the human asks for it. Use this skill when the
+human asked for a verification or for this skill, and only through its helpers in a scratch it
+made; otherwise propose the run and wait.
+
 ## Surface
 
 - Primary: the CLI `stemma` (crate `stemma-cli`), short-lived processes. Every command has an
@@ -48,12 +52,13 @@ Run it from the checkout you want to verify. It builds both binaries with
 `$TMPDIR/stemma-verify.XXXXXX/wc` as the working copy, makes the evidence directory
 `~/.cache/stemma-verify/<run-id>/` (override with `STEMMA_VERIFY_EVIDENCE_ROOT`), and prints the
 path of `<evidence>/run.env`. Ready means that it printed that path and exited 0; on a failure
-it prints no path, removes the scratch it made, and exits 1. With `--seed` the seed steps are the
-evidence steps 01 to 04. The env file
-holds `RUN_ID`, `REPO`, `STEMMA_BIN`, `STEMMA_MCP_BIN`, `SCRATCH`, `WC`, `EVIDENCE`,
-`STEMMA_ACTOR`, and `REVISION` (the short commit, with `-dirty` if the working tree had
-changes, which the build included); `. "$ENV"` loads them into a shell. Shell state does not survive
-between tool calls, so keep the path of `$ENV` and pass it to every helper.
+it prints no path, removes the scratch it made, and exits 1 (a failed seed step prints its stderr
+and keeps its evidence). With `--seed` the seed steps are the evidence steps 01 to 04.
+`STEMMA_VERIFY_MODEL` must be one word. The env file holds `RUN_ID`, `REPO`, `STEMMA_BIN`,
+`STEMMA_MCP_BIN`, `SCRATCH`, `WC`, `EVIDENCE`, `STEMMA_ACTOR`, and `REVISION` (the short commit,
+with `-dirty` if the working tree had changes, which the build included); `. "$ENV"` loads them
+into a shell. Shell state does not survive between tool calls, so keep the path of `$ENV` and
+pass it to every helper.
 
 The actor is `agent verify-<run-id> model=<STEMMA_VERIFY_MODEL or unknown>
 session=<run-id> sponsor=verify`: an agent never acts as `human ...`. There is no server to keep

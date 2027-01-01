@@ -34,8 +34,14 @@ Preconditions:
   `$S/run.sh "$ENV" commit commit -m more --json`, then
   `$S/run.sh "$ENV" verify-anchor op verify --anchor "$A"`. Exit 0, stdout
   `Entry 3 still has the hash of the anchor.` and a new `anchor 5:...`.
-- **Wrong anchor.** Run `$S/run.sh "$ENV" verify-wrong op verify --anchor
-  3:b3:0000000000000000000000000000000000000000000000000000000000000000`. Exit 5, stderr
+- **Wrong anchor.** Run (one command):
+
+  ```sh
+  $S/run.sh "$ENV" verify-wrong op verify --anchor \
+    3:b3:0000000000000000000000000000000000000000000000000000000000000000
+  ```
+
+  Exit 5, stderr
   `entry 3 has the hash ..., not the hash ... of the anchor`.
 - **Restore.** Note `N` from `op log -n 1 --json` (the `commit` of `more`), then run
   `$S/run.sh "$ENV" restore op restore <N>`. Exit 0, stdout

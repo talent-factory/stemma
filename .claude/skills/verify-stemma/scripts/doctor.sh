@@ -43,9 +43,9 @@ case "$SCRATCH/" in "$REPO"/*) bad "scratch $SCRATCH lies inside the checkout" ;
 if git -C "$SCRATCH" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     bad "scratch $SCRATCH lies in a Git work tree"
 else ok "scratch is in no Git work tree"; fi
-dir=$(dirname "$SCRATCH")
+dir="$SCRATCH"
 while [ "$dir" != "/" ]; do
-    [ -e "$dir/.stemma" ] && bad "scratch lies below the Stemma repository $dir"
+    [ -e "$dir/.stemma" ] && bad "a .stemma in $dir lies above the working copy"
     dir=$(dirname "$dir")
 done
 

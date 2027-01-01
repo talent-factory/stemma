@@ -46,15 +46,22 @@ Preconditions:
   shows `"message":"via mcp"` with the run's actor as `author`.
 - **Failure.** Run `$S/mcp.sh "$ENV" fail -- 'commit={"message":"  "}'`. Exit 0 (the server
   ran), `id 1 commit code=1 isError=true`, `message` starts with `stemma:`.
-- **Read-only refuses a write.** Run `$S/mcp.sh "$ENV" ro-write --read-only --
-  'commit={"message":"x"}'`. Exit 0, `jsonrpc-error=-32602` with the message that the tool
-  `commit` is not offered by a server started with `--read-only`.
+- **Read-only refuses a write.** Run
+  `$S/mcp.sh "$ENV" ro-write --read-only -- 'commit={"message":"x"}'`. Exit 0,
+  `jsonrpc-error=-32602` with the message that the tool `commit` is not offered
+  by a server started with `--read-only`.
 - **Call log.** Run `$S/run.sh "$ENV" calls op calls -n 4`. Exit 0; the newest entries are
   `commit code 1`, `commit code 0` with `oplog <n>`, `track code 0`, and `log code 0`, each with
   the run's actor; the refused read-only request has no entry.
-- **Foreign actor.** Start the server as another agent:
-  `$S/run.sh "$ENV" foreign --sh 'STEMMA_ACTOR="agent other-1 model=unknown session=x
-  sponsor=verify" "$STEMMA_MCP_BIN" -C "$WC" </dev/null'`. Exit 1, stderr
+- **Foreign actor.** Start the server as another agent (one command):
+
+  ```sh
+  $S/run.sh "$ENV" foreign --sh \
+    'STEMMA_ACTOR="agent other-1 model=unknown session=x sponsor=verify" \
+     "$STEMMA_MCP_BIN" -C "$WC" </dev/null'
+  ```
+
+  Exit 1, stderr
   `stemma-mcp: the working copy belongs to ...`, no answer on stdout.
 - **Proof.** The `.requests.jsonl` and `.out` files of each MCP step, and the `op calls` step.
 

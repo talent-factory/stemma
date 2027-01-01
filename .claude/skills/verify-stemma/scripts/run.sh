@@ -21,11 +21,10 @@ shift 2
 case "$label" in *[!A-Za-z0-9._-]*|"") helper_fail "label '$label' is not [A-Za-z0-9._-]+" ;; esac
 [ "$1" != "--sh" ] || [ $# -eq 2 ] || helper_fail "--sh takes exactly one command string"
 
+cd "$WC" 2>/dev/null || helper_fail "working copy $WC is missing"
 step=$(printf '%02d' $(( $(find "$EVIDENCE" -name '*.cmd' | wc -l) + 1 )))
 base="$EVIDENCE/$step-$label"
 : >"$base.cmd" 2>/dev/null || helper_fail "cannot write evidence $base.cmd"
-
-cd "$WC" || helper_fail "working copy $WC is missing"
 export STEMMA_ACTOR STEMMA_BIN STEMMA_MCP_BIN WC SCRATCH EVIDENCE
 if [ "$1" = "--sh" ]; then
     printf '$ %s\n' "$2" >"$base.cmd"

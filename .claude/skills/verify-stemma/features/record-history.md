@@ -60,6 +60,6 @@ Preconditions:
   second line.
 - `init` has no `--json`; `init --json` ends with exit 2 (wrong arguments).
 - Without an actor (no `--actor`, no `STEMMA_ACTOR`) every writing command ends with exit 1
-  before it changes anything; `run.sh` always sets the run's actor, so drive `--sh 'env -u
-  STEMMA_ACTOR "$STEMMA_BIN" ...'` to prove that path.
+  before it changes anything; `run.sh` always sets the run's actor, so drive
+  `--sh 'env -u STEMMA_ACTOR "$STEMMA_BIN" ...'` to prove that path.
 - `diff --exit-code` ends with 4 for a difference; 4 is not a failure.

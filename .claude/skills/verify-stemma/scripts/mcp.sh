@@ -13,7 +13,7 @@
 # `NO ANSWER`), one line per answer that matches no request, then `evidence=<files> exit=<n>`.
 # Exit code: that of the server, or 124 if it exited 0 but a request got no answer, an answer
 # matched no request, or the answers were not JSON lines; 125 for a failure of the helper
-# itself (bad arguments, evidence not writable), which starts no server.
+# itself (bad arguments, evidence not writable), which says nothing about the server.
 set -uo pipefail
 
 helper_fail() { echo "mcp: $1" >&2; exit 125; }
@@ -91,7 +91,8 @@ summary_status=$?
 if [ $summary_status -ne 0 ]; then
     summary="SUMMARY FAILED (answers are not JSON lines): $summary"
     [ "$code" -ne 0 ] || code=124
-elif [ "$code" -eq 0 ] && printf '%s\n' "$summary" | grep -qE 'NO ANSWER|SEVERAL|UNMATCHED'; then
+elif [ "$code" -eq 0 ] && printf '%s\n' "$summary" \
+        | grep -qE '^id [0-9]+ [^ ]+ (NO ANSWER|SEVERAL ANSWERS)$|^UNMATCHED answer '; then
     code=124
 fi
 
