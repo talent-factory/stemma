@@ -983,7 +983,8 @@ Die IDs sind gekürzt, lange Zeilen umbrochen, und die Pfade stehen als \type{/h
 ein neuer Lauf erzeugt andere Hashes und Prozesskennungen.
 Zu jedem Schritt steht, was er im Arbeitsverzeichnis, im Working-Copy-Commit, in den Zeigern,
 im Operation Log und im Aufrufprotokoll ändert;
-\in{Tabelle}[tab:phase6-workflow-effects] fasst es am Ende zusammen.
+\in{Tabelle}[tab:phase6-workflow-effects] fasst die Aufrufe des Agenten
+und die Durchsicht von Daniel am Ende zusammen.
 
 \subsection[sec:workflow-agent-setup]{Die Einrichtung}
 
@@ -1014,7 +1015,7 @@ Owner: agent claude model=opus-5-5 session=s1 sponsor=daniel
 
 Die Einrichtung schreibt die Einträge 1 bis 6, alle von \type{human daniel}.
 Der Branch \type{agent-arbeit} steht danach auf \type{b3:3ee6…c807}, der Spitze von \type{main},
-und der Worktree hat einen leeren Working-Copy-Commit auf dieser Spitze.
+und der Worktree hat einen leeren \gl{working-copy-commit} auf dieser Spitze.
 Das Aufrufprotokoll ist leer, denn die Kommandozeile schreibt keine Einträge.
 
 Die Umgebung des Agenten startet \type{stemma-mcp} mit \type{-C /home/daniel/notizen-agent}
@@ -1022,9 +1023,11 @@ und der Akteurszeile des Eigentümers in \type{STEMMA_ACTOR}, wie der Eintrag
 in \in{Abschnitt}[sec:mcp-tools], aber ohne \type{--key}:
 Im offenen Modus startet der Server mit einer Angabe,
 und die Zeile \type{binding} des Aufrufprotokolls heisst \type{claim}.
-Für die Aufzeichnung startete die Umgebung den Server für jeden Block von Aufrufen neu,
-weil der Agent dazwischen Dateien schreibt;
-da ein Prozess zwischen zwei Anfragen keinen Zustand hält, ändert das an den Antworten nichts,
+Für die Aufzeichnung startete die Umgebung den Server mehrmals neu,
+weil der Agent und Daniel dazwischen Dateien schreiben:
+Die drei Blöcke bis zur Lösung des Konflikts liefen je in einem eigenen Prozess,
+\type{switch} und \type{branch_create} zusammen in einem vierten.
+Da ein Prozess zwischen zwei Anfragen keinen Zustand hält, ändert das an den Antworten nichts,
 nur nennt das Aufrufprotokoll vier Prozesskennungen.
 Die Blöcke zeigen jede Anfrage mit \type{>} als Werkzeug und Argumente
 und jede Antwort mit \type{<} als \type{structuredContent},
@@ -1231,16 +1234,18 @@ Nachricht und Pfade stehen nur als \type{-}, die Namen der Branches mit ihrem We
 Über die Zeilen \type{oplog} findet Daniel die Einträge im Operation Log wieder,
 die die Aufrufe schrieben,
 7 bis 9 und 12 bis 14, jeder mit der Zeile \type{worktree notizen-agent}.
-\type{op log} in der Wurzel nennt beim Eintrag 14
+\type{op log} in der Wurzel nennt bei den Einträgen 6 und 14,
+den letzten Bewegungen der Zeiger des Worktrees \type{notizen-agent},
 \type{? it is not known whether the move took effect},
 weil es die Zeiger eines anderen Worktrees nicht liest (\in{Anhang}[chap:cli]);
-im Worktree des Agenten fehlt die Zeile.
+im Worktree des Agenten fehlt die Zeile beim Eintrag 14.
 
 Kürzen darf das Protokoll nur ein Mensch.
 Der Agent, der mit einer Shell die Kommandozeile in seinem Worktree erreicht, wird abgewiesen,
 sofern er sich als Agent nennt; im offenen Modus ist das eine Angabe
 (\in{Abschnitt}[sec:agent-auth]).
-Daniel kürzt in der Wurzel die Einträge des ersten Blocks:
+Zuerst versucht es der Agent in seinem Worktree,
+dann kürzt Daniel in der Wurzel die Einträge des ersten Blocks:
 
 \starttyping
 $ cd ../notizen-agent
