@@ -1073,17 +1073,16 @@ pub fn fetch_reporting(
     progress.fetching(&config.address);
     let mut transport = connect(&config, request.key.as_deref())?;
     let mut observed = Observed::new(&mut transport, progress);
-    let (fetched, late) =
-        match repository.fetch(&request.remote, &mut observed, &request.actor, &AllowAll) {
-            Ok(fetched) => (fetched, None),
-            // The fetch has happened: its entry and its references are the result (ADR-034).
-            Err(FetchError::JournalLeft { fetched, source }) => {
-                (*fetched, Some(journal_left(&source)))
-            }
-            Err(error) => {
-                return Err(fetch_error(error, &request.remote, &config.address, &transport).into())
-            }
-        };
+    let result = repository.fetch(&request.remote, &mut observed, &request.actor, &AllowAll);
+    observed.finish_fetch(&result);
+    let (fetched, late) = match result {
+        Ok(fetched) => (fetched, None),
+        // The fetch has happened: its entry and its references are the result (ADR-034).
+        Err(FetchError::JournalLeft { fetched, source }) => (*fetched, Some(journal_left(&source))),
+        Err(error) => {
+            return Err(fetch_error(error, &request.remote, &config.address, &transport).into())
+        }
+    };
     warn_unjudged(&request.remote, &fetched);
     Ok(FetchedFrom {
         remote: request.remote.clone(),
@@ -1229,15 +1228,17 @@ pub fn clone_reporting(
     let setup = &request.setup;
     progress.fetching(&setup.address);
     let mut transport = connect(&setup.provisional(), request.key.as_deref())?;
+    let mut observed = Observed::new(&mut transport, &mut *progress);
     let made = Repository::clone_remote(
         &directory,
         &InitOptions::default(),
         &request.remote,
         setup,
-        &mut Observed::new(&mut transport, &mut *progress),
+        &mut observed,
         &request.actor,
         &AllowAll,
     );
+    observed.finish_clone(&made);
     // What did not finish after the clone was made, each as the end of "the clone ... is made,
     // but ...".
     let mut unfinished = Vec::new();

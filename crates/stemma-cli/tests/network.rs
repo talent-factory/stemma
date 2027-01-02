@@ -1997,7 +1997,7 @@ impl stemma_api::progress::Progress for Heard {
         self.0.push(format!("receiving {bytes}"));
     }
 
-    fn received(&mut self, bytes: u64, whole: bool) {
+    fn received(&mut self, bytes: u64, _took: std::time::Duration, whole: bool) {
         self.0.push(format!("received {bytes} whole={whole}"));
     }
 

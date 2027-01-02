@@ -5775,17 +5775,27 @@ Eintrag. Einen lokalen Branch bringt \type{rebase remotes/REMOTE/heads/main} nac
 
 {\bf Fortschritt.} Ist die Fehlerausgabe ein Terminal und fehlt \type{--json}, schreibt der
 Befehl dorthin, während er arbeitet: vor der ersten Anfrage \type{Fetching from ADRESSE ...},
-während er den Strom der Objekte liest, eine Zeile \type{Receiving objects: N MiB}, die er an
-Ort und Stelle erneuert, und an dessen Ende \type{Received N MiB in S s.}
-Bricht der Empfang vor dem Ende des Stroms ab, steht dort \type{Stopped after N MiB in S s.},
-und der Fehler folgt auf einer eigenen Zeile.
+während er den Strom der Objekte liest, eine Zeile \type{Receiving objects: GRÖSSE}, die er an
+Ort und Stelle erneuert, und an dessen Ende \type{Received GRÖSSE in S s.}
+Die Grösse steht in Bytes (\type{B}), unter einem Mebibyte in Kibibytes (\type{KiB}), sonst in
+Mebibytes (\type{MiB}).
+Die Zeit läuft von der Antwort des Hubs bis zum Ende des Stroms; Verbindung, Anmeldung und die
+Liste der Referenzen davor zählen nicht mit.
+Die letzte Zeile schreibt der Befehl erst, wenn der Kern den Strom geprüft hat.
+Bricht der Strom ab, ist er mitten in einem Objekt abgeschnitten oder scheitert das Schreiben
+der Objekte, steht dort \type{Stopped after GRÖSSE in S s.}, und der Fehler folgt auf einer
+eigenen Zeile.
+Scheitert erst ein Schritt nach dem Strom, etwa das Lesen der Erklärungen, bleibt es bei
+\type{Received}, und der Fehler nennt den Schritt.
 Bringt der Hub nichts Neues, fragt der Befehl keine Objekte an, und es bleibt bei der ersten
 Zeile.
 Die Bytes sind die des Stroms nach dem Entpacken der Kodierung. Der Kern liest den Strom so
 schnell, wie er die Objekte dauerhaft schreibt; die Zahl folgt also dem Schreiben.
 Eine Gesamtgrösse nennt das Protokoll nicht im Voraus, darum zeigt die Zeile keinen Anteil.
-Geht die Fehlerausgabe in eine Datei oder eine Pipe, oder gilt \type{--json}, schreibt der
-Befehl dort nichts davon: Skripte und Agenten sehen dieselbe Ausgabe wie zuvor.
+Die Zeile wird mit einer Steuersequenz des Terminals erneuert.
+Darum schreibt der Befehl nichts davon unter Windows, dessen Konsole die Sequenz als Text zeigen
+kann, bei \type{TERM=dumb}, etwa in der Shell von Emacs, in eine Datei oder eine Pipe und mit
+\type{--json}: Skripte und Agenten sehen dieselbe Ausgabe wie zuvor.
 Das Ergebnis steht unverändert auf der Standardausgabe.
 
 {\bf Textform.} \type{Nothing new from `REMOTE`.} oder eine Zeile mit der Zahl der

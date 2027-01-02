@@ -16,7 +16,7 @@
 //! at `remotes/<remote>/heads/main` and checks it out, if the hub has `main`. `fetch` moves no
 //! local branch; `merge` or `rebase` with the remote reference brings a branch along.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -512,15 +512,29 @@ fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> 
 /// How often the meter redraws the bytes received.
 const METER_EVERY: Duration = Duration::from_millis(100);
 
-/// The progress of `clone` and `fetch` (STEMMA-502): on the standard error of a terminal and
-/// without `--json` a [`Meter`], else nothing, so that a script or an agent sees the output that
-/// it saw before.
+/// The progress of `clone` and `fetch` (STEMMA-502): a [`Meter`] on the standard error of a
+/// terminal that redraws a line, else nothing, so that a script or an agent sees the output that
+/// it saw before; see [`shows_meter`].
 fn progress(json: bool) -> Box<dyn Progress> {
-    if !json && io::stderr().is_terminal() {
+    let term = std::env::var_os("TERM");
+    if shows_meter(
+        json,
+        cfg!(unix),
+        io::stderr().is_terminal(),
+        term.as_deref(),
+    ) {
         Box::new(Meter::new(io::stderr(), METER_EVERY))
     } else {
         Box::new(Silent)
     }
+}
+
+/// Whether the meter is shown: without `--json`, on a terminal, on Unix, and not with the `TERM`
+/// `dumb`. The meter redraws its line with an escape sequence, which a Windows console shows as
+/// text unless it is told to process them, and which a dumb terminal such as the shell of Emacs
+/// shows as text; as for `diff`, both get nothing for now.
+fn shows_meter(json: bool, unix: bool, terminal: bool, term: Option<&OsStr>) -> bool {
+    !json && unix && terminal && term != Some(OsStr::new("dumb"))
 }
 
 /// Shows what a fetch or a clone does for a person who waits: the address before anything is
@@ -530,7 +544,6 @@ fn progress(json: bool) -> Box<dyn Progress> {
 struct Meter<W: Write> {
     out: W,
     every: Duration,
-    started: Instant,
     drawn: Option<Instant>,
 }
 
@@ -539,22 +552,28 @@ impl<W: Write> Meter<W> {
         Self {
             out,
             every,
-            started: Instant::now(),
             drawn: None,
         }
     }
 }
 
-/// `bytes` in mebibytes with one decimal.
-fn mebibytes(bytes: u64) -> String {
+/// `bytes` in the unit that suits them: bytes below one kibibyte, else kibibytes or mebibytes
+/// with one decimal.
+fn size(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
     // The precision lost above 2^53 bytes does not show in one decimal.
-    let mebibytes = bytes as f64 / (1024.0 * 1024.0);
-    format!("{mebibytes:.1} MiB")
+    #[allow(clippy::cast_precision_loss)]
+    let (value, unit) = match bytes {
+        0..KIB => return format!("{bytes} B"),
+        KIB..MIB => (bytes as f64 / KIB as f64, "KiB"),
+        _ => (bytes as f64 / MIB as f64, "MiB"),
+    };
+    format!("{value:.1} {unit}")
 }
 
 impl<W: Write> Progress for Meter<W> {
     fn fetching(&mut self, address: &RemoteAddress) {
-        self.started = Instant::now();
         let _ = writeln!(self.out, "Fetching from {address} ...");
     }
 
@@ -568,26 +587,20 @@ impl<W: Write> Progress for Meter<W> {
         }
         self.drawn = Some(now);
         // `\r` and "erase to the end of the line" redraw the line in place.
-        let _ = write!(self.out, "\r\x1b[KReceiving objects: {}", mebibytes(bytes));
+        let _ = write!(self.out, "\r\x1b[KReceiving objects: {}", size(bytes));
         let _ = self.out.flush();
     }
 
-    fn received(&mut self, bytes: u64, whole: bool) {
-        let seconds = self.started.elapsed().as_secs_f64();
-        let _ = if whole {
-            writeln!(
-                self.out,
-                "\r\x1b[KReceived {} in {seconds:.1} s.",
-                mebibytes(bytes)
-            )
-        } else {
-            // The error follows on its own line and says what happened.
-            writeln!(
-                self.out,
-                "\r\x1b[KStopped after {} in {seconds:.1} s.",
-                mebibytes(bytes)
-            )
-        };
+    fn received(&mut self, bytes: u64, took: Duration, whole: bool) {
+        let seconds = took.as_secs_f64();
+        // The error of a stream that was not whole follows on its own line and says what
+        // happened.
+        let what = if whole { "Received" } else { "Stopped after" };
+        let _ = writeln!(
+            self.out,
+            "\r\x1b[K{what} {} in {seconds:.1} s.",
+            size(bytes)
+        );
     }
 
     fn checking_out(&mut self, branch: &str) {
@@ -897,26 +910,25 @@ mod tests {
         meter.fetching(&parse_address("https://hub.example/ns/repo").unwrap());
         meter.receiving(512 * 1024);
         meter.receiving(3 * 1024 * 1024);
-        meter.received(3 * 1024 * 1024, true);
+        meter.received(3 * 1024 * 1024, Duration::from_millis(2340), true);
         meter.checking_out("main");
         let text = String::from_utf8(meter.out).unwrap();
-        let expected = "Fetching from https://hub.example/ns/repo ...\n\
-                        \r\x1b[KReceiving objects: 0.5 MiB\
-                        \r\x1b[KReceiving objects: 3.0 MiB\
-                        \r\x1b[KReceived 3.0 MiB in ";
-        assert!(text.starts_with(expected), "{text:?}");
-        assert!(text.ends_with(" s.\nChecking out `main` ...\n"), "{text:?}");
+        assert_eq!(
+            text,
+            "Fetching from https://hub.example/ns/repo ...\n\
+             \r\x1b[KReceiving objects: 512.0 KiB\
+             \r\x1b[KReceiving objects: 3.0 MiB\
+             \r\x1b[KReceived 3.0 MiB in 2.3 s.\n\
+             Checking out `main` ...\n"
+        );
     }
 
     #[test]
-    fn the_meter_says_stopped_for_a_stream_left_before_its_end() {
+    fn the_meter_says_stopped_for_a_stream_that_was_not_whole() {
         let mut meter = Meter::new(Vec::new(), Duration::ZERO);
-        meter.received(1024 * 1024, false);
+        meter.received(1024 * 1024, Duration::from_secs(1), false);
         let text = String::from_utf8(meter.out).unwrap();
-        assert!(
-            text.starts_with("\r\x1b[KStopped after 1.0 MiB in ") && text.ends_with(" s.\n"),
-            "{text:?}"
-        );
+        assert_eq!(text, "\r\x1b[KStopped after 1.0 MiB in 1.0 s.\n");
     }
 
     #[test]
@@ -926,6 +938,28 @@ mod tests {
         meter.receiving(2 * 1024 * 1024);
         let text = String::from_utf8(meter.out).unwrap();
         assert_eq!(text, "\r\x1b[KReceiving objects: 1.0 MiB");
+    }
+
+    #[test]
+    fn a_size_takes_the_unit_that_suits_it() {
+        assert_eq!(size(0), "0 B");
+        assert_eq!(size(1023), "1023 B");
+        assert_eq!(size(1024), "1.0 KiB");
+        assert_eq!(size(5 * 1024 + 512), "5.5 KiB");
+        assert_eq!(size(1024 * 1024 - 1), "1024.0 KiB");
+        assert_eq!(size(1024 * 1024), "1.0 MiB");
+        assert_eq!(size(69_606_487), "66.4 MiB");
+    }
+
+    #[test]
+    fn the_meter_is_shown_on_a_unix_terminal_only_without_json_and_a_dumb_term() {
+        let xterm = Some(OsStr::new("xterm-256color"));
+        assert!(shows_meter(false, true, true, xterm));
+        assert!(shows_meter(false, true, true, None));
+        assert!(!shows_meter(true, true, true, xterm));
+        assert!(!shows_meter(false, false, true, xterm));
+        assert!(!shows_meter(false, true, false, xterm));
+        assert!(!shows_meter(false, true, true, Some(OsStr::new("dumb"))));
     }
 
     #[test]
