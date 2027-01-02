@@ -16,16 +16,18 @@
 //! at `remotes/<remote>/heads/main` and checks it out, if the hub has `main`. `fetch` moves no
 //! local branch; `merge` or `rebase` with the remote reference brings a branch along.
 
-use std::ffi::OsString;
-use std::io::{self, Write};
+use std::ffi::{OsStr, OsString};
+use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
 
 use stemma_api as api;
 use stemma_api::list::{bound, Keep};
 pub(super) use stemma_api::network::{count, hub_of, moved_refs, NetworkError};
+use stemma_api::progress::{Progress, Silent};
 use stemma_core::oplog::Entry;
 use stemma_core::refs::RefKind;
 use stemma_core::remote::{CaFile, RemoteAddress, RemoteName, RemoteRef};
@@ -507,14 +509,114 @@ fn remote_pin(args: RemotePinArgs, out: &mut dyn Write) -> Result<(), CliError> 
     write_out(out, &text, number)
 }
 
+/// How often the meter redraws the bytes received.
+const METER_EVERY: Duration = Duration::from_millis(100);
+
+/// The progress of `clone` and `fetch` (STEMMA-502): a [`Meter`] on the standard error of a
+/// terminal that redraws a line, else nothing, so that a script or an agent sees the output that
+/// it saw before; see [`shows_meter`].
+fn progress(json: bool) -> Box<dyn Progress> {
+    let term = std::env::var_os("TERM");
+    if shows_meter(
+        json,
+        cfg!(unix),
+        io::stderr().is_terminal(),
+        term.as_deref(),
+    ) {
+        Box::new(Meter::new(io::stderr(), METER_EVERY))
+    } else {
+        Box::new(Silent)
+    }
+}
+
+/// Whether the meter is shown: without `--json`, on a terminal, on Unix, and not with the `TERM`
+/// `dumb`. The meter redraws its line with an escape sequence, which a Windows console shows as
+/// text unless it is told to process them, and which a dumb terminal such as the shell of Emacs
+/// shows as text; as for `diff`, both get nothing for now.
+fn shows_meter(json: bool, unix: bool, terminal: bool, term: Option<&OsStr>) -> bool {
+    !json && unix && terminal && term != Some(OsStr::new("dumb"))
+}
+
+/// Shows what a fetch or a clone does for a person who waits: the address before anything is
+/// sent, the bytes received in one line that is redrawn at most every `every`, their total, and
+/// the checkout of a clone. A line that cannot be written is dropped: the result does not depend
+/// on it.
+struct Meter<W: Write> {
+    out: W,
+    every: Duration,
+    drawn: Option<Instant>,
+}
+
+impl<W: Write> Meter<W> {
+    fn new(out: W, every: Duration) -> Self {
+        Self {
+            out,
+            every,
+            drawn: None,
+        }
+    }
+}
+
+/// `bytes` in the unit that suits them: bytes below one kibibyte, else kibibytes or mebibytes
+/// with one decimal.
+fn size(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
+    // The precision lost above 2^53 bytes does not show in one decimal.
+    #[allow(clippy::cast_precision_loss)]
+    let (value, unit) = match bytes {
+        0..KIB => return format!("{bytes} B"),
+        KIB..MIB => (bytes as f64 / KIB as f64, "KiB"),
+        _ => (bytes as f64 / MIB as f64, "MiB"),
+    };
+    format!("{value:.1} {unit}")
+}
+
+impl<W: Write> Progress for Meter<W> {
+    fn fetching(&mut self, address: &RemoteAddress) {
+        let _ = writeln!(self.out, "Fetching from {address} ...");
+    }
+
+    fn receiving(&mut self, bytes: u64) {
+        let now = Instant::now();
+        if self
+            .drawn
+            .is_some_and(|drawn| now.duration_since(drawn) < self.every)
+        {
+            return;
+        }
+        self.drawn = Some(now);
+        // `\r` and "erase to the end of the line" redraw the line in place.
+        let _ = write!(self.out, "\r\x1b[KReceiving objects: {}", size(bytes));
+        let _ = self.out.flush();
+    }
+
+    fn received(&mut self, bytes: u64, took: Duration, whole: bool) {
+        let seconds = took.as_secs_f64();
+        // The error of a stream that was not whole follows on its own line and says what
+        // happened.
+        let what = if whole { "Received" } else { "Stopped after" };
+        let _ = writeln!(
+            self.out,
+            "\r\x1b[K{what} {} in {seconds:.1} s.",
+            size(bytes)
+        );
+    }
+
+    fn checking_out(&mut self, branch: &str) {
+        let _ = writeln!(self.out, "Checking out `{branch}` ...");
+    }
+}
+
 /// `fetch`: the operation is [`api::network::fetch`].
 pub(super) fn fetch(args: FetchArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let fetched = api::network::fetch(&api::network::FetchRequest {
+    let request = api::network::FetchRequest {
         actor: actor(args.common.actor)?,
         repository: args.common.repository,
         remote: args.remote,
         key: args.key.key,
-    })?;
+    };
+    let fetched = api::network::fetch_reporting(&request, &mut *progress(args.json))?;
     let text = if args.json {
         fetched.json()
     } else {
@@ -535,13 +637,14 @@ fn hub_has_main(fetched: &Fetched) -> bool {
 
 /// `clone`: the operation is [`api::network::clone`].
 pub(super) fn clone(args: CloneArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let cloned = api::network::clone(&api::network::CloneRequest {
+    let request = api::network::CloneRequest {
         actor: actor(args.actor)?,
         setup: args.contact.setup(args.address),
         key: args.key.key,
         remote: args.remote,
         directory: args.directory,
-    })?;
+    };
+    let cloned = api::network::clone_reporting(&request, &mut *progress(args.json))?;
     let text = if args.json {
         cloned.json()
     } else {
@@ -799,6 +902,64 @@ mod tests {
         let error = write_then_late(&mut closed, "result\n", Some(7), late()).unwrap_err();
         assert_eq!(error.to_string(), "the journal stayed");
         assert!(write_then_late(&mut closed, "result\n", Some(7), None).is_ok());
+    }
+
+    #[test]
+    fn the_meter_names_the_address_redraws_the_bytes_and_ends_the_line() {
+        let mut meter = Meter::new(Vec::new(), Duration::ZERO);
+        meter.fetching(&parse_address("https://hub.example/ns/repo").unwrap());
+        meter.receiving(512 * 1024);
+        meter.receiving(3 * 1024 * 1024);
+        meter.received(3 * 1024 * 1024, Duration::from_millis(2340), true);
+        meter.checking_out("main");
+        let text = String::from_utf8(meter.out).unwrap();
+        assert_eq!(
+            text,
+            "Fetching from https://hub.example/ns/repo ...\n\
+             \r\x1b[KReceiving objects: 512.0 KiB\
+             \r\x1b[KReceiving objects: 3.0 MiB\
+             \r\x1b[KReceived 3.0 MiB in 2.3 s.\n\
+             Checking out `main` ...\n"
+        );
+    }
+
+    #[test]
+    fn the_meter_says_stopped_for_a_stream_that_was_not_whole() {
+        let mut meter = Meter::new(Vec::new(), Duration::ZERO);
+        meter.received(1024 * 1024, Duration::from_secs(1), false);
+        let text = String::from_utf8(meter.out).unwrap();
+        assert_eq!(text, "\r\x1b[KStopped after 1.0 MiB in 1.0 s.\n");
+    }
+
+    #[test]
+    fn the_meter_redraws_no_more_often_than_it_is_told() {
+        let mut meter = Meter::new(Vec::new(), Duration::from_secs(3600));
+        meter.receiving(1024 * 1024);
+        meter.receiving(2 * 1024 * 1024);
+        let text = String::from_utf8(meter.out).unwrap();
+        assert_eq!(text, "\r\x1b[KReceiving objects: 1.0 MiB");
+    }
+
+    #[test]
+    fn a_size_takes_the_unit_that_suits_it() {
+        assert_eq!(size(0), "0 B");
+        assert_eq!(size(1023), "1023 B");
+        assert_eq!(size(1024), "1.0 KiB");
+        assert_eq!(size(5 * 1024 + 512), "5.5 KiB");
+        assert_eq!(size(1024 * 1024 - 1), "1024.0 KiB");
+        assert_eq!(size(1024 * 1024), "1.0 MiB");
+        assert_eq!(size(69_606_487), "66.4 MiB");
+    }
+
+    #[test]
+    fn the_meter_is_shown_on_a_unix_terminal_only_without_json_and_a_dumb_term() {
+        let xterm = Some(OsStr::new("xterm-256color"));
+        assert!(shows_meter(false, true, true, xterm));
+        assert!(shows_meter(false, true, true, None));
+        assert!(!shows_meter(true, true, true, xterm));
+        assert!(!shows_meter(false, false, true, xterm));
+        assert!(!shows_meter(false, true, false, xterm));
+        assert!(!shows_meter(false, true, true, Some(OsStr::new("dumb"))));
     }
 
     #[test]

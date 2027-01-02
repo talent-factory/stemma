@@ -340,6 +340,8 @@ fn a_clone_pins_the_key_fetches_and_makes_main_at_the_remote_reference() {
         &["clone", "--actor", ACTOR, &hub.address, "copy"],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
+    // The progress shows on a terminal alone (STEMMA-502): a pipe sees none.
+    assert_eq!(result.stderr, "");
     assert!(
         result.stdout.contains(&fingerprint(KEY)),
         "{}",
@@ -457,6 +459,8 @@ fn remote_add_fetch_and_remove_write_their_entries_and_move_no_local_branch() {
     assert!(again.stderr.contains("exists already"), "{}", again.stderr);
 
     let fetched = ok(local.path(), &["fetch", "--actor", ACTOR]);
+    // The progress shows on a terminal alone (STEMMA-502): a pipe sees none.
+    assert_eq!(fetched.stderr, "");
     assert!(
         fetched.stdout.contains("remotes/origin/heads/main  new at"),
         "{}",
@@ -1978,4 +1982,93 @@ fn before_its_entry_a_hub_key_that_is_not_pinned_refuses_and_after_it_a_busy_hub
         approved.stderr
     );
     assert_eq!(operations(&copy).len(), before + 1);
+}
+
+/// What a progress heard from an operation, in order (STEMMA-502).
+#[derive(Default)]
+struct Heard(Vec<String>);
+
+impl stemma_api::progress::Progress for Heard {
+    fn fetching(&mut self, address: &stemma_core::remote::RemoteAddress) {
+        self.0.push(format!("fetching {address}"));
+    }
+
+    fn receiving(&mut self, bytes: u64) {
+        self.0.push(format!("receiving {bytes}"));
+    }
+
+    fn received(&mut self, bytes: u64, _took: std::time::Duration, whole: bool) {
+        self.0.push(format!("received {bytes} whole={whole}"));
+    }
+
+    fn checking_out(&mut self, branch: &str) {
+        self.0.push(format!("checking out {branch}"));
+    }
+}
+
+/// Checks the order of the events of one fetch: `fetching` the address, then `receiving` with
+/// growing counts, then one `received` of the whole stream with the last count. Returns the rest.
+fn one_fetch<'h>(heard: &'h [String], address: &str) -> &'h [String] {
+    assert_eq!(heard[0], format!("fetching {address}"), "{heard:?}");
+    let counts: Vec<u64> = heard[1..]
+        .iter()
+        .map_while(|event| event.strip_prefix("receiving ")?.parse().ok())
+        .collect();
+    assert!(!counts.is_empty(), "{heard:?}");
+    assert!(counts.windows(2).all(|pair| pair[0] < pair[1]), "{heard:?}");
+    let last = counts[counts.len() - 1];
+    assert_eq!(
+        heard[1 + counts.len()],
+        format!("received {last} whole=true"),
+        "{heard:?}"
+    );
+    &heard[2 + counts.len()..]
+}
+
+#[test]
+fn clone_and_fetch_tell_their_progress_in_order() {
+    use stemma_api::network::{clone_reporting, fetch_reporting, CloneRequest, FetchRequest};
+    use stemma_core::remote::{RemoteAddress, RemoteName};
+    use stemma_core::repository::RemoteSetup;
+
+    let hub = Hub::start();
+    let place = Dir::new();
+    let copy = place.path().join("copy");
+    let actor: stemma_core::Actor = ACTOR.parse().unwrap();
+    let origin = RemoteName::try_new("origin").unwrap();
+    let mut heard = Heard::default();
+    clone_reporting(
+        &CloneRequest {
+            actor: actor.clone(),
+            setup: RemoteSetup::new(RemoteAddress::try_new(&hub.address).unwrap()),
+            key: None,
+            remote: origin.clone(),
+            directory: Some(copy.clone()),
+        },
+        &mut heard,
+    )
+    .unwrap();
+    assert_eq!(
+        one_fetch(&heard.0, &hub.address),
+        ["checking out main".to_owned()]
+    );
+
+    hub.commit("second\n");
+    let mut heard = Heard::default();
+    let fetched = fetch_reporting(
+        &FetchRequest {
+            repository: copy,
+            actor,
+            remote: origin,
+            key: None,
+        },
+        &mut heard,
+    )
+    .unwrap();
+    assert_eq!(fetched.fetched.received.commits, 1);
+    assert!(
+        one_fetch(&heard.0, &hub.address).is_empty(),
+        "{:?}",
+        heard.0
+    );
 }

@@ -37,6 +37,7 @@ use stemma_remote::{HttpTransport, Status, Timeouts};
 
 use crate::cause::{of_fetch, of_pin, of_remote_config};
 use crate::json::{json_or_null, quote, JSON_SCHEMA};
+use crate::progress::{Observed, Progress, Silent};
 use crate::review::not_flushed;
 use crate::Cause;
 use crate::{open, short_id, Error};
@@ -1047,6 +1048,18 @@ pub struct FetchedFrom {
 /// [`Error::Open`] and [`Error::Network`]. A failure after the entry that left no result of the
 /// core (a move that failed after its entry) is code 3 as well.
 pub fn fetch(request: &FetchRequest) -> Result<FetchedFrom, Error> {
+    fetch_reporting(request, &mut Silent)
+}
+
+/// [`fetch`] that tells `progress` what it is doing while it runs (STEMMA-502).
+///
+/// # Errors
+///
+/// As [`fetch`].
+pub fn fetch_reporting(
+    request: &FetchRequest,
+    progress: &mut dyn Progress,
+) -> Result<FetchedFrom, Error> {
     let repository = open(&request.repository)?;
     let config = repository
         .remote(&request.remote)
@@ -1057,18 +1070,19 @@ pub fn fetch(request: &FetchRequest) -> Result<FetchedFrom, Error> {
                 request.remote
             ))
         })?;
+    progress.fetching(&config.address);
     let mut transport = connect(&config, request.key.as_deref())?;
-    let (fetched, late) =
-        match repository.fetch(&request.remote, &mut transport, &request.actor, &AllowAll) {
-            Ok(fetched) => (fetched, None),
-            // The fetch has happened: its entry and its references are the result (ADR-034).
-            Err(FetchError::JournalLeft { fetched, source }) => {
-                (*fetched, Some(journal_left(&source)))
-            }
-            Err(error) => {
-                return Err(fetch_error(error, &request.remote, &config.address, &transport).into())
-            }
-        };
+    let mut observed = Observed::new(&mut transport, progress);
+    let result = repository.fetch(&request.remote, &mut observed, &request.actor, &AllowAll);
+    observed.finish_fetch(&result);
+    let (fetched, late) = match result {
+        Ok(fetched) => (fetched, None),
+        // The fetch has happened: its entry and its references are the result (ADR-034).
+        Err(FetchError::JournalLeft { fetched, source }) => (*fetched, Some(journal_left(&source))),
+        Err(error) => {
+            return Err(fetch_error(error, &request.remote, &config.address, &transport).into())
+        }
+    };
     warn_unjudged(&request.remote, &fetched);
     Ok(FetchedFrom {
         remote: request.remote.clone(),
@@ -1194,22 +1208,37 @@ impl Cloned {
 /// [`Error::Network`]; its code is 3 if the repository is made and its fetch failed before it
 /// happened, or if its directory could not be flushed.
 pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
+    clone_reporting(request, &mut Silent)
+}
+
+/// [`clone`] that tells `progress` what it is doing while it runs (STEMMA-502).
+///
+/// # Errors
+///
+/// As [`clone`].
+pub fn clone_reporting(
+    request: &CloneRequest,
+    progress: &mut dyn Progress,
+) -> Result<Cloned, Error> {
     let directory = request
         .directory
         .clone()
         .unwrap_or_else(|| default_directory(&request.setup.address));
     refuse_used_directory(&directory)?;
     let setup = &request.setup;
+    progress.fetching(&setup.address);
     let mut transport = connect(&setup.provisional(), request.key.as_deref())?;
+    let mut observed = Observed::new(&mut transport, &mut *progress);
     let made = Repository::clone_remote(
         &directory,
         &InitOptions::default(),
         &request.remote,
         setup,
-        &mut transport,
+        &mut observed,
         &request.actor,
         &AllowAll,
     );
+    observed.finish_clone(&made);
     // What did not finish after the clone was made, each as the end of "the clone ... is made,
     // but ...".
     let mut unfinished = Vec::new();
@@ -1263,7 +1292,7 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
         late: None,
     };
     if let Some(repository) = &repository {
-        if let Err(what) = finish_clone(repository, &request.actor, &mut cloned) {
+        if let Err(what) = finish_clone(repository, &request.actor, progress, &mut cloned) {
             unfinished.push(what);
         }
     }
@@ -1279,7 +1308,12 @@ pub fn clone(request: &CloneRequest) -> Result<Cloned, Error> {
 /// The steps of [`clone`] after the clone is made: reads its remote and the key of its hub into
 /// `cloned`, and makes the branch `main` if the hub has `main`. The first step that fails ends
 /// it with what did not finish, which [`clone`] reports with code 3.
-fn finish_clone(repository: &Repository, actor: &Actor, cloned: &mut Cloned) -> Result<(), String> {
+fn finish_clone(
+    repository: &Repository,
+    actor: &Actor,
+    progress: &mut dyn Progress,
+    cloned: &mut Cloned,
+) -> Result<(), String> {
     let remote = cloned.remote.clone();
     let main = BranchName::try_new("main").expect("`main` is a branch name");
     let upstream = RemoteRefName {
@@ -1313,6 +1347,7 @@ fn finish_clone(repository: &Repository, actor: &Actor, cloned: &mut Cloned) -> 
         })?
         .is_some();
     if has_main {
+        progress.checking_out(main.as_str());
         let target = SwitchTarget::Create {
             name: main,
             start: Some(Revision::Remote(upstream.clone())),
